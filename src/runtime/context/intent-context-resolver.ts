@@ -24,6 +24,11 @@ import {
 } from '../control-plane/workspace/project-intelligence';
 import { auditCognitiveMemory } from '../control-plane/persistence/cognition-store';
 import { cognitiveUsageFeedbackForContext, resolveCognitiveAttention } from './cognitive-attention';
+import {
+  deriveContextAttentionCues,
+  type ContextSignalKind,
+  type WorkingContextSignals,
+} from './contextual-knowledge-activator';
 import { PksAdapterError, type PksCapabilityAdapter, type PksKnowledgeChunk } from '../plugins/pks-adapter';
 
 export type ContextMemoryLayer = 'memory' | 'knowledge';
@@ -222,6 +227,8 @@ export interface IntentFirstContextResolution {
   gaps: string[];
   suppressedPromptInjectionCount: number;
   suppressedRetractedCount: number;
+  suppressedAlreadyPresentedCount?: number;
+  activeSignalKinds?: ContextSignalKind[];
   truncated: boolean;
   inspectedCandidates: number;
   estimatedBytes: number;
@@ -244,6 +251,9 @@ export interface ResolveIntentFirstContextInput {
   controllerHome: string;
   query: string;
   queryVariants?: readonly string[];
+  seedConcepts?: readonly string[];
+  contextSignals?: WorkingContextSignals;
+  alreadyPresentedIds?: ReadonlySet<string> | readonly string[];
   explicitRepository?: {
     repoId: string;
     checkoutId?: string;
@@ -464,21 +474,32 @@ function resolveIntentMatchedEntity(input: {
   };
 }
 
+function normalizePresentedIds(
+  ids?: ReadonlySet<string> | readonly string[],
+): ReadonlySet<string> | undefined {
+  if (!ids) return undefined;
+  const set = ids instanceof Set ? ids : new Set(ids);
+  return set.size > 0 ? set : undefined;
+}
+
 function collectBoundedContextItems(input: {
   activation: ActivationPack;
   usageByAddress: Map<string, ReturnType<typeof cognitiveUsageFeedbackForContext>[number]>;
   layerFilter?: ContextMemoryLayer;
+  alreadyPresentedIds?: ReadonlySet<string>;
   maxItems: number;
   maxBytes: number;
 }): {
   items: BoundedContextItem[];
   suppressedPromptInjectionCount: number;
   suppressedRetractedCount: number;
+  suppressedAlreadyPresentedCount: number;
   truncated: boolean;
   estimatedBytes: number;
 } {
   let suppressedPromptInjectionCount = 0;
   let suppressedRetractedCount = 0;
+  let suppressedAlreadyPresentedCount = 0;
   let truncated = input.activation.truncated;
   let estimatedBytes = 0;
   const items: BoundedContextItem[] = [];
@@ -492,13 +513,16 @@ function collectBoundedContextItems(input: {
       suppressedPromptInjectionCount += 1;
       continue;
     }
+    const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
+    if (input.alreadyPresentedIds && (input.alreadyPresentedIds.has(address) || input.alreadyPresentedIds.has(entry.memory.id))) {
+      suppressedAlreadyPresentedCount += 1;
+      continue;
+    }
     const layer = classifyMemoryLayer(entry.memory.provenance.sourceKind, {
       facets: entry.memory.facets,
       scopeKind: entry.memory.scope.kind,
     });
     if (input.layerFilter && layer !== input.layerFilter) continue;
-
-    const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
     const item: BoundedContextItem = {
       memoryId: address,
       layer,
@@ -524,7 +548,7 @@ function collectBoundedContextItems(input: {
     items.push(item);
   }
 
-  return { items, suppressedPromptInjectionCount, suppressedRetractedCount, truncated, estimatedBytes };
+  return { items, suppressedPromptInjectionCount, suppressedRetractedCount, suppressedAlreadyPresentedCount, truncated, estimatedBytes };
 }
 
 function appendUniqueGap(gaps: string[], gap: string): void {
@@ -577,9 +601,22 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
   const scopeResolution = buildScopesForProject(entityStage.selectedProject, allowWorkspaceFallback);
   for (const gap of scopeResolution.gaps) appendUniqueGap(gaps, gap);
 
+  const presentedIds = normalizePresentedIds(
+    input.alreadyPresentedIds ?? input.contextSignals?.alreadyPresentedIds,
+  );
+  const derivedCues =
+    input.contextSignals || input.seedConcepts?.length
+      ? deriveContextAttentionCues(input.contextSignals, {
+          explicitQuery: query,
+          explicitQueryVariants: input.queryVariants,
+          explicitSeedConcepts: input.seedConcepts,
+        })
+      : undefined;
+  const hasRecallCue = Boolean(query || derivedCues?.primaryQuery || derivedCues?.seedConcepts.length);
+
   const authorityBoundary =
     'Learned context may guide model decisions but never grants execution, lifecycle, or acceptance authority.';
-  if (!query || scopeResolution.scopes.length === 0) {
+  if (!hasRecallCue || scopeResolution.scopes.length === 0) {
     const standingConstraints =
       scopeResolution.scopes.length > 0
         ? collectStandingConstraints({ controllerHome: input.controllerHome, scopes: scopeResolution.scopes, now })
@@ -596,6 +633,8 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
       gaps,
       suppressedPromptInjectionCount: 0,
       suppressedRetractedCount: 0,
+      ...(presentedIds ? { suppressedAlreadyPresentedCount: 0 } : {}),
+      ...(derivedCues?.activeSignalKinds.length ? { activeSignalKinds: derivedCues.activeSignalKinds } : {}),
       truncated: false,
       inspectedCandidates: 0,
       estimatedBytes: 0,
@@ -611,24 +650,38 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
     ...(entityStage.selectedProject ? { projectId: entityStage.selectedProject.projectId } : {}),
   });
   const usageByAddress = new Map(usage.map((item) => [memoryAddressKey(item.address), item]));
-  // Do not hard-filter sourceKinds for layerFilter because consolidated/portable knowledge
-  // may have provenance.sourceKind === 'system' or 'controller'; collectBoundedContextItems
-  // applies the multi-signal classifyMemoryLayer filter accurately.
+  const extraForDedup = presentedIds ? presentedIds.size : 0;
+  const fetchMaxItems = Math.min(32, (input.layerFilter ? maxItems * 2 : maxItems) + extraForDedup);
+  const fetchMaxBytes = Math.min(64 * 1024, (input.layerFilter ? maxBytes * 2 : maxBytes) + extraForDedup * 1024);
+  // Filter by multi-signal classifyMemoryLayer before budget packing so knowledge-only
+  // queries never starve behind high-scoring memory items while still retaining
+  // consolidated/portable knowledge whose provenance.sourceKind is 'system' or 'controller'.
+  const layerMemoryFilter = input.layerFilter
+    ? (memory: MemoryUnit) =>
+        classifyMemoryLayer(memory.provenance.sourceKind, {
+          facets: memory.facets,
+          scopeKind: memory.scope.kind,
+        }) === input.layerFilter
+    : undefined;
   const activation = resolveCognitiveAttention({
     controllerHome: input.controllerHome,
     scopes: scopeResolution.scopes,
     query,
     queryVariants: input.queryVariants,
+    seedConcepts: input.seedConcepts,
+    ...(input.contextSignals ? { contextSignals: { ...input.contextSignals, alreadyPresentedIds: undefined } } : {}),
     now,
-    maxItems: input.layerFilter ? Math.min(32, maxItems * 2) : maxItems,
-    maxBytes: input.layerFilter ? Math.min(64 * 1024, maxBytes * 2) : maxBytes,
+    maxItems: fetchMaxItems,
+    maxBytes: fetchMaxBytes,
     usageFeedback: usage,
+    ...(layerMemoryFilter ? { memoryFilter: layerMemoryFilter } : {}),
   });
 
   const collected = collectBoundedContextItems({
     activation,
     usageByAddress,
     layerFilter: input.layerFilter,
+    alreadyPresentedIds: presentedIds,
     maxItems,
     maxBytes,
   });
@@ -659,6 +712,8 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
     gaps,
     suppressedPromptInjectionCount: collected.suppressedPromptInjectionCount,
     suppressedRetractedCount: collected.suppressedRetractedCount,
+    ...(presentedIds ? { suppressedAlreadyPresentedCount: collected.suppressedAlreadyPresentedCount } : {}),
+    ...(derivedCues?.activeSignalKinds.length ? { activeSignalKinds: derivedCues.activeSignalKinds } : {}),
     truncated: collected.truncated,
     inspectedCandidates: activation.inspectedCandidates,
     estimatedBytes: collected.estimatedBytes,
@@ -726,11 +781,28 @@ function mapPksChunkToContextItem(
   };
 }
 
-function shouldSkipPksQuery(input: ResolveIntentFirstContextWithPksInput, base: IntentFirstContextResolution): boolean {
+function resolveEffectivePksQuery(input: ResolveIntentFirstContextWithPksInput): string {
+  const explicit = input.query.trim();
+  if (explicit) return explicit.slice(0, 4_000);
+  if (!input.contextSignals) return '';
+  return deriveContextAttentionCues(input.contextSignals, {
+    explicitQuery: explicit,
+    explicitQueryVariants: input.queryVariants,
+    explicitSeedConcepts: input.seedConcepts,
+  })
+    .primaryQuery.trim()
+    .slice(0, 4_000);
+}
+
+function shouldSkipPksQuery(
+  input: ResolveIntentFirstContextWithPksInput,
+  base: IntentFirstContextResolution,
+  effectiveQuery: string,
+): boolean {
   return (
     !input.pksAdapter ||
     input.layerFilter === 'memory' ||
-    !input.query.trim() ||
+    !effectiveQuery ||
     base.entityResolution.mode === 'ambiguous' ||
     base.entityResolution.mode === 'unauthorized'
   );
@@ -753,6 +825,7 @@ function mergePksChunksIntoContext(input: {
   dedupedCount: number;
   filteredStaleCount: number;
   projectTag?: string;
+  alreadyPresentedIds?: ReadonlySet<string>;
   maxItems: number;
   maxBytes: number;
   startedAt: number;
@@ -763,6 +836,7 @@ function mergePksChunksIntoContext(input: {
   let estimatedBytes = base.estimatedBytes;
   let truncated = base.truncated || input.pksTruncated;
   let pksSuppressedInjections = 0;
+  let pksPresentedDeduped = 0;
   let addedPksCount = 0;
 
   for (const chunk of input.chunks) {
@@ -771,6 +845,13 @@ function mergePksChunksIntoContext(input: {
       continue;
     }
     const mapped = mapPksChunkToContextItem(chunk, targetScope);
+    if (
+      input.alreadyPresentedIds &&
+      (input.alreadyPresentedIds.has(mapped.memoryId) || input.alreadyPresentedIds.has(chunk.chunkId))
+    ) {
+      pksPresentedDeduped += 1;
+      continue;
+    }
     const itemBytes = Buffer.byteLength(mapped.text, 'utf8') + 128;
     if (items.length >= maxItems || (items.length > 0 && estimatedBytes + itemBytes > maxBytes)) {
       truncated = true;
@@ -803,7 +884,7 @@ function mergePksChunksIntoContext(input: {
       queried: true,
       ...(input.projectTag ? { projectTag: input.projectTag } : {}),
       returnedChunks: addedPksCount,
-      dedupedCount: input.dedupedCount,
+      dedupedCount: input.dedupedCount + pksPresentedDeduped,
       filteredStaleCount: input.filteredStaleCount,
       suppressedPromptInjectionCount: pksSuppressedInjections,
       truncated: input.pksTruncated || truncated,
@@ -829,7 +910,8 @@ export async function resolveIntentFirstContextWithPks(
     truncated: false,
   };
 
-  if (shouldSkipPksQuery(input, base)) {
+  const effectivePksQuery = resolveEffectivePksQuery(input);
+  if (shouldSkipPksQuery(input, base, effectivePksQuery)) {
     return { ...base, pks: defaultPks };
   }
 
@@ -839,6 +921,9 @@ export async function resolveIntentFirstContextWithPks(
   const remainingBytes = Math.max(0, maxBytes - base.estimatedBytes);
   const projectTag =
     input.pksProjectTag?.trim() || base.entityResolution.resolved?.tags[0] || base.entityResolution.resolved?.projectId;
+  const presentedIds = normalizePresentedIds(
+    input.alreadyPresentedIds ?? input.contextSignals?.alreadyPresentedIds,
+  );
 
   if (remainingItems <= 0 || remainingBytes < 256) {
     return {
@@ -850,7 +935,7 @@ export async function resolveIntentFirstContextWithPks(
 
   try {
     const pksResult = await input.pksAdapter!.queryBoundedContext({
-      query: input.query.trim().slice(0, 4_000),
+      query: effectivePksQuery,
       ...(projectTag ? { projectTag } : {}),
       ...(input.pksSourcePrefix ? { sourcePrefix: input.pksSourcePrefix } : {}),
       maxChunks: Math.min(input.pksMaxChunks ?? remainingItems, remainingItems),
@@ -863,6 +948,7 @@ export async function resolveIntentFirstContextWithPks(
       dedupedCount: pksResult.dedupedCount,
       filteredStaleCount: pksResult.filteredStaleCount,
       projectTag,
+      alreadyPresentedIds: presentedIds,
       maxItems,
       maxBytes,
       startedAt,

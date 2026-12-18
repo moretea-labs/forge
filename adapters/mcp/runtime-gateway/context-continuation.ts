@@ -13,8 +13,9 @@ import {
 } from '../../../src/runtime/control-plane/persistence/requirement-store';
 import {
   activateContextualFirstPartyKnowledge,
-  buildMultiSignalRecallQuery,
   buildWorkingContextSignals,
+  deriveContextAttentionCues,
+  type ContextSignalKind,
 } from '../../../src/runtime/context/contextual-knowledge-activator';
 import {
   resolveIntentFirstContextWithPks,
@@ -125,6 +126,10 @@ export async function activateContextualKnowledgeForRepository(
     userQuery?: string;
     queryVariants?: readonly string[];
     workingFiles?: string[];
+    maturityEvidence?: string[];
+    sessionFacts?: string[];
+    alreadyPresentedIds?: ReadonlySet<string> | readonly string[];
+    includePks?: boolean;
     continuationProject?: RhContextContinuationProjectResult;
     maxItems?: number;
     maxBytes?: number;
@@ -137,12 +142,22 @@ export async function activateContextualKnowledgeForRepository(
     workingFileCount: number;
     queryTokenCount: number;
   };
+  activeSignalKinds?: ContextSignalKind[];
   items: BoundedContextItem[];
   dedupedCount: number;
   packStatuses: Array<{ id: string; status: string; reason?: string }>;
   gaps: string[];
 }> {
   const project = options.continuationProject ?? rhContextContinuationProject(ctx, repository);
+  const presentedIds =
+    options.alreadyPresentedIds instanceof Set
+      ? options.alreadyPresentedIds.size > 0
+        ? options.alreadyPresentedIds
+        : undefined
+      : options.alreadyPresentedIds?.length
+        ? new Set(options.alreadyPresentedIds)
+        : undefined;
+  const explicitUserQuery = options.userQuery?.trim() ?? '';
   const signals = buildWorkingContextSignals({
     controllerHome: ctx.controllerHome,
     repoId: repository.repoId,
@@ -151,10 +166,19 @@ export async function activateContextualKnowledgeForRepository(
     projectTags: project.projectTags,
     repoRoot: repository.canonicalRoot,
     workingFiles: options.workingFiles,
-    userQuery: options.userQuery,
+    maturityEvidence: options.maturityEvidence,
+    sessionFacts: options.sessionFacts,
+    userQuery: explicitUserQuery || undefined,
+    alreadyPresentedIds: presentedIds,
   });
 
-  const recallQuery = buildMultiSignalRecallQuery(signals);
+  const attentionCues = deriveContextAttentionCues(signals, {
+    explicitQuery: explicitUserQuery,
+    explicitQueryVariants: options.queryVariants,
+  });
+  const hasRecallCue = Boolean(
+    explicitUserQuery || attentionCues.primaryQuery || attentionCues.seedConcepts.length,
+  );
   const maxItems = Math.min(8, Math.max(1, options.maxItems ?? 5));
   const maxBytes = Math.min(16 * 1024, Math.max(1024, options.maxBytes ?? 8 * 1024));
 
@@ -162,11 +186,16 @@ export async function activateContextualKnowledgeForRepository(
     ? { schemaVersion: 1, kind: 'project', id: project.projectId }
     : { schemaVersion: 1, kind: 'workspace', id: project.workspaceId ?? DEFAULT_PERSONAL_WORKSPACE_ID };
 
-  const cognitive = recallQuery
+  // Avoid duplicate PKS RPCs when explicit-query rh_context already resolved PKS for this turn;
+  // continuation reads without an explicit userQuery (or callers passing includePks: true) still query PKS.
+  const includePks = options.includePks ?? !explicitUserQuery;
+  const cognitive = hasRecallCue
     ? await resolveIntentFirstContextWithPks({
         controllerHome: ctx.controllerHome,
-        query: recallQuery,
+        query: explicitUserQuery,
         queryVariants: options.queryVariants,
+        contextSignals: signals,
+        ...(presentedIds ? { alreadyPresentedIds: presentedIds } : {}),
         explicitRepository: {
           repoId: repository.repoId,
           checkoutId: repository.activeCheckoutId,
@@ -174,11 +203,11 @@ export async function activateContextualKnowledgeForRepository(
         },
         maxItems,
         maxBytes,
-        ...(ctx.pksAdapter ? { pksAdapter: ctx.pksAdapter } : {}),
+        ...(includePks && ctx.pksAdapter ? { pksAdapter: ctx.pksAdapter } : {}),
       })
     : undefined;
 
-  let dedupedCount = 0;
+  let dedupedCount = cognitive?.suppressedAlreadyPresentedCount ?? 0;
   const merged: BoundedContextItem[] = [];
   let bytes = 0;
   const included = new Set<string>();
@@ -222,9 +251,11 @@ export async function activateContextualKnowledgeForRepository(
     included.add(key);
   }
 
+  const activeSignalKinds = cognitive?.activeSignalKinds ?? attentionCues.activeSignalKinds;
   return {
     advisoryOnly: true,
     signals: firstParty.signals,
+    ...(activeSignalKinds.length ? { activeSignalKinds } : {}),
     items: merged,
     dedupedCount,
     packStatuses: firstParty.packStatuses,

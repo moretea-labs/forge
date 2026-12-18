@@ -16,8 +16,28 @@ export interface WorkingContextSignals {
   techStack: string[];
   activeRootRequirements: Array<{ requirementId: string; title: string; outcomeStatement: string }>;
   workingFiles: string[];
+  /** Observable maturity facts (e.g. test/release/ADR/baseline evidence), never a stage enum. */
+  maturityEvidence?: string[];
+  /** Recent session-scoped decisions, findings, or working notes. */
+  sessionFacts?: string[];
   userQuery?: string;
   alreadyPresentedIds?: ReadonlySet<string>;
+}
+
+export type ContextSignalKind =
+  | 'user_query'
+  | 'project'
+  | 'tech_stack'
+  | 'root_requirements'
+  | 'working_files'
+  | 'maturity_evidence'
+  | 'session_facts';
+
+export interface DerivedContextAttentionCues {
+  primaryQuery: string;
+  queryVariants: string[];
+  seedConcepts: string[];
+  activeSignalKinds: ContextSignalKind[];
 }
 
 export interface FirstPartyKnowledgeUnit {
@@ -202,11 +222,15 @@ export function buildWorkingContextSignals(input: {
   projectTags?: string[];
   repoRoot?: string;
   workingFiles?: string[];
+  maturityEvidence?: string[];
+  sessionFacts?: string[];
   userQuery?: string;
   alreadyPresentedIds?: ReadonlySet<string>;
 }): WorkingContextSignals {
   const workingFiles = (input.workingFiles ?? []).slice(0, 40);
   const techStack = detectRepositoryTechStack(input.repoRoot, workingFiles);
+  const maturityEvidence = (input.maturityEvidence ?? []).map((item) => item.trim()).filter(Boolean).slice(0, 12);
+  const sessionFacts = (input.sessionFacts ?? []).map((item) => item.trim()).filter(Boolean).slice(0, 12);
   const activeRootRequirements =
     input.repoId || input.projectId
       ? listActiveRootRequirements(
@@ -224,6 +248,8 @@ export function buildWorkingContextSignals(input: {
     techStack,
     activeRootRequirements,
     workingFiles,
+    ...(maturityEvidence.length ? { maturityEvidence } : {}),
+    ...(sessionFacts.length ? { sessionFacts } : {}),
     ...(input.userQuery?.trim() ? { userQuery: input.userQuery.trim() } : {}),
     ...(input.alreadyPresentedIds ? { alreadyPresentedIds: input.alreadyPresentedIds } : {}),
   };
@@ -246,7 +272,165 @@ export function buildMultiSignalRecallQuery(signals: WorkingContextSignals): str
   if (signals.workingFiles.length) {
     parts.push(signals.workingFiles.slice(0, 8).join(' '));
   }
+  if (signals.maturityEvidence?.length) {
+    parts.push(signals.maturityEvidence.slice(0, 4).join(' '));
+  }
+  if (signals.sessionFacts?.length) {
+    parts.push(signals.sessionFacts.slice(0, 4).join(' '));
+  }
   return parts.join(' ').trim().slice(0, 1200);
+}
+
+function summarizeWorkingFileCue(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/').trim();
+  if (!normalized) return '';
+  const segments = normalized.split('/').filter(Boolean);
+  const last = segments[segments.length - 1] ?? '';
+  const stem = last.replace(/\.[a-z0-9]+$/i, '');
+  const parent = segments.length >= 2 ? segments[segments.length - 2] : '';
+  return [parent, stem].filter(Boolean).join(' ').trim();
+}
+
+function pushUniqueConcept(target: string[], seen: Set<string>, raw: string, limit: number): void {
+  if (target.length >= limit) return;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized.length < 2 || normalized.length > 64) return;
+  if (seen.has(normalized)) return;
+  seen.add(normalized);
+  target.push(normalized);
+}
+
+function extractStructuredConceptTokens(texts: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const text of texts) {
+    const matches = text.match(/[a-z0-9][a-z0-9._:/-]{2,63}/gi) ?? [];
+    for (const match of matches) {
+      if (/[._:/-]/.test(match)) out.push(match);
+    }
+  }
+  return out;
+}
+
+/**
+ * Derives non-diluted per-channel query variants and bounded exact seedConcepts
+ * from observable multi-signal working context (Thin Forge: no hardcoded intent
+ * classifier or stage-to-pack routing).
+ */
+export function deriveContextAttentionCues(
+  signals: WorkingContextSignals | undefined,
+  options: {
+    explicitQuery?: string;
+    explicitQueryVariants?: readonly string[];
+    explicitSeedConcepts?: readonly string[];
+    maxQueryVariants?: number;
+    maxSeedConcepts?: number;
+  } = {},
+): DerivedContextAttentionCues {
+  const maxQueryVariants = Math.min(3, Math.max(0, Math.trunc(options.maxQueryVariants ?? 3)));
+  const maxSeedConcepts = Math.min(16, Math.max(1, Math.trunc(options.maxSeedConcepts ?? 8)));
+  const explicitQuery = (options.explicitQuery ?? signals?.userQuery ?? '').trim();
+  const activeSignalKinds: ContextSignalKind[] = [];
+
+  if (explicitQuery) activeSignalKinds.push('user_query');
+  if (signals?.projectDisplayName?.trim() || signals?.projectTags?.length) activeSignalKinds.push('project');
+  if (signals?.techStack.length) activeSignalKinds.push('tech_stack');
+  if (signals?.activeRootRequirements.length) activeSignalKinds.push('root_requirements');
+  if (signals?.workingFiles.length) activeSignalKinds.push('working_files');
+  if (signals?.maturityEvidence?.length) activeSignalKinds.push('maturity_evidence');
+  if (signals?.sessionFacts?.length) activeSignalKinds.push('session_facts');
+
+  const channelCues: string[] = [];
+  const pushChannel = (text: string) => {
+    const trimmed = text.replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (trimmed && !channelCues.includes(trimmed)) channelCues.push(trimmed);
+  };
+
+  if (signals?.activeRootRequirements.length) {
+    const reqCue = signals.activeRootRequirements
+      .slice(0, 2)
+      .map((req) => `${req.title} ${req.outcomeStatement.slice(0, 96)}`.trim())
+      .join(' ');
+    pushChannel(reqCue);
+  }
+
+  if (signals?.sessionFacts?.length || signals?.maturityEvidence?.length) {
+    const factCue = [
+      ...(signals.sessionFacts ?? []).slice(0, 3),
+      ...(signals.maturityEvidence ?? []).slice(0, 3),
+    ].join(' ');
+    pushChannel(factCue);
+  }
+
+  if (signals?.workingFiles.length || signals?.techStack.length || signals?.projectDisplayName) {
+    const fileCues = (signals.workingFiles ?? [])
+      .slice(0, 4)
+      .map(summarizeWorkingFileCue)
+      .filter(Boolean);
+    const objectStackCue = [
+      signals.projectDisplayName ?? '',
+      ...fileCues,
+      ...signals.techStack.slice(0, 5),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    pushChannel(objectStackCue);
+  }
+
+  const explicitVariants = (options.explicitQueryVariants ?? [])
+    .map((value) => value.trim().slice(0, 240))
+    .filter(Boolean);
+
+  let primaryQuery = explicitQuery;
+  const variantPool: string[] = [];
+  if (!primaryQuery) {
+    if (explicitVariants.length > 0) {
+      primaryQuery = explicitVariants[0]!;
+      variantPool.push(...explicitVariants.slice(1), ...channelCues);
+    } else if (channelCues.length > 0) {
+      primaryQuery = channelCues[0]!;
+      variantPool.push(...channelCues.slice(1));
+    }
+  } else {
+    variantPool.push(...explicitVariants, ...channelCues);
+  }
+
+  const queryVariants: string[] = [];
+  const seenVariants = new Set<string>(primaryQuery ? [primaryQuery.toLowerCase()] : []);
+  for (const candidate of variantPool) {
+    if (queryVariants.length >= maxQueryVariants) break;
+    const key = candidate.toLowerCase();
+    if (seenVariants.has(key)) continue;
+    seenVariants.add(key);
+    queryVariants.push(candidate);
+  }
+
+  const seedConcepts: string[] = [];
+  const seenConcepts = new Set<string>();
+  for (const concept of options.explicitSeedConcepts ?? []) {
+    pushUniqueConcept(seedConcepts, seenConcepts, concept, maxSeedConcepts);
+  }
+  if (signals) {
+    for (const structured of extractStructuredConceptTokens([
+      ...(signals.projectTags ?? []),
+      ...(signals.maturityEvidence ?? []),
+      ...(signals.sessionFacts ?? []),
+    ])) {
+      pushUniqueConcept(seedConcepts, seenConcepts, structured, maxSeedConcepts);
+    }
+    for (const tag of signals.projectTags ?? []) {
+      pushUniqueConcept(seedConcepts, seenConcepts, tag, maxSeedConcepts);
+    }
+    for (const tech of signals.techStack) {
+      pushUniqueConcept(seedConcepts, seenConcepts, tech, maxSeedConcepts);
+    }
+  }
+
+  return {
+    primaryQuery,
+    queryVariants,
+    seedConcepts,
+    activeSignalKinds,
+  };
 }
 
 /**
@@ -280,6 +464,8 @@ export function activateContextualFirstPartyKnowledge(input: {
     ...input.signals.techStack,
     ...input.signals.activeRootRequirements.map((r) => `${r.title} ${r.outcomeStatement}`),
     ...input.signals.workingFiles,
+    ...(input.signals.maturityEvidence ?? []),
+    ...(input.signals.sessionFacts ?? []),
   ].join(' ');
   const contextTokens = new Set(tokenizeSignals(contextText));
   const combinedTokens = new Set([...queryTokens, ...contextTokens]);

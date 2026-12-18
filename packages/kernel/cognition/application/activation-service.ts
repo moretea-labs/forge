@@ -58,6 +58,8 @@ export interface ActivationOptions {
   scopePriors?: Partial<Record<ScopeRef['kind'], number>>;
   /** Optional sourceKind filter applied before maxItems/maxBytes budget packing. */
   sourceKinds?: readonly MemorySourceKind[];
+  /** Optional predicate applied before maxItems/maxBytes budget packing (e.g. layer filtering). */
+  memoryFilter?: (memory: MemoryUnit) => boolean;
 }
 
 const DEFAULT_ITEMS = 16;
@@ -505,6 +507,7 @@ export function activateMemory(
   const eligible = ranked.filter(
     (item) =>
       (!sourceKindFilter || sourceKindFilter.has(item.memory.provenance.sourceKind)) &&
+      (!options.memoryFilter || options.memoryFilter(item.memory)) &&
       retrievalCueScore(item, queryGroups) >= minCueScore,
   );
   const items: ActivationItem[] = [];
