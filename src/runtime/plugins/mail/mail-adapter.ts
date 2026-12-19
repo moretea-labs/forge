@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { recordUserRequest } from '../../../../packages/kernel/identity/api/index';
 import {
   readControllerPluginConfig,
   writeControllerPluginConfig,
@@ -553,7 +554,13 @@ export async function executeMailPluginAction(
         occurredAt: msg.date,
       }));
 
+      const classifiedMatched = matched.map((msg) => ({
+        msg,
+        classification: classifyMailMessage({ senderEmail: msg.senderEmail, subject: msg.subject }),
+      }));
+
       let ingested: Record<string, unknown> | undefined;
+      const inboxRequestIds: string[] = [];
       if (input.args.dry_run !== true && summaries.length > 0) {
         const batch = ingestUnifiedMailWatchBatch({
           controllerHome: input.controllerHome,
@@ -568,6 +575,47 @@ export async function executeMailPluginAction(
           filteredCount: batch.filteredCount,
           requiresModelWakeup: batch.requiresModelWakeup,
         };
+        for (const { msg, classification } of classifiedMatched) {
+          if (!classification.requiresHumanAttention) continue;
+          const userRequest = recordUserRequest(input.controllerHome, {
+            kind: 'user_decision_request',
+            rootCauseKey: `mail:watch:${account.email}:${mailbox}:${msg.uid}`,
+            title: `[Mail] ${msg.subject || '(no subject)'}`,
+            summary: `${msg.senderEmail} — ${msg.subject || '(no subject)'}`,
+            actionRequired: 'product_decision',
+            presentation: {
+              severity: 'needs_review',
+              creationReason: 'mail_watch_high_priority',
+              reason: `High-priority mail (${classification.category}) from ${msg.senderEmail}`,
+              currentState: {
+                account: account.email,
+                mailbox,
+                uid: msg.uid,
+                senderEmail: msg.senderEmail,
+                subject: msg.subject,
+                date: msg.date,
+                classification,
+              },
+              suggestedNextActions: [
+                {
+                  label: 'Read full message',
+                  tool: 'plugin_action_execute',
+                  payload: {
+                    plugin_id: 'mail',
+                    action_id: 'get_message',
+                    arguments: {
+                      account: account.email,
+                      mailbox,
+                      uid: msg.uid,
+                    },
+                  },
+                  risk: 'readonly',
+                },
+              ],
+            },
+          });
+          inboxRequestIds.push(userRequest.requestId);
+        }
       }
 
       if (input.args.dry_run !== true && listed.highestUid > (existingCursor?.lastUid ?? 0)) {
@@ -592,12 +640,13 @@ export async function executeMailPluginAction(
         scannedCount: listed.messages.length,
         matchedCount: matched.length,
         ...(ingested ? { ingested } : {}),
-        matchedMessages: matched.map((msg) => ({
+        ...(inboxRequestIds.length > 0 ? { inboxRequestIds } : {}),
+        matchedMessages: classifiedMatched.map(({ msg, classification }) => ({
           uid: msg.uid,
           senderEmail: msg.senderEmail,
           subject: msg.subject,
           date: msg.date,
-          classification: classifyMailMessage({ senderEmail: msg.senderEmail, subject: msg.subject }),
+          classification,
         })),
       };
     }

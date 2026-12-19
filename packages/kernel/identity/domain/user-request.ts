@@ -46,6 +46,12 @@ export interface UserRequestPresentation {
   }>;
 }
 
+export interface UserRequestClaim {
+  claimedBy: string;
+  claimedAt: string;
+  expiresAt: string;
+}
+
 export interface UserRequest {
   schemaVersion: 1;
   requestId: string;
@@ -58,6 +64,7 @@ export interface UserRequest {
   options?: UserRequestOption[];
   presentation?: UserRequestPresentation;
   status: 'pending' | 'resolved' | 'cancelled';
+  claim?: UserRequestClaim;
   resolution?: {
     decision: string;
     resolvedBy: string;
@@ -77,6 +84,14 @@ export interface CreateUserRequestInput {
   targetScope?: UserRequestTargetScope;
   options?: UserRequestOption[];
   presentation?: UserRequestPresentation;
+  now?: Date;
+}
+
+export interface ClaimUserRequestInput {
+  requestId: string;
+  claimedBy: string;
+  ttlMs?: number;
+  force?: boolean;
   now?: Date;
 }
 

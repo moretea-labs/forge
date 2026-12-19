@@ -34,7 +34,9 @@ import { observeRuntimeStatusAsync } from '../../../src/runtime/root/status';
 import { summarizeHandoffItem } from '../../../src/runtime/control-plane/facade';
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import {
+  claimUserRequest,
   getUserRequest,
+  isUserRequestClaimActive,
   listUserRequests,
   recordUserRequest,
   resolveUserRequest,
@@ -665,6 +667,7 @@ function summarizeUserRequest(request: UserRequest) {
     summary: request.summary,
     actionRequired: request.actionRequired,
     status: request.status,
+    ...(isUserRequestClaimActive(request) && request.claim ? { claim: request.claim } : {}),
     targetScope: request.targetScope,
     resolution: request.resolution,
     updatedAt: request.updatedAt,
@@ -826,10 +829,18 @@ function callCanonicalUserRequestInbox(
   }
   if (!current) throw new Error('USER_REQUEST_NOT_FOUND');
   if (operation === 'ack' || operation === 'accept') {
+    const claimedBy =
+      typeof args.resolver === 'string' && args.resolver.trim()
+        ? args.resolver.trim()
+        : ctx.sessionId?.trim() || ctx.principalId?.trim() || 'mcp-user';
+    const claimed = claimUserRequest(ctx.controllerHome, {
+      requestId: current.requestId,
+      claimedBy,
+    });
     return result(
       buildFacadeResult({
-        summary: `${operation === 'accept' ? 'Accepted' : 'Acknowledged'} UserRequest ${current.requestId}; semantic state remains pending until resolve/dismiss.`,
-        data: { item: summarizeUserRequest(current), compatibilityNoop: true },
+        summary: `${operation === 'accept' ? 'Accepted' : 'Acknowledged'} and claimed UserRequest ${claimed.requestId} for ${claimedBy}; semantic state remains pending until resolve/dismiss.`,
+        data: { item: summarizeUserRequest(claimed), claimed: true },
       }) as unknown as Record<string, unknown>,
     );
   }

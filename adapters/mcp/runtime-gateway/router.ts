@@ -9,6 +9,7 @@ import { executeGatewayRoutedOperation } from './gateway-execution-adapter';
 import { guardBotExecuteCommand } from './bot-control';
 import { result } from './result-adapter';
 import { classifyGatewayExecutionPath } from './routing-policy';
+import { attachSessionPendingInboxNotice } from './session-inbox-notice';
 export {
   classifyGatewayExecutionPath,
   executionTimeoutPolicyForMcpCall,
@@ -239,7 +240,7 @@ export async function routeDurableMcpCall(
   if (botBlocked) return botBlocked;
 
   const execution = await executeGatewayRoutedOperation(ctx, name, args, classification);
-  if (execution) return execution;
+  if (execution) return attachSessionPendingInboxNotice(ctx, name, execution);
 
   // Durable classifications have already returned the explicit external-controller
   // handoff above. All remaining tools are direct, fast, or self-managed and must

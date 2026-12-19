@@ -18,6 +18,7 @@ export type UnifiedMailCategory =
   | 'asc_review_approved'
   | 'asc_review_rejected'
   | 'asc_review_in_progress'
+  | 'asc_developer_support'
   | 'asc_testflight'
   | 'asc_commerce_finance'
   | 'security_auth'
@@ -161,10 +162,15 @@ export function classifyMailMessage(input: {
   if (isAppleSender) signals.push('apple_sender');
 
   const isAscContext =
-    isAppleSender || /\b(app store connect|app review|testflight|itunes connect)\b/.test(text);
+    isAppleSender ||
+    /\b(app store connect|app review|testflight|itunes connect)\b/.test(text) ||
+    /(开发者支持|应用审核|icp|备案)/.test(text);
 
   if (isAscContext) {
-    if (/\b(rejected|issue found|action required|guideline|metadata rejected|binary rejected)\b/.test(text)) {
+    if (
+      /\b(rejected|issue found|action required|guideline|metadata rejected|binary rejected)\b/.test(text) ||
+      /(被拒|审核未通过|未通过审核|需要操作|补充材料|违规|下架|退回)/.test(text)
+    ) {
       signals.push('asc_rejection_keyword');
       return {
         category: 'asc_review_rejected',
@@ -173,7 +179,11 @@ export function classifyMailMessage(input: {
         matchedSignals: signals,
       };
     }
-    if (/\b(ready for distribution|ready for sale|approved|pending developer release)\b/.test(text)) {
+    if (
+      /\b(ready for distribution|ready for sale|approved|pending developer release)\b/.test(text) ||
+      /review of your .+ submission is complete/.test(text) ||
+      /(审核已完成|已通过审核|可供销售|可供分发)/.test(text)
+    ) {
       signals.push('asc_approved_keyword');
       return {
         category: 'asc_review_approved',
@@ -204,6 +214,21 @@ export function classifyMailMessage(input: {
       signals.push('asc_commerce_keyword');
       return {
         category: 'asc_commerce_finance',
+        priority: 'high',
+        requiresHumanAttention: true,
+        matchedSignals: signals,
+      };
+    }
+    if (
+      sender === 'appscn_support@apple.com' ||
+      sender === 'chinadev@apple.com' ||
+      sender === 'applesupport@email.apple.com' ||
+      /\bdeveloper support\b/.test(text) ||
+      /(向我们发送文件|备案|icp|提交材料|申诉)/.test(text)
+    ) {
+      signals.push('asc_developer_support');
+      return {
+        category: 'asc_developer_support',
         priority: 'high',
         requiresHumanAttention: true,
         matchedSignals: signals,

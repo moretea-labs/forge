@@ -1,7 +1,22 @@
 import { randomUUID } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { dirname, join, resolve } from 'path';
-import type { CreateUserRequestInput, ResolveUserRequestInput, UserRequest } from '../domain/user-request';
+import type {
+  ClaimUserRequestInput,
+  CreateUserRequestInput,
+  ResolveUserRequestInput,
+  UserRequest,
+} from '../domain/user-request';
+
+export const DEFAULT_USER_REQUEST_CLAIM_TTL_MS = 30 * 60 * 1000;
+const MIN_USER_REQUEST_CLAIM_TTL_MS = 60 * 1000;
+const MAX_USER_REQUEST_CLAIM_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function isUserRequestClaimActive(request: UserRequest, nowMs = Date.now()): boolean {
+  if (request.status !== 'pending' || !request.claim) return false;
+  const expiresAt = Date.parse(request.claim.expiresAt);
+  return Number.isFinite(expiresAt) && expiresAt > nowMs;
+}
 
 interface UserRequestStoreData {
   schemaVersion: 1;
@@ -151,6 +166,51 @@ export function recordUserRequest(controllerHome: string, input: CreateUserReque
   store.requests.push(record);
   saveStore(controllerHome, store);
   return record;
+}
+
+export function claimUserRequest(controllerHome: string, input: ClaimUserRequestInput): UserRequest {
+  const requestId = input.requestId.trim();
+  const claimedBy = input.claimedBy.trim();
+  if (!requestId || !claimedBy) throw new Error('CLAIM_USER_REQUEST_ARGS_REQUIRED');
+
+  const store = loadStore(controllerHome);
+  const matchingIndexes = store.requests.flatMap((request, index) => (request.requestId === requestId ? [index] : []));
+  if (!matchingIndexes.length) throw new Error(`USER_REQUEST_NOT_FOUND: ${requestId}`);
+  const canonicalIndex = canonicalRequestIndex(store.requests, requestId);
+  const current = store.requests[canonicalIndex]!;
+  if (current.status !== 'pending') return structuredClone(current);
+
+  const nowDate = input.now ?? new Date();
+  const nowMs = nowDate.getTime();
+  if (isUserRequestClaimActive(current, nowMs) && current.claim!.claimedBy !== claimedBy && !input.force) {
+    throw new Error(
+      `USER_REQUEST_ALREADY_CLAIMED: ${requestId} is claimed by ${current.claim!.claimedBy} until ${current.claim!.expiresAt}`,
+    );
+  }
+
+  const rawTtl = typeof input.ttlMs === 'number' && Number.isFinite(input.ttlMs)
+    ? Math.trunc(input.ttlMs)
+    : DEFAULT_USER_REQUEST_CLAIM_TTL_MS;
+  const ttlMs = Math.max(MIN_USER_REQUEST_CLAIM_TTL_MS, Math.min(rawTtl, MAX_USER_REQUEST_CLAIM_TTL_MS));
+  const nowIso = nowDate.toISOString();
+  const claim = {
+    claimedBy,
+    claimedAt: nowIso,
+    expiresAt: new Date(nowMs + ttlMs).toISOString(),
+  };
+
+  for (const index of matchingIndexes) {
+    const entry = store.requests[index]!;
+    if (entry.status !== 'pending') continue;
+    store.requests[index] = {
+      ...entry,
+      claim,
+      updatedAt: nowIso,
+    };
+  }
+  saveStore(controllerHome, store);
+  const updatedIndex = canonicalRequestIndex(store.requests, requestId);
+  return structuredClone(store.requests[updatedIndex >= 0 ? updatedIndex : canonicalIndex]!);
 }
 
 export function resolveUserRequest(controllerHome: string, input: ResolveUserRequestInput): UserRequest {
