@@ -1019,17 +1019,17 @@ final class NativeWorkspaceTests: XCTestCase {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let model = NativeWorkspace(store: folder.appendingPathComponent("conversations.json"))
-    XCTAssertEqual(model.agentSendBlockReason, "API Provider 未就绪，请检查 Profile、Endpoint、Key 和模型。")
+    XCTAssertEqual(model.agentSendBlockReason, "模型服务尚未就绪，请检查配置方案、服务地址、密钥和模型。")
 
     model.threads[0].repoId = "repo-test"
     model.repoId = "repo-test"
     model.threads[0].checkoutId = nil
     model.checkoutId = nil
-    XCTAssertEqual(model.agentSendBlockReason, "当前会话缺少 checkout，请重新选择项目。")
+    XCTAssertEqual(model.agentSendBlockReason, "当前会话未关联项目目录，请重新选择项目。")
     model.threads[0].checkoutId = "checkout-test"
     model.checkoutId = "checkout-test"
     model.checkoutContextLoading = true
-    XCTAssertEqual(model.agentSendBlockReason, "正在验证 checkout，完成后即可发送。")
+    XCTAssertEqual(model.agentSendBlockReason, "正在检查项目目录，完成后即可发送。")
 
     model.checkoutContextLoading = false
     model.repositoryAccessLoading = true
@@ -1041,7 +1041,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertTrue(model.threads[0].messages.isEmpty)
 
     model.repositoryAccessLoading = false
-    XCTAssertEqual(model.agentSendBlockReason, "checkout 不可用，请切换到有效的工作区。")
+    XCTAssertEqual(model.agentSendBlockReason, "项目目录不可用，请切换到有效的工作区。")
     await model.send()
     XCTAssertEqual(model.error, model.agentSendBlockReason)
     XCTAssertEqual(model.draft, "implement feature")
@@ -1081,7 +1081,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(restored.draft, "Review the attached plan and screenshot")
     XCTAssertEqual(restored.pendingContextPaths, ["Sources/Plan.swift"])
     XCTAssertEqual(restored.pendingImageURLs, [image])
-    XCTAssertEqual(restored.agentSendBlockReason, "API Provider 未就绪，请检查 Profile、Endpoint、Key 和模型。")
+    XCTAssertEqual(restored.agentSendBlockReason, "模型服务尚未就绪，请检查配置方案、服务地址、密钥和模型。")
 
     try FileManager.default.removeItem(at: image)
     let imageIssue = try XCTUnwrap(restored.agentSendBlockReason)
@@ -1105,7 +1105,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertTrue(restored.thread?.messages.isEmpty == true)
 
     restored.removePendingContextPath("Sources/Plan.swift")
-    XCTAssertEqual(restored.agentSendBlockReason, "API Provider 未就绪，请检查 Profile、Endpoint、Key 和模型。")
+    XCTAssertEqual(restored.agentSendBlockReason, "模型服务尚未就绪，请检查配置方案、服务地址、密钥和模型。")
   }
 
   func testInterruptedLightweightProcessCarriesCanonicalHandleIntoRecovery() {
@@ -2534,10 +2534,10 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(NativeWorkspace.connectionLabel(authFailedConnection), "远程连接未就绪")
     XCTAssertEqual(NativeWorkspace.connectionLabel(nil), "连接状态未知")
     XCTAssertEqual(NativeWorkspace.connectionLabel(nil, loading: true), "正在读取连接")
-    XCTAssertEqual(NativeWorkspace.runtimeLabel(nil, loading: false), "Runtime 暂不可用")
+    XCTAssertEqual(NativeWorkspace.runtimeLabel(nil, loading: false), "本地服务暂不可用")
     XCTAssertEqual(NativeWorkspace.runtimeLabel(nil, loading: true), "正在读取运行时")
     XCTAssertEqual(
-      NativeWorkspace.runtimeDescription(nil, loading: false), "暂时无法读取 Runtime 状态；可刷新或运行诊断。")
+      NativeWorkspace.runtimeDescription(nil, loading: false), "暂时无法读取服务状态，可点击刷新或运行诊断。")
     XCTAssertEqual(NativeWorkspace.runtimeDescription(nil, loading: true), "正在读取主运行时状态。")
     XCTAssertNil(NativeWorkspace.controllerConnectionDetail(["unexpected": true]))
   }
@@ -2549,8 +2549,8 @@ final class NativeWorkspaceTests: XCTestCase {
     let model = NativeWorkspace(store: folder.appendingPathComponent("conversations.json"))
 
     XCTAssertEqual(model.connection, "连接状态未知")
-    XCTAssertEqual(model.runtimeLabel, "Runtime 暂不可用")
-    XCTAssertEqual(model.runtimeDescription, "暂时无法读取 Runtime 状态；可刷新或运行诊断。")
+    XCTAssertEqual(model.runtimeLabel, "本地服务暂不可用")
+    XCTAssertEqual(model.runtimeDescription, "暂时无法读取服务状态，可点击刷新或运行诊断。")
 
     model.connectionLoading = true
     model.runtimeLoading = true
@@ -5170,7 +5170,7 @@ extension NativeWorkspaceTests {
         phase: "thinking", lastActivity: nil,
         hasStreamedAnswer: false, hasStreamedReasoning: true
       ),
-      "正在接收 Provider 推理内容"
+      "正在思考并生成回答"
     )
     XCTAssertEqual(
       NativeWorkspace.agentActivityTitle(

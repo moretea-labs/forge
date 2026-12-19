@@ -55,12 +55,16 @@ struct ExtensionsWorkspaceView: View {
     return model.plugins.filter { item in
       let status = PluginServiceDirectory.actionableStatus(for: item)
       let official = PluginServiceDirectory.matchingOfficialPlugin(for: item, in: model.pluginManagement)
+      let displayTitle = PluginServiceDirectory.localizedDisplayName(for: item)
       let subtitle = PluginServiceDirectory.rowSubtitle(for: item, official: official, status: status)
-      return item.displayName.localizedCaseInsensitiveContains(q)
+      let capabilityLabels = PluginServiceDirectory.formattedCapabilityLabels(item.capabilities, limit: 12)
+      return displayTitle.localizedCaseInsensitiveContains(q)
+        || item.displayName.localizedCaseInsensitiveContains(q)
         || item.pluginId.localizedCaseInsensitiveContains(q)
         || subtitle.localizedCaseInsensitiveContains(q)
         || status.summary.localizedCaseInsensitiveContains(q)
         || status.badge.localizedCaseInsensitiveContains(q)
+        || capabilityLabels.contains(where: { $0.localizedCaseInsensitiveContains(q) })
         || item.capabilities.contains(where: { $0.localizedCaseInsensitiveContains(q) })
     }
   }
@@ -84,8 +88,16 @@ struct ExtensionsWorkspaceView: View {
     let q = debouncedPluginSearchQuery
     guard !q.isEmpty else { return model.pluginManagement }
     return model.pluginManagement.filter { item in
-      item.name.localizedCaseInsensitiveContains(q)
+      let displayTitle = PluginServiceDirectory.localizedDisplayName(pluginId: item.pluginId, fallback: item.name)
+      let displayDesc = PluginServiceDirectory.localizedDescription(
+        pluginId: item.pluginId,
+        fallbackName: item.name,
+        officialDescription: item.description
+      ) ?? item.description
+      return displayTitle.localizedCaseInsensitiveContains(q)
+        || item.name.localizedCaseInsensitiveContains(q)
         || item.pluginId.localizedCaseInsensitiveContains(q)
+        || displayDesc.localizedCaseInsensitiveContains(q)
         || item.description.localizedCaseInsensitiveContains(q)
     }
   }
@@ -356,7 +368,7 @@ struct ExtensionsWorkspaceView: View {
     }()
 
     return ForgeOpenGridItem(
-      title: item.displayName,
+      title: PluginServiceDirectory.localizedDisplayName(for: item),
       subtitle: subtitle,
       symbol: badge.symbol,
       tone: badge.tone,
@@ -403,9 +415,14 @@ struct ExtensionsWorkspaceView: View {
     let needsFreshInstall = item.compatible && item.installedVersion == nil
     let badge = pluginBadgeStyle(id: item.pluginId)
 
+    let officialSummary = PluginServiceDirectory.localizedDescription(
+      pluginId: item.pluginId,
+      fallbackName: item.name,
+      officialDescription: item.description
+    )
     return ForgeOpenGridItem(
-      title: item.name,
-      subtitle: item.description.isEmpty ? L10n.t("library.officialPlugins") : item.description,
+      title: PluginServiceDirectory.localizedDisplayName(pluginId: item.pluginId, fallback: item.name),
+      subtitle: (officialSummary?.isEmpty == false ? officialSummary! : L10n.t("library.officialPlugins")),
       symbol: badge.symbol,
       tone: badge.tone
     ) {

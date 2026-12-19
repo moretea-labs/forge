@@ -118,39 +118,39 @@ final class PluginServiceDirectoryTests: XCTestCase {
 
   func testRowSubtitlePrioritizesAttentionThenOfficialDescriptionThenCapabilities() {
     let official = makeOfficial(
-      id: "forge-figma",
-      name: "Forge Figma Bridge",
+      id: "custom-design-ext",
+      name: "Custom Design Sync",
       version: "1.0.0",
-      description: "实时读取 Figma 节点并同步设计规范",
+      description: "实时读取设计节点并同步规范",
       installedVersion: "1.0.0"
     )
 
-    let unhealthy = makePlugin(id: "forge-figma", name: "Forge Figma Bridge", ready: false, health: "unauthorized")
+    let unhealthy = makePlugin(id: "custom-design-ext", name: "Custom Design Sync", ready: false, health: "unauthorized")
     let unhealthyStatus = PluginServiceDirectory.actionableStatus(for: unhealthy)
     XCTAssertEqual(
       PluginServiceDirectory.rowSubtitle(for: unhealthy, official: official, status: unhealthyStatus),
       unhealthyStatus.summary
     )
 
-    let unprobed = makePlugin(id: "forge-figma", name: "Forge Figma Bridge", enabled: true, ready: false, health: "unprobed")
+    let unprobed = makePlugin(id: "custom-design-ext", name: "Custom Design Sync", enabled: true, ready: false, health: "unprobed")
     let unprobedStatus = PluginServiceDirectory.actionableStatus(for: unprobed)
     XCTAssertEqual(
       PluginServiceDirectory.rowSubtitle(for: unprobed, official: official, status: unprobedStatus),
-      "实时读取 Figma 节点并同步设计规范"
+      "实时读取设计节点并同步规范"
     )
 
     let withCaps = makePlugin(
-      id: "github",
-      name: "GitHub",
+      id: "custom-ci",
+      name: "Custom CI",
       enabled: true,
       ready: false,
       health: "unprobed",
-      capabilities: ["forge.github.pull_requests", "forge.github.issues", "forge.github.releases", "forge.github.actions"]
+      capabilities: ["forge.custom.pull_requests", "forge.custom.issues", "forge.custom.releases", "forge.custom.actions"]
     )
     let withCapsStatus = PluginServiceDirectory.actionableStatus(for: withCaps)
     XCTAssertEqual(
       PluginServiceDirectory.rowSubtitle(for: withCaps, official: nil, status: withCapsStatus),
-      "github pull requests · github issues · github releases"
+      "custom pull requests · custom issues · custom releases"
     )
 
     let bare = makePlugin(id: "custom", name: "Custom", enabled: true, ready: false, health: "unprobed")
@@ -159,6 +159,37 @@ final class PluginServiceDirectoryTests: XCTestCase {
       PluginServiceDirectory.rowSubtitle(for: bare, official: nil, status: bareStatus),
       bareStatus.summary
     )
+  }
+
+  func testHumanizedPluginNamesDescriptionsAndCapabilitiesNeverExposeRawUnifiedJargon() {
+    let pluginMgmt = makePlugin(
+      id: "plugin_management",
+      name: "Forge Plugin Management",
+      enabled: true,
+      ready: true,
+      capabilities: [
+        "unified-plugin-inventory-and-lifecycle",
+        "external-plugin-registration-management",
+        "plugin-capability-authorization-management",
+      ]
+    )
+    let displayTitle = PluginServiceDirectory.localizedDisplayName(for: pluginMgmt)
+    let subtitle = PluginServiceDirectory.rowSubtitle(
+      for: pluginMgmt,
+      official: nil,
+      status: PluginServiceDirectory.actionableStatus(for: pluginMgmt)
+    )
+    let capLabels = PluginServiceDirectory.formattedCapabilityLabels(pluginMgmt.capabilities, limit: 6)
+
+    XCTAssertEqual(displayTitle, "插件管理")
+    XCTAssertFalse(subtitle.lowercased().contains("unified"))
+    XCTAssertTrue(capLabels.allSatisfy { !$0.lowercased().contains("unified") })
+    XCTAssertEqual(capLabels, ["插件清单与启停", "外部插件接入", "插件权限管理"])
+
+    let fallbackLabel = PluginServiceDirectory.localizedCapabilityLabel("unified_sync_engine_v1")
+    XCTAssertFalse(fallbackLabel.lowercased().contains("unified"))
+    XCTAssertFalse(fallbackLabel.lowercased().contains("v1"))
+    XCTAssertEqual(fallbackLabel, "sync engine")
   }
 
   private func makeOfficial(

@@ -142,11 +142,11 @@ final class ForgeLocalizationTests: XCTestCase {
     store.language = .zhHans
     XCTAssertEqual(
       SettingsRuntimeSection.localizedConnectionTitle("Forge controller configured"),
-      "Forge 控制器配置"
+      "本地服务配置"
     )
     XCTAssertEqual(
       SettingsRuntimeSection.localizedConnectionTitle("OpenAI Secure MCP Tunnel"),
-      "安全 MCP 隧道"
+      "安全连接通道"
     )
     XCTAssertEqual(
       SettingsRuntimeSection.localizedConnectionTitle("Custom Endpoint"),
@@ -156,11 +156,11 @@ final class ForgeLocalizationTests: XCTestCase {
     store.language = .en
     XCTAssertEqual(
       SettingsRuntimeSection.localizedConnectionTitle("Forge controller configured"),
-      "Forge Controller Configured"
+      "Local Service Setup"
     )
     XCTAssertEqual(
       SettingsRuntimeSection.localizedConnectionTitle("OpenAI Secure MCP Tunnel"),
-      "Secure MCP Tunnel"
+      "Secure Connection Channel"
     )
   }
 

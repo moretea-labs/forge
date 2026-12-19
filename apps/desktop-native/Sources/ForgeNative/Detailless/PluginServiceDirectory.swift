@@ -230,13 +230,11 @@ enum PluginServiceDirectory {
     if status.needsAttention {
       return status.summary
     }
-    if let desc = official?.description.trimmingCharacters(in: .whitespacesAndNewlines),
-      !desc.isEmpty
-    {
-      return desc
-    }
     if !plugin.enabled {
       return status.summary
+    }
+    if let desc = localizedDescription(for: plugin, official: official), !desc.isEmpty {
+      return desc
     }
     let readableCapabilities = formattedCapabilityLabels(plugin.capabilities, limit: 3)
     if !readableCapabilities.isEmpty {
@@ -249,33 +247,13 @@ enum PluginServiceDirectory {
     var seen: Set<String> = []
     var labels: [String] = []
     for raw in capabilities {
-      let cleaned = formatCapabilityLabel(raw)
+      let cleaned = localizedCapabilityLabel(raw)
       let key = cleaned.lowercased()
       guard !cleaned.isEmpty, seen.insert(key).inserted else { continue }
       labels.append(cleaned)
       if labels.count >= limit { break }
     }
     return labels
-  }
-
-  private static func formatCapabilityLabel(_ raw: String) -> String {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return "" }
-    let segments = trimmed.split(separator: ".").map(String.init)
-    let relevant: [String]
-    if segments.count >= 2 && segments[0].lowercased() == "forge" {
-      relevant = Array(segments.dropFirst())
-    } else if segments.count > 2 {
-      relevant = Array(segments.suffix(2))
-    } else {
-      relevant = segments
-    }
-    return relevant
-      .joined(separator: " ")
-      .replacingOccurrences(of: "_", with: " ")
-      .replacingOccurrences(of: "-", with: " ")
-      .split(whereSeparator: \.isWhitespace)
-      .joined(separator: " ")
   }
 
   private static func matchesAny(_ text: String, keywords: [String]) -> Bool {

@@ -12,7 +12,7 @@ extension ExtensionsWorkspaceView {
         ForgeIconBadge(systemName: badge.symbol, tone: badge.tone, size: 38)
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 8) {
-            Text(item.name)
+            Text(PluginServiceDirectory.localizedDisplayName(pluginId: item.pluginId, fallback: item.name))
               .font(.system(size: 16, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
             ForgeMetaBadge(text: "v\(item.version)", tone: .neutral)
@@ -33,8 +33,12 @@ extension ExtensionsWorkspaceView {
           .keyboardShortcut(.cancelAction)
       }
 
-      if !item.description.isEmpty {
-        Text(item.description)
+      if let summary = PluginServiceDirectory.localizedDescription(
+        pluginId: item.pluginId,
+        fallbackName: item.name,
+        officialDescription: item.description
+      ), !summary.isEmpty {
+        Text(summary)
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
           .fixedSize(horizontal: false, vertical: true)
@@ -87,7 +91,7 @@ extension ExtensionsWorkspaceView {
         ForgeIconBadge(systemName: badge.symbol, tone: badge.tone, size: 38)
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 8) {
-            Text(item.displayName)
+            Text(PluginServiceDirectory.localizedDisplayName(for: item))
               .font(.system(size: 16, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
             if let versionText {
@@ -110,7 +114,7 @@ extension ExtensionsWorkspaceView {
           .keyboardShortcut(.cancelAction)
       }
 
-      if let desc = official?.description.trimmingCharacters(in: .whitespacesAndNewlines),
+      if let desc = PluginServiceDirectory.localizedDescription(for: item, official: official),
         !desc.isEmpty
       {
         Text(desc)
@@ -193,10 +197,10 @@ extension ExtensionsWorkspaceView {
           ForEach(snapshot.items, id: \.grantId) { grant in
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
-                Text("\(grant.capabilityId) · \(grant.targetKind):\(grant.targetId)")
-                  .font(.system(size: 11.5, design: .monospaced))
+                Text(PluginServiceDirectory.localizedCapabilityLabel(grant.capabilityId))
+                  .font(.system(size: 12, weight: .medium))
                   .foregroundStyle(theme.ink.primary.color)
-                Text("\(grant.scopes.joined(separator: ", ")) · \(grant.riskCeiling)")
+                Text("\(grant.targetId) · \(grant.scopes.joined(separator: ", "))")
                   .font(.system(size: 10.5))
                   .foregroundStyle(theme.ink.tertiary.color)
               }

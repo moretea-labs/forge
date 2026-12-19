@@ -349,12 +349,13 @@ struct SettingsBackupSection: View {
       let domainRows = raw["domains"] as? [[String: Any]] ?? []
       let parsedDomains = domainRows.compactMap { row -> BackupDomainRowItem? in
         guard let id = row["id"] as? String,
-          let title = row["title"] as? String
+          let rawTitle = row["title"] as? String
         else { return nil }
+        let rawDesc = row["description"] as? String ?? ""
         return BackupDomainRowItem(
           id: id,
-          title: title,
-          description: row["description"] as? String ?? "",
+          title: Self.localizedDomainTitle(id: id, fallback: rawTitle),
+          description: Self.localizedDomainDescription(id: id, fallback: rawDesc),
           supported: row["supported"] as? Bool ?? false,
           itemCount: row["itemCount"] as? Int ?? 0,
           totalBytes: (row["totalBytes"] as? NSNumber)?.int64Value ?? 0,
@@ -441,11 +442,11 @@ struct SettingsBackupSection: View {
       let domainRows = raw["domains"] as? [[String: Any]] ?? []
       let items = domainRows.compactMap { row -> BackupRestoreDomainPreviewItem? in
         guard let domain = row["domain"] as? String,
-          let title = row["title"] as? String
+          let rawTitle = row["title"] as? String
         else { return nil }
         return BackupRestoreDomainPreviewItem(
           id: domain,
-          title: title,
+          title: Self.localizedDomainTitle(id: domain, fallback: rawTitle),
           supported: row["supported"] as? Bool ?? false,
           itemCount: row["itemCount"] as? Int ?? 0,
           willAddCount: row["willAddCount"] as? Int ?? 0,
@@ -499,5 +500,17 @@ struct SettingsBackupSection: View {
       if Task.isCancelled { return }
       backupBanner = (L10n.t("settings.backup.restoreFailed", "\(error.localizedDescription)"), true)
     }
+  }
+
+  private static func localizedDomainTitle(id: String, fallback: String) -> String {
+    let key = "settings.backup.domain.\(id).title"
+    let localized = L10n.t(key)
+    return localized == key ? fallback : localized
+  }
+
+  private static func localizedDomainDescription(id: String, fallback: String) -> String {
+    let key = "settings.backup.domain.\(id).description"
+    let localized = L10n.t(key)
+    return localized == key ? fallback : localized
   }
 }
