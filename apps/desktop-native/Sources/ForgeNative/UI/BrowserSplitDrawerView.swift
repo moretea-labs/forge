@@ -166,15 +166,13 @@ struct BrowserSplitDrawerView: View {
       }
 
       if store.activeTab != nil {
-        ForgeFlatIconButton(systemName: "magnifyingglass", helpText: L10n.t("browser.splitDrawer.findInPage")) {
-          findBarShown.toggle()
-        }
         BrowserDiagnosticsToolbarButton(store: store, onContinueInBot: onContinueInBot)
-        BrowserPageToolsMenu(store: store, notice: $errorNotice, infoNotice: $infoNotice)
-      }
-
-      ForgeFlatIconButton(systemName: "plus", helpText: L10n.t("browser.splitDrawer.newTab")) {
-        openNewTab()
+        BrowserPageToolsMenu(
+          store: store,
+          notice: $errorNotice,
+          infoNotice: $infoNotice,
+          onToggleFindBar: { findBarShown.toggle() }
+        )
       }
 
       ForgeFlatIconButton(
@@ -239,6 +237,9 @@ struct BrowserSplitDrawerView: View {
             Divider()
             Button(L10n.t("browser.splitDrawer.closeThisTab")) { try? store.closeTab(tab.id) }
           }
+        }
+        ForgeFlatIconButton(systemName: "plus", helpText: L10n.t("browser.splitDrawer.newTab")) {
+          openNewTab()
         }
       }
       .padding(.horizontal, 8)

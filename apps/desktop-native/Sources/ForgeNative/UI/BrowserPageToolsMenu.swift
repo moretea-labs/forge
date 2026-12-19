@@ -157,7 +157,7 @@ struct BrowserPageToolsMenu: View {
             ForgeIcon(systemName: "person.crop.circle", size: 12)
               .foregroundStyle(isCurrent ? theme.semantic.accent.color : theme.ink.secondary.color)
               .frame(width: 18, height: 18)
-            Text("\(item.label) (\(item.id))")
+            Text(item.label)
               .font(.system(size: 12, weight: isCurrent ? .medium : .regular))
               .foregroundStyle(theme.ink.primary.color)
               .lineLimit(1)

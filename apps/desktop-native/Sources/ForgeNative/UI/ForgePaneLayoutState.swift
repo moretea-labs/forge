@@ -17,7 +17,7 @@ struct ForgePaneWidthSpec: Sendable {
   )
 
   static let browser = ForgePaneWidthSpec(
-    defaultWidth: 440,
+    defaultWidth: 520,
     minWidth: 340,
     maxWidth: 760,
     collapseThreshold: nil,
