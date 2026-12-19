@@ -77,7 +77,7 @@ extension LocalControlPlaneStore {
     }
     defer { sqlite3_finalize(stmt) }
 
-    var matchedRows: [[String: Any]] = []
+    var matchedRows: [(priority: Int, row: [String: Any])] = []
     var archivedCount = 0
     var statusCounts: [String: Int] = [
       "all": 0, "needsMe": 0, "running": 0, "waiting": 0,
@@ -124,6 +124,10 @@ extension LocalControlPlaneStore {
       let autopilot = autopilotByReqId[reqId]
       let runStatus = (autopilot?["status"] as? String)?.lowercased()
       let needsAttention = (obj["needsAttention"] as? Bool) ?? false
+      let isRunning = runStatus == "running" || runStatus == "active_run"
+      let isNeedsMe = needsAttention || rawStatus == "waiting_for_user"
+        || runStatus == "waiting_decision" || runStatus == "waiting_approval"
+      let isAttentionOther = runStatus == "paused" || runStatus == "blocked" || runStatus == "failed"
 
       if isArchived {
         archivedCount += 1
@@ -132,13 +136,11 @@ extension LocalControlPlaneStore {
         statusCounts["all", default: 0] += 1
         if semState == "completed" || semState == "cancelled" {
           statusCounts["completed", default: 0] += 1
-        } else if needsAttention || rawStatus == "waiting_for_user"
-          || runStatus == "waiting_decision"
-        {
+        } else if isNeedsMe {
           statusCounts["needsMe", default: 0] += 1
-        } else if runStatus == "running" || runStatus == "active_run" {
+        } else if isRunning {
           statusCounts["running", default: 0] += 1
-        } else if runStatus == "paused" || runStatus == "blocked" || runStatus == "failed" {
+        } else if isAttentionOther {
           statusCounts["attentionOther", default: 0] += 1
         } else {
           statusCounts["waiting", default: 0] += 1
@@ -159,20 +161,13 @@ extension LocalControlPlaneStore {
           case "completed":
             return semState == "completed" || semState == "cancelled"
           case "needsme":
-            return semState == "open"
-              && (needsAttention || rawStatus == "waiting_for_user"
-                || runStatus == "waiting_decision")
+            return semState == "open" && isNeedsMe
           case "running":
-            return semState == "open" && (runStatus == "running" || runStatus == "active_run")
+            return semState == "open" && isRunning
           case "attentionother":
-            return semState == "open"
-              && (runStatus == "paused" || runStatus == "blocked" || runStatus == "failed")
+            return semState == "open" && isAttentionOther
           case "waiting":
-            return semState == "open"
-              && !(needsAttention || rawStatus == "waiting_for_user"
-                || runStatus == "waiting_decision")
-              && !(runStatus == "running" || runStatus == "active_run")
-              && !(runStatus == "paused" || runStatus == "blocked" || runStatus == "failed")
+            return semState == "open" && !isNeedsMe && !isRunning && !isAttentionOther
           default:
             return true
           }
@@ -201,13 +196,23 @@ extension LocalControlPlaneStore {
         row["archivedReason"] = archivedReason
       }
       if let autopilot { row["autopilotRun"] = autopilot }
-      matchedRows.append(row)
+      let priorityBucket: Int = {
+        if isArchived || semState == "completed" || semState == "cancelled" { return 4 }
+        if isRunning { return 0 }
+        if isNeedsMe { return 1 }
+        if isAttentionOther { return 2 }
+        return 3
+      }()
+      matchedRows.append((priority: priorityBucket, row: row))
     }
 
-    let totalCount = matchedRows.count
+    // Surface running and needs-attention requirements on page 1 while preserving
+    // SQL `updated_at DESC` ordering within each operational priority bucket.
+    let orderedRows = matchedRows.sorted { $0.priority < $1.priority }.map(\.row)
+    let totalCount = orderedRows.count
     let start = min(offset, totalCount)
     let end = min(start + limit, totalCount)
-    let pageSlice = Array(matchedRows[start..<end])
+    let pageSlice = Array(orderedRows[start..<end])
     let hasMore = end < totalCount
 
     return [

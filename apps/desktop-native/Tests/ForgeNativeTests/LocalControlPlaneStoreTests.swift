@@ -191,4 +191,39 @@ final class LocalControlPlaneStoreTests: XCTestCase {
     )
     XCTAssertEqual(afterCleanup["totalCount"] as? Int, 42)
   }
+
+  func testNeedsAttentionTasksSurfaceOnFirstPageAheadOfNewerIdleTasks() throws {
+    var db: OpaquePointer?
+    XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+    defer { sqlite3_close(db) }
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    var stmt: OpaquePointer?
+    let insertSQL = """
+      INSERT INTO control_plane_records (namespace, scope, record_key, schema_version, revision, payload, created_at, updated_at)
+      VALUES ('requirement', 'controller', ?, 1, 1, ?, ?, ?)
+      """
+    XCTAssertEqual(sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil), SQLITE_OK)
+    defer { sqlite3_finalize(stmt) }
+    let olderTs = "2026-12-10T00:00:00.000Z"
+    let payload: [String: Any] = [
+      "requirementId": "REQ-WAIT-USER-OLD",
+      "title": "Older Needs Decision Task",
+      "state": "waiting_for_user",
+      "revision": 1,
+      "updatedAt": olderTs,
+    ]
+    let json = String(data: try JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
+    sqlite3_bind_text(stmt, 1, "REQ-WAIT-USER-OLD", -1, transient)
+    sqlite3_bind_text(stmt, 2, json, -1, transient)
+    sqlite3_bind_text(stmt, 3, olderTs, -1, transient)
+    sqlite3_bind_text(stmt, 4, olderTs, -1, transient)
+    XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+
+    let page1 = try XCTUnwrap(
+      LocalControlPlaneStore.readGlobalRequirements(["limit": 30, "offset": 0], dbPath: dbURL.path)
+    )
+    let rows1 = try XCTUnwrap(page1["requirements"] as? [[String: Any]])
+    XCTAssertEqual(rows1.count, 30)
+    XCTAssertEqual(rows1.first?["requirementId"] as? String, "REQ-WAIT-USER-OLD")
+  }
 }

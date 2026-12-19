@@ -75,15 +75,9 @@ struct ForgeShellDestinationSurface: View {
           }
         )
       case .workflows:
-        let scoped = model.cachedScopedActivityItems
-        let scopedIds = Set(scoped.map(\.id))
-        let mergedActivity = scoped + model.globalActivityItems.filter { !scopedIds.contains($0.id) }
         WorkflowsWorkspaceView(
           model: model,
           repoId: model.repoId,
-          activeAutopilotItems: mergedActivity.filter {
-            $0.actuallyRunning || $0.status == .waitingDecision
-          },
           tab: $automationTab,
           sidebarCollapsed: $sidebarCollapsed,
           onContinueInBot: { prompt in

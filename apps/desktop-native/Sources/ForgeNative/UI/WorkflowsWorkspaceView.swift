@@ -8,26 +8,25 @@ struct WorkflowsWorkspaceView: View {
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @ObservedObject private var navigationStore: NavigationAndSearchStore
   @ObservedObject private var automationStore: AutomationWorkspaceStore
+  @ObservedObject private var globalActivityStore: GlobalActivityStore
   let repoId: String?
-  let activeAutopilotItems: [DetaillessActivityItem]
   @Binding var tab: AutomationTab
   @Binding var sidebarCollapsed: Bool
   let onContinueInBot: (String) -> Void
   init(
     model: NativeWorkspace,
     repoId: String?,
-    activeAutopilotItems: [DetaillessActivityItem],
     tab: Binding<AutomationTab>,
     sidebarCollapsed: Binding<Bool>,
     onContinueInBot: @escaping (String) -> Void
   ) {
     self.model = model
     self.repoId = repoId
-    self.activeAutopilotItems = activeAutopilotItems
     self._tab = tab
     self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
+    self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
     self._sidebarCollapsed = sidebarCollapsed
     self.onContinueInBot = onContinueInBot
   }
@@ -82,6 +81,13 @@ struct WorkflowsWorkspaceView: View {
       return match
     }
     return filtered.first ?? catalog.first
+  }
+  private var activeAutopilotItems: [DetaillessActivityItem] {
+    let _ = globalActivityStore.revision
+    let scoped = model.cachedScopedActivityItems
+    let scopedIds = Set(scoped.map(\.id))
+    let merged = scoped + model.globalActivityItems.filter { !scopedIds.contains($0.id) }
+    return merged.filter { $0.actuallyRunning || $0.status == .waitingDecision }
   }
   var body: some View {
     let catalog = governanceStore.workflowCatalog
