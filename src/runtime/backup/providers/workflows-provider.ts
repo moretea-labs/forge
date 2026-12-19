@@ -5,6 +5,7 @@ import type { BackupDomainSummary } from '../../../../packages/protocols/client/
 import type { EventRuleV1 } from '../../../../packages/kernel/events';
 import { controllerWorkflowContentRoot, ensureControllerWorkflowContentRoot } from '../../../effects/controller-home';
 import {
+  controlPlaneDatabasePath,
   listControlPlaneRecords,
   readControlPlaneRecord,
   writeControlPlaneRecord,
@@ -67,6 +68,9 @@ function readExistingWorkflowsState(controllerHome: string): {
   workflowEntries: WorkflowRegistryEntry[];
   eventRules: EventRuleV1[];
 } {
+  if (!existsSync(controlPlaneDatabasePath(controllerHome))) {
+    return { workflowEntries: [], eventRules: [] };
+  }
   const workflowEntries = listWorkflowRegistryEntries(controllerHome, { kind: 'controller' }).map((r) => r.value);
   const eventRules = listEventRules(controllerHome).map((r) => r.value);
   return { workflowEntries, eventRules };

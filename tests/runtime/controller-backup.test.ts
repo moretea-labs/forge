@@ -474,4 +474,32 @@ describe('controller.backup global backup architecture', () => {
       rmSync(corruptHome, { recursive: true, force: true });
     }
   });
+
+  test('returns empty workflows state on fresh ControllerHome without creating stray SQLite DB', () => {
+    const freshHome = createTempHome('forge-backup-wf-fresh-src-');
+    const previewTargetHome = createTempHome('forge-backup-wf-fresh-dst-');
+    try {
+      const snapshot = inspectBackupDomains(freshHome);
+      expect(snapshot.domains.find((d) => d.id === 'workflows')?.itemCount).toBe(0);
+      expect(existsSync(controlPlaneDatabasePath(freshHome))).toBe(false);
+
+      const exported = exportGlobalBackup({
+        controllerHome: freshHome,
+        mode: 'full_backup',
+        domains: ['workflows'],
+      });
+      expect(existsSync(controlPlaneDatabasePath(freshHome))).toBe(false);
+
+      const preview = previewGlobalBackupRestore({
+        controllerHome: previewTargetHome,
+        bundleDir: exported.bundleDir,
+      });
+      expect(preview.valid).toBe(true);
+      expect(preview.errors).toEqual([]);
+      expect(existsSync(controlPlaneDatabasePath(previewTargetHome))).toBe(false);
+    } finally {
+      rmSync(freshHome, { recursive: true, force: true });
+      rmSync(previewTargetHome, { recursive: true, force: true });
+    }
+  });
 });

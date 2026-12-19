@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ScopeRef } from '../../packages/kernel/identity/api/index';
@@ -334,6 +334,35 @@ describe('controller.backup memory and plugins providers', () => {
       rmSync(corruptFirstPartyHome, { recursive: true, force: true });
       rmSync(invalidSchemaFirstPartyHome, { recursive: true, force: true });
       rmSync(corruptExternalHome, { recursive: true, force: true });
+    }
+  });
+
+  test('returns empty memory and plugins state on fresh ControllerHome without creating stray SQLite DB', () => {
+    const freshHome = createTempHome('forge-backup-fresh-mem-plg-');
+    const previewTargetHome = createTempHome('forge-backup-fresh-mem-plg-dst-');
+    try {
+      const snapshot = inspectBackupDomains(freshHome);
+      expect(snapshot.domains.find((d) => d.id === 'memory')?.itemCount).toBe(0);
+      expect(snapshot.domains.find((d) => d.id === 'plugins')?.itemCount).toBe(0);
+      expect(existsSync(controlPlaneDatabasePath(freshHome))).toBe(false);
+
+      const exported = exportGlobalBackup({
+        controllerHome: freshHome,
+        mode: 'full_backup',
+        domains: ['memory', 'plugins'],
+      });
+      expect(existsSync(controlPlaneDatabasePath(freshHome))).toBe(false);
+
+      const preview = previewGlobalBackupRestore({
+        controllerHome: previewTargetHome,
+        bundleDir: exported.bundleDir,
+      });
+      expect(preview.valid).toBe(true);
+      expect(preview.errors).toEqual([]);
+      expect(existsSync(controlPlaneDatabasePath(previewTargetHome))).toBe(false);
+    } finally {
+      rmSync(freshHome, { recursive: true, force: true });
+      rmSync(previewTargetHome, { recursive: true, force: true });
     }
   });
 });

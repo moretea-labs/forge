@@ -5,6 +5,7 @@ import type { MemoryEdge, MemoryUnit } from '../../../../packages/kernel/cogniti
 import { validateMemoryEdge, validateMemoryUnit } from '../../../../packages/kernel/cognition/api/index';
 import type { BackupDomainSummary } from '../../../../packages/protocols/client/backup-contract';
 import {
+  type CognitionBackupSnapshot,
   type CognitiveUsageObservation,
   cognitionCasRoot,
   exportCognitionBackupSnapshot,
@@ -56,6 +57,13 @@ function assertPathInside(baseDir: string, relPath: string, errorCode: string): 
 
 function memoryKey(memory: Pick<MemoryUnit, 'scope' | 'id'>): string {
   return `${memory.scope.kind}:${memory.scope.id}:${memory.id}`;
+}
+
+function readExistingCognitionSnapshot(controllerHome: string): CognitionBackupSnapshot {
+  if (!existsSync(controlPlaneDatabasePath(controllerHome))) {
+    return { schemaVersion: 1, memories: [], edges: [], usageObservations: [] };
+  }
+  return exportCognitionBackupSnapshot(controllerHome);
 }
 
 function loadMemoryBundle(domainBundleDir: string): MemoryBackupBundle {
@@ -118,7 +126,7 @@ export const memoryBackupProvider: BackupProvider = {
   includesSensitiveData: true,
 
   inspect(controllerHome: string): BackupDomainSummary {
-    const snapshot = exportCognitionBackupSnapshot(controllerHome);
+    const snapshot = readExistingCognitionSnapshot(controllerHome);
     const casUsage = measureDirectoryUsage(cognitionCasRoot(controllerHome));
     const estimatedJsonBytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
     let latestUpdatedAt: string | undefined;
@@ -142,7 +150,7 @@ export const memoryBackupProvider: BackupProvider = {
   },
 
   exportDomain({ controllerHome, mode, domainOutputDir, bundleRelativeDir }) {
-    const snapshot = exportCognitionBackupSnapshot(controllerHome);
+    const snapshot = readExistingCognitionSnapshot(controllerHome);
     const payloads: MemoryPayloadBundleEntry[] = [];
     const checksums: Record<string, string> = {};
     const seenDigests = new Set<string>();
@@ -196,7 +204,7 @@ export const memoryBackupProvider: BackupProvider = {
   previewRestore({ controllerHome, domainBundleDir }) {
     const bundle = loadMemoryBundle(domainBundleDir);
     const errors = validateMemoryBundleContent(domainBundleDir, bundle);
-    const existing = exportCognitionBackupSnapshot(controllerHome);
+    const existing = readExistingCognitionSnapshot(controllerHome);
     const existingKeys = new Set(existing.memories.map(memoryKey));
 
     let willAddCount = 0;
