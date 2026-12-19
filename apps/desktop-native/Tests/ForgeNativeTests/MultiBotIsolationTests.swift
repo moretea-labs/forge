@@ -95,6 +95,8 @@ final class MultiBotIsolationTests: XCTestCase {
     )
     XCTAssertTrue(prompt.contains("[Forge Bot Persona & Isolation Instructions]"))
     XCTAssertTrue(prompt.contains("使用精炼中文要点回答。"))
+    XCTAssertTrue(prompt.contains("forge_autopilot_control"))
+    XCTAssertTrue(prompt.contains("do not volunteer internal mode labels"))
   }
 
   @MainActor

@@ -153,6 +153,54 @@ fn bot_extension_envelope_propagates_request_id_without_leaking_and_maps_outcome
     ))
     .expect("invalid bot task args should return recoverable tool error");
     assert_eq!(bad_task, json!({ "ok": false, "error": "FORGE_DESKTOP_BOT_TASK_TITLE_REQUIRED" }));
+
+    assert!(is_bot_extension_tool("forge_autopilot_control"));
+    let autopilot_env = build_bot_extension_capability_envelope(
+        "forge_autopilot_control",
+        json!({
+            "repo_id": "repo_1",
+            "checkout_id": "chk_1",
+            "requirement_id": "req_1",
+            "operation": "status"
+        }),
+        Some("req-ap-1"),
+    )
+    .expect("valid autopilot status envelope");
+    assert_eq!(autopilot_env["capability_id"], "controller.project_semantics");
+    assert_eq!(autopilot_env["action"], "autopilot_status");
+    assert_eq!(autopilot_env["repo_id"], "repo_1");
+    assert_eq!(autopilot_env["checkout_id"], "chk_1");
+    assert_eq!(autopilot_env["arguments"]["requirement_id"], "req_1");
+    assert!(autopilot_env["arguments"].get("repo_id").is_none());
+
+    let autopilot_blocked = tauri::async_runtime::block_on(run_bot_extension_tool(
+        "forge_autopilot_control",
+        json!({
+            "repo_id": "repo_1",
+            "checkout_id": "chk_1",
+            "requirement_id": "req_1",
+            "operation": "start"
+        }),
+        false,
+    ))
+    .expect("mutating autopilot operation should be blocked when allow_effects=false");
+    assert_eq!(autopilot_blocked, json!({ "ok": false, "error": "LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL" }));
+
+    let autopilot_auth_missing_rev = tauri::async_runtime::block_on(run_bot_extension_tool(
+        "forge_autopilot_control",
+        json!({
+            "repo_id": "repo_1",
+            "checkout_id": "chk_1",
+            "requirement_id": "req_1",
+            "operation": "authorize"
+        }),
+        true,
+    ))
+    .expect("authorize without expected_requirement_revision should return recoverable error");
+    assert_eq!(
+        autopilot_auth_missing_rev,
+        json!({ "ok": false, "error": "FORGE_DESKTOP_AUTOPILOT_EXPECTED_REQUIREMENT_REVISION_REQUIRED" })
+    );
 }
 
 #[test]

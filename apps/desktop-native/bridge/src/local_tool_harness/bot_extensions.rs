@@ -17,6 +17,7 @@ pub(crate) fn is_bot_extension_tool(name: &str) -> bool {
             | "forge_task_list"
             | "forge_task_admit"
             | "forge_task_revise"
+            | "forge_autopilot_control"
     )
 }
 
@@ -308,6 +309,35 @@ pub(crate) fn bot_extension_tool_catalog(allow_effects: bool) -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_autopilot_control",
+                "description": "Inspect or control a Requirement's Autopilot run (status is read-only; authorize/start/pause/resume/revoke mutate and require explicit user intent and authorization confirmation).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "repo_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+                        "checkout_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+                        "requirement_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+                        "operation": { "type": "string", "enum": ["status", "authorize", "start", "pause", "resume", "revoke"] },
+                        "confirm_authorization": { "type": "boolean" },
+                        "expected_requirement_revision": { "type": "integer", "minimum": 1 },
+                        "model": { "type": "string", "maxLength": 128 },
+                        "max_total_tokens": { "type": "integer", "minimum": 1 },
+                        "max_turns": { "type": "integer", "minimum": 1 },
+                        "max_tool_calls": { "type": "integer", "minimum": 1 },
+                        "checkpoint_plan_ids": { "type": "array", "items": { "type": "string" } },
+                        "approved_checkpoint_run_id": { "type": "string" },
+                        "approved_checkpoint_plan_id": { "type": "string" },
+                        "expires_in_minutes": { "type": "integer", "minimum": 1 },
+                        "reason": { "type": "string", "maxLength": 500 }
+                    },
+                    "required": ["repo_id", "checkout_id", "requirement_id", "operation"],
+                    "additionalProperties": false
+                }
+            }
+        }),
     ];
     if !allow_effects {
         tools.retain(|tool| {
@@ -360,6 +390,30 @@ pub(crate) fn build_bot_extension_capability_envelope(
             }
             ("workflow.control", act)
         }
+        "forge_autopilot_control" => {
+            let Some(map) = arguments.as_object_mut() else {
+                return Err("FORGE_DESKTOP_AUTOPILOT_ARGUMENT_REQUIRED".to_string());
+            };
+            let op = map.remove("operation").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            if !matches!(op.as_str(), "status" | "authorize" | "start" | "pause" | "resume" | "revoke") {
+                return Err("FORGE_DESKTOP_AUTOPILOT_OPERATION_UNSUPPORTED".to_string());
+            }
+            let non_empty = |key: &str| map.get(key).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+            if !non_empty("repo_id") || !non_empty("checkout_id") || !non_empty("requirement_id") {
+                return Err("FORGE_DESKTOP_AUTOPILOT_ARGUMENT_REQUIRED".to_string());
+            }
+            if op == "authorize" && !map.get("expected_requirement_revision").and_then(Value::as_u64).is_some_and(|r| r > 0) {
+                return Err("FORGE_DESKTOP_AUTOPILOT_EXPECTED_REQUIREMENT_REVISION_REQUIRED".to_string());
+            }
+            let repo_id = map.remove("repo_id");
+            let checkout_id = map.remove("checkout_id");
+            map.retain(|_, v| !v.is_null());
+            let req_id = caller_request_id.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| request_id("bot-autopilot"));
+            let mut env = json!({ "capability_id": "controller.project_semantics", "action": format!("autopilot_{op}"), "arguments": arguments, "request_id": req_id });
+            if let Some(v) = repo_id { env["repo_id"] = v; }
+            if let Some(v) = checkout_id { env["checkout_id"] = v; }
+            return Ok(env);
+        }
         _ => return Err("FORGE_DESKTOP_LOCAL_TOOL_UNSUPPORTED".to_string()),
     };
     let req_id = caller_request_id
@@ -381,6 +435,12 @@ pub(crate) async fn run_bot_extension_tool(
     allow_effects: bool,
 ) -> Result<Value, String> {
     if !allow_effects && is_mutating_bot_extension_tool(tool_name) {
+        return Ok(bot_extension_error_result("LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL"));
+    }
+    if tool_name == "forge_autopilot_control"
+        && !allow_effects
+        && arguments.get("operation").and_then(Value::as_str).map(str::trim) != Some("status")
+    {
         return Ok(bot_extension_error_result("LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL"));
     }
     let caller_request_id = take_caller_request_id(&mut arguments);
