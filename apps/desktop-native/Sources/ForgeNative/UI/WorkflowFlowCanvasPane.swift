@@ -206,7 +206,12 @@ struct WorkflowFlowCanvasPane: View {
       )
       .onChange(of: workflow.workflowId) { _ in
         inspectedNodeId = nil
-        viewport.contentSize = layoutResult.canvasSize
+        let nextSize = WorkflowFlowLayoutEngine.layout(workflow.effectiveGraph).canvasSize
+        viewport.contentSize = nextSize
+        viewport.fitToContent(animated: true)
+      }
+      .onChange(of: layoutResult.canvasSize) { newSize in
+        viewport.contentSize = newSize
         viewport.fitToContent(animated: true)
       }
     }
