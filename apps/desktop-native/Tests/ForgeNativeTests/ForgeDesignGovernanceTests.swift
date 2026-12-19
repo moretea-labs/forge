@@ -351,10 +351,15 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(librarySource.contains("pluginSearchQuery"))
     XCTAssertTrue(decisionActionsSource.contains("grant_permission"))
 
-    let knowledgeSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("UI/KnowledgeWorkspaceView.swift"),
-      encoding: .utf8
-    )
+    let knowledgeSource =
+      try String(
+        contentsOf: sourceRoot.appendingPathComponent("UI/KnowledgeWorkspaceView.swift"),
+        encoding: .utf8
+      ) + "\n"
+      + (try String(
+        contentsOf: sourceRoot.appendingPathComponent("UI/KnowledgeWorkspaceDetailPane.swift"),
+        encoding: .utf8
+      ))
     XCTAssertTrue(knowledgeSource.contains("ForgePageShell("))
     XCTAssertTrue(knowledgeSource.contains("ForgeContentRenderView("))
 

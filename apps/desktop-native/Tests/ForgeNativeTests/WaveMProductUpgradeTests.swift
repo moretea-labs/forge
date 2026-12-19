@@ -57,7 +57,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
     ) as? [String: Any]
 
     XCTAssertEqual(updated?["ok"] as? Bool, true)
-    XCTAssertEqual(updated?["clientMode"] as? String, "agent")
+    XCTAssertEqual(updated?["clientMode"] as? String, ForgeClientMode.agent.rawValue)
     XCTAssertEqual(updated?["appearance"] as? String, "dark")
     XCTAssertEqual(updated?["buttonColorPreset"] as? String, "cobalt")
     XCTAssertEqual(updated?["language"] as? String, "en")

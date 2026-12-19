@@ -91,28 +91,36 @@ final class ForgeClientSettingsRpcController {
     var updated: [String] = []
 
     if let rawMode = params["clientMode"] as? String,
-      let mode = ForgeClientMode(rawValue: rawMode.lowercased())
+      let mode = ForgeClientMode.allCases.first(where: {
+        $0.rawValue.caseInsensitiveCompare(rawMode) == .orderedSame
+      })
     {
       UserDefaults.standard.set(mode.rawValue, forKey: "forge.v3.clientMode")
       updated.append("clientMode")
     }
 
     if let rawAppearance = params["appearance"] as? String,
-      let mode = ForgeAppearanceMode(rawValue: rawAppearance.lowercased())
+      let mode = ForgeAppearanceMode.allCases.first(where: {
+        $0.rawValue.caseInsensitiveCompare(rawAppearance) == .orderedSame
+      })
     {
       appearanceStore.mode = mode
       updated.append("appearance")
     }
 
     if let rawPreset = params["buttonColorPreset"] as? String,
-      let preset = ForgeButtonColorPreset(rawValue: rawPreset.lowercased())
+      let preset = ForgeButtonColorPreset.allCases.first(where: {
+        $0.rawValue.caseInsensitiveCompare(rawPreset) == .orderedSame
+      })
     {
       appearanceStore.buttonColorPreset = preset
       updated.append("buttonColorPreset")
     }
 
     if let rawLang = params["language"] as? String,
-      let lang = ForgeAppLanguage(rawValue: rawLang)
+      let lang = ForgeAppLanguage.allCases.first(where: {
+        $0.rawValue.caseInsensitiveCompare(rawLang) == .orderedSame
+      })
     {
       ForgeLanguageStore.shared.language = lang
       updated.append("language")
