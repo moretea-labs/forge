@@ -19,7 +19,7 @@ mod codex_turn;
 mod local_api_turn;
 
 pub(crate) use agent_extensions::*;
-pub(crate) use bot_tasks::{extract_bot_requirement_admission, run_bot_task_tool};
+pub(crate) use bot_tasks::{attach_bot_requirement_admission, extract_bot_requirement_admission, run_bot_task_tool};
 pub(crate) use brokered_credentials::*;
 pub(crate) use codex_turn::*;
 pub(crate) use git_tools::*;

@@ -185,6 +185,8 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
     let mut tool_events: Vec<Value> = Vec::new();
     let mut total_calls = 0usize;
     let mut last_effect_request_id: Option<String> = None;
+    let mut latest_requirement_id: Option<String> = None;
+    let mut latest_requirement_admission: Option<Value> = None;
     let mut patch_needs_verification = false;
     let mut validation_prompt_sent = false;
     let mut provider_timings = LocalProviderTimingTotals::default();
@@ -293,7 +295,11 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                 if patch_needs_verification {
                     if validation_prompt_sent {
                         return Ok(with_local_turn_receipts(
-                            local_api_budget_pause("修改后仍未取得成功的验证命令回执", total_calls, &tool_events),
+                            attach_bot_requirement_admission(
+                                local_api_budget_pause("修改后仍未取得成功的验证命令回执", total_calls, &tool_events),
+                                latest_requirement_id.as_deref(),
+                                latest_requirement_admission.as_ref(),
+                            ),
                             &token_totals, &provider_timings,
                         ));
                     }
@@ -304,7 +310,11 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                     continue;
                 }
                 return Ok(with_local_turn_receipts(
-                    json!({ "output": text, "toolActivityCount": total_calls, "toolEvents": tool_events }),
+                    attach_bot_requirement_admission(
+                        json!({ "output": text, "toolActivityCount": total_calls, "toolEvents": tool_events }),
+                        latest_requirement_id.as_deref(),
+                        latest_requirement_admission.as_ref(),
+                    ),
                     &token_totals, &provider_timings,
                 ));
             }
@@ -331,7 +341,11 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                 if patch_needs_verification {
                     if validation_prompt_sent {
                         return Ok(with_local_turn_receipts(
-                            local_api_budget_pause("修改后仍未取得成功的验证命令回执", total_calls, &tool_events),
+                            attach_bot_requirement_admission(
+                                local_api_budget_pause("修改后仍未取得成功的验证命令回执", total_calls, &tool_events),
+                                latest_requirement_id.as_deref(),
+                                latest_requirement_admission.as_ref(),
+                            ),
                             &token_totals, &provider_timings,
                         ));
                     }
@@ -342,7 +356,11 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                     continue;
                 }
                 return Ok(with_local_turn_receipts(
-                    json!({ "output": text, "toolActivityCount": total_calls, "toolEvents": tool_events }),
+                    attach_bot_requirement_admission(
+                        json!({ "output": text, "toolActivityCount": total_calls, "toolEvents": tool_events }),
+                        latest_requirement_id.as_deref(),
+                        latest_requirement_admission.as_ref(),
+                    ),
                     &token_totals, &provider_timings,
                 ));
             }
@@ -357,7 +375,11 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
         }
         if total_calls + requests.len() > LOCAL_API_TOOL_CALL_BUDGET {
             return Ok(with_local_turn_receipts(
-                local_api_budget_pause("工具调用预算上限", total_calls, &tool_events),
+                attach_bot_requirement_admission(
+                    local_api_budget_pause("工具调用预算上限", total_calls, &tool_events),
+                    latest_requirement_id.as_deref(),
+                    latest_requirement_admission.as_ref(),
+                ),
                 &token_totals, &provider_timings,
             ));
         }
@@ -431,7 +453,11 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                                 "processId":process_id, "requestId":effect_request_id, "toolCallId":id
                             }));
                             return Ok(with_local_turn_receipts(
-                                local_api_process_pause(process_id, total_calls + 1, &tool_events),
+                                attach_bot_requirement_admission(
+                                    local_api_process_pause(process_id, total_calls + 1, &tool_events),
+                                    latest_requirement_id.as_deref(),
+                                    latest_requirement_admission.as_ref(),
+                                ),
                                 &token_totals, &provider_timings,
                             ));
                         }
@@ -452,6 +478,12 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
             };
             let process_id = result.pointer("/result/processId").and_then(Value::as_str);
             total_calls += 1;
+            if ok {
+                if let Some((req_id, admission)) = extract_bot_requirement_admission(&name, &result) {
+                    latest_requirement_id = Some(req_id);
+                    latest_requirement_admission = Some(admission);
+                }
+            }
             if verification_attempt && ok {
                 patch_needs_verification = false;
             }
@@ -516,9 +548,13 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
             history.push(json!({ "role": "user", "content": tool_results }));
         }
     }
-    Ok(with_local_turn_receipts(local_api_budget_pause(
-        if patch_needs_verification { "模型轮次上限且写入尚未取得验证回执" }
-        else { "模型交互轮次上限" }, total_calls, &tool_events
+    Ok(with_local_turn_receipts(attach_bot_requirement_admission(
+        local_api_budget_pause(
+            if patch_needs_verification { "模型轮次上限且写入尚未取得验证回执" }
+            else { "模型交互轮次上限" }, total_calls, &tool_events
+        ),
+        latest_requirement_id.as_deref(),
+        latest_requirement_admission.as_ref(),
     ), &token_totals, &provider_timings))
 }
 

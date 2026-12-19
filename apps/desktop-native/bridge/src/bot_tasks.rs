@@ -263,3 +263,17 @@ pub(super) fn extract_bot_requirement_admission(
     });
     Some((req_id, admission))
 }
+
+pub(super) fn attach_bot_requirement_admission(
+    mut payload: Value,
+    requirement_id: Option<&str>,
+    requirement_admission: Option<&Value>,
+) -> Value {
+    if let Some(req_id) = requirement_id {
+        payload["requirementId"] = json!(req_id);
+    }
+    if let Some(admission) = requirement_admission {
+        payload["requirementAdmission"] = admission.clone();
+    }
+    payload
+}

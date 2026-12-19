@@ -398,3 +398,284 @@ fn local_api_turn_bot_ext_recoverable_error_transport_reconciliation_and_allow_e
         );
     }
 }
+
+#[test]
+fn local_api_turn_extracts_bot_requirement_admission_across_non_codex_providers() {
+    use std::{
+        collections::VecDeque,
+        io::{Read, Write},
+        net::TcpListener,
+        sync::Mutex,
+        thread,
+        time::Duration,
+    };
+
+    struct QueuedToolHost {
+        responses: Mutex<VecDeque<Result<Value, String>>>,
+    }
+
+    impl LocalApiHost for QueuedToolHost {
+        fn packaged_tool_script(&self) -> Result<PathBuf, String> {
+            Err("unused".into())
+        }
+        fn emit_tool_progress(&self, _payload: Value) {}
+        fn emit_model_progress(&self, _payload: Value) {}
+        fn execute_test_tool(&self, _payload: &Value) -> Option<Result<Value, String>> {
+            Some(
+                self.responses
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("queued test tool response"),
+            )
+        }
+    }
+
+    fn spawn_sse_rounds(rounds: Vec<String>) -> (String, thread::JoinHandle<Vec<Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let mut seen = Vec::new();
+            for payload in rounds {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    let n = socket.read(&mut chunk).unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&chunk[..n]);
+                    if let Some(index) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break index + 4;
+                    }
+                };
+                let headers = String::from_utf8_lossy(&bytes[..header_end]);
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap();
+                while bytes.len() - header_end < length {
+                    let n = socket.read(&mut chunk).unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&chunk[..n]);
+                }
+                let req: Value = serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
+                seen.push(req);
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            payload.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .unwrap();
+                socket.write_all(payload.as_bytes()).unwrap();
+            }
+            seen
+        });
+        (format!("http://127.0.0.1:{port}/v1"), handle)
+    }
+
+    let sse_data = |frames: Vec<String>| -> String {
+        frames
+            .into_iter()
+            .map(|f| format!("data: {f}\r\n\r\n"))
+            .collect::<String>()
+    };
+
+    let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+
+    // 1. OpenAI provider: forge_task_admit populates requirementId and requirementAdmission
+    let openai_admit_round = sse_data(vec![
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_admit_1",
+                        "type": "function",
+                        "function": {
+                            "name": "forge_task_admit",
+                            "arguments": "{\"title\":\"Track release\",\"outcome\":\"Keep release green\"}"
+                        }
+                    }]
+                }
+            }]
+        })
+        .to_string(),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }).to_string(),
+        "[DONE]".to_string(),
+    ]);
+    let openai_final_round = sse_data(vec![
+        json!({ "choices": [{ "delta": { "content": "Registered requirement." } }] }).to_string(),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }).to_string(),
+        "[DONE]".to_string(),
+    ]);
+    let (ep1, srv1) = spawn_sse_rounds(vec![openai_admit_round, openai_final_round]);
+    let host1 = QueuedToolHost {
+        responses: Mutex::new(VecDeque::from([Ok(json!({
+            "ok": true,
+            "result": {
+                "requirement": { "requirementId": "req_bot_764_1", "title": "Track release" },
+                "requirementCreated": true,
+                "admissionDecision": "create",
+                "semanticRevision": 1
+            }
+        }))])),
+    };
+    let cfg1 = json!({
+        "apiProfiles": [{ "id": "openai-admit", "endpoint": ep1, "model": "test-model", "apiProtocol": "openai" }]
+    });
+    let out1 = tauri::async_runtime::block_on(run_local_api_turn_with_effects(
+        &host1,
+        cfg1,
+        vec![json!({ "role": "user", "content": "Track release" })],
+        None,
+        None,
+        "conv-openai-admit".into(),
+        Some("api:openai-admit".into()),
+        None,
+        false,
+        true,
+        &mut cancel,
+    ))
+    .expect("openai turn with forge_task_admit should succeed");
+    assert_eq!(out1["requirementId"], "req_bot_764_1");
+    assert_eq!(out1["requirementAdmission"]["operation"], "create_or_reuse");
+    assert_eq!(out1["requirementAdmission"]["requirementCreated"], true);
+    assert_eq!(out1["requirementAdmission"]["admissionDecision"], "create");
+    assert_eq!(out1["requirementAdmission"]["semanticRevision"], 1);
+    srv1.join().unwrap();
+
+    // 2. Anthropic provider: admit -> revise keeps the latest revision admission
+    let anthropic_event = |event: &str, data: Value| -> String {
+        format!("event: {event}\r\ndata: {data}\r\n\r\n")
+    };
+    let anthropic_tool_round = |tool_id: &str, name: &str, input_json: &str| -> String {
+        format!(
+            "{}{}{}{}{}{}",
+            anthropic_event("message_start", json!({ "type": "message_start", "message": { "usage": { "input_tokens": 10 } } })),
+            anthropic_event("content_block_start", json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": tool_id, "name": name, "input": {} } })),
+            anthropic_event("content_block_delta", json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": input_json } })),
+            anthropic_event("content_block_stop", json!({ "type": "content_block_stop", "index": 0 })),
+            anthropic_event("message_delta", json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 5 } })),
+            anthropic_event("message_stop", json!({ "type": "message_stop" })),
+        )
+    };
+    let anthropic_text_round = format!(
+        "{}{}{}{}{}{}",
+        anthropic_event("message_start", json!({ "type": "message_start", "message": { "usage": { "input_tokens": 12 } } })),
+        anthropic_event("content_block_start", json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })),
+        anthropic_event("content_block_delta", json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Revised requirement." } })),
+        anthropic_event("content_block_stop", json!({ "type": "content_block_stop", "index": 0 })),
+        anthropic_event("message_delta", json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 6 } })),
+        anthropic_event("message_stop", json!({ "type": "message_stop" })),
+    );
+    let (ep2, srv2) = spawn_sse_rounds(vec![
+        anthropic_tool_round("toolu_1", "forge_task_admit", "{\"title\":\"V1\",\"outcome\":\"O1\"}"),
+        anthropic_tool_round("toolu_2", "forge_task_revise", "{\"requirementId\":\"req_bot_764_2\",\"expectedRevision\":1,\"title\":\"V2\",\"outcome\":\"O2\"}"),
+        anthropic_text_round,
+    ]);
+    let host2 = QueuedToolHost {
+        responses: Mutex::new(VecDeque::from([
+            Ok(json!({
+                "ok": true,
+                "result": {
+                    "requirement": { "requirementId": "req_bot_764_2", "title": "V1" },
+                    "requirementCreated": true,
+                    "admissionDecision": "create",
+                    "semanticRevision": 1
+                }
+            })),
+            Ok(json!({
+                "ok": true,
+                "result": {
+                    "requirement": { "requirementId": "req_bot_764_2", "title": "V2" },
+                    "expectedRevision": 1,
+                    "semanticRevision": 2
+                }
+            })),
+        ])),
+    };
+    let cfg2 = json!({
+        "apiProfiles": [{ "id": "anthropic-revise", "endpoint": ep2, "model": "claude-test", "apiProtocol": "anthropic" }]
+    });
+    let out2 = tauri::async_runtime::block_on(run_local_api_turn_with_effects(
+        &host2,
+        cfg2,
+        vec![json!({ "role": "user", "content": "Create and refine task" })],
+        None,
+        None,
+        "conv-anthropic-revise".into(),
+        Some("api:anthropic-revise".into()),
+        None,
+        false,
+        true,
+        &mut cancel,
+    ))
+    .expect("anthropic turn with admit+revise should succeed");
+    assert_eq!(out2["output"], "Revised requirement.");
+    assert_eq!(out2["requirementId"], "req_bot_764_2");
+    assert_eq!(out2["requirementAdmission"]["operation"], "revise");
+    assert_eq!(out2["requirementAdmission"]["expectedRevision"], 1);
+    assert_eq!(out2["requirementAdmission"]["semanticRevision"], 2);
+    srv2.join().unwrap();
+
+    // 3. Failed forge_task_admit (ok: false) must not attach requirementId or requirementAdmission
+    let openai_fail_round = sse_data(vec![
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_admit_fail",
+                        "type": "function",
+                        "function": {
+                            "name": "forge_task_admit",
+                            "arguments": "{\"title\":\"\",\"outcome\":\"x\"}"
+                        }
+                    }]
+                }
+            }]
+        })
+        .to_string(),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }).to_string(),
+        "[DONE]".to_string(),
+    ]);
+    let openai_fail_answer = sse_data(vec![
+        json!({ "choices": [{ "delta": { "content": "Need a valid title." } }] }).to_string(),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }).to_string(),
+        "[DONE]".to_string(),
+    ]);
+    let (ep3, srv3) = spawn_sse_rounds(vec![openai_fail_round, openai_fail_answer]);
+    let host3 = QueuedToolHost {
+        responses: Mutex::new(VecDeque::from([Ok(bot_extension_error_result(
+            "FORGE_DESKTOP_BOT_TASK_TITLE_REQUIRED",
+        ))])),
+    };
+    let cfg3 = json!({
+        "apiProfiles": [{ "id": "openai-fail", "endpoint": ep3, "model": "test-model", "apiProtocol": "openai" }]
+    });
+    let out3 = tauri::async_runtime::block_on(run_local_api_turn_with_effects(
+        &host3,
+        cfg3,
+        vec![json!({ "role": "user", "content": "Create empty task" })],
+        None,
+        None,
+        "conv-openai-fail".into(),
+        Some("api:openai-fail".into()),
+        None,
+        false,
+        true,
+        &mut cancel,
+    ))
+    .expect("recoverable error should complete turn");
+    assert!(out3.get("requirementId").is_none());
+    assert!(out3.get("requirementAdmission").is_none());
+    srv3.join().unwrap();
+}

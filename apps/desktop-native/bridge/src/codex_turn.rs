@@ -700,7 +700,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                                     last_used: std::time::Instant::now(),
                                 });
                                 return Ok(with_local_turn_receipts(
-                                    local_api_process_pause(process_id, total_calls + 1, &tool_events),
+                                    attach_bot_requirement_admission(local_api_process_pause(process_id, total_calls + 1, &tool_events), latest_requirement_id.as_deref(), latest_requirement_admission.as_ref()),
                                     &token_totals, &provider_timings,
                                 ));
                             }
@@ -885,9 +885,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                         }
                     }), "responses");
                 }
-                let mut payload = json!({ "output": output_text, "toolActivityCount": total_calls, "toolEvents": tool_events });
-                if let Some(ref req_id) = latest_requirement_id { payload["requirementId"] = json!(req_id); }
-                if let Some(ref adm) = latest_requirement_admission { payload["requirementAdmission"] = adm.clone(); }
+                let payload = attach_bot_requirement_admission(json!({ "output": output_text, "toolActivityCount": total_calls, "toolEvents": tool_events }), latest_requirement_id.as_deref(), latest_requirement_admission.as_ref());
                 return Ok(with_local_turn_receipts(
                     payload,
                     &token_totals,
