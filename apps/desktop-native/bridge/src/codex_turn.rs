@@ -690,15 +690,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                                     "name": name, "ok": false, "status": "running",
                                     "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id
                                 }));
-                                *pool_guard = Some(WarmCodexAppServer {
-                                    codex_bin: codex_bin.clone(),
-                                    child,
-                                    stdin,
-                                    lines,
-                                    sequence,
-                                    default_model: default_model.clone(),
-                                    last_used: std::time::Instant::now(),
-                                });
+                                let _ = child.kill().await;
                                 return Ok(with_local_turn_receipts(
                                     attach_bot_requirement_admission(local_api_process_pause(process_id, total_calls + 1, &tool_events), latest_requirement_id.as_deref(), latest_requirement_admission.as_ref()),
                                     &token_totals, &provider_timings,

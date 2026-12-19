@@ -367,3 +367,145 @@ fn codex_turn_effectful_err_and_unknown_outcome_abort_with_reconciliation() {
         *codex_login_cache().write().await = None;
     });
 }
+
+struct CodexSequenceTestHost {
+    progress: StdMutex<Vec<Value>>,
+    responses: StdMutex<std::collections::VecDeque<Result<Value, String>>>,
+}
+
+impl LocalApiHost for CodexSequenceTestHost {
+    fn packaged_tool_script(&self) -> Result<PathBuf, String> {
+        Err("unused in test".into())
+    }
+    fn emit_tool_progress(&self, payload: Value) {
+        self.progress.lock().unwrap().push(payload);
+    }
+    fn emit_model_progress(&self, _payload: Value) {}
+    fn execute_test_tool(&self, _payload: &Value) -> Option<Result<Value, String>> {
+        Some(
+            self.responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("expected queued test tool response"),
+        )
+    }
+}
+
+#[test]
+fn codex_turn_run_command_pause_terminates_child_without_poisoning_warm_pool() {
+    let _guard = codex_test_env_lock().lock().unwrap();
+    tauri::async_runtime::block_on(async {
+        shutdown_warm_codex_app_server().await;
+        *codex_login_cache().write().await = None;
+
+        // 1. run_command pauses while waiting on a running managed process
+        {
+            let harness = FakeCodexHarness::new(
+                "run_command",
+                json!({ "command": ["sleep", "60"], "timeout_ms": 1000 }),
+            );
+            let host = CodexSequenceTestHost {
+                progress: StdMutex::new(Vec::new()),
+                responses: StdMutex::new(std::collections::VecDeque::from([
+                    Ok(json!({
+                        "ok": true,
+                        "result": {
+                            "accepted": true,
+                            "completed": false,
+                            "status": "running",
+                            "processId": "proc_pause_766"
+                        }
+                    })),
+                    Ok(json!({
+                        "ok": true,
+                        "result": {
+                            "processId": "proc_pause_766",
+                            "completed": false,
+                            "observationInterrupted": true
+                        }
+                    })),
+                ])),
+            };
+            let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+            let mut session = None;
+            let res = run_codex_chatgpt_turn(
+                &host,
+                &[json!({ "role": "user", "content": "Run long command" })],
+                "system",
+                &[],
+                &mut session,
+                Some("repo-1".into()),
+                None,
+                "conv-codex-pause".into(),
+                true,
+                true,
+                &mut cancel,
+            )
+            .await
+            .expect("run_command pause should return local_api_process_pause payload");
+
+            assert!(
+                res["output"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("proc_pause_766")),
+                "pause output should reference running processId: {res}"
+            );
+            assert_eq!(res["toolEvents"][0]["name"], "run_command");
+            assert_eq!(res["toolEvents"][0]["status"], "running");
+            assert_eq!(res["toolEvents"][0]["processId"], "proc_pause_766");
+            assert!(
+                host.progress
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|ev| ev["phase"] == "running" && ev["processId"] == "proc_pause_766"),
+                "running progress event should be emitted before pause"
+            );
+            assert!(
+                !harness.read_log().contains("TOOL_REPLY:"),
+                "paused Codex process must not receive a spurious tool reply"
+            );
+            assert!(
+                codex_app_server_pool().lock().await.is_none(),
+                "mid-turn paused Codex child must not be returned to warm pool"
+            );
+        }
+
+        // 2. Follow-up turn spawns a fresh app-server cleanly without stale mid-turn state
+        {
+            let harness = FakeCodexHarness::new("forge_mcp_servers", json!({}));
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Ok(json!({ "ok": true, "result": { "servers": [] } }))),
+                cancel_on_tool: None,
+            };
+            let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+            let mut session = None;
+            let res = run_codex_chatgpt_turn(
+                &host,
+                &[json!({ "role": "user", "content": "Follow-up turn" })],
+                "system",
+                &[],
+                &mut session,
+                None,
+                None,
+                "conv-codex-followup".into(),
+                false,
+                false,
+                &mut cancel,
+            )
+            .await
+            .expect("follow-up turn after run_command pause should succeed cleanly");
+            assert_eq!(res["output"], "Codex handled reply");
+            assert!(harness.read_log().contains("\"success\": true"));
+            assert!(
+                codex_app_server_pool().lock().await.is_some(),
+                "completed follow-up turn should populate warm pool cleanly"
+            );
+        }
+
+        shutdown_warm_codex_app_server().await;
+        *codex_login_cache().write().await = None;
+    });
+}
