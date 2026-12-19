@@ -14,6 +14,7 @@ import { callStatusInboxAdapter } from './status-inbox-adapter';
 import { callCoreCapabilityAdapter } from './core-capability-adapter';
 import { callAutopilotAdapter } from './autopilot-adapter';
 import { callCredentialAdapter } from './credential-adapter';
+import { attachSessionPendingInboxNotice } from './session-inbox-notice';
 export { boundedPluginArtifactImageContent } from './result-adapter';
 
 export {
@@ -72,7 +73,8 @@ export async function callRuntimeTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<CallToolResult | undefined> {
-  return callRuntimeToolUnchecked(ctx, name, args);
+  const response = await callRuntimeToolUnchecked(ctx, name, args);
+  return response ? attachSessionPendingInboxNotice(ctx, name, response) : undefined;
 }
 
 export { runtimeIdentitySnapshot } from './controller-authority-adapter';
