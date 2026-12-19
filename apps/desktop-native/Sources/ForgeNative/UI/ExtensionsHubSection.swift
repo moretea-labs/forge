@@ -459,11 +459,16 @@ struct ForgeExtensionsGalleryView: View {
       let _ = { previewManifest.enabled = true }()
       ZStack(alignment: .topLeading) {
         shape.fill(theme.surfaces.canvasRecessed.color.opacity(0.65))
-        ForgeComponentHostBlockView(payload: payload, manifest: previewManifest, showHeader: false)
-          .allowsHitTesting(false)
-          .padding(10)
-          .frame(maxWidth: .infinity, alignment: .topLeading)
+        Color.clear
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .overlay(alignment: .topLeading) {
+            ForgeComponentHostBlockView(payload: payload, manifest: previewManifest, showHeader: false)
+              .allowsHitTesting(false)
+              .padding(10)
+              .frame(maxWidth: .infinity, alignment: .topLeading)
+          }
       }
+      .frame(maxWidth: .infinity)
       .frame(height: 126, alignment: .top)
       .overlay(alignment: .bottom) {
         LinearGradient(

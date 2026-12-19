@@ -32,6 +32,8 @@ final class ForgeClientSettingsRpcController {
     let clientMode =
       UserDefaults.standard.string(forKey: "forge.v3.clientMode") ?? ForgeClientMode.bot.rawValue
     let showProjectsInSidebar = UserDefaults.standard.bool(forKey: "forge.v4.showProjectsInSidebar")
+    let preferEmbeddedBrowser = UserDefaults.standard.bool(forKey: "forge.browser.preferClientWebView")
+    let mascotStyle = ForgeMascotStore.shared.style.rawValue
     let routing = DetaillessRoutingPolicyStore.shared.policy
 
     var workspaceInfo: [String: Any] = [:]
@@ -78,6 +80,8 @@ final class ForgeClientSettingsRpcController {
       "buttonColorPreset": appearanceStore.buttonColorPreset.rawValue,
       "language": ForgeLanguageStore.shared.language.rawValue,
       "showProjectsInSidebar": showProjectsInSidebar,
+      "preferEmbeddedBrowser": preferEmbeddedBrowser,
+      "mascotStyle": mascotStyle,
       "routing": routingDict,
       "activeWorkspace": workspaceInfo,
       "permissions": [
@@ -129,6 +133,22 @@ final class ForgeClientSettingsRpcController {
     if let showProjects = params["showProjectsInSidebar"] as? Bool {
       UserDefaults.standard.set(showProjects, forKey: "forge.v4.showProjectsInSidebar")
       updated.append("showProjectsInSidebar")
+    }
+
+    if let preferEmbedded = params["preferEmbeddedBrowser"] as? Bool {
+      UserDefaults.standard.set(preferEmbedded, forKey: "forge.browser.preferClientWebView")
+      Self.persistEmbeddedBrowserPreference(preferEmbedded)
+      updated.append("preferEmbeddedBrowser")
+    }
+
+    if let rawMascot = params["mascotStyle"] as? String,
+      let style = ForgeBotMascotStyle.allCases.first(where: {
+        $0.rawValue.caseInsensitiveCompare(rawMascot) == .orderedSame
+          || $0.title.caseInsensitiveCompare(rawMascot) == .orderedSame
+      })
+    {
+      ForgeMascotStore.shared.style = style
+      updated.append("mascotStyle")
     }
 
     var policy = DetaillessRoutingPolicyStore.shared.policy
@@ -232,6 +252,20 @@ final class ForgeClientSettingsRpcController {
     }
   }
 
+  private static func persistEmbeddedBrowserPreference(_ enabled: Bool) {
+    Task.detached(priority: .utility) {
+      let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".forge/runtime/client-browser-preference.json")
+      try? FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      if let data = try? JSONSerialization.data(withJSONObject: ["preferClientWebView": enabled]) {
+        try? data.write(to: url, options: .atomic)
+      }
+    }
+  }
+
   private func applyNavigation(_ params: [String: Any]) -> [String: Any] {
     if let rawSettingsTab = params["settingsTab"] as? String,
       let tab = SettingsTab(rawValue: rawSettingsTab)
@@ -272,8 +306,8 @@ final class ForgeClientSettingsRpcController {
     return """
     [Forge Client Settings RPC]
     You can read or modify any Forge desktop setting or navigate pages directly via the local authenticated JSON-RPC 2.0 server. Read JSON keys "endpoint" and "token" from ~/.forge/runtime/client-browser-host.json and POST JSON-RPC 2.0 to <endpoint> with header "Authorization: Bearer <token>":
-    - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode: "request"|"full_access").
-    - settings.update: accepts any subset of { clientMode: "bot"|"agent", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "request"|"full_access" }.
+    - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, preferEmbeddedBrowser, mascotStyle, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode: "request"|"full_access").
+    - settings.update: accepts any subset of { clientMode: "bot"|"agent", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, preferEmbeddedBrowser: bool, mascotStyle: string, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "request"|"full_access" }.
     - settings.navigate: accepts { destination: "bot"|"requirements"|"workflows"|"project"|"browser"|"knowledge"|"plugins"|"settings", settingsTab?: string, browserAction?: "toggle"|"full"|"open"|"close", url?: string }.
     When the user asks in natural language to inspect or change any Forge setting (including workspace isolation policy, theme, language, mode, model routing, or permissions), call this RPC directly and report the confirmed result.
     """

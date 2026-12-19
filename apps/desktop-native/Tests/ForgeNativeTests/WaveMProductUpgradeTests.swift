@@ -123,4 +123,10 @@ final class WaveMProductUpgradeTests: XCTestCase {
     XCTAssertEqual(ForgeClientSettingsRpcController.normalizeAccessMode("FULL_ACCESS"), "full_access")
     XCTAssertNil(ForgeClientSettingsRpcController.normalizeAccessMode("invalid"))
   }
+
+  func testRuntimeConnectionTitleLocalizesConnectPrefixVariant() {
+    let localized = SettingsRuntimeSection.localizedConnectionTitle("Connect OpenAI Secure MCP Tunnel")
+    XCTAssertFalse(localized.lowercased().contains("openai"))
+    XCTAssertFalse(localized.lowercased().contains("tunnel"))
+  }
 }

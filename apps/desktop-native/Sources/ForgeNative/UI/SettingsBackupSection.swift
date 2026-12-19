@@ -61,7 +61,7 @@ struct SettingsBackupSection: View {
   @Environment(\.forgeTheme) private var theme
 
   @State private var backupDomains: [BackupDomainRowItem] = []
-  @State private var selectedBackupDomains: Set<String> = ["extensions"]
+  @State private var selectedBackupDomains: Set<String> = []
   @State private var backupExportMode: BackupExportModeOption = .fullBackup
   @State private var backupRootPath: String?
   @State private var recentBackups: [RecentBackupRowItem] = []
@@ -129,13 +129,13 @@ struct SettingsBackupSection: View {
                       selectedBackupDomains.insert(domain.id)
                     }
                   } label: {
-                    Image(
+                    ForgeIcon(
                       systemName: !domain.supported
                         ? "minus.square"
                         : (selectedBackupDomains.contains(domain.id)
-                          ? "checkmark.square.fill" : "square")
+                          ? "checkmark.square.fill" : "square"),
+                      size: 13
                     )
-                    .font(.system(size: 13))
                     .foregroundStyle(
                       !domain.supported
                         ? theme.ink.tertiary.color
@@ -151,10 +151,12 @@ struct SettingsBackupSection: View {
                       Text(domain.title)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(theme.ink.primary.color)
-                      ForgeMetaBadge(
-                        text: domain.supported ? L10n.t("settings.backup.backupAndRestoreSupported") : L10n.t("settings.backup.comingSoon"),
-                        tone: domain.supported ? .positive : .neutral
-                      )
+                      if !domain.supported {
+                        ForgeMetaBadge(
+                          text: L10n.t("settings.backup.comingSoon"),
+                          tone: .neutral
+                        )
+                      }
                     }
                     Text(domain.description)
                       .font(.system(size: 11))

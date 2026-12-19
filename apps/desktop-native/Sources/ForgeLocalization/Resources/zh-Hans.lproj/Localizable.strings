@@ -772,7 +772,7 @@
 "workspace.runtime.mcpToolList" = "MCP 工具列表";
 "workspace.runtime.unavailable" = "本地服务暂不可用";
 "workspace.runtime.primaryNotRunningRecoveryOnly" = "主运行时当前未运行；客户端仍只通过独立恢复读取状态。";
-"workspace.runtime.primaryHealthy" = "主运行时正在运行并通过就绪检查。";
+"workspace.runtime.primaryHealthy" = "本地服务运行正常，已通过健康检查。";
 "workspace.runtime.primaryNotFullyReady" = "主运行时进程存在，但尚未通过完整就绪检查。";
 "workspace.runtime.primaryConnector" = "主连接器";
 "workspace.runtime.primaryTunnel" = "主连接通道";

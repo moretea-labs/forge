@@ -26,12 +26,16 @@ struct SettingsRuntimeSection: View {
   @State var copiedEndpoint = false
 
   static func localizedConnectionTitle(_ raw: String) -> String {
-    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch normalized {
     case "forge controller configured":
       return L10n.t("settings.runtime.controllerConfigured")
-    case "openai secure mcp tunnel":
+    case "openai secure mcp tunnel", "connect openai secure mcp tunnel":
       return L10n.t("settings.runtime.secureMcpTunnel")
     default:
+      if normalized.contains("secure mcp tunnel") {
+        return L10n.t("settings.runtime.secureMcpTunnel")
+      }
       return raw
     }
   }
@@ -409,7 +413,11 @@ private struct SettingsBuiltInBrowserSection: View {
               .font(.system(size: 12.5))
               .foregroundStyle(theme.ink.secondary.color)
             Spacer()
-            Text(L10n.t("settings.runtime.tabsAndProfile", "\(store.tabs.count)", "\(store.activeProfile)"))
+            let profileDisplay =
+              store.activeProfile.lowercased() == "default"
+              ? L10n.t("browser.profile.default")
+              : store.activeProfile
+            Text(L10n.t("settings.runtime.tabsAndProfile", "\(store.tabs.count)", "\(profileDisplay)"))
               .font(.system(size: 12).monospacedDigit())
               .foregroundStyle(theme.ink.primary.color)
           }
