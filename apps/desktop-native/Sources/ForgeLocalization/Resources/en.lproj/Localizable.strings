@@ -2328,3 +2328,12 @@
 "knowledgeWorkspace.emptyTitle" = "No knowledge recorded yet";
 "knowledgeWorkspace.emptyDescription" = "Project conventions, architecture decisions, and lessons learned live here, ready to cite in chat.";
 "knowledgeWorkspace.clearFilters" = "Clear Filters";
+"extensionsHub.linkedComponentsCount" = "%@ components";
+"extensionsHub.grantedPermissionsCount" = "%@ permissions";
+"extensionsHub.clearFilters" = "Clear filters";
+"library.filterAll" = "All";
+"library.filterEnabled" = "Enabled";
+"library.filterDisabled" = "Disabled";
+"library.filterAttention" = "Needs Attention";
+"library.capabilities" = "Capabilities";
+"library.availableOfficialPlugins" = "Available Official Plugins";

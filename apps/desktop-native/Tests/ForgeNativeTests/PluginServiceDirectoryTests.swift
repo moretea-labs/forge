@@ -77,6 +77,112 @@ final class PluginServiceDirectoryTests: XCTestCase {
     )
   }
 
+  func testMatchingOfficialPluginAndCatalogDeduplication() {
+    let connected = [
+      makePlugin(id: "forge-design", name: "Forge Design", ready: true),
+      makePlugin(id: "pks-local", name: "Personal Knowledge Assistant", ready: true),
+    ]
+    let official = [
+      makeOfficial(
+        id: "forge-design",
+        name: "Forge Design",
+        version: "1.2.0",
+        description: "Figma 与前端设计系统协作桥接",
+        installedVersion: "1.1.0"
+      ),
+      makeOfficial(
+        id: "official-pks",
+        name: "Personal Knowledge Assistant",
+        version: "1.0.0",
+        description: "本地知识库检索与语义问答",
+        installedVersion: "1.0.0"
+      ),
+      makeOfficial(
+        id: "forge-linear",
+        name: "Linear",
+        version: "0.9.0",
+        description: "同步 Linear Issue 与项目进度",
+        installedVersion: nil
+      ),
+    ]
+
+    let matchedById = PluginServiceDirectory.matchingOfficialPlugin(for: connected[0], in: official)
+    XCTAssertEqual(matchedById?.pluginId, "forge-design")
+
+    let matchedByName = PluginServiceDirectory.matchingOfficialPlugin(for: connected[1], in: official)
+    XCTAssertEqual(matchedByName?.pluginId, "official-pks")
+
+    let catalogOnly = PluginServiceDirectory.catalogOnlyOfficialPlugins(official, connected: connected)
+    XCTAssertEqual(catalogOnly.map(\.pluginId), ["forge-linear"])
+  }
+
+  func testRowSubtitlePrioritizesAttentionThenOfficialDescriptionThenCapabilities() {
+    let official = makeOfficial(
+      id: "forge-figma",
+      name: "Forge Figma Bridge",
+      version: "1.0.0",
+      description: "实时读取 Figma 节点并同步设计规范",
+      installedVersion: "1.0.0"
+    )
+
+    let unhealthy = makePlugin(id: "forge-figma", name: "Forge Figma Bridge", ready: false, health: "unauthorized")
+    let unhealthyStatus = PluginServiceDirectory.actionableStatus(for: unhealthy)
+    XCTAssertEqual(
+      PluginServiceDirectory.rowSubtitle(for: unhealthy, official: official, status: unhealthyStatus),
+      unhealthyStatus.summary
+    )
+
+    let unprobed = makePlugin(id: "forge-figma", name: "Forge Figma Bridge", enabled: true, ready: false, health: "unprobed")
+    let unprobedStatus = PluginServiceDirectory.actionableStatus(for: unprobed)
+    XCTAssertEqual(
+      PluginServiceDirectory.rowSubtitle(for: unprobed, official: official, status: unprobedStatus),
+      "实时读取 Figma 节点并同步设计规范"
+    )
+
+    let withCaps = makePlugin(
+      id: "github",
+      name: "GitHub",
+      enabled: true,
+      ready: false,
+      health: "unprobed",
+      capabilities: ["forge.github.pull_requests", "forge.github.issues", "forge.github.releases", "forge.github.actions"]
+    )
+    let withCapsStatus = PluginServiceDirectory.actionableStatus(for: withCaps)
+    XCTAssertEqual(
+      PluginServiceDirectory.rowSubtitle(for: withCaps, official: nil, status: withCapsStatus),
+      "github pull requests · github issues · github releases"
+    )
+
+    let bare = makePlugin(id: "custom", name: "Custom", enabled: true, ready: false, health: "unprobed")
+    let bareStatus = PluginServiceDirectory.actionableStatus(for: bare)
+    XCTAssertEqual(
+      PluginServiceDirectory.rowSubtitle(for: bare, official: nil, status: bareStatus),
+      bareStatus.summary
+    )
+  }
+
+  private func makeOfficial(
+    id: String,
+    name: String,
+    version: String,
+    description: String,
+    installedVersion: String?,
+    compatible: Bool = true
+  ) -> PluginManagementItem {
+    PluginManagementItem(
+      pluginId: id,
+      name: name,
+      version: version,
+      description: description,
+      compatible: compatible,
+      compatibilityReason: nil,
+      installedVersion: installedVersion,
+      enabled: installedVersion != nil,
+      authorizationCount: 0,
+      authorizationExpiresAt: nil
+    )
+  }
+
   private func makePlugin(
     id: String,
     name: String,
@@ -84,6 +190,7 @@ final class PluginServiceDirectoryTests: XCTestCase {
     ready: Bool = true,
     lifecycle: String = "enabled",
     health: String = "ready",
+    capabilities: [String] = [],
     actionCount: Int = 10
   ) -> ProjectPluginDetail {
     ProjectPluginDetail(
@@ -95,7 +202,7 @@ final class PluginServiceDirectoryTests: XCTestCase {
       lifecycle: lifecycle,
       health: health,
       ready: ready,
-      capabilities: [],
+      capabilities: capabilities,
       actionCount: actionCount
     )
   }

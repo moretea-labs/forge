@@ -67,9 +67,11 @@ struct ForgeExtensionDetailSheet: View {
           Text(L10n.t("extensionDetail.triggers"))
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(theme.ink.tertiary.color)
-          Text(hints.joined(separator: " · "))
-            .font(.system(size: 12))
-            .foregroundStyle(theme.ink.primary.color)
+          ForgeFlowLayout(alignment: .leading, spacing: 6) {
+            ForEach(hints, id: \.self) { hint in
+              ForgeMetaBadge(text: hint, tone: .neutral)
+            }
+          }
         }
       }
 

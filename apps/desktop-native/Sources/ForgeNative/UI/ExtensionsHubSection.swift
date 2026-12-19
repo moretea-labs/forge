@@ -248,9 +248,18 @@ struct ForgeExtensionsGalleryView: View {
   }
 
   private var installedGallerySection: some View {
-    ForgeOpenSection(
-      filterKind == .component ? L10n.t("extensionsHub.installedComponents") : L10n.t("extensionsHub.installedSubsystems")
-    ) {
+    let baseTitle =
+      filterKind == .component
+      ? L10n.t("extensionsHub.installedComponents")
+      : L10n.t("extensionsHub.installedSubsystems")
+    let sectionTitle: String = {
+      guard !kindEntries.isEmpty else { return baseTitle }
+      if filteredEntries.count == kindEntries.count {
+        return "\(baseTitle) · \(kindEntries.count)"
+      }
+      return "\(baseTitle) · \(filteredEntries.count)/\(kindEntries.count)"
+    }()
+    return ForgeOpenSection(sectionTitle) {
       if loading && kindEntries.isEmpty {
         ProgressView(L10n.t("extensionsHub.loadingCatalog"))
       } else if filteredEntries.isEmpty && !catalogReadFailed {
@@ -268,6 +277,12 @@ struct ForgeExtensionsGalleryView: View {
                   ? L10n.t("extensionsHub.promptCreateComponent")
                   : L10n.t("extensionsHub.promptCreateSubsystem")
               )
+            }
+            .buttonStyle(.forgeSecondary)
+          } else {
+            Button(L10n.t("extensionsHub.clearFilters")) {
+              searchQuery = ""
+              filter = .all
             }
             .buttonStyle(.forgeSecondary)
           }
@@ -464,6 +479,7 @@ struct ForgeExtensionsGalleryView: View {
         return entry.id
       }()
       let linkedCount = subsystem?.linkedComponentIds.count ?? 0
+      let grantedPermissionsCount = subsystem?.permissions?.allowedCapabilities.count ?? 0
 
       ZStack(alignment: .topLeading) {
         shape.fill(theme.surfaces.canvasRecessed.color)
@@ -480,7 +496,13 @@ struct ForgeExtensionsGalleryView: View {
             ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .neutral)
             if linkedCount > 0 {
               ForgeMetaBadge(
-                text: L10n.t("settings.backup.itemCount", "\(linkedCount)"),
+                text: L10n.t("extensionsHub.linkedComponentsCount", "\(linkedCount)"),
+                tone: .neutral
+              )
+            }
+            if grantedPermissionsCount > 0 {
+              ForgeMetaBadge(
+                text: L10n.t("extensionsHub.grantedPermissionsCount", "\(grantedPermissionsCount)"),
                 tone: .neutral
               )
             }

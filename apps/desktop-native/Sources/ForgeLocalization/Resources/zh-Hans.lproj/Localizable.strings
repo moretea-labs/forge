@@ -2328,3 +2328,12 @@
 "knowledgeWorkspace.emptyTitle" = "还没有记录任何知识";
 "knowledgeWorkspace.emptyDescription" = "项目约定、架构决策与常用经验会沉淀在这里，随时可在对话中引用。";
 "knowledgeWorkspace.clearFilters" = "清除筛选";
+"extensionsHub.linkedComponentsCount" = "%@ 个组件";
+"extensionsHub.grantedPermissionsCount" = "%@ 项权限";
+"extensionsHub.clearFilters" = "清除筛选";
+"library.filterAll" = "全部";
+"library.filterEnabled" = "已启用";
+"library.filterDisabled" = "已停用";
+"library.filterAttention" = "需关注";
+"library.capabilities" = "提供能力";
+"library.availableOfficialPlugins" = "可安装的官方插件";

@@ -188,6 +188,96 @@ enum PluginServiceDirectory {
     }
   }
 
+  static func matchingOfficialPlugin(
+    for plugin: ProjectPluginDetail,
+    in officialPlugins: [PluginManagementItem]
+  ) -> PluginManagementItem? {
+    let targetId = plugin.pluginId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if let byId = officialPlugins.first(where: {
+      $0.pluginId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == targetId
+    }) {
+      return byId
+    }
+    let targetName = plugin.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !targetName.isEmpty else { return nil }
+    return officialPlugins.first(where: {
+      $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == targetName
+    })
+  }
+
+  static func catalogOnlyOfficialPlugins(
+    _ officialPlugins: [PluginManagementItem],
+    connected: [ProjectPluginDetail]
+  ) -> [PluginManagementItem] {
+    let connectedIds = Set(
+      connected.map { $0.pluginId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    )
+    let connectedNames = Set(
+      connected.map { $0.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    )
+    return officialPlugins.filter { item in
+      let itemId = item.pluginId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let itemName = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      return !connectedIds.contains(itemId) && !connectedNames.contains(itemName)
+    }
+  }
+
+  static func rowSubtitle(
+    for plugin: ProjectPluginDetail,
+    official: PluginManagementItem?,
+    status: PluginServiceActionableStatus
+  ) -> String {
+    if status.needsAttention {
+      return status.summary
+    }
+    if let desc = official?.description.trimmingCharacters(in: .whitespacesAndNewlines),
+      !desc.isEmpty
+    {
+      return desc
+    }
+    if !plugin.enabled {
+      return status.summary
+    }
+    let readableCapabilities = formattedCapabilityLabels(plugin.capabilities, limit: 3)
+    if !readableCapabilities.isEmpty {
+      return readableCapabilities.joined(separator: " · ")
+    }
+    return status.summary
+  }
+
+  static func formattedCapabilityLabels(_ capabilities: [String], limit: Int = 3) -> [String] {
+    var seen: Set<String> = []
+    var labels: [String] = []
+    for raw in capabilities {
+      let cleaned = formatCapabilityLabel(raw)
+      let key = cleaned.lowercased()
+      guard !cleaned.isEmpty, seen.insert(key).inserted else { continue }
+      labels.append(cleaned)
+      if labels.count >= limit { break }
+    }
+    return labels
+  }
+
+  private static func formatCapabilityLabel(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return "" }
+    let segments = trimmed.split(separator: ".").map(String.init)
+    let relevant: [String]
+    if segments.count >= 2 && segments[0].lowercased() == "forge" {
+      relevant = Array(segments.dropFirst())
+    } else if segments.count > 2 {
+      relevant = Array(segments.suffix(2))
+    } else {
+      relevant = segments
+    }
+    return relevant
+      .joined(separator: " ")
+      .replacingOccurrences(of: "_", with: " ")
+      .replacingOccurrences(of: "-", with: " ")
+      .split(whereSeparator: \.isWhitespace)
+      .joined(separator: " ")
+  }
+
   private static func matchesAny(_ text: String, keywords: [String]) -> Bool {
     keywords.contains { text.contains($0) }
   }
