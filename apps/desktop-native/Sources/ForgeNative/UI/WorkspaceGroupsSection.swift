@@ -3,6 +3,7 @@ import SwiftUI
 
 struct WorkspaceGroupsSection: View {
   let projects: [ForgeProject]
+  var activeProjectId: String? = nil
   let searchQuery: String
   let onOpenProject: (String) -> Void
   let onRemoveProject: (String) -> Void
@@ -148,14 +149,18 @@ struct WorkspaceGroupsSection: View {
               ) {
                 ForEach(group.projects) { proj in
                   let isHidden = hiddenProjectIds.contains(proj.repoId)
+                  let isCurrent = activeProjectId == proj.repoId
                   ForgeOpenGridItem(
                     title: metadataStore.effectiveName(for: proj),
                     subtitle: proj.abbreviatedPath.isEmpty
                       ? proj.defaultBranch : proj.abbreviatedPath,
-                    symbol: "folder",
-                    tone: .neutral,
-                    badge: !proj.isGitRepository
-                      ? (L10n.t("botProjectPicker.directory"), .neutral) : (isHidden ? (L10n.t("workspace.groups.hidden"), .neutral) : nil)
+                    symbol: isCurrent ? "folder.fill" : "folder",
+                    tone: isCurrent ? .accent : .neutral,
+                    badge: isCurrent
+                      ? (L10n.t("projectWorkspace.currentWorkspace"), .accent)
+                      : (!proj.isGitRepository
+                        ? (L10n.t("botProjectPicker.directory"), .neutral)
+                        : (isHidden ? (L10n.t("workspace.groups.hidden"), .neutral) : nil))
                   ) {
                     HStack(spacing: 4) {
                       ForgeFlatIconButton(systemName: "ellipsis", helpText: L10n.t("common.moreActions")) {
@@ -184,10 +189,12 @@ struct WorkspaceGroupsSection: View {
                           ForgeProjectMetadataStore.revealInFinder(root)
                         }
                       }
-                      Button(L10n.t("nav.bot")) {
+                      ForgeFlatIconButton(
+                        systemName: "arrow.up.right",
+                        helpText: L10n.t("projectWorkspace.collaborateInChat")
+                      ) {
                         onOpenProject(proj.repoId)
                       }
-                      .buttonStyle(.forgeSecondary)
                     }
                   }
                   .opacity(isHidden ? 0.62 : 1.0)

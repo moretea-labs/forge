@@ -41,12 +41,18 @@ struct ProjectWorkspaceView: View {
 
   @State private var searchQuery = ""
   @State private var debouncedSearchQuery = ""
+  @AppStorage("forge.v4.removedProjectIds") private var removedProjectIdsRaw = ""
   @Environment(\.forgeTheme) private var theme
+
+  private var visibleProjectCount: Int {
+    let removed = Set(removedProjectIdsRaw.split(separator: ",").map(String.init))
+    return projects.filter { !removed.contains($0.repoId) }.count
+  }
 
   var body: some View {
     ForgePageShell(
       title: L10n.t("nav.project"),
-      metaBadge: (.neutral, "\(projects.count)"),
+      metaBadge: (.neutral, "\(visibleProjectCount)"),
       showHeaderDivider: true,
       leadingExtra: {},
       trailing: {
@@ -121,6 +127,7 @@ struct ProjectWorkspaceView: View {
 
             WorkspaceGroupsSection(
               projects: projects,
+              activeProjectId: activeProject?.repoId,
               searchQuery: projects.count > 2 ? debouncedSearchQuery : "",
               onOpenProject: onOpenProject,
               onRemoveProject: onRemoveProject
