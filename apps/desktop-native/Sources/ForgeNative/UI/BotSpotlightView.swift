@@ -7,6 +7,7 @@ struct BotSpotlightView: View {
   let focusTrigger: PassthroughSubject<Void, Never>
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject private var composerState: ForgeComposerState
+  @ObservedObject private var botStreamStore = BotStreamStore.shared
   @State private var scopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -38,6 +39,18 @@ struct BotSpotlightView: View {
 
   private var messages: [ChatMessage] {
     workspace.thread?.messages ?? []
+  }
+
+  private var inlineSystemItems: [BotInlineSystemItem] {
+    botStreamStore.items(for: workspace.selectedThreadId)
+  }
+
+  private var pendingDecisionCards: [DetaillessInboxDedupeItem] {
+    workspace.cachedPendingDecisionCards(forBot: workspace.selectedBotId)
+  }
+
+  private var hasExpandedContent: Bool {
+    !messages.isEmpty || workspace.isActiveThreadBusy || !inlineSystemItems.isEmpty || !pendingDecisionCards.isEmpty
   }
 
   private var canSend: Bool {
@@ -108,15 +121,21 @@ struct BotSpotlightView: View {
       .padding(.horizontal, 18)
       .frame(height: 58)
 
-      if !messages.isEmpty || workspace.isActiveThreadBusy {
+      if hasExpandedContent {
         Rectangle()
           .fill(theme.strokes.hairline.color.opacity(0.75))
           .frame(height: 0.5)
 
         ScrollViewReader { proxy in
           ForgeScrollView {
+            let visibleMessages = Array(messages.suffix(8))
+            let visibleIds = Set(visibleMessages.map(\.id))
+            let currentInlineItems = inlineSystemItems
+            let anchoredByMsg = Dictionary(grouping: currentInlineItems.filter { $0.afterMessageId.map(visibleIds.contains) == true }, by: { $0.afterMessageId ?? "" })
+            let trailingCards = currentInlineItems.filter { $0.afterMessageId.map(visibleIds.contains) != true }
+            let currentPendingDecisions = pendingDecisionCards
             LazyVStack(alignment: .leading, spacing: 14) {
-              ForEach(Array(messages.suffix(8)), id: \.id) { msg in
+              ForEach(visibleMessages, id: \.id) { msg in
                 if msg.role == "user" {
                   HStack {
                     Spacer(minLength: 48)
@@ -155,6 +174,33 @@ struct BotSpotlightView: View {
                   )
                   .id(msg.id)
                 }
+                if let cards = anchoredByMsg[msg.id] {
+                  ForEach(cards) { card in
+                    BotInlineSystemCardView(
+                      item: card, showAvatar: false, context: workspace.inlineCardContext(for: card)
+                    )
+                    .id(card.id)
+                  }
+                }
+              }
+
+              ForEach(trailingCards) { card in
+                BotInlineSystemCardView(
+                  item: card, showAvatar: false, context: workspace.inlineCardContext(for: card)
+                )
+                .id(card.id)
+              }
+
+              if !currentPendingDecisions.isEmpty {
+                BotDecisionCardsSection(
+                  model: workspace,
+                  botId: workspace.selectedBotId,
+                  botName: workspace.activeBot.name,
+                  botMascotStyle: workspace.activeBotMascotStyle,
+                  pendingDecisionCards: currentPendingDecisions,
+                  isBotMode: true
+                )
+                .id("spotlight-decisions")
               }
 
               if workspace.isActiveThreadBusy {
@@ -250,12 +296,12 @@ struct BotSpotlightView: View {
     .onChange(of: inputFocused) { onFocusChange($0) }
     .onAppear {
       inputFocused = true
-      onLayoutHeightChange(!messages.isEmpty || workspace.isActiveThreadBusy)
+      onLayoutHeightChange(hasExpandedContent)
     }
     .onReceive(focusTrigger.receive(on: RunLoop.main)) { _ in
       inputFocused = true
     }
-    .onChange(of: !messages.isEmpty || workspace.isActiveThreadBusy) { expanded in
+    .onChange(of: hasExpandedContent) { expanded in
       onLayoutHeightChange(expanded)
     }
     .onReceive(
@@ -267,7 +313,7 @@ struct BotSpotlightView: View {
       ).receive(on: RunLoop.main)
     ) { _ in
       scopeRevision &+= 1
-      onLayoutHeightChange(!messages.isEmpty || workspace.isActiveThreadBusy)
+      onLayoutHeightChange(hasExpandedContent)
     }
   }
 

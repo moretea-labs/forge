@@ -196,6 +196,8 @@ extension BotChatView {
         showBotSwitcher = false
         if let targetBot = model.bots.first(where: { model.pendingDecisionCount(forBot: $0.id) > 0 }) {
           model.selectBot(targetBot.id)
+        } else if let waitingTask = model.globalActivityItems.first(where: { $0.status == .waitingDecision }) {
+          Task { await model.prepareGlobalTaskConversation(waitingTask.requirementId) }
         } else {
           ForgeWindowRouter.shared.navigate(to: DetaillessDestination.requirements)
         }
