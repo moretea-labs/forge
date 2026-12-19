@@ -407,6 +407,53 @@ export function appStoreConnectActions(): AssistantPluginActionDescriptor[] {
         additionalProperties: false,
       },
     },
+    {
+      actionId: 'sync_app_screenshots',
+      title: 'Sync localized screenshots serially',
+      description:
+        'Queue and serially sync localized screenshots across one or more locales inside a single exclusive operation, optionally deleting stale screenshots first, uploading missing files, and reordering to match file_paths. Returns a per-locale verification summary.',
+      readOnly: false,
+      risk: 'remote_write',
+      confirmation: 'strong_confirmation',
+      requiredConfirmationText: 'sync-app-screenshots',
+      defaultTimeoutMs: 600_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['appstoreconnect.screenshots.write'],
+      resourceClaims: writeRemote,
+      argumentsSchema: {
+        type: 'object',
+        properties: {
+          app_id: { type: 'string' },
+          version_id: { type: 'string' },
+          display_type: { type: 'string' },
+          delete_existing: { type: 'boolean' },
+          dry_run: { type: 'boolean' },
+          locales: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 20,
+            items: {
+              type: 'object',
+              properties: {
+                localization_id: { type: 'string' },
+                locale: { type: 'string' },
+                file_paths: {
+                  type: 'array',
+                  minItems: 1,
+                  maxItems: 10,
+                  items: { type: 'string' },
+                },
+              },
+              required: ['localization_id', 'locale', 'file_paths'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['app_id', 'version_id', 'display_type', 'locales'],
+        additionalProperties: false,
+      },
+    },
     DELETE_APP_SCREENSHOT_DESCRIPTOR,
     {
       actionId: 'get_app_info',

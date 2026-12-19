@@ -46,6 +46,7 @@ function capabilities(): AssistantPluginCapability[] {
         'upload_app_screenshot',
         'reorder_app_screenshots',
         'delete_app_screenshot',
+        'sync_app_screenshots',
       ],
     },
     {

@@ -1744,6 +1744,171 @@ describe('App Store Connect Xcode Cloud workflow actions', () => {
       globalThis.fetch = original;
     }
   });
+
+  test('sync_app_screenshots queues serially, deletes stale, skips matching, retries delayed checksum, and reorders', async () => {
+    const repoRoot = root();
+    const keyPath = join(repoRoot, 'AuthKey_SYNC.p8');
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    await executeAppStoreConnectPluginAction(input(repoRoot, 'configure', {
+      enabled: true,
+      provider: 'app-store-connect-api',
+      issuer_id: 'sync-issuer',
+      key_id: 'sync-key',
+      private_key_path: keyPath,
+    }));
+
+    const img1Bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 1, 1, 1]);
+    const img2Bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 2, 2, 2, 2]);
+    const img1Md5 = createHash('md5').update(img1Bytes).digest('hex');
+    const img2Md5 = createHash('md5').update(img2Bytes).digest('hex');
+    writeFileSync(join(repoRoot, '01-first.png'), img1Bytes);
+    writeFileSync(join(repoRoot, '02-second.png'), img2Bytes);
+
+    type MockShot = { id: string; fileName: string; fileSize: number; checksum: string | null; state: string };
+    let shots: MockShot[] = [
+      { id: 'shot-keep', fileName: '02-second.png', fileSize: img2Bytes.length, checksum: img2Md5, state: 'COMPLETE' },
+      { id: 'shot-stale', fileName: '01-first.png', fileSize: 99, checksum: '00000000000000000000000000000000', state: 'COMPLETE' },
+    ];
+    let deletedIds: string[] = [];
+    let pollCountForNew = 0;
+    let reorderedTo: string[] = [];
+
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      const value = String(url);
+      const method = init?.method ?? 'GET';
+      if (value.includes('/v1/apps/app-1/appStoreVersions')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'ver-edit', type: 'appStoreVersions', attributes: { platform: 'IOS', appStoreState: 'PREPARE_FOR_SUBMISSION' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (value.includes('/v1/appStoreVersions/ver-edit/appStoreVersionLocalizations')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'loc-en', type: 'appStoreVersionLocalizations', attributes: { locale: 'en-US' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (value.includes('/v1/appStoreVersionLocalizations/loc-en/appScreenshotSets')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'set-1', type: 'appScreenshotSets', attributes: { screenshotDisplayType: 'APP_IPHONE_67' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (value.includes('/v1/appScreenshotSets/set-1/relationships/appScreenshots') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as { data: Array<{ id: string }> };
+        reorderedTo = body.data.map((d) => d.id);
+        shots = reorderedTo.map((id) => shots.find((s) => s.id === id)!);
+        return new Response(JSON.stringify({ data: body.data }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (value.includes('/v1/appScreenshotSets/set-1/appScreenshots')) {
+        return new Response(JSON.stringify({
+          data: shots.map((s) => ({
+            id: s.id,
+            type: 'appScreenshots',
+            attributes: {
+              fileName: s.fileName,
+              fileSize: s.fileSize,
+              sourceFileChecksum: s.checksum,
+              assetDeliveryState: { state: s.state, errors: [] },
+            },
+          })),
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (value.endsWith('/v1/appScreenshots/shot-stale') && method === 'DELETE') {
+        deletedIds.push('shot-stale');
+        shots = shots.filter((s) => s.id !== 'shot-stale');
+        return new Response(null, { status: 204 });
+      }
+      if (value.endsWith('/v1/appScreenshots') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { data: { attributes: { fileName: string; fileSize: number } } };
+        const created: MockShot = {
+          id: 'shot-new-1',
+          fileName: body.data.attributes.fileName,
+          fileSize: body.data.attributes.fileSize,
+          checksum: null,
+          state: 'AWAITING_UPLOAD',
+        };
+        shots.push(created);
+        return new Response(JSON.stringify({
+          data: {
+            id: created.id,
+            type: 'appScreenshots',
+            attributes: {
+              fileName: created.fileName,
+              fileSize: created.fileSize,
+              uploadOperations: [
+                { method: 'PUT', url: 'https://upload.apple.com/part1', offset: 0, length: created.fileSize, requestHeaders: [] },
+              ],
+            },
+          },
+        }), { status: 201, headers: { 'content-type': 'application/json' } });
+      }
+      if (value === 'https://upload.apple.com/part1' && method === 'PUT') {
+        return new Response(null, { status: 200 });
+      }
+      if (value.endsWith('/v1/appScreenshots/shot-new-1') && method === 'PATCH') {
+        const entry = shots.find((s) => s.id === 'shot-new-1')!;
+        entry.state = 'COMPLETE';
+        entry.checksum = null;
+        return new Response(JSON.stringify({ data: { id: 'shot-new-1', type: 'appScreenshots', attributes: {} } }), { status: 200 });
+      }
+      if (value.endsWith('/v1/appScreenshots/shot-new-1') && method === 'GET') {
+        pollCountForNew += 1;
+        const entry = shots.find((s) => s.id === 'shot-new-1')!;
+        // First read returns COMPLETE without checksum (Apple eventual consistency); second populates MD5.
+        if (pollCountForNew >= 2) entry.checksum = img1Md5;
+        return new Response(JSON.stringify({
+          data: {
+            id: entry.id,
+            type: 'appScreenshots',
+            attributes: {
+              fileName: entry.fileName,
+              fileSize: entry.fileSize,
+              sourceFileChecksum: entry.checksum,
+              assetDeliveryState: { state: entry.state, errors: [] },
+            },
+          },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${value}`);
+    }) as typeof fetch;
+
+    try {
+      const args = {
+        app_id: 'app-1',
+        version_id: 'ver-edit',
+        display_type: 'APP_IPHONE_67',
+        delete_existing: true,
+        locales: [
+          {
+            localization_id: 'loc-en',
+            locale: 'en-US',
+            file_paths: ['01-first.png', '02-second.png'],
+          },
+        ],
+      };
+
+      const dry = await executeAppStoreConnectPluginAction(input(repoRoot, 'sync_app_screenshots', { ...args, dry_run: true }));
+      expect(dry.dryRun).toBe(true);
+      expect(dry.totals).toMatchObject({ localesProcessed: 1, deletedCount: 1, uploadedCount: 1, skippedCount: 1, failedLocales: 0 });
+      expect(deletedIds).toEqual([]);
+
+      const live = await executeAppStoreConnectPluginAction(input(repoRoot, 'sync_app_screenshots', args));
+      expect(live.completed).toBe(true);
+      expect(live.totals).toMatchObject({
+        localesProcessed: 1,
+        deletedCount: 1,
+        uploadedCount: 1,
+        skippedCount: 1,
+        reorderedLocales: 1,
+        failedLocales: 0,
+      });
+      expect(deletedIds).toEqual(['shot-stale']);
+      expect(pollCountForNew).toBeGreaterThanOrEqual(2);
+      expect(reorderedTo).toEqual(['shot-new-1', 'shot-keep']);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
 });
 
 describe('custom product pages and organic search keywords (v1.16.0)', () => {

@@ -49,6 +49,7 @@ import {
   safeScreenshot,
   screenshotType,
   uploadAppAssetLibraryMedia,
+  syncOfficialScreenshots,
   uploadOfficialScreenshot,
   verifyScreenshotOwner,
 } from './app-store-connect/media-upload';
@@ -411,6 +412,8 @@ export async function executeAppStoreConnectPluginAction(
     }
     case 'upload_app_screenshot':
       return uploadOfficialScreenshot(config, input.args, input.repoRoot, input.controllerHome);
+    case 'sync_app_screenshots':
+      return syncOfficialScreenshots(config, input.args, input.repoRoot, input.controllerHome);
     case 'reorder_app_screenshots': {
       const loc = await verifyScreenshotOwner(config, input.args);
       const setId = await findScreenshotSet(config, loc, screenshotType(input.args), false);

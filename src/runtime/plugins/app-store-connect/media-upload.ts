@@ -412,7 +412,9 @@ async function waitForScreenshotProcessing(
         },
       );
     if (state === 'COMPLETE') {
-      if (checksum !== md5)
+      if (checksum === md5) return { resource, complete: true };
+      // Apple can briefly report COMPLETE before populating sourceFileChecksum.
+      if (Date.now() >= deadline)
         throw new AssistantPluginError(
           'PLUGIN_PROVIDER_ERROR',
           'Apple screenshot completed without a confirmed checksum; inspect before retry.',
@@ -421,7 +423,8 @@ async function waitForScreenshotProcessing(
             details: { screenshotId },
           },
         );
-      return { resource, complete: true };
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(2_500, Math.max(0, deadline - Date.now()))));
+      continue;
     }
     if (Date.now() >= deadline) {
       if (state !== 'UPLOAD_COMPLETE')
@@ -435,7 +438,7 @@ async function waitForScreenshotProcessing(
         );
       return { resource, complete: false };
     }
-    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(2_500, deadline - Date.now())));
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(2_500, Math.max(0, deadline - Date.now()))));
   }
 }
 export async function uploadOfficialScreenshot(
@@ -557,6 +560,263 @@ export async function uploadOfficialScreenshot(
       : {
           note: 'Apple accepted the upload but processing remains pending. Read the exact screenshot set before further action.',
         }),
+  };
+}
+
+type SyncScreenshotLocaleInput = {
+  localization_id: string;
+  locale: string;
+  file_paths: string[];
+};
+
+export async function syncOfficialScreenshots(
+  config: AppStoreConnectPluginConfig,
+  args: Record<string, unknown>,
+  repoRoot: string,
+  controllerHome?: string,
+): Promise<Record<string, unknown>> {
+  const app = requiredArg(args, 'app_id');
+  const versionId = requiredArg(args, 'version_id');
+  const display = screenshotType(args);
+  const deleteExisting = args.delete_existing === true;
+  const dryRun = args.dry_run === true;
+  const rawLocales = args.locales;
+  if (!Array.isArray(rawLocales) || rawLocales.length === 0 || rawLocales.length > 20) {
+    throw new AssistantPluginError(
+      'PLUGIN_ACTION_ARGUMENT_INVALID',
+      'sync_app_screenshots requires 1 to 20 locale entries.',
+      { retryable: false },
+    );
+  }
+  const localeInputs: SyncScreenshotLocaleInput[] = rawLocales.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object') {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        `Invalid locale entry at index ${idx}.`,
+        { retryable: false },
+      );
+    }
+    const record = entry as Record<string, unknown>;
+    const localization_id = requiredArg(record, 'localization_id');
+    const locale = requiredArg(record, 'locale');
+    const file_paths = record.file_paths;
+    if (
+      !Array.isArray(file_paths) ||
+      file_paths.length === 0 ||
+      file_paths.length > 10 ||
+      file_paths.some((fp) => typeof fp !== 'string' || !fp.trim())
+    ) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        `Locale ${locale} requires 1 to 10 non-empty file_paths.`,
+        { retryable: false },
+      );
+    }
+    return { localization_id, locale, file_paths: file_paths as string[] };
+  });
+
+  const results: Array<Record<string, unknown>> = [];
+  let deletedCount = 0;
+  let uploadedCount = 0;
+  let skippedCount = 0;
+  let reorderedLocales = 0;
+  let failedLocales = 0;
+
+  for (const item of localeInputs) {
+    let localeDeleted = 0;
+    let localeUploaded = 0;
+    let localeSkipped = 0;
+    let localeReordered = false;
+    try {
+      const files = [];
+      const seenNames = new Set<string>();
+      for (const filePath of item.file_paths) {
+        const resolved = await screenshotFile(repoRoot, filePath, controllerHome);
+        if (seenNames.has(resolved.name)) {
+          throw new AssistantPluginError(
+            'PLUGIN_ACTION_ARGUMENT_INVALID',
+            `Duplicate screenshot filename ${resolved.name} in locale ${item.locale}.`,
+            { retryable: false },
+          );
+        }
+        seenNames.add(resolved.name);
+        files.push({ filePath, ...resolved });
+      }
+      const desiredByName = new Map(files.map((f) => [f.name, f]));
+      const locId = await verifyScreenshotOwner(config, {
+        app_id: app,
+        version_id: versionId,
+        localization_id: item.localization_id,
+        locale: item.locale,
+      });
+      const existingSet = await findScreenshotSet(config, locId, display, false);
+      const existing = existingSet ? await listScreenshots(config, existingSet) : [];
+
+      const keptByName = new Map<string, AscScreenshotResource>();
+      const stale: AscScreenshotResource[] = [];
+      for (const entry of existing) {
+        const fileName = entry.attributes?.fileName;
+        const desired = fileName ? desiredByName.get(fileName) : undefined;
+        const checksum = entry.attributes?.sourceFileChecksum?.toLowerCase();
+        const state = entry.attributes?.assetDeliveryState?.state;
+        const matchesUsable =
+          Boolean(desired) &&
+          checksum === desired!.md5 &&
+          (state === 'COMPLETE' || state === 'UPLOAD_COMPLETE') &&
+          !keptByName.has(fileName!);
+        if (matchesUsable) {
+          keptByName.set(fileName!, entry);
+        } else {
+          stale.push(entry);
+        }
+      }
+
+      const filesToUpload = files.filter((f) => !keptByName.has(f.name));
+      const plannedSkipped = files.length - filesToUpload.length;
+      if (dryRun) {
+        deletedCount += deleteExisting ? stale.length : 0;
+        uploadedCount += filesToUpload.length;
+        skippedCount += plannedSkipped;
+        results.push({
+          locale: item.locale,
+          localizationId: locId,
+          ok: true,
+          dryRun: true,
+          setId: existingSet ?? null,
+          wouldCreateSet: !existingSet,
+          wouldDeleteIds: deleteExisting ? stale.map((s) => s.id) : [],
+          wouldUpload: filesToUpload.map((f) => ({
+            name: f.name,
+            size: f.bytes.length,
+            sha256: f.sha256,
+          })),
+          wouldSkipCount: plannedSkipped,
+        });
+        continue;
+      }
+
+      if (deleteExisting && stale.length > 0) {
+        for (const staleEntry of stale) {
+          await apiRequest(config, {
+            method: 'DELETE',
+            path: '/v1/appScreenshots/' + encodeURIComponent(staleEntry.id),
+          });
+          localeDeleted += 1;
+          deletedCount += 1;
+        }
+      }
+
+      let activeSetId = existingSet;
+      for (const f of files) {
+        const uploadRes = await uploadOfficialScreenshot(
+          config,
+          {
+            app_id: app,
+            version_id: versionId,
+            localization_id: item.localization_id,
+            locale: item.locale,
+            display_type: display,
+            file_path: f.filePath,
+          },
+          repoRoot,
+          controllerHome,
+        );
+        if (typeof uploadRes.setId === 'string') activeSetId = uploadRes.setId;
+        if (uploadRes.applied === true) {
+          localeUploaded += 1;
+          uploadedCount += 1;
+        } else if (uploadRes.alreadyPresent === true) {
+          localeSkipped += 1;
+          skippedCount += 1;
+        }
+      }
+
+      let finalScreenshots: AscScreenshotResource[] = activeSetId ? await listScreenshots(config, activeSetId) : [];
+      if (activeSetId && finalScreenshots.length > 1) {
+        const allComplete = finalScreenshots.every(
+          (entry) => entry.attributes?.sourceFileChecksum && entry.attributes?.assetDeliveryState?.state === 'COMPLETE',
+        );
+        if (allComplete) {
+          const orderedIds: string[] = [];
+          const used = new Set<string>();
+          for (const f of files) {
+            const match = finalScreenshots.find(
+              (entry) =>
+                !used.has(entry.id) &&
+                entry.attributes?.fileName === f.name &&
+                entry.attributes?.sourceFileChecksum?.toLowerCase() === f.md5,
+            );
+            if (match) {
+              orderedIds.push(match.id);
+              used.add(match.id);
+            }
+          }
+          for (const entry of finalScreenshots) {
+            if (!used.has(entry.id)) {
+              orderedIds.push(entry.id);
+              used.add(entry.id);
+            }
+          }
+          const alreadyOrdered =
+            orderedIds.length === finalScreenshots.length &&
+            orderedIds.every((id, idx) => id === finalScreenshots[idx].id);
+          if (!alreadyOrdered && orderedIds.length === finalScreenshots.length) {
+            await apiRequest(config, {
+              path: '/v1/appScreenshotSets/' + encodeURIComponent(activeSetId) + '/relationships/appScreenshots',
+              method: 'PATCH',
+              body: { data: orderedIds.map((id) => ({ type: 'appScreenshots', id })) },
+            });
+            finalScreenshots = await listScreenshots(config, activeSetId);
+            localeReordered = true;
+            reorderedLocales += 1;
+          }
+        }
+      }
+
+      results.push({
+        locale: item.locale,
+        localizationId: locId,
+        ok: true,
+        setId: activeSetId ?? null,
+        deletedCount: localeDeleted,
+        uploadedCount: localeUploaded,
+        skippedCount: localeSkipped,
+        reordered: localeReordered,
+        finalCount: finalScreenshots.length,
+        screenshots: finalScreenshots.map(safeScreenshot),
+      });
+    } catch (error) {
+      failedLocales += 1;
+      const message = error instanceof Error ? error.message : String(error);
+      results.push({
+        locale: item.locale,
+        localizationId: item.localization_id,
+        ok: false,
+        deletedCount: localeDeleted,
+        uploadedCount: localeUploaded,
+        skippedCount: localeSkipped,
+        reordered: localeReordered,
+        error: message,
+      });
+    }
+  }
+
+  return {
+    dryRun,
+    completed: failedLocales === 0,
+    appId: app,
+    versionId,
+    displayType: display,
+    deleteExisting,
+    totals: {
+      localesProcessed: localeInputs.length,
+      deletedCount,
+      uploadedCount,
+      skippedCount,
+      reorderedLocales,
+      failedLocales,
+    },
+    results,
   };
 }
 

@@ -102,7 +102,7 @@ export function mockResponse(
     };
   if (actionId === 'list_app_screenshots')
     return { setId: stableMockId('screenshot_set', args), data: [], provider: 'mock' };
-  if (actionId === 'upload_app_screenshot' || actionId === 'reorder_app_screenshots')
+  if (actionId === 'upload_app_screenshot' || actionId === 'reorder_app_screenshots' || actionId === 'sync_app_screenshots')
     throw new AssistantPluginError(
       'PLUGIN_ACTION_NOT_SUPPORTED',
       'Mock mode cannot perform screenshot uploads or reordering.',
