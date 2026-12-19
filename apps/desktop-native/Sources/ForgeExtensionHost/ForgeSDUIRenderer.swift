@@ -38,6 +38,8 @@ public struct ForgeSDUIRenderView: View {
           if let badge = document.badge {
             Text(badge)
               .font(.system(size: 10, weight: .medium))
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
               .foregroundStyle(document.tone.foregroundColor)
               .padding(.horizontal, 7)
               .padding(.vertical, 2.5)
@@ -93,11 +95,11 @@ public struct ForgeSDUIRenderView: View {
 
     case .kpiRow(let items):
       let cols = Array(
-        repeating: GridItem(.flexible(minimum: 90), spacing: 8, alignment: .top),
+        repeating: GridItem(.flexible(minimum: 56), spacing: 6, alignment: .top),
         count: min(max(items.count, 1), 4)
       )
       return AnyView(
-        LazyVGrid(columns: cols, spacing: 8) {
+        LazyVGrid(columns: cols, spacing: 6) {
           ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             VStack(alignment: .leading, spacing: 3) {
               Text(item.label)
@@ -109,6 +111,7 @@ public struct ForgeSDUIRenderView: View {
                 .monospacedDigit()
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
               if let delta = item.delta {
                 Text(delta)
                   .font(.system(size: 10, weight: .medium))
@@ -117,7 +120,7 @@ public struct ForgeSDUIRenderView: View {
               }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .padding(.vertical, 8)
             .background(
               Color.primary.opacity(0.035),

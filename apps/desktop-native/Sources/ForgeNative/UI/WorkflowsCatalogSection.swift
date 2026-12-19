@@ -151,7 +151,7 @@ struct WorkflowsCatalogSection: View {
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 8)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
       .background(
         theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.08),
         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -178,7 +178,7 @@ struct WorkflowsCatalogSection: View {
       }
     }
     .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(
       theme.surfaces.controlSecondary.color.opacity(0.42),
       in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
