@@ -513,7 +513,7 @@
 "plugin.service.refreshDiagnostics" = "刷新诊断";
 "plugin.service.connectedDescription" = "外部账号、代码托管、邮件与发布服务";
 "plugin.service.ready" = "已就绪";
-"plugin.service.disabled" = "已禁用";
+"plugin.service.disabled" = "已停用";
 "plugin.service.connectedTitle" = "已连接服务";
 "plugin.service.devEnvTitle" = "开发环境";
 "plugin.service.currentStateHint" = "当前状态（%@ / %@）· 可检查配置或重新检测";

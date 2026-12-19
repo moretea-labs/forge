@@ -35,7 +35,7 @@ final class ForgeClientSettingsRpcController {
     let routing = DetaillessRoutingPolicyStore.shared.policy
 
     var workspaceInfo: [String: Any] = [:]
-    var accessMode = "ask"
+    var accessMode = workspace?.repositoryAccessMode ?? "request"
     if let ws = workspace {
       if let repoId = ws.repoId, !repoId.isEmpty {
         workspaceInfo["repoId"] = repoId
@@ -57,7 +57,7 @@ final class ForgeClientSettingsRpcController {
           "read_repository_access",
           ["repoId": repoId],
           bypassCache: true
-        ), let mode = accessPayload["accessMode"] as? String {
+        ), let mode = NativeWorkspace.repositoryAccessMode(accessPayload, repoId: repoId) {
           accessMode = mode
         }
       }
@@ -190,27 +190,46 @@ final class ForgeClientSettingsRpcController {
     }
 
     if let rawAccess = params["accessMode"] as? String {
-      let normalized = rawAccess.lowercased()
-      guard ["ask", "full_access"].contains(normalized) else {
+      guard let normalized = Self.normalizeAccessMode(rawAccess) else {
         throw ForgeBrowserError.unsupportedAction("Invalid accessMode: \(rawAccess)")
       }
       let targetRepoId = (params["repoId"] as? String) ?? workspace?.repoId
       guard let repoId = targetRepoId, !repoId.isEmpty else {
         throw ForgeBrowserError.unsupportedAction("No active repository for accessMode")
       }
-      _ = try await ForgeBridge.request(
-        "set_repository_access",
-        [
-          "repoId": repoId,
-          "accessMode": normalized,
-        ]
-      )
+      if let ws = workspace, ws.repoId == repoId {
+        let applied = await ws.setRepositoryAccessMode(normalized)
+        guard applied else {
+          throw ForgeBrowserError.unsupportedAction(
+            ws.error ?? "Failed to update repository accessMode"
+          )
+        }
+      } else {
+        _ = try await ForgeBridge.request(
+          "set_repository_access",
+          [
+            "repoId": repoId,
+            "mode": normalized,
+          ]
+        )
+      }
       updated.append("accessMode")
     }
 
     var snapshot = await readAllSettings()
     snapshot["updated"] = updated
     return snapshot
+  }
+
+  nonisolated static func normalizeAccessMode(_ raw: String) -> String? {
+    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "ask", "request":
+      return "request"
+    case "full_access":
+      return "full_access"
+    default:
+      return nil
+    }
   }
 
   private func applyNavigation(_ params: [String: Any]) -> [String: Any] {
@@ -253,8 +272,8 @@ final class ForgeClientSettingsRpcController {
     return """
     [Forge Client Settings RPC]
     You can read or modify any Forge desktop setting or navigate pages directly via the local authenticated JSON-RPC 2.0 server. Read JSON keys "endpoint" and "token" from ~/.forge/runtime/client-browser-host.json and POST JSON-RPC 2.0 to <endpoint> with header "Authorization: Bearer <token>":
-    - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode).
-    - settings.update: accepts any subset of { clientMode: "bot"|"agent", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "ask"|"full_access" }.
+    - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode: "request"|"full_access").
+    - settings.update: accepts any subset of { clientMode: "bot"|"agent", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "request"|"full_access" }.
     - settings.navigate: accepts { destination: "bot"|"requirements"|"workflows"|"project"|"browser"|"knowledge"|"plugins"|"settings", settingsTab?: string, browserAction?: "toggle"|"full"|"open"|"close", url?: string }.
     When the user asks in natural language to inspect or change any Forge setting (including workspace isolation policy, theme, language, mode, model routing, or permissions), call this RPC directly and report the confirmed result.
     """

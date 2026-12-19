@@ -48,7 +48,7 @@ final class PluginServiceDirectoryTests: XCTestCase {
     let disabled = PluginServiceDirectory.actionableStatus(
       for: makePlugin(id: "resend", name: "Resend", enabled: false, ready: false, lifecycle: "disabled", health: "unknown")
     )
-    XCTAssertEqual(disabled.badge, "已禁用")
+    XCTAssertEqual(disabled.badge, "已停用")
     XCTAssertEqual(disabled.repairActionTitle, "重新检查")
     XCTAssertFalse(disabled.needsAttention)
 
@@ -158,6 +158,24 @@ final class PluginServiceDirectoryTests: XCTestCase {
     XCTAssertEqual(
       PluginServiceDirectory.rowSubtitle(for: bare, official: nil, status: bareStatus),
       bareStatus.summary
+    )
+
+    let disabledWithOfficial = makePlugin(
+      id: "custom-design-ext",
+      name: "Custom Design Sync",
+      enabled: false,
+      ready: false,
+      lifecycle: "disabled",
+      health: "unknown"
+    )
+    let disabledStatus = PluginServiceDirectory.actionableStatus(for: disabledWithOfficial)
+    XCTAssertEqual(
+      PluginServiceDirectory.rowSubtitle(
+        for: disabledWithOfficial,
+        official: official,
+        status: disabledStatus
+      ),
+      "实时读取设计节点并同步规范"
     )
   }
 

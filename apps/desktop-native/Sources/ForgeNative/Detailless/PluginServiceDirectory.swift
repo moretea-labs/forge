@@ -230,9 +230,6 @@ enum PluginServiceDirectory {
     if status.needsAttention {
       return status.summary
     }
-    if !plugin.enabled {
-      return status.summary
-    }
     if let desc = localizedDescription(for: plugin, official: official), !desc.isEmpty {
       return desc
     }

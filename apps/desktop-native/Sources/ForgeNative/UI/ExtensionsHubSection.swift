@@ -301,9 +301,10 @@ struct ForgeExtensionsGalleryView: View {
     let component = coordinator.componentsByID[entry.id]
     let subsystem = coordinator.subsystemsByID[entry.id]
     let isHoveringPreview = hoveringPreviewID == entry.id
+    let cardShape = RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
 
     return VStack(alignment: .leading, spacing: 10) {
-      // Top: Title + Version + Quiet Status + Toggle
+      // Top: Title + Quiet Status + Toggle
       HStack(spacing: 6) {
         if entry.enabled && !entry.pendingRestart {
           Circle()
@@ -341,7 +342,7 @@ struct ForgeExtensionsGalleryView: View {
         .help(entry.enabled ? L10n.t("botInlineCard.disable") : L10n.t("activitySchedules.enable"))
       }
 
-      // Middle: Direct clickable component preview (no redundant 预览 button)
+      // Middle: Direct clickable preview well
       ZStack(alignment: .topTrailing) {
         specimenViewport(entry: entry, component: component, subsystem: subsystem)
           .saturation(entry.enabled ? 1.0 : 0.25)
@@ -360,12 +361,12 @@ struct ForgeExtensionsGalleryView: View {
           .foregroundStyle(theme.ink.primary.color)
           .padding(.horizontal, 8)
           .padding(.vertical, 4)
-          .background(theme.surfaces.card.color.opacity(0.92), in: Capsule())
+          .background(theme.surfaces.card.color.opacity(0.94), in: Capsule())
           .overlay(Capsule().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
           .padding(8)
         }
       }
-      .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
       .onHover { hovering in
         hoveringPreviewID =
           hovering ? entry.id : (hoveringPreviewID == entry.id ? nil : hoveringPreviewID)
@@ -378,8 +379,12 @@ struct ForgeExtensionsGalleryView: View {
         }
       }
 
-      // Bottom-right: Restrained secondary controls
+      // Bottom: Version metadata + restrained actions anchored inside card
       HStack(spacing: 6) {
+        Text("v\(entry.activeVersion)")
+          .font(.system(size: 11, weight: .medium, design: .monospaced))
+          .foregroundStyle(theme.ink.tertiary.color)
+
         Spacer(minLength: 0)
 
         let uninstallKey = "\(entry.kind.rawValue):\(entry.id)"
@@ -430,7 +435,10 @@ struct ForgeExtensionsGalleryView: View {
         }
       }
     }
-    .opacity(entry.enabled ? 1.0 : 0.68)
+    .padding(14)
+    .background(theme.surfaces.card.color, in: cardShape)
+    .overlay(cardShape.strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
+    .opacity(entry.enabled ? 1.0 : 0.72)
     .animation(.easeInOut(duration: 0.18), value: entry.enabled)
   }
 
@@ -442,28 +450,33 @@ struct ForgeExtensionsGalleryView: View {
     component: ForgeComponentManifest?,
     subsystem: ForgeSubsystemManifest?
   ) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
     if filterKind == .component,
       let component,
       let payload = ForgeInstalledComponentPreview.syntheticPayload(for: component)
     {
       var previewManifest = component
       let _ = { previewManifest.enabled = true }()
-      ForgeComponentHostBlockView(payload: payload, manifest: previewManifest, showHeader: false)
-        .allowsHitTesting(false)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: 152, alignment: .top)
-        .overlay(alignment: .bottom) {
-          LinearGradient(
-            colors: [.clear, theme.surfaces.warmCanvas.color.opacity(0.95)],
-            startPoint: .top,
-            endPoint: .bottom
-          )
-          .frame(height: 28)
+      ZStack(alignment: .topLeading) {
+        shape.fill(theme.surfaces.canvasRecessed.color.opacity(0.65))
+        ForgeComponentHostBlockView(payload: payload, manifest: previewManifest, showHeader: false)
           .allowsHitTesting(false)
-        }
-        .clipShape(shape)
-        .contentShape(shape)
+          .padding(10)
+          .frame(maxWidth: .infinity, alignment: .topLeading)
+      }
+      .frame(height: 126, alignment: .top)
+      .overlay(alignment: .bottom) {
+        LinearGradient(
+          colors: [.clear, theme.surfaces.canvasRecessed.color.opacity(0.96)],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+        .frame(height: 26)
+        .allowsHitTesting(false)
+      }
+      .clipShape(shape)
+      .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5))
+      .contentShape(shape)
     } else {
       let summaryText: String = {
         if let desc = subsystem?.description.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -482,18 +495,17 @@ struct ForgeExtensionsGalleryView: View {
       let grantedPermissionsCount = subsystem?.permissions?.allowedCapabilities.count ?? 0
 
       ZStack(alignment: .topLeading) {
-        shape.fill(theme.surfaces.canvasRecessed.color)
+        shape.fill(theme.surfaces.canvasRecessed.color.opacity(0.65))
 
         VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 6) {
             ForgeIcon(
               systemName: filterKind == .component ? "square.grid.2x2" : "square.stack.3d.up",
-              size: 16
+              size: 15
             )
             .foregroundStyle(
               entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color
             )
-            ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .neutral)
             if linkedCount > 0 {
               ForgeMetaBadge(
                 text: L10n.t("extensionsHub.linkedComponentsCount", "\(linkedCount)"),
@@ -520,8 +532,8 @@ struct ForgeExtensionsGalleryView: View {
         .padding(12)
       }
       .frame(height: 92)
-      .overlay(shape.strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
-      .contentShape(Rectangle())
+      .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5))
+      .contentShape(shape)
     }
   }
 

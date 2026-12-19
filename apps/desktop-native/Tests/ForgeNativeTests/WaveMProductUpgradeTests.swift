@@ -116,4 +116,11 @@ final class WaveMProductUpgradeTests: XCTestCase {
     let plain = TaskAcceptanceSectionView.humanizedEvidenceLabel(for: "swift test passed (416/416)")
     XCTAssertEqual(plain, "swift test passed (416/416)")
   }
+
+  func testAccessModeNormalizationSupportsAskAliasAndCanonicalModes() {
+    XCTAssertEqual(ForgeClientSettingsRpcController.normalizeAccessMode("request"), "request")
+    XCTAssertEqual(ForgeClientSettingsRpcController.normalizeAccessMode("ask"), "request")
+    XCTAssertEqual(ForgeClientSettingsRpcController.normalizeAccessMode("FULL_ACCESS"), "full_access")
+    XCTAssertNil(ForgeClientSettingsRpcController.normalizeAccessMode("invalid"))
+  }
 }
