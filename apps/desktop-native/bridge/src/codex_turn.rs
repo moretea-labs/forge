@@ -311,16 +311,15 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         .to_string();
 
     // Serialize codex_chatgpt turns & reuse warm codex app-server to prevent unbounded CPU/process spikes.
+    if *cancel_receiver.borrow() { return Err("FORGE_DESKTOP_API_TURN_CANCELLED".into()); }
     let mut pool_guard = loop {
         tokio::select! {
-            _ = cancel_receiver.changed() => {
-                if *cancel_receiver.borrow() {
-                    return Err("FORGE_DESKTOP_API_TURN_CANCELLED".into());
-                }
+            biased;
+            changed = cancel_receiver.changed() => {
+                if *cancel_receiver.borrow() { return Err("FORGE_DESKTOP_API_TURN_CANCELLED".into()); }
+                if changed.is_err() { break codex_app_server_pool().lock().await; }
             }
-            guard = codex_app_server_pool().lock() => {
-                break guard;
-            }
+            guard = codex_app_server_pool().lock() => break guard,
         }
     };
 
@@ -342,34 +341,29 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
         last_effect_request_id: Option<&str>,
     ) -> Result<Value, String> {
+        let mut cancel_closed = false;
         loop {
-            tokio::select! {
-                _ = cancel_receiver.changed() => {
-                    if *cancel_receiver.borrow() {
-                        return Err(contextualize_api_turn_error(
-                            "FORGE_DESKTOP_API_TURN_CANCELLED".into(),
-                            last_effect_request_id,
-                        ));
-                    }
-                }
-                line = lines.next_line() => {
-                    match line {
-                        Ok(Some(text)) => {
-                            if text.trim().is_empty() { continue; }
-                            let parsed: Value = serde_json::from_str(&text)
-                                .map_err(|_| "FORGE_DESKTOP_CODEX_PROTOCOL_INVALID".to_string())?;
-                            return Ok(parsed);
+            if *cancel_receiver.borrow() {
+                return Err(contextualize_api_turn_error("FORGE_DESKTOP_API_TURN_CANCELLED".into(), last_effect_request_id));
+            }
+            let line = if cancel_closed { lines.next_line().await } else {
+                tokio::select! {
+                    biased;
+                    changed = cancel_receiver.changed() => {
+                        if *cancel_receiver.borrow() {
+                            return Err(contextualize_api_turn_error("FORGE_DESKTOP_API_TURN_CANCELLED".into(), last_effect_request_id));
                         }
-                        Ok(None) => return Err(contextualize_api_turn_error(
-                            "FORGE_DESKTOP_CODEX_DISCONNECTED".into(),
-                            last_effect_request_id,
-                        )),
-                        Err(_) => return Err(contextualize_api_turn_error(
-                            "FORGE_DESKTOP_CODEX_READ_FAILED".into(),
-                            last_effect_request_id,
-                        )),
+                        if changed.is_err() { cancel_closed = true; }
+                        continue;
                     }
+                    line = lines.next_line() => line,
                 }
+            };
+            match line {
+                Ok(Some(text)) if text.trim().is_empty() => continue,
+                Ok(Some(text)) => return serde_json::from_str(&text).map_err(|_| "FORGE_DESKTOP_CODEX_PROTOCOL_INVALID".to_string()),
+                Ok(None) => return Err(contextualize_api_turn_error("FORGE_DESKTOP_CODEX_DISCONNECTED".into(), last_effect_request_id)),
+                Err(_) => return Err(contextualize_api_turn_error("FORGE_DESKTOP_CODEX_READ_FAILED".into(), last_effect_request_id)),
             }
         }
     }
@@ -495,8 +489,13 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
             list_raw.push('\n');
             if stdin.write_all(list_raw.as_bytes()).await.is_ok() && stdin.flush().await.is_ok() {
                 loop {
-                    let Ok(msg) = read_rpc_message(&mut lines, cancel_receiver, None).await else {
-                        break;
+                    let msg = match read_rpc_message(&mut lines, cancel_receiver, None).await {
+                        Ok(msg) => msg,
+                        Err(err) if err.starts_with("FORGE_DESKTOP_API_TURN_CANCELLED") => {
+                            let _ = child.kill().await;
+                            return Err(err);
+                        }
+                        Err(_) => break,
                     };
                     if msg.get("id").and_then(Value::as_u64) == Some(model_list_id) && msg.get("method").is_none() {
                         if let Some(items) = msg.pointer("/result/data").and_then(Value::as_array) {

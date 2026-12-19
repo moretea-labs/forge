@@ -368,6 +368,214 @@ fn codex_turn_effectful_err_and_unknown_outcome_abort_with_reconciliation() {
     });
 }
 
+struct FakeCodexModelListHangHarness {
+    dir: PathBuf,
+    log_path: PathBuf,
+    prev_env: Option<String>,
+}
+
+impl FakeCodexModelListHangHarness {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("forge-codex-cancel-test-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create fake codex cancel temp dir");
+        let log_path = dir.join("rpc.log");
+        let script_path = dir.join("fake-codex-hang.py");
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, sys, time
+
+if "login" in sys.argv and "status" in sys.argv:
+    print("Logged in using ChatGPT", flush=True)
+    sys.exit(0)
+
+log_path = {log_path:?}
+
+def log(line):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+        f.flush()
+
+def send(obj):
+    print(json.dumps(obj), flush=True)
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method:
+        log("METHOD:" + method)
+    if method == "initialize":
+        send({{"id": req_id, "result": {{}}}})
+    elif method == "model/list":
+        # Hang until killed by cancellation
+        time.sleep(30)
+"#,
+            log_path = log_path.to_string_lossy(),
+        );
+        fs::write(&script_path, script).expect("write fake codex hang script");
+        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755))
+            .expect("chmod fake codex hang script");
+        let prev_env = env::var("FORGE_CODEX_EXECUTABLE").ok();
+        env::set_var("FORGE_CODEX_EXECUTABLE", &script_path);
+        Self { dir, log_path, prev_env }
+    }
+
+    fn read_log(&self) -> String {
+        fs::read_to_string(&self.log_path).unwrap_or_default()
+    }
+}
+
+impl Drop for FakeCodexModelListHangHarness {
+    fn drop(&mut self) {
+        if let Some(ref prev) = self.prev_env {
+            env::set_var("FORGE_CODEX_EXECUTABLE", prev);
+        } else {
+            env::remove_var("FORGE_CODEX_EXECUTABLE");
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn codex_turn_cancellation_during_model_list_and_seen_watch_state_aborts() {
+    let _guard = codex_test_env_lock().lock().unwrap();
+    tauri::async_runtime::block_on(async {
+        shutdown_warm_codex_app_server().await;
+        *codex_login_cache().write().await = None;
+
+        // 1. Pre-cancelled watch::Receiver with already-seen true value aborts immediately before spawning
+        {
+            let harness = FakeCodexModelListHangHarness::new();
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Ok(json!({ "ok": true }))),
+                cancel_on_tool: None,
+            };
+            let (tx, mut cancel) = tokio::sync::watch::channel(false);
+            tx.send(true).expect("send pre-cancel");
+            let _ = cancel.borrow_and_update(); // mark true as already seen
+            let mut session = None;
+            let err = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                run_codex_chatgpt_turn(
+                    &host,
+                    &[json!({ "role": "user", "content": "Already cancelled" })],
+                    "system",
+                    &[],
+                    &mut session,
+                    None,
+                    None,
+                    "conv-codex-precancel".into(),
+                    false,
+                    false,
+                    &mut cancel,
+                ),
+            )
+            .await
+            .expect("pre-cancelled turn must not hang")
+            .unwrap_err();
+            assert_eq!(err, "FORGE_DESKTOP_API_TURN_CANCELLED");
+            assert!(
+                harness.read_log().is_empty(),
+                "pre-cancelled turn must not spawn or message codex app-server: {}",
+                harness.read_log()
+            );
+            assert!(codex_app_server_pool().lock().await.is_none());
+        }
+
+        // 2. Cancellation while model/list is in flight propagates FORGE_DESKTOP_API_TURN_CANCELLED
+        {
+            let harness = FakeCodexModelListHangHarness::new();
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Ok(json!({ "ok": true }))),
+                cancel_on_tool: None,
+            };
+            let (tx, mut cancel) = tokio::sync::watch::channel(false);
+            let log_path = harness.log_path.clone();
+            let cancel_task = tokio::spawn(async move {
+                for _ in 0..100 {
+                    if fs::read_to_string(&log_path)
+                        .unwrap_or_default()
+                        .contains("METHOD:model/list")
+                    {
+                        let _ = tx.send(true);
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                let _ = tx.send(true);
+            });
+            let mut session = None;
+            let err = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                run_codex_chatgpt_turn(
+                    &host,
+                    &[json!({ "role": "user", "content": "Cancel during model/list" })],
+                    "system",
+                    &[],
+                    &mut session,
+                    None,
+                    None,
+                    "conv-codex-cancel-modellist".into(),
+                    false,
+                    false,
+                    &mut cancel,
+                ),
+            )
+            .await
+            .expect("cancel during model/list must abort promptly")
+            .unwrap_err();
+            let _ = cancel_task.await;
+            assert_eq!(err, "FORGE_DESKTOP_API_TURN_CANCELLED");
+            let log = harness.read_log();
+            assert!(log.contains("METHOD:model/list"), "expected model/list to start: {log}");
+            assert!(!log.contains("METHOD:thread/start"), "cancelled turn must not proceed to thread/start: {log}");
+            assert!(!log.contains("METHOD:turn/start"), "cancelled turn must not proceed to turn/start: {log}");
+            assert!(codex_app_server_pool().lock().await.is_none());
+        }
+
+        // 3. Subsequent normal turn recovers cleanly on a fresh app-server
+        {
+            let _harness = FakeCodexHarness::new("forge_mcp_servers", json!({}));
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Ok(json!({ "ok": true, "result": { "servers": [] } }))),
+                cancel_on_tool: None,
+            };
+            let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+            let mut session = None;
+            let res = run_codex_chatgpt_turn(
+                &host,
+                &[json!({ "role": "user", "content": "Post-cancel turn" })],
+                "system",
+                &[],
+                &mut session,
+                None,
+                None,
+                "conv-codex-post-cancel".into(),
+                false,
+                false,
+                &mut cancel,
+            )
+            .await
+            .expect("normal turn after model/list cancellation should succeed");
+            assert_eq!(res["output"], "Codex handled reply");
+            assert!(codex_app_server_pool().lock().await.is_some());
+        }
+
+        shutdown_warm_codex_app_server().await;
+        *codex_login_cache().write().await = None;
+    });
+}
+
 struct CodexSequenceTestHost {
     progress: StdMutex<Vec<Value>>,
     responses: StdMutex<std::collections::VecDeque<Result<Value, String>>>,
