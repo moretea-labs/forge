@@ -11,6 +11,10 @@ use std::{
 
 pub(crate) const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
 const MCP_MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+const MCP_DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 90;
+const MCP_MAX_REQUEST_TIMEOUT_SECS: u64 = 135;
+const MCP_REQUEST_TIMEOUT_HEADROOM_MS: u64 = 10_000;
+const MCP_ERROR_DETAIL_MAX_CHARS: usize = 512;
 static REQUEST_ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn request_id(prefix: &str) -> String {
@@ -157,8 +161,132 @@ pub(crate) fn is_idempotent_mcp_call(name: &str, arguments: &Value) -> bool {
                     | "list_event_rules"
                     | "get_config"
             ) || (cap == "controller.cognition" && matches!(action, "get" | "recall" | "audit"))
+                || (cap == "controller.extensions"
+                    && matches!(
+                        action,
+                        "list_mcp_servers"
+                            | "list_mcp_tools"
+                            | "probe_mcp_server"
+                            | "query_subsystem"
+                    ))
         }
         _ => false,
+    }
+}
+
+pub(crate) fn resolve_mcp_request_timeout(arguments: &Value) -> std::time::Duration {
+    let default_ms = MCP_DEFAULT_REQUEST_TIMEOUT_SECS * 1_000;
+    let max_ms = MCP_MAX_REQUEST_TIMEOUT_SECS * 1_000;
+    let requested_ms = [
+        "/arguments/timeoutMs",
+        "/arguments/timeout_ms",
+        "/timeoutMs",
+        "/timeout_ms",
+        "/wait_ms",
+        "/arguments/wait_ms",
+    ]
+    .iter()
+    .find_map(|pointer| arguments.pointer(pointer).and_then(Value::as_u64));
+    match requested_ms {
+        Some(ms) => {
+            let with_headroom = ms.saturating_add(MCP_REQUEST_TIMEOUT_HEADROOM_MS);
+            std::time::Duration::from_millis(with_headroom.clamp(default_ms, max_ms))
+        }
+        None => std::time::Duration::from_secs(MCP_DEFAULT_REQUEST_TIMEOUT_SECS),
+    }
+}
+
+fn extract_content_text(value: &Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        let trimmed = text.trim();
+        return (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    let items = value.as_array()?;
+    let mut parts = Vec::new();
+    for item in items {
+        let text = if let Some(raw) = item.as_str() {
+            Some(raw)
+        } else if matches!(item.get("type").and_then(Value::as_str), None | Some("text")) {
+            item.get("text").and_then(Value::as_str)
+        } else {
+            None
+        };
+        if let Some(trimmed) = text.map(str::trim).filter(|s| !s.is_empty()) {
+            parts.push(trimmed);
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("; "))
+    }
+}
+
+fn bound_diagnostic_text(raw: &str, max_chars: usize) -> String {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = normalized.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...")
+    } else {
+        prefix
+    }
+}
+
+pub(crate) fn extract_mcp_error_detail(result: &Value, error_prefix: &str) -> String {
+    if let Some(code) = result
+        .pointer("/structuredContent/error/code")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        return code.to_string();
+    }
+
+    let detail = result
+        .pointer("/structuredContent/content")
+        .and_then(extract_content_text)
+        .or_else(|| {
+            result
+                .pointer("/structuredContent/error/message")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            result
+                .pointer("/structuredContent/message")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| result.get("content").and_then(extract_content_text))
+        .map(|text| bound_diagnostic_text(&text, MCP_ERROR_DETAIL_MAX_CHARS))
+        .filter(|text| !text.is_empty());
+
+    let server_id = result
+        .pointer("/structuredContent/id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tool_name = result
+        .pointer("/structuredContent/toolName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let target = match (server_id, tool_name) {
+        (Some(id), Some(tool)) => Some(format!("{id}.{tool}")),
+        (Some(id), None) => Some(id.to_string()),
+        (None, Some(tool)) => Some(tool.to_string()),
+        (None, None) => None,
+    };
+
+    match (target, detail) {
+        (Some(ctx), Some(msg)) => format!("{error_prefix}_TOOL_FAILED ({ctx}): {msg}"),
+        (None, Some(msg)) => format!("{error_prefix}_TOOL_FAILED: {msg}"),
+        (Some(ctx), None) => format!("{error_prefix}_TOOL_FAILED ({ctx})"),
+        (None, None) => format!("{error_prefix}_TOOL_FAILED"),
     }
 }
 
@@ -175,7 +303,7 @@ fn shared_mcp_http_client(error_prefix: &str) -> Result<&'static reqwest::Client
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(90))
+                .timeout(std::time::Duration::from_secs(MCP_MAX_REQUEST_TIMEOUT_SECS))
                 .redirect(reqwest::redirect::Policy::none())
                 .pool_max_idle_per_host(12)
                 .build()
@@ -350,7 +478,7 @@ async fn invoke_mcp_tools_call(
         version,
         session_id,
     )
-    .timeout(std::time::Duration::from_secs(90))
+    .timeout(resolve_mcp_request_timeout(arguments))
     .send()
     .await
     .map_err(|err| {
@@ -401,13 +529,10 @@ async fn invoke_mcp_tools_call(
         .get("result")
         .ok_or_else(|| McpCallFailure::Other(format!("{error_prefix}_RESULT_MISSING")))?;
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
-        if let Some(code) = result
-            .pointer("/structuredContent/error/code")
-            .and_then(Value::as_str)
-        {
-            return Err(McpCallFailure::Other(code.to_string()));
-        }
-        return Err(McpCallFailure::Other(format!("{error_prefix}_TOOL_FAILED")));
+        return Err(McpCallFailure::Other(extract_mcp_error_detail(
+            result,
+            error_prefix,
+        )));
     }
     if let Some(structured) = result.get("structuredContent") {
         return Ok(structured.clone());

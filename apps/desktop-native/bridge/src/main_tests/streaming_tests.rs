@@ -442,6 +442,141 @@ fn parse_mcp_json_and_sse_replies() {
         "rh_inbox",
         &json!({"operation": "list"})
     ));
+    for action in [
+        "list_mcp_servers",
+        "list_mcp_tools",
+        "probe_mcp_server",
+        "query_subsystem",
+    ] {
+        assert!(
+            mcp_client::is_idempotent_mcp_call(
+                "capability_execute",
+                &json!({"capability_id": "controller.extensions", "action": action})
+            ),
+            "expected controller.extensions.{action} to be idempotent"
+        );
+    }
+    for action in ["call_mcp_tool", "invoke_subsystem"] {
+        assert!(
+            !mcp_client::is_idempotent_mcp_call(
+                "capability_execute",
+                &json!({"capability_id": "controller.extensions", "action": action})
+            ),
+            "expected controller.extensions.{action} to be non-idempotent"
+        );
+    }
+}
+
+#[test]
+fn extract_mcp_error_detail_preserves_codes_and_surfaces_external_diagnostics() {
+    // Preserves exact /structuredContent/error/code unchanged
+    let coded = json!({
+        "isError": true,
+        "structuredContent": {
+            "error": { "code": "FORGE_APPROVAL_REQUIRED", "message": "Human approval needed" }
+        }
+    });
+    assert_eq!(
+        mcp_client::extract_mcp_error_detail(&coded, "FORGE_DESKTOP_RUNTIME"),
+        "FORGE_APPROVAL_REQUIRED"
+    );
+
+    // Extracts remote external MCP text diagnostics from structuredContent.content with id.toolName
+    let external = json!({
+        "isError": true,
+        "structuredContent": {
+            "id": "vercel",
+            "toolName": "get_project",
+            "readOnly": true,
+            "isError": true,
+            "content": [
+                { "type": "text", "text": "Project not found" },
+                { "type": "text", "text": "Check teamId" }
+            ]
+        },
+        "content": [{ "type": "text", "text": "{\"raw\":\"ignored when structuredContent.content exists\"}" }]
+    });
+    assert_eq!(
+        mcp_client::extract_mcp_error_detail(&external, "FORGE_DESKTOP_RUNTIME"),
+        "FORGE_DESKTOP_RUNTIME_TOOL_FAILED (vercel.get_project): Project not found; Check teamId"
+    );
+
+    // Falls back to structuredContent.error.message and structuredContent.message
+    let err_msg = json!({
+        "isError": true,
+        "structuredContent": { "error": { "message": "Upstream timeout" } }
+    });
+    assert_eq!(
+        mcp_client::extract_mcp_error_detail(&err_msg, "FORGE_DESKTOP_RUNTIME"),
+        "FORGE_DESKTOP_RUNTIME_TOOL_FAILED: Upstream timeout"
+    );
+    let top_msg = json!({
+        "isError": true,
+        "structuredContent": { "message": "Rate limit exceeded" }
+    });
+    assert_eq!(
+        mcp_client::extract_mcp_error_detail(&top_msg, "FORGE_DESKTOP_RUNTIME"),
+        "FORGE_DESKTOP_RUNTIME_TOOL_FAILED: Rate limit exceeded"
+    );
+
+    // Falls back to top-level result.content when structuredContent has no diagnostics
+    let top_content = json!({
+        "isError": true,
+        "content": [{ "type": "text", "text": "Invalid query syntax" }]
+    });
+    assert_eq!(
+        mcp_client::extract_mcp_error_detail(&top_content, "FORGE_DESKTOP_RUNTIME"),
+        "FORGE_DESKTOP_RUNTIME_TOOL_FAILED: Invalid query syntax"
+    );
+
+    // Bounds oversized diagnostics cleanly on char boundaries
+    let huge = "x".repeat(800);
+    let bounded = mcp_client::extract_mcp_error_detail(
+        &json!({ "isError": true, "content": [{ "type": "text", "text": huge }] }),
+        "FORGE_DESKTOP_RUNTIME",
+    );
+    assert!(bounded.starts_with("FORGE_DESKTOP_RUNTIME_TOOL_FAILED: "));
+    assert!(bounded.ends_with("..."));
+    assert!(bounded.len() < 600);
+
+    // Empty fallback preserves bare prefix
+    assert_eq!(
+        mcp_client::extract_mcp_error_detail(&json!({ "isError": true }), "FORGE_DESKTOP_RUNTIME"),
+        "FORGE_DESKTOP_RUNTIME_TOOL_FAILED"
+    );
+}
+
+#[test]
+fn resolve_mcp_request_timeout_derives_and_clamps_bounds() {
+    use std::time::Duration;
+    assert_eq!(
+        mcp_client::resolve_mcp_request_timeout(&json!({})),
+        Duration::from_secs(90)
+    );
+    assert_eq!(
+        mcp_client::resolve_mcp_request_timeout(&json!({ "arguments": { "timeoutMs": 30_000 } })),
+        Duration::from_secs(90)
+    );
+    assert_eq!(
+        mcp_client::resolve_mcp_request_timeout(&json!({ "arguments": { "timeoutMs": 120_000 } })),
+        Duration::from_secs(130)
+    );
+    assert_eq!(
+        mcp_client::resolve_mcp_request_timeout(&json!({ "timeoutMs": 95_000 })),
+        Duration::from_secs(105)
+    );
+    assert_eq!(
+        mcp_client::resolve_mcp_request_timeout(&json!({ "timeout_ms": 100_000 })),
+        Duration::from_secs(110)
+    );
+    assert_eq!(
+        mcp_client::resolve_mcp_request_timeout(&json!({ "wait_ms": 110_000 })),
+        Duration::from_secs(120)
+    );
+    assert_eq!(
+        mcp_client::resolve_mcp_request_timeout(&json!({ "arguments": { "timeoutMs": 300_000 } })),
+        Duration::from_secs(135)
+    );
 }
 
 
