@@ -153,6 +153,8 @@ struct WorkflowFlowCanvasPane: View {
               Text(workflow.displayTitle)
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(theme.ink.primary.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
               ForgeMetaBadge(
                 text: workflow.isActive ? L10n.t("enum.workflowFilterTab.active") : L10n.t("enum.workflowFilterTab.inactive"),
                 tone: workflow.isActive ? .positive : .neutral,
@@ -187,6 +189,7 @@ struct WorkflowFlowCanvasPane: View {
               .buttonStyle(.forgePrimary)
             }
           }
+          .fixedSize(horizontal: true, vertical: false)
         },
         bottomLeadingOverlay: {
           if let inspectedNode {

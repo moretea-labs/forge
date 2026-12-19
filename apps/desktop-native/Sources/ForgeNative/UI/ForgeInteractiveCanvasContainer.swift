@@ -111,11 +111,15 @@ struct ForgeInteractiveCanvasContainer<
               }
           )
 
-        // 4. Transformed world content
-        content()
-          .frame(width: contentSize.width, height: contentSize.height, alignment: .topLeading)
-          .scaleEffect(controller.zoom, anchor: .topLeading)
-          .offset(x: controller.offset.width, y: controller.offset.height)
+        // 4. Transformed world content — strictly bounded to viewport so wide graphs never inflate ZStack/overlays
+        ZStack(alignment: .topLeading) {
+          content()
+            .frame(width: contentSize.width, height: contentSize.height, alignment: .topLeading)
+            .scaleEffect(controller.zoom, anchor: .topLeading)
+            .offset(x: controller.offset.width, y: controller.offset.height)
+        }
+        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        .clipped()
 
         // 5. Native macOS scrollWheel / magnify / keyboard monitor (non-blocking hit test)
         ForgeCanvasEventMonitorView(
@@ -158,7 +162,9 @@ struct ForgeInteractiveCanvasContainer<
           }
           .padding(12)
         }
+        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
       }
+      .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
       .onAppear {
         syncSizes(geo.size)
       }

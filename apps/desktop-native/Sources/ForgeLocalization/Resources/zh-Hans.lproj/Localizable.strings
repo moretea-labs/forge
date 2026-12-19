@@ -2043,6 +2043,7 @@
 "workflow.catalog.missingDependencyFormat" = "缺少依赖：%@";
 "workflow.catalog.configureEllipsis" = "配置…";
 "workflow.catalog.bindingRequired" = "需绑定";
+"workflow.catalog.viewAllCount" = "查看全部 %@ 项";
 "workflow.workspace.enabledRatio" = "%@ / %@ 已启用";
 "workflow.workspace.uninstallWarning" = "卸载后将移除该工作流包配置，相关定时任务需单独处理。";
 "workflow.workspace.installPackageEllipsis" = "安装工作流包…";

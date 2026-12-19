@@ -33,17 +33,34 @@ struct WorkflowsCatalogSection: View {
     title: String,
     items: [DetaillessActivityItem],
     symbol: String,
-    tone: ForgeNeutralTone
+    tone: ForgeNeutralTone,
+    maxVisible: Int? = nil,
+    onViewAll: (() -> Void)? = nil
   ) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(title)
-        .font(.system(size: 13.5, weight: .semibold))
-        .foregroundStyle(theme.ink.primary.color)
+    let displayedItems = maxVisible.map { Array(items.prefix($0)) } ?? items
+    let hasOverflow = maxVisible.map { items.count > $0 } ?? false
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Text(title)
+          .font(.system(size: 13.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        Spacer(minLength: 0)
+        if hasOverflow, let onViewAll {
+          Button(action: onViewAll) {
+            HStack(spacing: 4) {
+              Text(L10n.t("workflow.catalog.viewAllCount", "\(items.count)"))
+                .font(.system(size: 12, weight: .medium))
+              ForgeIcon(.chevronRight, size: 11)
+            }
+          }
+          .buttonStyle(.forgeGhost)
+        }
+      }
       LazyVGrid(
         columns: [GridItem(.adaptive(minimum: 320, maximum: 520), spacing: 18)],
         spacing: 6
       ) {
-        ForEach(items) { item in
+        ForEach(displayedItems) { item in
           ForgeOpenGridItem(
             title: item.title,
             subtitle: item.blocker ?? item.stageSummary,
@@ -94,7 +111,11 @@ struct WorkflowsCatalogSection: View {
             title: L10n.t("task.status.needsMyAttention"),
             items: needsAttentionItems,
             symbol: "exclamationmark.circle",
-            tone: .caution
+            tone: .caution,
+            maxVisible: 4,
+            onViewAll: {
+              ForgeWindowRouter.shared.navigate(to: .requirements)
+            }
           )
         }
       }

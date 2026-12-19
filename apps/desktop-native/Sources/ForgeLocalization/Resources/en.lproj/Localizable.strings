@@ -2043,6 +2043,7 @@
 "workflow.catalog.missingDependencyFormat" = "Missing dependency: %@";
 "workflow.catalog.configureEllipsis" = "Configure…";
 "workflow.catalog.bindingRequired" = "Binding Required";
+"workflow.catalog.viewAllCount" = "View all %@";
 "workflow.workspace.enabledRatio" = "%@ / %@ Enabled";
 "workflow.workspace.uninstallWarning" = "Uninstalling removes this workflow package's configuration. Related schedules must be managed separately.";
 "workflow.workspace.installPackageEllipsis" = "Install Workflow Package…";
