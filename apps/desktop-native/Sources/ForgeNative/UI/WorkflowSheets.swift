@@ -38,13 +38,23 @@ struct WorkflowConfigSheet: View {
           .foregroundStyle(theme.semantic.decision.color)
       }
 
+      let sduiRaw = detail?.configUiJSON ?? workflow.configUiJSON
+      let schema = detail?.configSchema ?? workflow.configSchema
+      let bindingsContract = detail?.bindingsContract ?? workflow.bindingsContract
+      let perms = detail?.permissions ?? workflow.permissions
+      let hasEditableConfig = !schema.isEmpty || !bindingsContract.isEmpty
+      let hasAnyDeclarations = hasEditableConfig || !perms.isEmpty || sduiRaw != nil
+
       if loading {
         ProgressView(L10n.t("workflow.sheets.loadingManifestAndConfig"))
-          .frame(maxWidth: .infinity, minHeight: 160)
+          .frame(maxWidth: .infinity, minHeight: 120)
+      } else if !hasAnyDeclarations {
+        ForgeInlineEmptyNotice(L10n.t("workflow.sheets.noExtraDeclarations"))
+          .padding(.vertical, 8)
       } else {
         ForgeScrollView {
           VStack(alignment: .leading, spacing: 18) {
-            if let sduiRaw = detail?.configUiJSON ?? workflow.configUiJSON,
+            if let sduiRaw,
               let sduiDoc = ForgeSDUIDocument.parse(payloadJSON: sduiRaw)
             {
               ForgeOpenSection(L10n.t("workflow.sheets.manifestPanelSdui")) {
@@ -58,7 +68,6 @@ struct WorkflowConfigSheet: View {
               }
             }
 
-            let schema = detail?.configSchema ?? workflow.configSchema
             if !schema.isEmpty {
               ForgeOpenSection(L10n.t("workflow.sheets.dynamicParameters")) {
                 ForgeListContainer {
@@ -71,7 +80,6 @@ struct WorkflowConfigSheet: View {
               }
             }
 
-            let bindingsContract = detail?.bindingsContract ?? workflow.bindingsContract
             if !bindingsContract.isEmpty {
               ForgeOpenSection(L10n.t("workflow.sheets.credentialsAndBindings")) {
                 ForgeListContainer {
@@ -85,25 +93,14 @@ struct WorkflowConfigSheet: View {
               }
             }
 
-            let perms = detail?.permissions ?? workflow.permissions
             if !perms.isEmpty {
               ForgeOpenSection(L10n.t("workflow.sheets.declaredPermissions"), showTopDivider: true) {
-                LazyVGrid(
-                  columns: [GridItem(.adaptive(minimum: 110), spacing: 6, alignment: .leading)],
-                  alignment: .leading,
-                  spacing: 6
-                ) {
+                ForgeFlowLayout(alignment: .leading, spacing: 6) {
                   ForEach(perms, id: \.self) { perm in
                     ForgeMetaBadge(text: perm, tone: .neutral)
                   }
                 }
               }
-            }
-
-            if schema.isEmpty && bindingsContract.isEmpty && perms.isEmpty
-              && (detail?.configUiJSON ?? workflow.configUiJSON) == nil
-            {
-              ForgeInlineEmptyNotice(L10n.t("workflow.sheets.noExtraDeclarations"))
             }
           }
           .padding(.vertical, 4)
@@ -119,13 +116,15 @@ struct WorkflowConfigSheet: View {
 
         Spacer()
 
-        Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("workflow.sheets.saveConfig")) {
-          Task { await save() }
+        if hasEditableConfig {
+          Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("workflow.sheets.saveConfig")) {
+            Task { await save() }
+          }
+          .buttonStyle(.forgePrimary)
+          .keyboardShortcut(.return, modifiers: .command)
+          .help(L10n.t("workflow.sheets.saveConfigShortcut"))
+          .disabled(loading || saving)
         }
-        .buttonStyle(.forgePrimary)
-        .keyboardShortcut(.return, modifiers: .command)
-        .help(L10n.t("workflow.sheets.saveConfigShortcut"))
-        .disabled(loading || saving)
       }
     }
     .padding(20)

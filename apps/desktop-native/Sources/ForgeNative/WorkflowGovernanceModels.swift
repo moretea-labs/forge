@@ -51,14 +51,14 @@ enum WorkflowConfigValue: Equatable {
   }
 
   static func fromAny(_ raw: Any) -> WorkflowConfigValue {
-    if let b = raw as? Bool {
-      return .bool(b)
-    }
     if let num = raw as? NSNumber {
       if CFGetTypeID(num) == CFBooleanGetTypeID() {
         return .bool(num.boolValue)
       }
       return .number(num.doubleValue)
+    }
+    if let b = raw as? Bool {
+      return .bool(b)
     }
     if let s = raw as? String {
       return .string(s)

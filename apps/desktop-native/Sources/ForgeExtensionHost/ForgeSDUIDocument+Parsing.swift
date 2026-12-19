@@ -346,8 +346,13 @@ extension ForgeSDUIDocument {
 
   static func stringify(_ raw: Any) -> String {
     if let s = raw as? String { return s }
+    if let n = raw as? NSNumber {
+      if CFGetTypeID(n) == CFBooleanGetTypeID() {
+        return n.boolValue ? "true" : "false"
+      }
+      return n.stringValue
+    }
     if let b = raw as? Bool { return b ? "true" : "false" }
-    if let n = raw as? NSNumber { return n.stringValue }
     if raw is NSNull { return "—" }
     if JSONSerialization.isValidJSONObject(raw),
       let data = try? JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys]),

@@ -131,7 +131,7 @@ struct BotEmptyHeroView: View {
         .multilineTextAlignment(.center)
         .lineLimit(2)
 
-      BotStarterFlowLayout(spacing: 8) {
+      ForgeFlowLayout(alignment: .center, spacing: 8) {
         ForEach(starterSuggestions) { item in
           let hovering = hoveredStarterId == item.id
           Button {
@@ -324,8 +324,9 @@ struct BotUserMessageRow: View {
   }
 }
 
-/// Centered wrapping flow layout for Bot empty-hero starter pills so narrow windows never clip labels.
-private struct BotStarterFlowLayout: Layout {
+/// Wrapping flow layout for badges and starter pills so long labels wrap cleanly without overlapping.
+struct ForgeFlowLayout: Layout {
+  var alignment: HorizontalAlignment = .leading
   var spacing: CGFloat = 8
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -343,7 +344,12 @@ private struct BotStarterFlowLayout: Layout {
     let rows = arrangeRows(maxWidth: bounds.width, subviews: subviews)
     var y = bounds.minY
     for row in rows {
-      var x = bounds.minX + max(0, (bounds.width - row.width) / 2)
+      let leadingOffset: CGFloat = switch alignment {
+      case .center: max(0, (bounds.width - row.width) / 2)
+      case .trailing: max(0, bounds.width - row.width)
+      default: 0
+      }
+      var x = bounds.minX + leadingOffset
       for item in row.items {
         item.subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(item.size))
         x += item.size.width + spacing

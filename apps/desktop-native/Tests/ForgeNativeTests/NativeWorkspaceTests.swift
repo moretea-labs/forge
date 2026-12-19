@@ -3882,9 +3882,11 @@ final class NativeWorkspaceTests: XCTestCase {
     model.knowledgeQuery = ""
     await model.searchKnowledge()
     XCTAssertFalse(model.knowledgeLoading)
-    XCTAssertNil(model.error)
-    XCTAssertEqual(model.knowledgeResult?.advisoryOnly, true)
-    XCTAssertEqual(model.knowledgeResult?.items.count, 0)
+    // Global empty queries must reach the bridge ("*" lookup) rather than short-circuiting
+    // to a synthetic empty result; in unit tests without the bundled helper, that surfaces a
+    // bridge error and leaves knowledgeResult nil.
+    XCTAssertNil(model.knowledgeResult)
+    XCTAssertNotNil(model.error)
   }
 
   @MainActor

@@ -399,13 +399,7 @@ struct KnowledgeWorkspaceView: View {
                     )
 
                     if !detail.memory.concepts.isEmpty {
-                      LazyVGrid(
-                        columns: [
-                          GridItem(.adaptive(minimum: 84), spacing: 6, alignment: .leading)
-                        ],
-                        alignment: .leading,
-                        spacing: 6
-                      ) {
+                      ForgeFlowLayout(alignment: .leading, spacing: 6) {
                         ForEach(detail.memory.concepts.prefix(6), id: \.self) { concept in
                           ForgeMetaBadge(text: concept, tone: .neutral)
                         }
