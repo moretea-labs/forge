@@ -29,6 +29,15 @@ import {
   validateUserPluginManifest,
 } from '../../../packages/protocols/client/extensions-contract';
 import { resolveControllerHome } from '../../effects/controller-home';
+import {
+  collectFilesRecursive,
+  computeBackupDiffCounts,
+  exportExternalMcpBackup,
+  listExternalMcpServerIdsAtRoot,
+  mergeExternalMcpServersAtRoot,
+  verifyBackupEntries,
+  verifyExternalMcpBackup,
+} from './backup-helpers';
 
 export const FORGE_SUBSYSTEM_DESIGN_SYSTEM_PROMPT = [
   'Forge Subsystem UI Design System (Precision Porcelain / Precision Graphite):',
@@ -882,20 +891,6 @@ export function invokeSubsystemAction(
   }
 }
 
-function collectFilesRecursive(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  const results: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectFilesRecursive(full));
-    } else if (entry.isFile()) {
-      results.push(full);
-    }
-  }
-  return results;
-}
-
 export function exportExtensionBackup(options: {
   mode: ExtensionBackupMode;
   controllerHome?: string;
@@ -917,16 +912,10 @@ export function exportExtensionBackup(options: {
 
   for (const item of selectedEntries) {
     const sourceRoot = extensionDir(item.kind, item.id, options.controllerHome);
-    const files = collectFilesRecursive(sourceRoot);
-    for (const srcFile of files) {
+    for (const srcFile of collectFilesRecursive(sourceRoot)) {
       const relToExt = relative(root, srcFile).replaceAll('\\', '/');
       const isDataFile = relToExt.endsWith('/data.sqlite') || relToExt.includes('/snapshots/');
-      if (options.mode === 'design_only' && isDataFile) {
-        continue;
-      }
-      if (relToExt.includes('/snapshots/')) {
-        continue;
-      }
+      if ((options.mode === 'design_only' && isDataFile) || relToExt.includes('/snapshots/')) continue;
       const destFile = join(bundleDir, 'payload', relToExt);
       mkdirSync(dirname(destFile), { recursive: true });
       if (relToExt.endsWith('/data.sqlite')) {
@@ -945,27 +934,17 @@ export function exportExtensionBackup(options: {
     }
   }
 
+  const externalMcpServers = options.filter ? undefined : exportExternalMcpBackup(root, bundleDir);
   const bundle: ExtensionBackupBundle = {
     schemaVersion: 1,
     bundleId,
     mode: options.mode,
     createdAt: new Date().toISOString(),
     entries,
+    ...(externalMcpServers ? { externalMcpServers } : {}),
   };
   writeJsonAtomic(join(bundleDir, 'bundle.json'), bundle);
   return { bundleDir, bundle };
-}
-
-function verifyBackupEntries(entries: ExtensionBackupEntry[], payloadRoot: string): void {
-  for (const entry of entries) {
-    const srcFile = assertPathInside(payloadRoot, entry.relativePath, 'BACKUP_ENTRY_MISSING', entry.relativePath);
-    if (!existsSync(srcFile)) {
-      throw new Error(`BACKUP_ENTRY_MISSING: ${entry.relativePath}`);
-    }
-    if (sha256File(srcFile) !== entry.sha256) {
-      throw new Error(`BACKUP_CHECKSUM_MISMATCH: ${entry.relativePath}`);
-    }
-  }
 }
 
 function rehydrateRestoredExtension(kind: ExtensionKind, id: string, controllerHome?: string): boolean {
@@ -1002,9 +981,7 @@ export function previewExtensionBackup(options: { bundleDir: string; controllerH
   willOverwriteCount: number;
 } {
   const bundle = readJsonIfExists<ExtensionBackupBundle>(join(options.bundleDir, 'bundle.json'));
-  if (bundle?.schemaVersion !== 1) {
-    throw new Error('INVALID_EXTENSION_BACKUP_BUNDLE');
-  }
+  if (bundle?.schemaVersion !== 1) throw new Error('INVALID_EXTENSION_BACKUP_BUNDLE');
   const payloadRoot = resolve(options.bundleDir, 'payload');
   const errors: string[] = [];
   try {
@@ -1012,26 +989,27 @@ export function previewExtensionBackup(options: { bundleDir: string; controllerH
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
   }
+  let verifiedServerIds: string[] | undefined;
+  try {
+    verifiedServerIds = verifyExternalMcpBackup(bundle.externalMcpServers, payloadRoot).map((server) => server.id);
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
   const uniqueItems = new Set<string>(bundle.entries.map((e) => `${e.kind}:${e.id}`));
+  for (const serverId of verifiedServerIds ?? bundle.externalMcpServers?.serverIds ?? []) {
+    uniqueItems.add(`mcp_server:${serverId}`);
+  }
   const existingKeys = new Set<string>(
     loadRegistry(options.controllerHome).entries.map((item) => `${item.kind}:${item.id}`),
   );
-  let willAddCount = 0;
-  let willOverwriteCount = 0;
-  for (const key of uniqueItems) {
-    if (existingKeys.has(key)) {
-      willOverwriteCount += 1;
-    } else {
-      willAddCount += 1;
-    }
+  for (const serverId of listExternalMcpServerIdsAtRoot(resolveExtensionsRoot(options.controllerHome))) {
+    existingKeys.add(`mcp_server:${serverId}`);
   }
   return {
     bundle,
     valid: errors.length === 0,
     errors,
-    itemCount: uniqueItems.size,
-    willAddCount,
-    willOverwriteCount,
+    ...computeBackupDiffCounts(uniqueItems, existingKeys),
   };
 }
 
@@ -1040,13 +1018,13 @@ export function importExtensionBackup(options: { bundleDir: string; controllerHo
   pendingRestartIds: string[];
 } {
   const bundle = readJsonIfExists<ExtensionBackupBundle>(join(options.bundleDir, 'bundle.json'));
-  if (bundle?.schemaVersion !== 1) {
-    throw new Error('INVALID_EXTENSION_BACKUP_BUNDLE');
-  }
+  if (bundle?.schemaVersion !== 1) throw new Error('INVALID_EXTENSION_BACKUP_BUNDLE');
   const root = resolveExtensionsRoot(options.controllerHome);
   const payloadRoot = resolve(options.bundleDir, 'payload');
   verifyBackupEntries(bundle.entries, payloadRoot);
+  const verifiedExternalMcpServers = verifyExternalMcpBackup(bundle.externalMcpServers, payloadRoot);
 
+  const restoredExtensionKeys = new Set<string>();
   const restoredIds = new Set<string>();
   const pendingRestartIds = new Set<string>();
   for (const entry of bundle.entries) {
@@ -1054,16 +1032,19 @@ export function importExtensionBackup(options: { bundleDir: string; controllerHo
     const destFile = assertPathInside(root, entry.relativePath, 'INVALID_RESTORE_PATH', entry.relativePath);
     mkdirSync(dirname(destFile), { recursive: true });
     copyFileSync(srcFile, destFile);
-    restoredIds.add(`${entry.kind}:${entry.id}`);
+    const key = `${entry.kind}:${entry.id}`;
+    restoredExtensionKeys.add(key);
+    restoredIds.add(key);
   }
-
-  for (const key of restoredIds) {
+  for (const key of restoredExtensionKeys) {
     const [kind, id] = key.split(':') as [ExtensionKind, string];
     if (rehydrateRestoredExtension(kind, id, options.controllerHome)) {
       pendingRestartIds.add(id);
     }
   }
-
+  for (const key of mergeExternalMcpServersAtRoot(root, verifiedExternalMcpServers)) {
+    restoredIds.add(key);
+  }
   return {
     restoredIds: [...restoredIds],
     pendingRestartIds: [...pendingRestartIds],

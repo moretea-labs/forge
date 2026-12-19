@@ -6,6 +6,7 @@ import {
   exportExtensionBackup,
   importExtensionBackup,
   listExtensions,
+  listExternalMcpServers,
   previewExtensionBackup,
   resolveExtensionsRoot,
 } from '../../extensions';
@@ -25,13 +26,14 @@ export const extensionsBackupProvider: BackupProvider = {
   inspect(controllerHome: string): BackupDomainSummary {
     const dataPath = resolveExtensionsRoot(controllerHome);
     const entries = listExtensions(controllerHome);
+    const externalMcpServers = listExternalMcpServers(controllerHome);
     const usage = measureDirectoryUsage(dataPath);
     return {
       id: 'extensions',
       title: this.title,
       description: this.description,
       supported: true,
-      itemCount: entries.length,
+      itemCount: entries.length + externalMcpServers.length,
       totalBytes: usage.totalBytes,
       dataPath,
       includesSensitiveData: false,
@@ -47,18 +49,26 @@ export const extensionsBackupProvider: BackupProvider = {
     });
     const usage = measureDirectoryUsage(domainOutputDir);
     const uniqueItems = new Set(exported.bundle.entries.map((item) => `${item.kind}:${item.id}`));
+    for (const serverId of exported.bundle.externalMcpServers?.serverIds ?? []) {
+      uniqueItems.add(`mcp_server:${serverId}`);
+    }
     const checksums: Record<string, string> = {};
     checksums[`${bundleRelativeDir}/bundle.json`] = sha256OfFile(join(domainOutputDir, 'bundle.json'));
     for (const entry of exported.bundle.entries) {
       checksums[`${bundleRelativeDir}/payload/${entry.relativePath}`] = entry.sha256;
     }
+    if (exported.bundle.externalMcpServers) {
+      checksums[`${bundleRelativeDir}/payload/${exported.bundle.externalMcpServers.relativePath}`] =
+        exported.bundle.externalMcpServers.sha256;
+    }
+    const fileCount = exported.bundle.entries.length + (exported.bundle.externalMcpServers ? 1 : 0);
     return {
       entry: {
         domain: 'extensions',
         title: this.title,
         mode,
         itemCount: uniqueItems.size,
-        fileCount: exported.bundle.entries.length,
+        fileCount,
         totalBytes: usage.totalBytes,
         bundleRelativeDir,
       },

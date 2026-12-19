@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +11,15 @@ import {
   restoreGlobalBackup,
 } from '../../src/runtime/backup';
 import { createEventRule, listEventRules } from '../../src/runtime/events/event-rule-store';
-import { exportExtensionBackup, invokeSubsystemAction, listExtensions } from '../../src/runtime/extensions';
+import {
+  exportExtensionBackup,
+  importExtensionBackup,
+  invokeSubsystemAction,
+  listExtensions,
+  listExternalMcpServers,
+  previewExtensionBackup,
+  upsertExternalMcpServer,
+} from '../../src/runtime/extensions';
 import { installInvestmentTrackerPreset } from '../../src/runtime/extensions/presets/investment-tracker';
 
 function createTempHome(prefix: string): string {
@@ -191,6 +200,233 @@ describe('controller.backup global backup architecture', () => {
       expect(existsSync(join(targetHome, 'config', 'secrets-token.json'))).toBe(false);
       expect(existsSync(join(targetHome, 'workflows', 'daily-brief', '1.0.0', 'workflow.json'))).toBe(true);
       expect(listEventRules(targetHome).map((r) => r.value.ruleId)).toEqual(['rule-daily-brief']);
+    } finally {
+      rmSync(sourceHome, { recursive: true, force: true });
+      rmSync(targetHome, { recursive: true, force: true });
+    }
+  });
+
+  test('exports, previews, merges atomically, and round-trips external MCP servers across extension and global backups', () => {
+    const sourceHome = createTempHome('forge-backup-mcp-src-');
+    const targetHome = createTempHome('forge-backup-mcp-dst-');
+    const emptyHome = createTempHome('forge-backup-mcp-empty-');
+    try {
+      installInvestmentTrackerPreset(sourceHome);
+      upsertExternalMcpServer(
+        {
+          id: 'vercel',
+          title: 'Vercel Prod MCP',
+          description: 'Remote Vercel MCP',
+          enabled: true,
+          transport: 'http',
+          url: 'https://mcp.vercel.com',
+          bearerTokenEnvVar: 'VERCEL_MCP_TOKEN',
+        },
+        sourceHome,
+      );
+      upsertExternalMcpServer(
+        {
+          id: 'local-bridge',
+          title: 'Local Stdio Bridge',
+          enabled: false,
+          transport: 'stdio',
+          command: 'npx',
+          args: ['-y', 'mcp-remote', 'https://mcp.vercel.com'],
+          envKeys: ['BRIDGE_API_KEY'],
+        },
+        sourceHome,
+      );
+
+      // Empty home skips externalMcpServers for backward compatibility
+      const emptyExport = exportExtensionBackup({ mode: 'design_only', controllerHome: emptyHome });
+      expect(emptyExport.bundle.externalMcpServers).toBeUndefined();
+      expect(existsSync(join(emptyExport.bundleDir, 'payload', 'mcp-servers.json'))).toBe(false);
+
+      // Filtered single-extension export skips externalMcpServers
+      const filteredExport = exportExtensionBackup({
+        mode: 'design_only',
+        controllerHome: sourceHome,
+        filter: { kind: 'subsystem', id: 'investment-tracker' },
+      });
+      expect(filteredExport.bundle.externalMcpServers).toBeUndefined();
+      expect(existsSync(join(filteredExport.bundleDir, 'payload', 'mcp-servers.json'))).toBe(false);
+
+      // Both design_only and full_backup include externalMcpServers when filter is omitted
+      for (const mode of ['design_only', 'full_backup'] as const) {
+        const directExport = exportExtensionBackup({ mode, controllerHome: sourceHome });
+        expect(directExport.bundle.externalMcpServers?.relativePath).toBe('mcp-servers.json');
+        expect(directExport.bundle.externalMcpServers?.serverIds).toEqual(['vercel', 'local-bridge']);
+        expect(existsSync(join(directExport.bundleDir, 'payload', 'mcp-servers.json'))).toBe(true);
+      }
+
+      // Seed target home with one overlapping server (older title) and one unrelated server to preserve
+      upsertExternalMcpServer(
+        {
+          id: 'vercel',
+          title: 'Vercel Old Title',
+          enabled: false,
+          transport: 'http',
+          url: 'https://mcp.vercel.com',
+        },
+        targetHome,
+      );
+      upsertExternalMcpServer(
+        {
+          id: 'keep-me',
+          title: 'Unrelated Server',
+          enabled: true,
+          transport: 'http',
+          url: 'https://mcp.example.com',
+        },
+        targetHome,
+      );
+
+      // Global backup inspect & export
+      const inspected = inspectBackupDomains(sourceHome);
+      const extDomain = inspected.domains.find((d) => d.id === 'extensions');
+      expect(extDomain?.itemCount).toBe(4); // 2 extensions + 2 external MCP servers
+
+      const globalExport = exportGlobalBackup({
+        controllerHome: sourceHome,
+        mode: 'full_backup',
+        domains: ['extensions'],
+      });
+      expect(globalExport.manifest.domains[0]?.itemCount).toBe(4);
+      expect(globalExport.manifest.checksums['domains/extensions/payload/mcp-servers.json']).toBeDefined();
+
+      // Preview accurately counts overwrite (vercel) and adds (2 extensions + local-bridge)
+      const preview = previewGlobalBackupRestore({
+        controllerHome: targetHome,
+        bundleDir: globalExport.bundleDir,
+      });
+      expect(preview.valid).toBe(true);
+      expect(preview.domains[0]?.itemCount).toBe(4);
+      expect(preview.domains[0]?.willAddCount).toBe(3);
+      expect(preview.domains[0]?.willOverwriteCount).toBe(1);
+
+      // Restore merges by ID atomically, preserving unrelated server and overwriting matching ID
+      const restored = restoreGlobalBackup({
+        controllerHome: targetHome,
+        bundleDir: globalExport.bundleDir,
+      });
+      const extRestored = restored.restoredDomains.find((d) => d.domain === 'extensions');
+      expect(extRestored?.restoredIds).toContain('mcp_server:vercel');
+      expect(extRestored?.restoredIds).toContain('mcp_server:local-bridge');
+
+      const targetServers = listExternalMcpServers(targetHome);
+      expect(targetServers.map((s) => s.id).sort()).toEqual(['keep-me', 'local-bridge', 'vercel']);
+      expect(targetServers.find((s) => s.id === 'vercel')?.title).toBe('Vercel Prod MCP');
+      expect(targetServers.find((s) => s.id === 'vercel')?.enabled).toBe(true);
+      expect(targetServers.find((s) => s.id === 'keep-me')?.title).toBe('Unrelated Server');
+
+      // Global tamper detection on domains/extensions/payload/mcp-servers.json
+      const globalMcpPayload = join(globalExport.bundleDir, 'domains', 'extensions', 'payload', 'mcp-servers.json');
+      writeFileSync(globalMcpPayload, '{"schemaVersion":1,"servers":[]}\n', 'utf8');
+      const tamperedGlobal = previewGlobalBackupRestore({
+        controllerHome: targetHome,
+        bundleDir: globalExport.bundleDir,
+      });
+      expect(tamperedGlobal.valid).toBe(false);
+      expect(tamperedGlobal.errors.some((e) => e.includes('BACKUP_CHECKSUM_MISMATCH'))).toBe(true);
+    } finally {
+      rmSync(sourceHome, { recursive: true, force: true });
+      rmSync(targetHome, { recursive: true, force: true });
+      rmSync(emptyHome, { recursive: true, force: true });
+    }
+  });
+
+  test('validates external MCP backup path safety, checksum, schema, and server configs before writing', () => {
+    const sourceHome = createTempHome('forge-backup-mcp-val-src-');
+    const targetHome = createTempHome('forge-backup-mcp-val-dst-');
+    try {
+      upsertExternalMcpServer(
+        {
+          id: 'linear',
+          title: 'Linear MCP',
+          enabled: true,
+          transport: 'http',
+          url: 'https://mcp.linear.app',
+        },
+        sourceHome,
+      );
+      const exported = exportExtensionBackup({ mode: 'design_only', controllerHome: sourceHome });
+      const bundleJsonPath = join(exported.bundleDir, 'bundle.json');
+      const payloadMcpPath = join(exported.bundleDir, 'payload', 'mcp-servers.json');
+
+      // 1. Checksum mismatch blocks preview and import without writing
+      writeFileSync(payloadMcpPath, '{"schemaVersion":1,"servers":[]}\n', 'utf8');
+      const badChecksumPreview = previewExtensionBackup({
+        bundleDir: exported.bundleDir,
+        controllerHome: targetHome,
+      });
+      expect(badChecksumPreview.valid).toBe(false);
+      expect(badChecksumPreview.errors.some((e) => e.includes('BACKUP_CHECKSUM_MISMATCH'))).toBe(true);
+      expect(() =>
+        importExtensionBackup({ bundleDir: exported.bundleDir, controllerHome: targetHome }),
+      ).toThrow('BACKUP_CHECKSUM_MISMATCH');
+      expect(listExternalMcpServers(targetHome)).toHaveLength(0);
+
+      // 2. Invalid server config (with matching checksum) is rejected by validateExternalMcpServerConfig
+      const invalidServerPayload = `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          servers: [
+            {
+              schemaVersion: 1,
+              id: 'forge',
+              title: 'Reserved Shadow',
+              enabled: true,
+              transport: 'http',
+              url: 'https://mcp.linear.app',
+              requireHumanConfirmationForMutations: true,
+              updatedAt: '2026-12-19T00:00:00.000Z',
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`;
+      writeFileSync(payloadMcpPath, invalidServerPayload, 'utf8');
+      const bundleObj = JSON.parse(readFileSync(bundleJsonPath, 'utf8')) as {
+        externalMcpServers: { relativePath: string; sha256: string; serverIds: string[] };
+      };
+      bundleObj.externalMcpServers.sha256 = createHash('sha256').update(invalidServerPayload).digest('hex');
+      bundleObj.externalMcpServers.serverIds = ['forge'];
+      writeFileSync(bundleJsonPath, `${JSON.stringify(bundleObj, null, 2)}\n`, 'utf8');
+
+      const invalidConfigPreview = previewExtensionBackup({
+        bundleDir: exported.bundleDir,
+        controllerHome: targetHome,
+      });
+      expect(invalidConfigPreview.valid).toBe(false);
+      expect(invalidConfigPreview.errors.some((e) => e.includes('RESERVED_EXTERNAL_MCP_ID'))).toBe(true);
+      expect(() =>
+        importExtensionBackup({ bundleDir: exported.bundleDir, controllerHome: targetHome }),
+      ).toThrow('RESERVED_EXTERNAL_MCP_ID');
+      expect(listExternalMcpServers(targetHome)).toHaveLength(0);
+
+      // 3. Invalid schemaVersion is rejected
+      const badSchemaPayload = '{"schemaVersion":2,"servers":[]}\n';
+      writeFileSync(payloadMcpPath, badSchemaPayload, 'utf8');
+      bundleObj.externalMcpServers.sha256 = createHash('sha256').update(badSchemaPayload).digest('hex');
+      bundleObj.externalMcpServers.serverIds = [];
+      writeFileSync(bundleJsonPath, `${JSON.stringify(bundleObj, null, 2)}\n`, 'utf8');
+      const badSchemaPreview = previewExtensionBackup({
+        bundleDir: exported.bundleDir,
+        controllerHome: targetHome,
+      });
+      expect(badSchemaPreview.valid).toBe(false);
+      expect(badSchemaPreview.errors.some((e) => e.includes('INVALID_EXTERNAL_MCP_BACKUP_SCHEMA'))).toBe(true);
+
+      // 4. Path traversal is rejected
+      bundleObj.externalMcpServers.relativePath = '../escape.json';
+      writeFileSync(bundleJsonPath, `${JSON.stringify(bundleObj, null, 2)}\n`, 'utf8');
+      const traversalPreview = previewExtensionBackup({
+        bundleDir: exported.bundleDir,
+        controllerHome: targetHome,
+      });
+      expect(traversalPreview.valid).toBe(false);
+      expect(traversalPreview.errors.some((e) => e.includes('BACKUP_ENTRY_MISSING'))).toBe(true);
     } finally {
       rmSync(sourceHome, { recursive: true, force: true });
       rmSync(targetHome, { recursive: true, force: true });

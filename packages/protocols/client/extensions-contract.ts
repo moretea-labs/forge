@@ -123,12 +123,19 @@ export interface ExtensionBackupEntry {
   includesData: boolean;
 }
 
+export interface ExtensionBackupExternalMcpServers {
+  relativePath: string;
+  sha256: string;
+  serverIds: string[];
+}
+
 export interface ExtensionBackupBundle {
   schemaVersion: 1;
   bundleId: string;
   mode: ExtensionBackupMode;
   createdAt: string;
   entries: ExtensionBackupEntry[];
+  externalMcpServers?: ExtensionBackupExternalMcpServers;
 }
 
 export interface BotExtensionToolDescriptor {
