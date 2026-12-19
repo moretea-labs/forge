@@ -289,15 +289,7 @@ struct SettingsRuntimeSection: View {
           (cid?.isEmpty == false ? cid : nil)
           ?? (pathStr.map { URL(fileURLWithPath: $0).lastPathComponent })
           ?? kind
-        let kindLabel: String = {
-          switch kind {
-          case "temp_dir": return L10n.t("settings.runtime.tempDirectory")
-          case "local_job": return "Local Job"
-          case "legacy_run": return "Legacy Run"
-          case "attention_marker": return L10n.t("settings.runtime.pastReminders")
-          default: return kind
-          }
-        }()
+        let kindLabel = Self.localizedCleanupKind(kind)
         return (
           id: "\(kind):\(cid ?? pathStr ?? reason)", title: title, kind: kindLabel, reason: reason,
           safe: safe
@@ -312,6 +304,16 @@ struct SettingsRuntimeSection: View {
         message.contains("TOOL_NOT_FOUND")
         ? L10n.t("settings.runtime.cleanupScanUnavailable")
         : L10n.t("historyCleanup.scanFailed", "\(message)")
+    }
+  }
+
+  static func localizedCleanupKind(_ kind: String) -> String {
+    switch kind {
+    case "temp_dir": return L10n.t("settings.runtime.tempDirectory")
+    case "local_job": return L10n.t("settings.runtime.localJob")
+    case "legacy_run": return L10n.t("settings.runtime.legacyRun")
+    case "attention_marker": return L10n.t("settings.runtime.pastReminders")
+    default: return kind
     }
   }
 

@@ -163,4 +163,21 @@ final class ForgeLocalizationTests: XCTestCase {
       "Secure MCP Tunnel"
     )
   }
+
+  @MainActor
+  func testRuntimeCleanupKindsAndArtifactLiveBadgeLocalizeInBothLanguages() {
+    let store = ForgeLanguageStore.shared
+    let original = store.language
+    defer { store.language = original }
+
+    store.language = .zhHans
+    XCTAssertEqual(SettingsRuntimeSection.localizedCleanupKind("local_job"), "本地任务")
+    XCTAssertEqual(SettingsRuntimeSection.localizedCleanupKind("legacy_run"), "历史运行")
+    XCTAssertEqual(L10n.t("artifacts.badge.live"), "实时")
+
+    store.language = .en
+    XCTAssertEqual(SettingsRuntimeSection.localizedCleanupKind("local_job"), "Local Job")
+    XCTAssertEqual(SettingsRuntimeSection.localizedCleanupKind("legacy_run"), "Legacy Run")
+    XCTAssertEqual(L10n.t("artifacts.badge.live"), "Live")
+  }
 }

@@ -1793,6 +1793,8 @@
 "settings.runtime.tabsAndProfile" = "%@ Tabs · Profile: %@";
 "settings.runtime.pendingActionsCount" = "%@ Pending Actions";
 "settings.runtime.tempDirectory" = "Temporary Directory";
+"settings.runtime.localJob" = "Local Job";
+"settings.runtime.legacyRun" = "Legacy Run";
 "settings.runtime.repairConnection" = "Repair Connection";
 "settings.runtime.wkWebViewEngineDesc" = "Non-intrusive local WKWebView engine (client_webview_preferred); automatically falls back to background Playwright for file uploads or restricted capabilities.";
 "settings.runtime.openFullScreenBrowser" = "Open Full Screen (⌘⌥B)";
@@ -2181,6 +2183,7 @@
 "artifacts.componentSubtitle" = "Structured interactive component";
 "artifacts.badge.localPreview" = "Local Preview";
 "artifacts.badge.web" = "Web";
+"artifacts.badge.live" = "Live";
 "artifacts.emptyTitle" = "No artifacts collected yet";
 "artifacts.emptySubtitle" = "Markdown documents, HTML design drafts, diagrams, components, and Figma or browser pages from this session appear here for quick preview and control.";
 "artifacts.action.previewInWorkspace" = "Live Preview";

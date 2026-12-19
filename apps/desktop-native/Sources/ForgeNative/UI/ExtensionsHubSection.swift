@@ -448,7 +448,6 @@ struct ForgeExtensionsGalleryView: View {
           .allowsHitTesting(false)
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.6), lineWidth: 0.5))
         .contentShape(shape)
     } else {
       let summaryText: String = {

@@ -59,7 +59,7 @@ enum BotArtifactsCollector {
           subtitle: cleanURL,
           url: cleanURL,
           botName: botName,
-          badge: "\(baseBadge) · Live",
+          badge: "\(baseBadge) · \(L10n.t("artifacts.badge.live"))",
           actions: [
             ForgeArtifactActionDescriptor(
               id: "forge-browser",

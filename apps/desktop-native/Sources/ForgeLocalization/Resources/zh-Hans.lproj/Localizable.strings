@@ -1793,6 +1793,8 @@
 "settings.runtime.tabsAndProfile" = "%@ 个标签页 · Profile: %@";
 "settings.runtime.pendingActionsCount" = "%@ 个等待操作";
 "settings.runtime.tempDirectory" = "临时目录";
+"settings.runtime.localJob" = "本地任务";
+"settings.runtime.legacyRun" = "历史运行";
 "settings.runtime.repairConnection" = "修复连接";
 "settings.runtime.wkWebViewEngineDesc" = "免接管本地 WKWebView 引擎（client_webview_preferred），遇到文件上传或受限能力时自动回退至后台 Playwright。";
 "settings.runtime.openFullScreenBrowser" = "全屏打开 (⌘⌥B)";
@@ -2181,6 +2183,7 @@
 "artifacts.componentSubtitle" = "结构化交互组件";
 "artifacts.badge.localPreview" = "本地预览";
 "artifacts.badge.web" = "网页";
+"artifacts.badge.live" = "实时";
 "artifacts.emptyTitle" = "当前会话暂无收集到的制品";
 "artifacts.emptySubtitle" = "对话产出的 Markdown 文档、HTML 设计稿、图表、组件，以及 Figma / 浏览器页面都会自动汇聚于此，支持展开预览与下发指令。";
 "artifacts.action.previewInWorkspace" = "右侧预览";
