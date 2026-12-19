@@ -199,33 +199,63 @@ struct KnowledgeWorkspaceView: View {
             .padding(.top, 16)
             Spacer()
           } else if items.isEmpty {
-            HStack(spacing: 12) {
+            let trimmedQuery = knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasActiveFilter = !trimmedQuery.isEmpty || knowledgeStore.layerFilter != nil || knowledgeStore.currentProjectOnly
+            VStack(spacing: 12) {
               if let err = knowledgeError, !err.isEmpty {
-                Text(L10n.t("knowledgeWorkspace.loadFailed", "\(err)"))
-                  .font(.system(size: 12.5))
+                ForgeIcon(systemName: "exclamationmark.triangle", size: 22)
                   .foregroundStyle(theme.semantic.decision.color)
-                  .lineLimit(2)
-              } else {
-                Text(L10n.t("knowledgeWorkspace.noMatches"))
+                Text(L10n.t("knowledgeWorkspace.loadFailed", "\(err)"))
                   .font(.system(size: 13))
-                  .foregroundStyle(theme.ink.tertiary.color)
-              }
-              if !knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button(L10n.t("common.clearSearch")) {
-                  knowledgeStore.query = ""
+                  .foregroundStyle(theme.semantic.decision.color)
+                  .multilineTextAlignment(.center)
+                  .lineLimit(3)
+                Button(L10n.t("task.action.retry")) {
                   Task { await runKnowledgeSearch() }
                 }
                 .buttonStyle(.forgeSecondary)
+              } else if hasActiveFilter {
+                ForgeIcon(systemName: "magnifyingglass", size: 22)
+                  .foregroundStyle(theme.ink.tertiary.color)
+                Text(L10n.t("knowledgeWorkspace.noMatches"))
+                  .font(.system(size: 13.5, weight: .medium))
+                  .foregroundStyle(theme.ink.secondary.color)
+                HStack(spacing: 8) {
+                  if !trimmedQuery.isEmpty {
+                    Button(L10n.t("common.clearSearch")) {
+                      knowledgeStore.query = ""
+                      Task { await runKnowledgeSearch() }
+                    }
+                    .buttonStyle(.forgeSecondary)
+                  }
+                  if knowledgeStore.layerFilter != nil || knowledgeStore.currentProjectOnly {
+                    Button(L10n.t("knowledgeWorkspace.clearFilters")) {
+                      knowledgeStore.layerFilter = nil
+                      knowledgeStore.currentProjectOnly = false
+                    }
+                    .buttonStyle(.forgeSecondary)
+                  }
+                }
+              } else {
+                ForgeIcon(systemName: "book.closed", size: 24)
+                  .foregroundStyle(theme.ink.tertiary.color)
+                Text(L10n.t("knowledgeWorkspace.emptyTitle"))
+                  .font(.system(size: 14, weight: .medium))
+                  .foregroundStyle(theme.ink.primary.color)
+                Text(L10n.t("knowledgeWorkspace.emptyDescription"))
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                  .multilineTextAlignment(.center)
+                  .frame(maxWidth: 380)
+                Button(L10n.t("knowledgeWorkspace.addKnowledge")) {
+                  addSheetShown = true
+                }
+                .buttonStyle(.forgePrimary(size: .sm))
+                .padding(.top, 2)
               }
-              Button(L10n.t("task.action.retry")) {
-                Task { await runKnowledgeSearch() }
-              }
-              .buttonStyle(.forgeSecondary)
-              Spacer()
             }
-            .padding(.horizontal, 36)
-            .padding(.top, 12)
-            Spacer()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(32)
           } else {
             if let err = knowledgeError, !err.isEmpty {
               HStack(spacing: 8) {

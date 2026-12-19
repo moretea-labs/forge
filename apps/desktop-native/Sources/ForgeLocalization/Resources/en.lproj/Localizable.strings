@@ -2312,3 +2312,7 @@
 "knowledgeWorkspace.overviewEmpty" = "Expand to view emergent topics";
 "knowledgeWorkspace.overviewRefresh" = "Refresh memory overview";
 "knowledgeWorkspace.overviewConsolidated" = "%@ consolidated";
+"knowledgeWorkspace.overviewNoThemes" = "No synthesized themes yet. Themes appear automatically as you record knowledge and chat.";
+"knowledgeWorkspace.emptyTitle" = "No knowledge recorded yet";
+"knowledgeWorkspace.emptyDescription" = "Project conventions, architecture decisions, and lessons learned live here, ready to cite in chat.";
+"knowledgeWorkspace.clearFilters" = "Clear Filters";

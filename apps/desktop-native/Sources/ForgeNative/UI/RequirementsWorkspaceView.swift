@@ -147,7 +147,8 @@ struct RequirementsWorkspaceView: View {
             listColumn(
               snapshot: snapshot,
               isInitialLoading: firstLoad,
-              isSplit: isWide && snapshot.selectedItem != nil && viewMode == .tree
+              isSplit: isWide && snapshot.selectedItem != nil && viewMode == .tree,
+              containerWidth: proxy.size.width
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if isWide, viewMode == .tree, let activeItem = snapshot.selectedItem {
@@ -243,7 +244,8 @@ struct RequirementsWorkspaceView: View {
   private func listColumn(
     snapshot: TaskWorkspaceSnapshot,
     isInitialLoading: Bool,
-    isSplit: Bool
+    isSplit: Bool,
+    containerWidth: CGFloat
   ) -> some View {
     let useFullWidth = isSplit || viewMode == .board
     return ForgeScrollView {
@@ -264,7 +266,7 @@ struct RequirementsWorkspaceView: View {
         } else if snapshot.currentItems.isEmpty {
           emptyStateView(hasAnyInScope: !snapshot.allScopeItems.isEmpty)
         } else {
-          contentBody(currentItems: snapshot.currentItems)
+          contentBody(currentItems: snapshot.currentItems, boardAvailableWidth: max(0, containerWidth - 40))
         }
       }
       .frame(maxWidth: useFullWidth ? .infinity : 960, alignment: .leading)
@@ -275,7 +277,7 @@ struct RequirementsWorkspaceView: View {
   }
 
   @ViewBuilder
-  private func contentBody(currentItems: [RequirementDisplayItem]) -> some View {
+  private func contentBody(currentItems: [RequirementDisplayItem], boardAvailableWidth: CGFloat) -> some View {
     switch viewMode {
     case .tree:
       LazyVStack(alignment: .leading, spacing: 4) {
@@ -351,6 +353,7 @@ struct RequirementsWorkspaceView: View {
     case .board:
       RequirementKanbanBoardView(
         items: currentItems,
+        availableWidth: boardAvailableWidth,
         onInspect: {
           selectedTaskId = $0.id
           viewModeRaw = RequirementViewMode.tree.rawValue

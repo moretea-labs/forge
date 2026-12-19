@@ -44,7 +44,7 @@ struct MemoryOverviewCard: View {
               }
             } else if loading {
               ProgressView().controlSize(.mini)
-            } else {
+            } else if !expanded {
               Text(L10n.t("knowledgeWorkspace.overviewEmpty"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.ink.tertiary.color)
@@ -68,64 +68,72 @@ struct MemoryOverviewCard: View {
       .padding(.horizontal, 24)
       .padding(.vertical, 9)
 
-      if expanded, let overview, !overview.themes.isEmpty {
-        VStack(alignment: .leading, spacing: 8) {
-          LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 220), spacing: 8, alignment: .top)],
-            alignment: .leading,
-            spacing: 8
-          ) {
-            ForEach(overview.themes) { themeItem in
-              Button {
-                if let firstId = themeItem.sourceMemoryIds.first {
-                  onSelectSourceMemory(firstId)
-                }
-              } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                  HStack(spacing: 6) {
-                    Text(themeItem.title)
-                      .font(.system(size: 11.5, weight: .semibold))
-                      .foregroundStyle(theme.ink.primary.color)
-                      .lineLimit(1)
-                    Spacer()
-                    Text("\(themeItem.sourceMemoryIds.count)")
-                      .font(.system(size: 10, design: .monospaced))
-                      .foregroundStyle(theme.ink.tertiary.color)
+      if expanded {
+        if let overview, !overview.themes.isEmpty {
+          VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(
+              columns: [GridItem(.adaptive(minimum: 220), spacing: 8, alignment: .top)],
+              alignment: .leading,
+              spacing: 8
+            ) {
+              ForEach(overview.themes) { themeItem in
+                Button {
+                  if let firstId = themeItem.sourceMemoryIds.first {
+                    onSelectSourceMemory(firstId)
                   }
-                  Text(themeItem.summary)
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.ink.secondary.color)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                } label: {
+                  VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                      Text(themeItem.title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.ink.primary.color)
+                        .lineLimit(1)
+                      Spacer()
+                      Text("\(themeItem.sourceMemoryIds.count)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                    Text(themeItem.summary)
+                      .font(.system(size: 11))
+                      .foregroundStyle(theme.ink.secondary.color)
+                      .lineLimit(2)
+                      .multilineTextAlignment(.leading)
+                  }
+                  .padding(.horizontal, 11)
+                  .padding(.vertical, 8)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .background(
+                    theme.surfaces.canvasRecessed.color,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                  )
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                  theme.surfaces.canvasRecessed.color,
-                  in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
+                .buttonStyle(.plain)
               }
-              .buttonStyle(.plain)
             }
-          }
 
-          if !overview.attentionNotes.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-              ForEach(overview.attentionNotes, id: \.self) { note in
-                HStack(spacing: 6) {
-                  ForgeIcon(systemName: "info.circle", size: 10)
-                    .foregroundStyle(theme.ink.tertiary.color)
-                  Text(note)
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.ink.secondary.color)
+            if !overview.attentionNotes.isEmpty {
+              VStack(alignment: .leading, spacing: 3) {
+                ForEach(overview.attentionNotes, id: \.self) { note in
+                  HStack(spacing: 6) {
+                    ForgeIcon(systemName: "info.circle", size: 10)
+                      .foregroundStyle(theme.ink.tertiary.color)
+                    Text(note)
+                      .font(.system(size: 11))
+                      .foregroundStyle(theme.ink.secondary.color)
+                  }
                 }
               }
             }
           }
+          .padding(.horizontal, 24)
+          .padding(.bottom, 10)
+        } else if !loading {
+          Text(L10n.t("knowledgeWorkspace.overviewNoThemes"))
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 10)
       }
 
       Rectangle()

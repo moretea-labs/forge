@@ -2213,7 +2213,7 @@
 "knowledgeWorkspace.addSheetTitle" = "记录新知识";
 "knowledgeWorkspace.summaryLabel" = "知识内容";
 "knowledgeWorkspace.summaryPlaceholder" = "输入项目约定、架构决策或避坑经验…";
-"knowledgeWorkspace.conceptLabel" = "主题标识 (Concept)";
+"knowledgeWorkspace.conceptLabel" = "主题标识";
 "knowledgeWorkspace.conceptPlaceholder" = "如 ui.design-system 或 api.auth";
 "knowledgeWorkspace.conceptHint" = "小写字母开头，可含数字、点、横线或下划线";
 "knowledgeWorkspace.scopeLabel" = "生效范围";
@@ -2312,3 +2312,7 @@
 "knowledgeWorkspace.overviewEmpty" = "点击展开查看自动归纳的主题";
 "knowledgeWorkspace.overviewRefresh" = "重新生成记忆总览";
 "knowledgeWorkspace.overviewConsolidated" = "已整合 %@";
+"knowledgeWorkspace.overviewNoThemes" = "暂无自动归纳的主题，记录知识或积累对话记忆后将自动生成。";
+"knowledgeWorkspace.emptyTitle" = "还没有记录任何知识";
+"knowledgeWorkspace.emptyDescription" = "项目约定、架构决策与常用经验会沉淀在这里，随时可在对话中引用。";
+"knowledgeWorkspace.clearFilters" = "清除筛选";

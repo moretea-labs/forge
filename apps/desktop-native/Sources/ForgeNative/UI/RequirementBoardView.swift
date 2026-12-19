@@ -46,6 +46,7 @@ private enum RequirementBoardColumn: String, CaseIterable, Identifiable {
 
 struct RequirementKanbanBoardView: View {
   let items: [RequirementDisplayItem]
+  var availableWidth: CGFloat = 0
   let onInspect: (RequirementDisplayItem) -> Void
   let onOpenActivity: (String) -> Void
   let onContinueInBot: (RequirementDisplayItem) -> Void
@@ -56,12 +57,20 @@ struct RequirementKanbanBoardView: View {
     Dictionary(grouping: items) { RequirementBoardColumn.column(for: $0.status) }
   }
 
+  private var columnWidth: CGFloat {
+    let count = CGFloat(RequirementBoardColumn.allCases.count)
+    let spacing: CGFloat = 14
+    let totalSpacing = spacing * max(count - 1, 0)
+    guard availableWidth > 0 else { return 268 }
+    return max(268, floor((availableWidth - totalSpacing) / count))
+  }
+
   var body: some View {
     ForgeScrollView(.horizontal, showsIndicators: false) {
       HStack(alignment: .top, spacing: 14) {
         ForEach(RequirementBoardColumn.allCases) { column in
           let colItems = grouped[column] ?? []
-          boardColumnView(column: column, items: colItems)
+          boardColumnView(column: column, items: colItems, width: columnWidth)
         }
       }
       .padding(.vertical, 4)
@@ -70,7 +79,8 @@ struct RequirementKanbanBoardView: View {
 
   private func boardColumnView(
     column: RequirementBoardColumn,
-    items: [RequirementDisplayItem]
+    items: [RequirementDisplayItem],
+    width: CGFloat
   ) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 7) {
@@ -102,8 +112,8 @@ struct RequirementKanbanBoardView: View {
         }
       }
     }
-    .frame(width: 248, alignment: .topLeading)
     .padding(10)
+    .frame(width: width, alignment: .topLeading)
     .background(
       theme.surfaces.canvasRecessed.color.opacity(0.42),
       in: RoundedRectangle(cornerRadius: 14, style: .continuous)
