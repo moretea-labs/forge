@@ -1,0 +1,369 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::{Mutex as StdMutex, OnceLock};
+
+fn codex_test_env_lock() -> &'static StdMutex<()> {
+    static LOCK: OnceLock<StdMutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| StdMutex::new(()))
+}
+
+struct FakeCodexHarness {
+    dir: PathBuf,
+    log_path: PathBuf,
+    prev_env: Option<String>,
+}
+
+impl FakeCodexHarness {
+    fn new(tool_name: &str, tool_args: Value) -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("forge-codex-test-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create fake codex temp dir");
+        let log_path = dir.join("rpc.log");
+        let script_path = dir.join("fake-codex.py");
+        let args_json = serde_json::to_string(&tool_args).expect("serialize tool args");
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, sys
+
+if "login" in sys.argv and "status" in sys.argv:
+    print("Logged in using ChatGPT", flush=True)
+    sys.exit(0)
+
+log_path = {log_path:?}
+tool_name = {tool_name:?}
+tool_args = json.loads({args_json:?})
+
+def log(line):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+        f.flush()
+
+def send(obj):
+    print(json.dumps(obj), flush=True)
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "initialize":
+        send({{"id": req_id, "result": {{}}}})
+    elif method == "model/list":
+        send({{"id": req_id, "result": {{"data": [{{"id": "gpt-5-codex", "isDefault": True}}]}}}})
+    elif method == "thread/start":
+        send({{"id": req_id, "result": {{"thread": {{"id": "thr-test"}}}}}})
+    elif method == "turn/start":
+        send({{"id": req_id, "result": {{"turn": {{"id": "turn-test"}}}}}})
+        send({{
+            "id": 9001,
+            "method": "item/tool/call",
+            "params": {{
+                "tool": tool_name,
+                "callId": "call-test-1",
+                "arguments": tool_args,
+            }},
+        }})
+    elif method is None and req_id == 9001:
+        log("TOOL_REPLY:" + json.dumps(msg.get("result")))
+        send({{
+            "method": "item/completed",
+            "params": {{
+                "threadId": "thr-test",
+                "turnId": "turn-test",
+                "item": {{"type": "agentMessage", "text": "Codex handled reply"}},
+            }},
+        }})
+        send({{
+            "method": "turn/completed",
+            "params": {{
+                "threadId": "thr-test",
+                "turn": {{"id": "turn-test", "status": "completed"}},
+            }},
+        }})
+"#,
+            log_path = log_path.to_string_lossy(),
+            tool_name = tool_name,
+            args_json = args_json,
+        );
+        fs::write(&script_path, script).expect("write fake codex script");
+        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755))
+            .expect("chmod fake codex script");
+        let prev_env = env::var("FORGE_CODEX_EXECUTABLE").ok();
+        env::set_var("FORGE_CODEX_EXECUTABLE", &script_path);
+        Self { dir, log_path, prev_env }
+    }
+
+    fn read_log(&self) -> String {
+        fs::read_to_string(&self.log_path).unwrap_or_default()
+    }
+}
+
+impl Drop for FakeCodexHarness {
+    fn drop(&mut self) {
+        if let Some(ref prev) = self.prev_env {
+            env::set_var("FORGE_CODEX_EXECUTABLE", prev);
+        } else {
+            env::remove_var("FORGE_CODEX_EXECUTABLE");
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+struct CodexLoopTestHost {
+    progress: StdMutex<Vec<Value>>,
+    response: StdMutex<Result<Value, String>>,
+    cancel_on_tool: Option<tokio::sync::watch::Sender<bool>>,
+}
+
+impl LocalApiHost for CodexLoopTestHost {
+    fn packaged_tool_script(&self) -> Result<PathBuf, String> {
+        Err("unused in test".into())
+    }
+    fn emit_tool_progress(&self, payload: Value) {
+        self.progress.lock().unwrap().push(payload);
+    }
+    fn emit_model_progress(&self, _payload: Value) {}
+    fn execute_test_tool(&self, _payload: &Value) -> Option<Result<Value, String>> {
+        if let Some(ref tx) = self.cancel_on_tool {
+            let _ = tx.send(true);
+        }
+        Some(self.response.lock().unwrap().clone())
+    }
+}
+
+#[test]
+fn local_effect_helpers_format_phase_and_reconciliation_errors() {
+    assert_eq!(local_effect_progress_phase(Some(LocalEffectOutcome::Succeeded), true), "completed");
+    assert_eq!(local_effect_progress_phase(Some(LocalEffectOutcome::TerminalFailure), false), "failed");
+    assert_eq!(local_effect_progress_phase(Some(LocalEffectOutcome::Unknown), false), "unknown");
+    assert_eq!(local_effect_progress_phase(None, true), "completed");
+    assert_eq!(local_effect_progress_phase(None, false), "failed");
+
+    assert_eq!(
+        local_effect_reconciliation_error(Some("req-1"), Some("FORGE_DESKTOP_RUNTIME_TIMEOUT")),
+        "FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:req-1:FORGE_DESKTOP_RUNTIME_TIMEOUT"
+    );
+    assert_eq!(
+        local_effect_reconciliation_error(Some("req-2"), None),
+        "FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:req-2"
+    );
+    assert_eq!(
+        local_effect_reconciliation_error(None, None),
+        "FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:unknown"
+    );
+}
+
+#[test]
+fn codex_turn_effectful_err_and_unknown_outcome_abort_with_reconciliation() {
+    let _guard = codex_test_env_lock().lock().unwrap();
+    tauri::async_runtime::block_on(async {
+        shutdown_warm_codex_app_server().await;
+        *codex_login_cache().write().await = None;
+
+        // 1. Effectful tool transport Err aborts with FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED
+        {
+            let harness = FakeCodexHarness::new(
+                "forge_mcp_call_tool",
+                json!({ "id": "github", "toolName": "create_issue", "arguments": {} }),
+            );
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Err("FORGE_DESKTOP_RUNTIME_TIMEOUT".into())),
+                cancel_on_tool: None,
+            };
+            let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+            let mut session = None;
+            let err = run_codex_chatgpt_turn(
+                &host,
+                &[json!({ "role": "user", "content": "Create issue" })],
+                "system",
+                &[],
+                &mut session,
+                None,
+                None,
+                "conv-codex-err".into(),
+                false,
+                true,
+                &mut cancel,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.starts_with("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:forge-desktop-codex-")
+                    && err.ends_with(":FORGE_DESKTOP_RUNTIME_TIMEOUT"),
+                "unexpected error: {err}"
+            );
+            assert!(
+                host.progress.lock().unwrap().iter().any(|ev| ev["phase"] == "unknown"),
+                "timeout Err must emit unknown progress phase"
+            );
+            assert!(
+                !harness.read_log().contains("TOOL_REPLY:"),
+                "Codex must not receive tool reply after effectful Err"
+            );
+            assert!(
+                codex_app_server_pool().lock().await.is_none(),
+                "aborted Codex child must not be returned to warm pool"
+            );
+        }
+
+        // 2. Effectful LocalEffectOutcome::Unknown emits "unknown" phase and aborts for reconciliation
+        {
+            let harness = FakeCodexHarness::new(
+                "apply_patch",
+                json!({ "path": "README.md", "old_text": "a", "new_text": "b" }),
+            );
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Ok(json!({ "ok": true, "result": { "status": "unknown" } }))),
+                cancel_on_tool: None,
+            };
+            let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+            let mut session = None;
+            let err = run_codex_chatgpt_turn(
+                &host,
+                &[json!({ "role": "user", "content": "Patch file" })],
+                "system",
+                &[],
+                &mut session,
+                Some("repo-1".into()),
+                None,
+                "conv-codex-unknown".into(),
+                true,
+                true,
+                &mut cancel,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.starts_with("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:forge-desktop-codex-"),
+                "unexpected error: {err}"
+            );
+            let events = host.progress.lock().unwrap();
+            assert!(events.iter().any(|ev| ev["phase"] == "output"));
+            assert!(events.iter().any(|ev| ev["phase"] == "unknown"));
+            assert!(
+                !events.iter().any(|ev| ev["phase"] == "failed"),
+                "Unknown outcome must emit unknown, not failed"
+            );
+            assert!(
+                !harness.read_log().contains("TOOL_REPLY:"),
+                "Codex must not receive tool reply after Unknown effect outcome"
+            );
+            assert!(codex_app_server_pool().lock().await.is_none());
+        }
+
+        // 3. Recoverable effectful TerminalFailure sends success:false back to Codex and completes
+        {
+            let harness = FakeCodexHarness::new(
+                "forge_mcp_call_tool",
+                json!({ "id": "github", "toolName": "create_issue", "arguments": {} }),
+            );
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Ok(json!({
+                    "ok": false,
+                    "error": "EXTERNAL_MCP_MUTATION_CONFIRMATION_REQUIRED"
+                }))),
+                cancel_on_tool: None,
+            };
+            let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+            let mut session = None;
+            let res = run_codex_chatgpt_turn(
+                &host,
+                &[json!({ "role": "user", "content": "Create issue" })],
+                "system",
+                &[],
+                &mut session,
+                None,
+                None,
+                "conv-codex-recoverable".into(),
+                false,
+                true,
+                &mut cancel,
+            )
+            .await
+            .expect("recoverable TerminalFailure should continue turn");
+            assert_eq!(res["output"], "Codex handled reply");
+            assert!(host.progress.lock().unwrap().iter().any(|ev| ev["phase"] == "failed"));
+            assert!(harness.read_log().contains("\"success\": false"));
+            shutdown_warm_codex_app_server().await;
+        }
+
+        // 4. Non-effectful Err continues without reconciliation abort
+        {
+            let harness = FakeCodexHarness::new("forge_mcp_servers", json!({}));
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Err("FORGE_DESKTOP_RUNTIME_UNREACHABLE".into())),
+                cancel_on_tool: None,
+            };
+            let (_tx, mut cancel) = tokio::sync::watch::channel(false);
+            let mut session = None;
+            let res = run_codex_chatgpt_turn(
+                &host,
+                &[json!({ "role": "user", "content": "List servers" })],
+                "system",
+                &[],
+                &mut session,
+                None,
+                None,
+                "conv-codex-readonly-err".into(),
+                false,
+                false,
+                &mut cancel,
+            )
+            .await
+            .expect("non-effectful Err should return success:false to Codex");
+            assert_eq!(res["output"], "Codex handled reply");
+            assert!(host.progress.lock().unwrap().iter().any(|ev| ev["phase"] == "failed"));
+            assert!(harness.read_log().contains("\"success\": false"));
+            shutdown_warm_codex_app_server().await;
+        }
+
+        // 5. Cancellation during effectful tool aborts before sending reply to Codex
+        {
+            let harness = FakeCodexHarness::new(
+                "apply_patch",
+                json!({ "path": "README.md", "old_text": "a", "new_text": "b" }),
+            );
+            let (tx, mut cancel) = tokio::sync::watch::channel(false);
+            let host = CodexLoopTestHost {
+                progress: StdMutex::new(Vec::new()),
+                response: StdMutex::new(Ok(json!({ "ok": true, "result": { "status": "applied" } }))),
+                cancel_on_tool: Some(tx),
+            };
+            let mut session = None;
+            let err = run_codex_chatgpt_turn(
+                &host,
+                &[json!({ "role": "user", "content": "Patch and cancel" })],
+                "system",
+                &[],
+                &mut session,
+                Some("repo-1".into()),
+                None,
+                "conv-codex-cancel".into(),
+                true,
+                true,
+                &mut cancel,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.starts_with("FORGE_DESKTOP_API_TURN_CANCELLED_AFTER_TOOL:forge-desktop-codex-"),
+                "unexpected cancel error: {err}"
+            );
+            assert!(host.progress.lock().unwrap().iter().any(|ev| ev["phase"] == "completed"));
+            assert!(!harness.read_log().contains("TOOL_REPLY:"));
+            assert!(codex_app_server_pool().lock().await.is_none());
+        }
+
+        shutdown_warm_codex_app_server().await;
+        *codex_login_cache().write().await = None;
+    });
+}

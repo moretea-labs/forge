@@ -425,8 +425,10 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                         "requestId": effect_request_id, "toolCallId": id,
                     }));
                     return Err(if effectful {
-                        format!("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:{}:{}",
-                            effect_request_id.as_deref().unwrap_or("unknown"), error)
+                        local_effect_reconciliation_error(
+                            effect_request_id.as_deref(),
+                            Some(&error),
+                        )
                     } else {
                         contextualize_api_turn_error(error, last_effect_request_id.as_deref())
                     });
@@ -501,13 +503,7 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                 "serverDurationMs":timing.server_duration_ms,
                 "canonicalDurationMs":timing.canonical_duration_ms,
             }));
-            let progress_phase = match effect_outcome {
-                Some(LocalEffectOutcome::Succeeded) => "completed",
-                Some(LocalEffectOutcome::TerminalFailure) => "failed",
-                Some(LocalEffectOutcome::Unknown) => "unknown",
-                None if ok => "completed",
-                None => "failed",
-            };
+            let progress_phase = local_effect_progress_phase(effect_outcome, ok);
             host.emit_tool_progress(json!({
                 "conversationId":conversation_id, "name":name, "phase":progress_phase,
                 "processId":process_id, "requestId":effect_request_id, "toolCallId":id,
@@ -520,19 +516,19 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                 "canonicalDurationMs":timing.canonical_duration_ms }));
             if effect_outcome == Some(LocalEffectOutcome::Unknown) {
                 // Even when cancelled, an ambiguous tool outcome needs reconciliation.
-                return Err(format!("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:{}",
-                    effect_request_id.as_deref().unwrap_or("unknown")));
+                return Err(local_effect_reconciliation_error(
+                    effect_request_id.as_deref(),
+                    None,
+                ));
             }
             // Publish the tool's actual output and terminal event before stopping
             // the model turn. Cancellation cannot roll back a completed effect,
             // nor should it leave a completed tool visibly stuck in "started".
             if *cancel_receiver.borrow() {
-                let cancellation = if effectful {
-                    format!("FORGE_DESKTOP_API_TURN_CANCELLED_AFTER_TOOL:{}",
-                        effect_request_id.as_deref().unwrap_or("unknown"))
-                } else { "FORGE_DESKTOP_API_TURN_CANCELLED".into() };
-                return Err(contextualize_api_turn_error(
-                    cancellation, last_effect_request_id.as_deref()
+                return Err(local_turn_cancelled_after_tool_error(
+                    effectful,
+                    effect_request_id.as_deref(),
+                    last_effect_request_id.as_deref(),
                 ));
             }
             if effectful {

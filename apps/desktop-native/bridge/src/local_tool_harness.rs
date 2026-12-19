@@ -492,6 +492,46 @@ pub(crate) fn local_tool_failure_phase(error: &str) -> &'static str {
     }
 }
 
+pub(crate) fn local_effect_progress_phase(
+    effect_outcome: Option<LocalEffectOutcome>,
+    ok: bool,
+) -> &'static str {
+    match effect_outcome {
+        Some(LocalEffectOutcome::Succeeded) => "completed",
+        Some(LocalEffectOutcome::TerminalFailure) => "failed",
+        Some(LocalEffectOutcome::Unknown) => "unknown",
+        None if ok => "completed",
+        None => "failed",
+    }
+}
+
+pub(crate) fn local_effect_reconciliation_error(
+    effect_request_id: Option<&str>,
+    error: Option<&str>,
+) -> String {
+    let request_id = effect_request_id.unwrap_or("unknown");
+    match error {
+        Some(err) => format!("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:{request_id}:{err}"),
+        None => format!("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:{request_id}"),
+    }
+}
+
+pub(crate) fn local_turn_cancelled_after_tool_error(
+    effectful: bool,
+    effect_request_id: Option<&str>,
+    last_effect_request_id: Option<&str>,
+) -> String {
+    let cancellation = if effectful {
+        format!(
+            "FORGE_DESKTOP_API_TURN_CANCELLED_AFTER_TOOL:{}",
+            effect_request_id.unwrap_or("unknown")
+        )
+    } else {
+        "FORGE_DESKTOP_API_TURN_CANCELLED".into()
+    };
+    contextualize_api_turn_error(cancellation, last_effect_request_id)
+}
+
 pub(crate) trait LocalApiHost {
     fn packaged_tool_script(&self) -> Result<PathBuf, String>;
     fn emit_tool_progress(&self, payload: Value);

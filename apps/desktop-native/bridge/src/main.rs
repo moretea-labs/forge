@@ -16,6 +16,8 @@ mod bot_tasks;
 mod local_tool_harness;
 mod llm_stream;
 mod codex_turn;
+#[cfg(test)]
+mod codex_turn_tests;
 mod local_api_turn;
 
 pub(crate) use agent_extensions::*;

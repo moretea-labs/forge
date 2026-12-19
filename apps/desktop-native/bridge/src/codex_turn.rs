@@ -663,14 +663,14 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                     Ok(receipt) => receipt,
                     Err(err) => {
                         host.emit_tool_progress(json!({
-                            "conversationId": conversation_id, "name": name,
-                            "phase": local_tool_failure_phase(&err),
+                            "conversationId": conversation_id, "name": name, "phase": local_tool_failure_phase(&err),
                             "requestId": effect_request_id, "toolCallId": call_id,
                         }));
-                        codex_send!(json!({
-                            "id": rpc_id,
-                            "result": { "contentItems": [{ "type": "inputText", "text": err }], "success": false }
-                        }));
+                        if effectful {
+                            let _ = child.kill().await;
+                            return Err(local_effect_reconciliation_error(effect_request_id.as_deref(), Some(&err)));
+                        }
+                        codex_send!(json!({ "id": rpc_id, "result": { "contentItems": [{ "type": "inputText", "text": err }], "success": false } }));
                         continue;
                     }
                 };
@@ -715,9 +715,6 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                 };
                 let process_id = result.pointer("/result/processId").and_then(Value::as_str);
                 total_calls += 1;
-                if effectful {
-                    last_effect_request_id = effect_request_id.clone();
-                }
                 if ok {
                     if let Some((req_id, admission)) = extract_bot_requirement_admission(&name, &result) {
                         latest_requirement_id = Some(req_id);
@@ -731,29 +728,30 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                 } else { serialized };
                 let timing = local_tool_timing(&result);
                 host.emit_tool_progress(json!({
-                    "conversationId": conversation_id, "name": name, "phase": "output",
-                    "output": local_api_tool_output(&name, &result),
+                    "conversationId": conversation_id, "name": name, "phase": "output", "output": local_api_tool_output(&name, &result),
                     "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id,
-                    "serverDurationMs": timing.server_duration_ms,
-                    "canonicalDurationMs": timing.canonical_duration_ms,
+                    "serverDurationMs": timing.server_duration_ms, "canonicalDurationMs": timing.canonical_duration_ms,
                 }));
+                let progress_phase = local_effect_progress_phase(effect_outcome, ok);
                 host.emit_tool_progress(json!({
-                    "conversationId": conversation_id, "name": name,
-                    "phase": if ok { "completed" } else { "failed" },
+                    "conversationId": conversation_id, "name": name, "phase": progress_phase,
                     "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id,
-                    "serverDurationMs": timing.server_duration_ms,
-                    "canonicalDurationMs": timing.canonical_duration_ms,
+                    "serverDurationMs": timing.server_duration_ms, "canonicalDurationMs": timing.canonical_duration_ms,
                 }));
                 tool_events.push(json!({
-                    "name": name, "ok": ok, "processId": process_id,
-                    "requestId": effect_request_id, "toolCallId": call_id,
-                    "serverDurationMs": timing.server_duration_ms,
-                    "canonicalDurationMs": timing.canonical_duration_ms,
+                    "name": name, "ok": ok, "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id,
+                    "serverDurationMs": timing.server_duration_ms, "canonicalDurationMs": timing.canonical_duration_ms,
                 }));
-                codex_send!(json!({
-                    "id": rpc_id,
-                    "result": { "contentItems": [{ "type": "inputText", "text": bounded }], "success": ok }
-                }));
+                if effect_outcome == Some(LocalEffectOutcome::Unknown) {
+                    let _ = child.kill().await;
+                    return Err(local_effect_reconciliation_error(effect_request_id.as_deref(), None));
+                }
+                if *cancel_receiver.borrow() {
+                    let _ = child.kill().await;
+                    return Err(local_turn_cancelled_after_tool_error(effectful, effect_request_id.as_deref(), last_effect_request_id.as_deref()));
+                }
+                if effectful { last_effect_request_id = effect_request_id.clone(); }
+                codex_send!(json!({ "id": rpc_id, "result": { "contentItems": [{ "type": "inputText", "text": bounded }], "success": ok } }));
             } else if method == "item/commandExecution/requestApproval" || method == "item/fileChange/requestApproval" {
                 codex_send!(json!({ "id": rpc_id, "result": { "decision": "decline" } }));
             } else {
