@@ -1,6 +1,17 @@
 use super::*;
 
-pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Result<Value, String> {
+pub(super) async fn run_bot_task_tool(
+    tool_name: &str,
+    arguments: Value,
+    caller_request_id: Option<&str>,
+) -> Result<Value, String> {
+    let resolved_request_id = |prefix: &str| {
+        caller_request_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| request_id(prefix))
+    };
     match tool_name {
         "forge_task_list" => {
             let limit = arguments
@@ -22,16 +33,20 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
             if let Some(ref q) = query {
                 list_args["search_query"] = json!(q);
             }
-            let receipt = call_runtime_tool(
+            let receipt = match call_runtime_tool(
                 "capability_execute",
                 json!({
                     "capability_id": "controller.project_semantics",
                     "action": "requirement_list",
                     "arguments": list_args,
-                    "request_id": request_id("bot-task-list"),
+                    "request_id": resolved_request_id("bot-task-list"),
                 }),
             )
-            .await?;
+            .await
+            {
+                Ok(receipt) => receipt,
+                Err(error) => return classify_bot_extension_runtime_error(error),
+            };
             let data = semantic_facade_data(receipt);
             let rows = data
                 .get("requirements")
@@ -80,18 +95,22 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
             )
         }
         "forge_task_admit" => {
-            let title = arguments
+            let Some(title) = arguments
                 .get("title")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("FORGE_DESKTOP_BOT_TASK_TITLE_REQUIRED")?;
-            let outcome = arguments
+            else {
+                return Ok(bot_extension_error_result("FORGE_DESKTOP_BOT_TASK_TITLE_REQUIRED"));
+            };
+            let Some(outcome) = arguments
                 .get("outcome")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("FORGE_DESKTOP_BOT_TASK_OUTCOME_REQUIRED")?;
+            else {
+                return Ok(bot_extension_error_result("FORGE_DESKTOP_BOT_TASK_OUTCOME_REQUIRED"));
+            };
             let req_id = arguments
                 .get("requirementId")
                 .and_then(Value::as_str)
@@ -120,16 +139,20 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
             if let Some(pri) = arguments.get("priority").and_then(Value::as_str) {
                 action_args["requirement_priority"] = json!(pri);
             }
-            let receipt = call_runtime_tool(
+            let receipt = match call_runtime_tool(
                 "capability_execute",
                 json!({
                     "capability_id": "controller.project_semantics",
                     "action": "requirement_create",
                     "arguments": action_args,
-                    "request_id": request_id("bot-task-admit"),
+                    "request_id": resolved_request_id("bot-task-admit"),
                 }),
             )
-            .await?;
+            .await
+            {
+                Ok(receipt) => receipt,
+                Err(error) => return classify_bot_extension_runtime_error(error),
+            };
             let data = semantic_facade_data(receipt);
             if data
                 .pointer("/requirement/requirementId")
@@ -141,29 +164,37 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
             Ok(json!({ "ok": true, "result": data }))
         }
         "forge_task_revise" => {
-            let req_id = arguments
+            let Some(req_id) = arguments
                 .get("requirementId")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("FORGE_DESKTOP_BOT_TASK_ID_REQUIRED")?;
-            let expected_rev = arguments
+            else {
+                return Ok(bot_extension_error_result("FORGE_DESKTOP_BOT_TASK_ID_REQUIRED"));
+            };
+            let Some(expected_rev) = arguments
                 .get("expectedRevision")
                 .and_then(Value::as_u64)
                 .filter(|r| *r > 0)
-                .ok_or("FORGE_DESKTOP_BOT_TASK_REVISION_REQUIRED")?;
-            let title = arguments
+            else {
+                return Ok(bot_extension_error_result("FORGE_DESKTOP_BOT_TASK_REVISION_REQUIRED"));
+            };
+            let Some(title) = arguments
                 .get("title")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("FORGE_DESKTOP_BOT_TASK_TITLE_REQUIRED")?;
-            let outcome = arguments
+            else {
+                return Ok(bot_extension_error_result("FORGE_DESKTOP_BOT_TASK_TITLE_REQUIRED"));
+            };
+            let Some(outcome) = arguments
                 .get("outcome")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("FORGE_DESKTOP_BOT_TASK_OUTCOME_REQUIRED")?;
+            else {
+                return Ok(bot_extension_error_result("FORGE_DESKTOP_BOT_TASK_OUTCOME_REQUIRED"));
+            };
             let mut action_args = json!({
                 "requirement_id": req_id,
                 "expected_revision": expected_rev,
@@ -177,16 +208,20 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
             if let Some(pri) = arguments.get("priority").and_then(Value::as_str) {
                 action_args["requirement_priority"] = json!(pri);
             }
-            let receipt = call_runtime_tool(
+            let receipt = match call_runtime_tool(
                 "capability_execute",
                 json!({
                     "capability_id": "controller.project_semantics",
                     "action": "requirement_revise",
                     "arguments": action_args,
-                    "request_id": request_id("bot-task-revise"),
+                    "request_id": resolved_request_id("bot-task-revise"),
                 }),
             )
-            .await?;
+            .await
+            {
+                Ok(receipt) => receipt,
+                Err(error) => return classify_bot_extension_runtime_error(error),
+            };
             let data = semantic_facade_data(receipt);
             if data
                 .pointer("/requirement/requirementId")
@@ -201,7 +236,7 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
             }
             Ok(json!({ "ok": true, "result": data }))
         }
-        _ => Err("FORGE_DESKTOP_LOCAL_TOOL_UNSUPPORTED".to_string()),
+        _ => Ok(bot_extension_error_result("FORGE_DESKTOP_LOCAL_TOOL_UNSUPPORTED")),
     }
 }
 

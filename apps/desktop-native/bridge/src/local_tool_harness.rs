@@ -417,8 +417,22 @@ pub(crate) fn local_effect_outcome(name: &str, receipt: &Value) -> LocalEffectOu
             None => LocalEffectOutcome::Unknown,
         },
         "forge_capability_execute" => LocalEffectOutcome::Succeeded,
+        _ if is_mutating_bot_extension_tool(name) => LocalEffectOutcome::Succeeded,
         _ => LocalEffectOutcome::Unknown,
     }
+}
+
+pub(crate) fn is_effectful_local_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "apply_patch"
+            | "run_command"
+            | "git_commit"
+            | "process_cancel"
+            | "record_learning"
+            | "memory_feedback"
+            | "forge_capability_execute"
+    ) || is_mutating_bot_extension_tool(name)
 }
 
 pub(crate) fn prepare_local_tool_arguments(name: &str, mut arguments: Value) -> Result<Value, String> {
@@ -452,7 +466,7 @@ pub(crate) fn local_tool_execution_timeout(name: &str, arguments: &Value) -> std
 }
 
 pub(crate) fn local_tool_timeout_error(name: &str) -> &'static str {
-    if matches!(name, "run_command" | "apply_patch" | "git_commit" | "process_cancel" | "record_learning" | "memory_feedback" | "forge_capability_execute") {
+    if is_effectful_local_tool(name) {
         "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN"
     } else {
         "FORGE_DESKTOP_LOCAL_TOOL_TIMEOUT"
@@ -465,7 +479,15 @@ pub(crate) fn local_tool_failure_phase(error: &str) -> &'static str {
         | "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN"
         | "FORGE_DESKTOP_LOCAL_TOOL_RUNNER_FAILED"
         | "FORGE_DESKTOP_LOCAL_TOOL_RESULT_TOO_LARGE"
-        | "FORGE_DESKTOP_LOCAL_TOOL_RESULT_INVALID" => "unknown",
+        | "FORGE_DESKTOP_LOCAL_TOOL_RESULT_INVALID"
+        | "FORGE_DESKTOP_RUNTIME_TIMEOUT"
+        | "FORGE_DESKTOP_RUNTIME_RESPONSE_INVALID"
+        | "FORGE_DESKTOP_RUNTIME_RESPONSE_TOO_LARGE"
+        | "FORGE_DESKTOP_RUNTIME_RESULT_MISSING"
+        | "FORGE_DESKTOP_RUNTIME_STRUCTURED_CONTENT_MISSING"
+        | "FORGE_DESKTOP_RUNTIME_TOOL_RESULT_INVALID"
+        | "FORGE_DESKTOP_BOT_TASK_ADMIT_NOT_CONFIRMED"
+        | "FORGE_DESKTOP_BOT_TASK_REVISE_NOT_CONFIRMED" => "unknown",
         _ => "failed",
     }
 }
@@ -652,7 +674,7 @@ pub(crate) async fn run_local_forge_tool_scoped<H: LocalApiHost + Sync>(
         return result;
     }
     if is_bot_extension_tool(&tool_name) {
-        return run_bot_extension_tool(&tool_name, arguments).await;
+        return run_bot_extension_tool(&tool_name, arguments, allow_effects).await;
     }
     if session.is_none() {
         *session = Some(LocalToolSession::start(host).await?);

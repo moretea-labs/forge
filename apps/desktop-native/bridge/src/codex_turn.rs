@@ -298,7 +298,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     repo_id: Option<String>,
     checkout_id: Option<String>,
     conversation_id: String,
-    repository_effect_access: bool,
+    repository_effect_access: bool, allow_bot_effects: bool,
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
     use std::process::Stdio;
@@ -641,7 +641,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                     }));
                     continue;
                 }
-                let effectful = matches!(name.as_str(), "apply_patch" | "run_command" | "git_commit" | "process_cancel" | "record_learning" | "memory_feedback" | "forge_capability_execute");
+                let effectful = is_effectful_local_tool(&name);
                 let command_budget_ms = args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(60_000).clamp(1_000, 600_000);
                 let effect_request_id = if name == "process_cancel" {
                     args.get("process_id").and_then(Value::as_str).map(|pid| format!("process-cancel:{pid}"))
@@ -657,7 +657,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                 }));
                 let tool_res = run_local_forge_tool(
                     host, local_tool_session, repo_id.clone().unwrap_or_default(), checkout_id.clone(),
-                    conversation_id.clone(), name.clone(), args, repository_effect_access,
+                    conversation_id.clone(), name.clone(), args, if is_bot_extension_tool(&name) { allow_bot_effects } else { repository_effect_access },
                 ).await;
                 let result = match tool_res {
                     Ok(receipt) => receipt,

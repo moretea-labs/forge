@@ -9,14 +9,17 @@ pub(crate) async fn run_local_api_turn<H: LocalApiHost + Sync>(
     provider_override: Option<String>,
     model_override: Option<String>,
     repository_effect_access: bool,
+    allow_bot_effects: bool,
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
-    run_local_api_turn_with_config(
+    run_local_api_turn_with_effects(
         host, local_api_config()?, messages, repo_id, checkout_id, conversation_id,
-        provider_override, model_override, repository_effect_access, cancel_receiver,
+        provider_override, model_override, repository_effect_access, allow_bot_effects,
+        cancel_receiver,
     ).await
 }
 
+#[cfg(test)]
 pub(crate) async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
     host: &H,
     config: Value,
@@ -27,6 +30,26 @@ pub(crate) async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
     provider_override: Option<String>,
     model_override: Option<String>,
     repository_effect_access: bool,
+    cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Value, String> {
+    run_local_api_turn_with_effects(
+        host, config, messages, repo_id, checkout_id, conversation_id,
+        provider_override, model_override, repository_effect_access, repository_effect_access,
+        cancel_receiver,
+    ).await
+}
+
+pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
+    host: &H,
+    config: Value,
+    messages: Vec<Value>,
+    repo_id: Option<String>,
+    checkout_id: Option<String>,
+    conversation_id: String,
+    provider_override: Option<String>,
+    model_override: Option<String>,
+    repository_effect_access: bool,
+    allow_bot_effects: bool,
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
     // The saved default only selects new conversations. Existing threads carry
@@ -120,10 +143,10 @@ pub(crate) async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         Vec::new()
     } else if repo_id.is_some() {
         let mut tools = local_tool_catalog(repository_effect_access);
-        tools.extend(bot_extension_tool_catalog());
+        tools.extend(bot_extension_tool_catalog(allow_bot_effects));
         tools
     } else {
-        bot_extension_tool_catalog()
+        bot_extension_tool_catalog(allow_bot_effects)
     };
     let mut local_tool_session: Option<LocalToolSession> = None;
     let system_instruction = if let Some(id) = repo_id.as_ref() {
@@ -155,6 +178,7 @@ pub(crate) async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
             checkout_id,
             conversation_id,
             repository_effect_access,
+            allow_bot_effects,
             cancel_receiver,
         ).await;
     }
@@ -344,7 +368,7 @@ pub(crate) async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
                     "FORGE_DESKTOP_API_TURN_CANCELLED".into(), last_effect_request_id.as_deref()
                 ));
             }
-            let effectful = matches!(name.as_str(), "apply_patch" | "run_command" | "git_commit" | "process_cancel" | "record_learning" | "memory_feedback" | "forge_capability_execute");
+            let effectful = is_effectful_local_tool(&name);
             let verification_attempt = name == "run_command" && local_verification_command(&args);
             let command_budget_ms = args.get("timeout_ms").and_then(Value::as_u64)
                 .unwrap_or(60_000).clamp(1_000, 600_000);
@@ -361,9 +385,14 @@ pub(crate) async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
                 "conversationId": conversation_id, "name": name, "phase": "started",
                 "requestId": effect_request_id, "toolCallId": id,
             }));
+            let tool_allow_effects = if is_bot_extension_tool(&name) {
+                allow_bot_effects
+            } else {
+                repository_effect_access
+            };
             let tool_result = run_local_forge_tool(
                 host, &mut local_tool_session, repo_id.clone().unwrap_or_default(), checkout_id.clone(),
-                conversation_id.clone(), name.clone(), args, repository_effect_access
+                conversation_id.clone(), name.clone(), args, tool_allow_effects
             ).await;
             let result = match tool_result {
                 Ok(receipt) => receipt,
@@ -522,10 +551,11 @@ pub(crate) async fn send_local_api_conversation(
         if provider != "api" && provider != "codex_chatgpt" && api_profile_id(&provider).is_none() {
             return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
         }
+        let allow_bot_effects = allow_effects.unwrap_or(true);
         let repository_effect_access = resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref()).await?;
         run_local_api_turn(
             &host, messages, repo_id, checkout_id, conversation_id, Some(provider), None,
-            repository_effect_access && allow_effects.unwrap_or(true), &mut cancel_receiver,
+            repository_effect_access && allow_bot_effects, allow_bot_effects, &mut cancel_receiver,
         ).await
     }.await;
     host.emit_model_progress(local_api_terminal_progress(&terminal_conversation_id, &result));

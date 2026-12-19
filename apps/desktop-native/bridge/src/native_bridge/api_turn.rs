@@ -209,6 +209,7 @@ pub fn run_api_turn() -> i32 {
             Some(request.provider),
             request.model,
             repository_effect_access && request.allow_effects,
+            request.allow_effects,
             &mut cancel_receiver,
         )
         .await;

@@ -20,8 +20,47 @@ pub(crate) fn is_bot_extension_tool(name: &str) -> bool {
     )
 }
 
-pub(crate) fn bot_extension_tool_catalog() -> Vec<Value> {
-    vec![
+pub(crate) fn is_mutating_bot_extension_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "forge_mcp_call_tool"
+            | "forge_ext_invoke"
+            | "forge_ext_save_component"
+            | "forge_workflow_save_config"
+            | "forge_workflow_lifecycle"
+            | "forge_task_admit"
+            | "forge_task_revise"
+    )
+}
+
+pub(crate) fn bot_extension_error_result(error: impl Into<String>) -> Value {
+    json!({ "ok": false, "error": error.into() })
+}
+
+pub(crate) fn is_recoverable_bot_extension_runtime_error(error: &str) -> bool {
+    let trimmed = error.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed == "FORGE_DESKTOP_RUNTIME_TOOL_FAILED"
+        || trimmed.starts_with("FORGE_DESKTOP_RUNTIME_TOOL_FAILED:")
+        || trimmed.starts_with("FORGE_DESKTOP_RUNTIME_TOOL_FAILED (")
+    {
+        return true;
+    }
+    !trimmed.starts_with("FORGE_DESKTOP_")
+}
+
+pub(crate) fn classify_bot_extension_runtime_error(error: String) -> Result<Value, String> {
+    if is_recoverable_bot_extension_runtime_error(&error) {
+        Ok(bot_extension_error_result(error))
+    } else {
+        Err(error)
+    }
+}
+
+pub(crate) fn bot_extension_tool_catalog(allow_effects: bool) -> Vec<Value> {
+    let mut tools = vec![
         json!({
             "type": "function",
             "function": {
@@ -269,14 +308,36 @@ pub(crate) fn bot_extension_tool_catalog() -> Vec<Value> {
                 }
             }
         }),
-    ]
+    ];
+    if !allow_effects {
+        tools.retain(|tool| {
+            !tool
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .is_some_and(is_mutating_bot_extension_tool)
+        });
+    }
+    tools
 }
 
+pub(crate) fn take_caller_request_id(arguments: &mut Value) -> Option<String> {
+    arguments
+        .as_object_mut()
+        .and_then(|map| map.remove("request_id"))
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+}
 
-pub(crate) async fn run_bot_extension_tool(tool_name: &str, mut arguments: Value) -> Result<Value, String> {
-    if matches!(tool_name, "forge_task_list" | "forge_task_admit" | "forge_task_revise") {
-        return run_bot_task_tool(tool_name, arguments).await;
-    }
+pub(crate) fn build_bot_extension_capability_envelope(
+    tool_name: &str,
+    mut arguments: Value,
+    caller_request_id: Option<&str>,
+) -> Result<Value, String> {
     let (capability_id, action) = match tool_name {
         "forge_ext_catalog" => ("controller.extensions", "catalog".to_string()),
         "forge_ext_query" => ("controller.extensions", "query_subsystem".to_string()),
@@ -301,23 +362,48 @@ pub(crate) async fn run_bot_extension_tool(tool_name: &str, mut arguments: Value
         }
         _ => return Err("FORGE_DESKTOP_LOCAL_TOOL_UNSUPPORTED".to_string()),
     };
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let req_id = format!("bot-ext-{}-{nonce}", std::process::id());
-    let receipt = call_runtime_tool(
-        "capability_execute",
-        json!({
-            "capability_id": capability_id,
-            "action": action,
-            "arguments": arguments,
-            "request_id": req_id,
-        }),
-    )
-    .await?;
-    Ok(json!({ "ok": true, "result": receipt }))
+    let req_id = caller_request_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| request_id("bot-ext"));
+    Ok(json!({
+        "capability_id": capability_id,
+        "action": action,
+        "arguments": arguments,
+        "request_id": req_id,
+    }))
 }
+
+pub(crate) async fn run_bot_extension_tool(
+    tool_name: &str,
+    mut arguments: Value,
+    allow_effects: bool,
+) -> Result<Value, String> {
+    if !allow_effects && is_mutating_bot_extension_tool(tool_name) {
+        return Ok(bot_extension_error_result("LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL"));
+    }
+    let caller_request_id = take_caller_request_id(&mut arguments);
+    if matches!(tool_name, "forge_task_list" | "forge_task_admit" | "forge_task_revise") {
+        return run_bot_task_tool(tool_name, arguments, caller_request_id.as_deref()).await;
+    }
+    let envelope = match build_bot_extension_capability_envelope(
+        tool_name,
+        arguments,
+        caller_request_id.as_deref(),
+    ) {
+        Ok(envelope) => envelope,
+        Err(error) => return Ok(bot_extension_error_result(error)),
+    };
+    match call_runtime_tool("capability_execute", envelope).await {
+        Ok(receipt) => Ok(json!({ "ok": true, "result": receipt })),
+        Err(error) => classify_bot_extension_runtime_error(error),
+    }
+}
+
+#[cfg(test)]
+#[path = "bot_extensions_tests.rs"]
+mod extra_tests;
 
 #[cfg(test)]
 mod tests {
@@ -328,7 +414,7 @@ mod tests {
         for name in ["forge_mcp_servers", "forge_mcp_list_tools", "forge_mcp_call_tool"] {
             assert!(is_bot_extension_tool(name), "expected {name} to be a bot extension tool");
         }
-        let catalog = bot_extension_tool_catalog();
+        let catalog = bot_extension_tool_catalog(true);
         let find = |tool_name: &str| {
             catalog
                 .iter()
