@@ -653,12 +653,12 @@ function rhContextSemanticEvidence(semanticNavigation: RhContextSemanticNavigati
   };
 }
 
-function discoverCapabilities(
+async function discoverCapabilities(
   ctx: MultiRepositoryMcpToolContext,
   args: Record<string, unknown>,
   operation: string,
   repository: ReturnType<typeof selectedOptional>,
-): CallToolResult | undefined {
+): Promise<CallToolResult | undefined> {
   const startedAt = performance.now();
   const requestedCapabilityId = typeof args.capability_id === 'string' ? args.capability_id.trim() : '';
   if (requestedCapabilityId) {
@@ -762,6 +762,50 @@ function discoverCapabilities(
         ...(pluginAction ? { pluginAction } : {}),
       };
     });
+    let capabilityLearningRecall: Record<string, unknown> | undefined;
+    if (args.include_learning_recall !== false) {
+      try {
+        const queryVariants = Array.isArray(args.recall_query_variants)
+          ? args.recall_query_variants
+              .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
+              .slice(0, 3)
+              .map((value) => value.trim().slice(0, 256))
+          : [];
+        const recallResolution = await resolveIntentFirstContextWithPks({
+          controllerHome: ctx.controllerHome,
+          query: capabilityIntentQuery,
+          queryVariants,
+          ...(repository
+            ? {
+                explicitRepository: {
+                  repoId: repository.repoId,
+                  checkoutId: repository.activeCheckoutId,
+                  displayName: repository.displayName,
+                },
+              }
+            : {
+                authorizedRepositories: ctx.repositoryAccess.list(ctx.controllerHome).map((repo) => ({
+                  repositoryId: repo.repoId,
+                  displayName: repo.displayName,
+                  checkoutId: repo.activeCheckoutId,
+                  enabled: repo.enabled,
+                })),
+              }),
+          maxItems: 3,
+          maxBytes: 4 * 1024,
+          ...(ctx.pksAdapter ? { pksAdapter: ctx.pksAdapter } : {}),
+        });
+        if (recallResolution.items.length > 0 || recallResolution.standingConstraints.length > 0) {
+          capabilityLearningRecall = formatLearningRecallProjection(
+            recallResolution,
+            repository ? 'unified_relevance_with_narrow_scope_prior' : 'intent_first_entity_resolution',
+            Boolean(ctx.pksAdapter),
+          );
+        }
+      } catch {
+        // Fail-soft: capability discovery must never fail because advisory recall failed.
+      }
+    }
     const facade = buildFacadeResult({
       status: 'ok',
       summary:
@@ -778,6 +822,7 @@ function discoverCapabilities(
           readOnlyDiscovery: true,
           executeWith: 'capability-specific',
         },
+        ...(capabilityLearningRecall ? { learningRecall: capabilityLearningRecall } : {}),
         toolArchitecture: {
           domainSchemaLoading: 'intent_ranked_capability_search',
           exactCapabilityLookupStillAvailable: true,
@@ -825,7 +870,7 @@ export async function callContextAdapter(
     ((typeof args.capability_id === 'string' && args.capability_id.trim()) ||
       (operation === 'list' && typeof args.query === 'string' && args.query.trim()))
   ) {
-    const discovery = discoverCapabilities(ctx, args, operation, selectedOptional(ctx, args));
+    const discovery = await discoverCapabilities(ctx, args, operation, selectedOptional(ctx, args));
     if (discovery) return discovery;
   }
   if (advisoryReadRequested) {

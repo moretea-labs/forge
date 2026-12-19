@@ -754,4 +754,78 @@ describe('connected assistant learning loops', () => {
     const payload = learning?.structuredContent as Record<string, any>;
     expect(payload.summary).toContain('COGNITION_DIRECT_LEARNING_EVIDENCE_UNAVAILABLE');
   });
+
+  test('attaches bounded global workspace-personal learningRecall on rh_context operation=list capability discovery', async () => {
+    const fx = fixture('list-capability-global-recall');
+    writeWorkspaceIdentity({
+      controllerHome: fx.controllerHome,
+      value: { workspaceId: DEFAULT_PERSONAL_WORKSPACE_ID, title: 'Personal workspace' },
+    });
+    const scope = {
+      schemaVersion: 1 as const,
+      kind: 'workspace' as const,
+      id: DEFAULT_PERSONAL_WORKSPACE_ID,
+    };
+    const authority: CognitiveWriteAuthorityPort = {
+      assertMemoryWrite: () => undefined,
+      assertEdgeWrite: () => undefined,
+      evidenceAvailable: () => true,
+    };
+    recordCognitiveMemory(cognitionMemoryStore(fx.controllerHome), authority, {
+      id: 'portable:list-apple-qq-mail',
+      scope,
+      facets: ['mail-source', 'capability-routing', 'portability.portable'],
+      canonicalText:
+        'Apple Developer primary account uses QQ Mail; prioritize QQ Mail when checking Apple Developer emails.',
+      concepts: ['apple-developer', 'qq-mail', 'email-routing'],
+      provenance: {
+        sourceKind: 'external',
+        sourceId: 'explicit-human:list-apple-qq-mail',
+        recordedAt: time(0),
+        evidenceRefs: [],
+      },
+      confidence: 1,
+      utility: 0.95,
+      tier: 'warm',
+      validFrom: time(0),
+      counterEvidenceRefs: [],
+    });
+
+    const ctx = {
+      controllerHome: fx.controllerHome,
+      repositoryAccess: { list: listRepositories, resolve: resolveRepositorySelection },
+      principalId: 'chatgpt-list-recall',
+      sessionId: 'session-list-recall',
+      controllerInstanceId: 'instance-list-recall',
+      controllerType: 'chatgpt' as const,
+      policy: getToolPolicy('controller', { repoRoot: fx.repoRoot }),
+      toolset: 'full',
+    } as unknown as MultiRepositoryMcpToolContext;
+
+    const listDiscovery = await callRuntimeTool(ctx, 'rh_context', {
+      operation: 'list',
+      query: 'check apple developer email qq mail',
+    });
+    expect(listDiscovery?.isError).not.toBe(true);
+    const listPayload = listDiscovery?.structuredContent as Record<string, any>;
+    expect(listPayload.data.capabilitySearch.query).toBe('check apple developer email qq mail');
+    expect(listPayload.data.learningRecall).toMatchObject({
+      advisoryOnly: true,
+    });
+    expect(
+      listPayload.data.learningRecall.items.some((item: any) =>
+        String(item.memoryId).includes('portable:list-apple-qq-mail'),
+      ),
+    ).toBe(true);
+
+    const optedOut = await callRuntimeTool(ctx, 'rh_context', {
+      operation: 'list',
+      query: 'check apple developer email qq mail',
+      include_learning_recall: false,
+    });
+    expect(optedOut?.isError).not.toBe(true);
+    const optedOutPayload = optedOut?.structuredContent as Record<string, any>;
+    expect(optedOutPayload.data.capabilitySearch.query).toBe('check apple developer email qq mail');
+    expect(optedOutPayload.data.learningRecall).toBeUndefined();
+  });
 });

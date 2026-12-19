@@ -282,6 +282,9 @@ function buildScopesForProject(
     { schemaVersion: 1, kind: 'project', id: project.projectId },
     { schemaVersion: 1, kind: 'workspace', id: project.workspaceId },
   ];
+  if (project.workspaceId !== DEFAULT_PERSONAL_WORKSPACE_ID) {
+    scopes.push({ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID });
+  }
   if (project.rootRequirementId?.trim()) {
     scopes.push({ schemaVersion: 1, kind: 'requirement', id: project.rootRequirementId.trim() });
   }
