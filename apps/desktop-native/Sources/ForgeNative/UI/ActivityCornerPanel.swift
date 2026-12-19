@@ -419,12 +419,18 @@ struct ActivityCornerPanelView: View {
                       .frame(maxWidth: .infinity, alignment: .leading)
 
                     if isSelected {
+                      let metaParts: [String] = [
+                        item.projectName ?? (item.isStandalone ? L10n.t("requirements.action.standaloneTask") : nil),
+                        TaskRelativeTimeFormatter.relativeLabel(for: item.updatedAt),
+                      ].compactMap { $0 }.filter { !$0.isEmpty }
+                      let footerMeta = metaParts.isEmpty
+                        ? item.dimensions.detailSummaryLabel
+                        : metaParts.joined(separator: " · ")
                       HStack(spacing: 8) {
-                        Text(item.taskRef)
-                          .font(.system(size: 10.5, design: .monospaced))
+                        Text(footerMeta)
+                          .font(.system(size: 10.5))
                           .foregroundStyle(theme.ink.tertiary.color)
                           .lineLimit(1)
-                          .truncationMode(.middle)
                           .frame(maxWidth: .infinity, alignment: .leading)
                         Button(L10n.t("activityCorner.viewInTasks")) {
                           onClose()

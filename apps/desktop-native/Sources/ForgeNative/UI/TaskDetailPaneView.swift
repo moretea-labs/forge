@@ -74,19 +74,21 @@ struct TaskDetailPaneView: View {
           actionToolbar
           if !pendingRequests.isEmpty {
             pendingDecisionBanner
-          } else if dimensions.userResponsibility == .needsDecision
-            || dimensions.userResponsibility == .needsMoreInfo
-          {
+          } else if showsInferredDecisionBanner {
             inferredDecisionBanner
           }
-          latestProgressSection
+          if !isLatestProgressRedundantWithDecisionBanner {
+            latestProgressSection
+          }
           TaskAcceptanceSectionView(
             dimensions: dimensions,
             detail: detail,
             loading: loading,
             onCompleteWithEvidence: onCompleteWithEvidence
           )
-          executionRecordSection
+          if hasExecutionMetrics {
+            executionRecordSection
+          }
           if let topologySnapshot, let loadRuntimeObservation {
             TaskRuntimeObservationSection(
               item: item,
@@ -277,6 +279,25 @@ struct TaskDetailPaneView: View {
     return latestProgressCopy
   }
 
+  private var showsInferredDecisionBanner: Bool {
+    pendingRequests.isEmpty
+      && (dimensions.userResponsibility == .needsDecision
+        || dimensions.userResponsibility == .needsMoreInfo)
+  }
+
+  private var isLatestProgressRedundantWithDecisionBanner: Bool {
+    guard showsInferredDecisionBanner else { return false }
+    let summary = inferredDecisionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+    let progress = latestProgressCopy.trimmingCharacters(in: .whitespacesAndNewlines)
+    let blocker = (item.blocker ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let blockerSame = blocker.isEmpty || blocker == summary
+    return summary == progress && blockerSame
+  }
+
+  private var hasExecutionMetrics: Bool {
+    item.turns > 0 || item.evidenceCount > 0 || !(item.model?.isEmpty ?? true)
+  }
+
   private var inferredDecisionBanner: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
@@ -286,6 +307,10 @@ struct TaskDetailPaneView: View {
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer(minLength: 8)
+        if isLatestProgressRedundantWithDecisionBanner {
+          Button(L10n.t("task.detail.viewLiveActivity"), action: onOpenActivity)
+            .buttonStyle(.forgeGhost)
+        }
       }
       Text(inferredDecisionSummary)
         .font(.system(size: 12))

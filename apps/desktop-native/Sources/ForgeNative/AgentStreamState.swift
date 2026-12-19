@@ -23,4 +23,9 @@ final class AgentStreamState: ObservableObject {
 @MainActor
 final class ForgeComposerState: ObservableObject {
   @Published var text = ""
+  @Published private(set) var focusRequestToken: Int = 0
+
+  func requestFocus() {
+    focusRequestToken &+= 1
+  }
 }

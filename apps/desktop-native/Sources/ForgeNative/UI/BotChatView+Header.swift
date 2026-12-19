@@ -182,6 +182,7 @@ extension BotChatView {
         if !model.draft.hasPrefix(mention) {
           model.draft = mention + model.draft
         }
+        model.composerState.requestFocus()
       },
       onCreateBot: {
         showBotSwitcher = false

@@ -106,6 +106,11 @@ struct BotComposerPanel: View {
           highlightedSlashIndex = 0
           slashPopupDismissed = false
         }
+        .onChange(of: composerState.focusRequestToken) { _ in
+          DispatchQueue.main.async {
+            isComposerFocused = true
+          }
+        }
     }
   }
 
