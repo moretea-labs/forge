@@ -141,7 +141,14 @@ struct ForgeMenuBarPopoverView: View {
 
             ForEach(activeTasks.prefix(6)) { item in
               Button {
-                onOpenMainWindow(.requirements, item.id)
+                if item.status == .waitingDecision {
+                  Task {
+                    await workspace.prepareGlobalTaskConversation(item.requirementId)
+                    onOpenMainWindow(.bot, nil)
+                  }
+                } else {
+                  onOpenMainWindow(.requirements, item.id)
+                }
               } label: {
                 HStack(spacing: 8) {
                   ForgeStatusDot(status: item.status, size: 7)

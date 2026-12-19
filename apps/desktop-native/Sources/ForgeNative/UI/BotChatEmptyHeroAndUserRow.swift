@@ -18,8 +18,10 @@ struct BotEmptyHeroView: View {
   let hasConfiguredProvider: Bool
   let namespace: Namespace.ID
   let pendingDecisionCards: [DetaillessInboxDedupeItem]
+  var waitingDecisionTasks: [DetaillessActivityItem] = []
   let onSelectStarter: (String) -> Void
   let onSendStarter: (String) -> Void
+  var onHandleWaitingTask: ((DetaillessActivityItem) -> Void)? = nil
   let onOpenProviderSetup: () -> Void
 
   @State private var hoveredStarterId: String?
@@ -38,8 +40,9 @@ struct BotEmptyHeroView: View {
   }
 
   private var greetingHeadline: String {
-    if !pendingDecisionCards.isEmpty {
-      return L10n.t("botChatEmpty.greetingDecisions", "\(timeGreeting)", "\(pendingDecisionCards.count)")
+    let totalPending = pendingDecisionCards.count + waitingDecisionTasks.count
+    if totalPending > 0 {
+      return L10n.t("botChatEmpty.greetingDecisions", "\(timeGreeting)", "\(totalPending)")
     }
     if let name = activeContextName {
       return L10n.t("botChatEmpty.greetingContinue", "\(timeGreeting)", "\(name)")
@@ -58,6 +61,18 @@ struct BotEmptyHeroView: View {
           symbol: "checkmark.circle",
           title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"),
           prompt: L10n.t("botChatEmpty.promptReviewPending", "\(title)"),
+          autoSend: true
+        )
+      )
+    }
+
+    for task in waitingDecisionTasks where items.count < 2 {
+      items.append(
+        BotStarterSuggestion(
+          id: "waiting-task-\(task.requirementId)",
+          symbol: "checkmark.circle",
+          title: L10n.t("botChatEmpty.chipConfirmItem", "\(task.title)"),
+          prompt: task.requirementId,
           autoSend: true
         )
       )
@@ -135,7 +150,12 @@ struct BotEmptyHeroView: View {
         ForEach(starterSuggestions) { item in
           let hovering = hoveredStarterId == item.id
           Button {
-            if item.autoSend {
+            if item.id.hasPrefix("waiting-task-"),
+              let task = waitingDecisionTasks.first(where: { "waiting-task-\($0.requirementId)" == item.id }),
+              let onHandleWaitingTask
+            {
+              onHandleWaitingTask(task)
+            } else if item.autoSend {
               onSendStarter(item.prompt)
             } else {
               onSelectStarter(item.prompt)
@@ -144,7 +164,7 @@ struct BotEmptyHeroView: View {
             HStack(alignment: .center, spacing: 6) {
               ForgeIcon(systemName: item.symbol, size: ForgeRhythm.compactIconSize)
                 .foregroundStyle(
-                  item.id.hasPrefix("decision-")
+                  item.id.hasPrefix("decision-") || item.id.hasPrefix("waiting-task-")
                     ? theme.semantic.decision.color
                     : (hovering ? theme.semantic.accent.color : theme.ink.tertiary.color)
                 )

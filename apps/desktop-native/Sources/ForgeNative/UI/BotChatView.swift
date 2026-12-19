@@ -102,7 +102,7 @@ struct BotChatView: View {
       trailing: {
         botHeaderControls(
           hasMessages: !currentMessages.isEmpty,
-          hasPendingDecisionCards: !currentPendingDecisionCards.isEmpty
+          hasPendingDecisionCards: !currentPendingDecisionCards.isEmpty || !currentWaitingDecisionTasks.isEmpty
         )
       },
       content: {
@@ -124,10 +124,14 @@ struct BotChatView: View {
                 hasConfiguredProvider: model.hasConfiguredModelProvider,
                 namespace: botStageNamespace,
                 pendingDecisionCards: currentPendingDecisionCards,
+                waitingDecisionTasks: currentWaitingDecisionTasks,
                 onSelectStarter: { model.draft = $0 },
                 onSendStarter: { prompt in
                   model.draft = prompt
                   Task { await model.sendOrAppendInBot() }
+                },
+                onHandleWaitingTask: { task in
+                  Task { await model.prepareGlobalTaskConversation(task.requirementId) }
                 },
                 onOpenProviderSetup: {
                   if let threadId = model.ensureActiveThreadForBotInlineCard() {
