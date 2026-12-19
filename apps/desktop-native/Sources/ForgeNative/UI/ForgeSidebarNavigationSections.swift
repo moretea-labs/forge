@@ -126,14 +126,9 @@ struct ForgeSidebarToolsSection: View {
       ForEach(DetaillessDestination.libraryCases) { item in
         DetaillessSidebarRow(
           destination: item,
-          selected: activeSubsystemId == nil
-            && (item == .browser ? (destination == .browser || isBrowserOpen) : destination == item)
+          selected: activeSubsystemId == nil && destination == item
         ) {
-          if item == .browser {
-            ForgeWindowRouter.shared.send(.toggleBrowserSplit)
-          } else {
-            onSelectDestination(item)
-          }
+          onSelectDestination(item)
         }
       }
     }

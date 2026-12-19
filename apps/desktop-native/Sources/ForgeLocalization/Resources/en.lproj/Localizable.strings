@@ -2465,3 +2465,16 @@
 "workflow.catalog.builtin.xObserveMetrics.desc" = "Read-only engagement metrics for a specific X account or post.";
 "workflow.catalog.builtin.xPublishPost.title" = "Publish Approved X Post";
 "workflow.catalog.builtin.xPublishPost.desc" = "Publish your approved copy once to a verified X account.";
+"knowledgeWorkspace.allTags" = "All Tags";
+"knowledgeWorkspace.reviseWithBot" = "Revise with Assistant";
+"knowledgeWorkspace.revisePrompt" = "Please review and revise this knowledge entry (update it if anything is outdated or incomplete):\n\n%@";
+"knowledgeWorkspace.tagFilteredEmpty" = "No knowledge tagged “%@”";
+"workflow.catalog.pendingActionLabel" = "Action Needed";
+"workflow.catalog.viewDetails" = "View Details";
+"workflow.catalog.handleInChat" = "Handle in Chat";
+"task.list.pendingPrefix" = "Needs confirmation: %@";
+"task.decision.handleInChatButton" = "Handle Decision in Chat";
+"task.acceptance.evidencePluginObservation" = "Plugin Observation · #%@";
+"task.acceptance.evidenceVerification" = "Verification Record · #%@";
+"task.acceptance.evidenceExecution" = "Execution Record · #%@";
+"task.acceptance.copyEvidenceRef" = "Copy Raw Ref";

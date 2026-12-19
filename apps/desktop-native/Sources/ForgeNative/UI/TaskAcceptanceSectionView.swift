@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Evidence-driven acceptance & completion section for TaskDetailPaneView.
@@ -13,6 +14,27 @@ struct TaskAcceptanceSectionView: View {
   @State private var showAcceptComposer = false
   @State private var newEvidenceInput = ""
   @State private var confirmClearRemaining = false
+
+  static func humanizedEvidenceLabel(for ref: String) -> String {
+    let trimmed = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.hasPrefix("PLG-OBS-") {
+      let suffix = String(trimmed.dropFirst("PLG-OBS-".count).prefix(6))
+      return L10n.t("task.acceptance.evidencePluginObservation", suffix)
+    }
+    if trimmed.hasPrefix("EVIDENCE-") {
+      let suffix = String(trimmed.dropFirst("EVIDENCE-".count).prefix(6))
+      return L10n.t("task.acceptance.evidenceVerification", suffix)
+    }
+    if trimmed.hasPrefix("EV-") {
+      let suffix = String(trimmed.dropFirst("EV-".count).prefix(6))
+      return L10n.t("task.acceptance.evidenceVerification", suffix)
+    }
+    if trimmed.hasPrefix("RUN-") {
+      let suffix = String(trimmed.dropFirst("RUN-".count).prefix(6))
+      return L10n.t("task.acceptance.evidenceExecution", suffix)
+    }
+    return trimmed
+  }
 
   var body: some View {
     let criteria = detail?.acceptanceCriteria ?? []
@@ -70,15 +92,24 @@ struct TaskAcceptanceSectionView: View {
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             ForEach(Array(evidence.enumerated()), id: \.offset) { _, ref in
+              let displayLabel = Self.humanizedEvidenceLabel(for: ref)
+              let isHumanized = displayLabel != ref.trimmingCharacters(in: .whitespacesAndNewlines)
               HStack(alignment: .top, spacing: 6) {
                 ForgeIcon(.checkCircle, size: 12)
                   .foregroundStyle(theme.semantic.delivered.color)
                   .padding(.top, 2)
-                Text(ref)
-                  .font(.system(size: 11.5, design: .monospaced))
+                Text(displayLabel)
+                  .font(isHumanized ? .system(size: 12) : .system(size: 11.5, design: .monospaced))
                   .foregroundStyle(theme.ink.primary.color)
                   .fixedSize(horizontal: false, vertical: true)
                   .textSelection(.enabled)
+                  .help(ref)
+              }
+              .contextMenu {
+                Button(L10n.t("task.acceptance.copyEvidenceRef")) {
+                  NSPasteboard.general.clearContents()
+                  NSPasteboard.general.setString(ref, forType: .string)
+                }
               }
             }
           }

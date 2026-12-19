@@ -25,6 +25,19 @@ struct TaskListRowView: View, Equatable {
   private var dimensions: TaskSemanticDimensions { item.dimensions }
   private var actionPlan: TaskActionPlan { TaskActionPlan.forDimensions(dimensions) }
 
+  private var needsUserAttention: Bool {
+    dimensions.userResponsibility == .needsDecision
+      || dimensions.userResponsibility == .needsMoreInfo
+  }
+
+  private var attentionBlockerText: String? {
+    guard needsUserAttention,
+      let blocker = item.blocker?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !blocker.isEmpty
+    else { return nil }
+    return L10n.t("task.list.pendingPrefix", blocker)
+  }
+
   private var subtitleText: String {
     var parts: [String] = []
     if showProjectLabel {
@@ -34,9 +47,13 @@ struct TaskListRowView: View, Equatable {
         parts.append(L10n.t("requirements.action.standaloneTask"))
       }
     }
-    let summary = item.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !summary.isEmpty {
-      parts.append(summary)
+    if let blockerLine = attentionBlockerText {
+      parts.append(blockerLine)
+    } else {
+      let summary = item.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !summary.isEmpty {
+        parts.append(summary)
+      }
     }
     return parts.joined(separator: " · ")
   }
@@ -70,7 +87,11 @@ struct TaskListRowView: View, Equatable {
             if !subtitleText.isEmpty {
               Text(subtitleText)
                 .font(.system(size: 12))
-                .foregroundStyle(theme.ink.secondary.color)
+                .foregroundStyle(
+                  attentionBlockerText != nil
+                    ? theme.semantic.decision.color
+                    : theme.ink.secondary.color
+                )
                 .lineLimit(1)
             }
             Spacer(minLength: 8)

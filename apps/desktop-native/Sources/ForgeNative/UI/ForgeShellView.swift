@@ -168,6 +168,7 @@ struct ForgeShellView: View {
             rightRailPane == .none && showsGlobalActivityCorner
           )
           .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+          .clipped()
           .layoutPriority(1)
         BrowserSplitDrawerSlot(
           isOpen: browserSplitOpenBinding, destination: destination,

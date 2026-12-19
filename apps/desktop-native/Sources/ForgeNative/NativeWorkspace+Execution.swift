@@ -233,6 +233,13 @@ extension NativeWorkspace {
       if session.cancelRequestedBeforeTurn || Task.isCancelled {
         throw ForgeBridgeError.remote("FORGE_DESKTOP_API_TURN_CANCELLED")
       }
+      if let settingsHint = ForgeClientSettingsRpcController.runtimeCapabilityHint() {
+        if let existing = advisoryKnowledge, !existing.isEmpty {
+          advisoryKnowledge = existing + "\n\n" + settingsHint
+        } else {
+          advisoryKnowledge = settingsHint
+        }
+      }
       executionRegistry.updateLiveActivityText(
         Self.initialAgentActivityText(provider: turnProvider, requiresKnowledgeRecall: false),
         threadId: id

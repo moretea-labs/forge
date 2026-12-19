@@ -12,6 +12,7 @@ private final class ForgeDesktopServices: ObservableObject {
   private var spotlightController: BotSpotlightPanelController?
   private var menuBarController: ForgeMenuBarController?
   private var browserRpcServer: ForgeBrowserRpcServer?
+  private var settingsRpcController: ForgeClientSettingsRpcController?
 
   func attachIfNeeded(workspace: NativeWorkspace, appearanceStore: ForgeAppearanceStore) {
     if spotlightController == nil {
@@ -29,6 +30,14 @@ private final class ForgeDesktopServices: ObservableObject {
     if browserRpcServer == nil {
       ForgeBrowserStore.shared.restoreSessionIfNeeded()
       let server = ForgeBrowserRpcServer(store: ForgeBrowserStore.shared)
+      let settingsController = ForgeClientSettingsRpcController(
+        workspace: workspace,
+        appearanceStore: appearanceStore
+      )
+      settingsRpcController = settingsController
+      server.customRpcHandler = { method, params in
+        try await settingsController.handle(method: method, params: params)
+      }
       browserRpcServer = server
       Task { _ = try? await server.start() }
       NotificationCenter.default.addObserver(

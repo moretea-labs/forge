@@ -1,0 +1,254 @@
+import ForgeBrowserHost
+import ForgeLocalization
+import Foundation
+
+/// Exposes all Forge Desktop client & system settings to Bots and the Controller
+/// over the authenticated loopback JSON-RPC 2.0 server (`client-browser-host.json`),
+/// so users can inspect or modify any setting via natural-language instructions.
+@MainActor
+final class ForgeClientSettingsRpcController {
+  private weak var workspace: NativeWorkspace?
+  private let appearanceStore: ForgeAppearanceStore
+
+  init(workspace: NativeWorkspace, appearanceStore: ForgeAppearanceStore) {
+    self.workspace = workspace
+    self.appearanceStore = appearanceStore
+  }
+
+  func handle(method: String, params: [String: Any]) async throws -> Any? {
+    switch method {
+    case "settings.get_all":
+      return await readAllSettings()
+    case "settings.update":
+      return try await applySettingsUpdate(params)
+    case "settings.navigate":
+      return applyNavigation(params)
+    default:
+      return nil
+    }
+  }
+
+  func readAllSettings() async -> [String: Any] {
+    let clientMode =
+      UserDefaults.standard.string(forKey: "forge.v3.clientMode") ?? ForgeClientMode.bot.rawValue
+    let showProjectsInSidebar = UserDefaults.standard.bool(forKey: "forge.v4.showProjectsInSidebar")
+    let routing = DetaillessRoutingPolicyStore.shared.policy
+
+    var workspaceInfo: [String: Any] = [:]
+    var accessMode = "ask"
+    if let ws = workspace {
+      if let repoId = ws.repoId, !repoId.isEmpty {
+        workspaceInfo["repoId"] = repoId
+        if let checkoutId = ws.checkoutId, !checkoutId.isEmpty {
+          workspaceInfo["checkoutId"] = checkoutId
+        }
+        if let name = ws.semanticProject?.displayName ?? ws.project?.displayName {
+          workspaceInfo["projectName"] = name
+        }
+        if let repoPayload = try? await ForgeBridge.request(
+          "read_project_repository",
+          ["repoId": repoId],
+          bypassCache: true
+        ) {
+          workspaceInfo["isolationPolicy"] =
+            ProjectCheckoutPolicyStrip.extractPolicyMode(from: repoPayload) ?? "current"
+        }
+        if let accessPayload = try? await ForgeBridge.request(
+          "read_repository_access",
+          ["repoId": repoId],
+          bypassCache: true
+        ), let mode = accessPayload["accessMode"] as? String {
+          accessMode = mode
+        }
+      }
+    }
+
+    var routingDict: [String: Any] = [
+      "selectionMode": routing.selectionMode.rawValue,
+      "optimizeFor": routing.optimizeFor.rawValue,
+      "selectedProvider": workspace?.selectedProvider ?? "codex_chatgpt",
+    ]
+    if let preferred = routing.preferredModelId { routingDict["preferredModelId"] = preferred }
+    if let fallback = routing.fallbackModelId { routingDict["fallbackModelId"] = fallback }
+
+    return [
+      "ok": true,
+      "clientMode": clientMode,
+      "appearance": appearanceStore.mode.rawValue,
+      "buttonColorPreset": appearanceStore.buttonColorPreset.rawValue,
+      "language": ForgeLanguageStore.shared.language.rawValue,
+      "showProjectsInSidebar": showProjectsInSidebar,
+      "routing": routingDict,
+      "activeWorkspace": workspaceInfo,
+      "permissions": [
+        "accessMode": accessMode
+      ],
+      "supportedMethods": ["settings.get_all", "settings.update", "settings.navigate"],
+    ]
+  }
+
+  func applySettingsUpdate(_ params: [String: Any]) async throws -> [String: Any] {
+    var updated: [String] = []
+
+    if let rawMode = params["clientMode"] as? String,
+      let mode = ForgeClientMode(rawValue: rawMode.lowercased())
+    {
+      UserDefaults.standard.set(mode.rawValue, forKey: "forge.v3.clientMode")
+      updated.append("clientMode")
+    }
+
+    if let rawAppearance = params["appearance"] as? String,
+      let mode = ForgeAppearanceMode(rawValue: rawAppearance.lowercased())
+    {
+      appearanceStore.mode = mode
+      updated.append("appearance")
+    }
+
+    if let rawPreset = params["buttonColorPreset"] as? String,
+      let preset = ForgeButtonColorPreset(rawValue: rawPreset.lowercased())
+    {
+      appearanceStore.buttonColorPreset = preset
+      updated.append("buttonColorPreset")
+    }
+
+    if let rawLang = params["language"] as? String,
+      let lang = ForgeAppLanguage(rawValue: rawLang)
+    {
+      ForgeLanguageStore.shared.language = lang
+      updated.append("language")
+    }
+
+    if let showProjects = params["showProjectsInSidebar"] as? Bool {
+      UserDefaults.standard.set(showProjects, forKey: "forge.v4.showProjectsInSidebar")
+      updated.append("showProjectsInSidebar")
+    }
+
+    var policy = DetaillessRoutingPolicyStore.shared.policy
+    var routingChanged = false
+    if let rawSelection = params["routingSelectionMode"] as? String,
+      let mode = DetaillessRoutingSelectionMode(rawValue: rawSelection.lowercased())
+    {
+      policy.selectionMode = mode
+      routingChanged = true
+      updated.append("routingSelectionMode")
+    }
+    if let rawOptimize = params["routingOptimizeFor"] as? String,
+      let target = DetaillessAutoOptimizeTarget(rawValue: rawOptimize.lowercased())
+    {
+      policy.optimizeFor = target
+      routingChanged = true
+      updated.append("routingOptimizeFor")
+    }
+    if let preferred = params["preferredModelId"] as? String {
+      policy.preferredModelId = preferred.isEmpty ? nil : preferred
+      routingChanged = true
+      updated.append("preferredModelId")
+    }
+    if let fallback = params["fallbackModelId"] as? String {
+      policy.fallbackModelId = fallback.isEmpty ? nil : fallback
+      routingChanged = true
+      updated.append("fallbackModelId")
+    }
+    if routingChanged {
+      DetaillessRoutingPolicyStore.shared.policy = policy
+    }
+
+    if let provider = params["provider"] as? String, !provider.isEmpty, let ws = workspace {
+      ws.selectThreadProvider(provider)
+      updated.append("provider")
+    }
+
+    if let rawIsolation = params["isolationPolicy"] as? String {
+      let normalized = rawIsolation.lowercased() == "canonical" ? "current" : rawIsolation.lowercased()
+      guard ["current", "adaptive", "isolated"].contains(normalized) else {
+        throw ForgeBrowserError.unsupportedAction("Invalid isolationPolicy: \(rawIsolation)")
+      }
+      let targetRepoId = (params["repoId"] as? String) ?? workspace?.repoId
+      let targetCheckoutId = (params["checkoutId"] as? String) ?? workspace?.checkoutId
+      guard let repoId = targetRepoId, !repoId.isEmpty,
+        let checkoutId = targetCheckoutId, !checkoutId.isEmpty
+      else {
+        throw ForgeBrowserError.unsupportedAction("No active repository checkout for isolationPolicy")
+      }
+      _ = try await ForgeBridge.request(
+        "set_repository_checkout_policy",
+        [
+          "repoId": repoId,
+          "checkoutId": checkoutId,
+          "checkoutPolicy": normalized,
+        ]
+      )
+      updated.append("isolationPolicy")
+    }
+
+    if let rawAccess = params["accessMode"] as? String {
+      let normalized = rawAccess.lowercased()
+      guard ["ask", "full_access"].contains(normalized) else {
+        throw ForgeBrowserError.unsupportedAction("Invalid accessMode: \(rawAccess)")
+      }
+      let targetRepoId = (params["repoId"] as? String) ?? workspace?.repoId
+      guard let repoId = targetRepoId, !repoId.isEmpty else {
+        throw ForgeBrowserError.unsupportedAction("No active repository for accessMode")
+      }
+      _ = try await ForgeBridge.request(
+        "set_repository_access",
+        [
+          "repoId": repoId,
+          "accessMode": normalized,
+        ]
+      )
+      updated.append("accessMode")
+    }
+
+    var snapshot = await readAllSettings()
+    snapshot["updated"] = updated
+    return snapshot
+  }
+
+  private func applyNavigation(_ params: [String: Any]) -> [String: Any] {
+    if let rawSettingsTab = params["settingsTab"] as? String,
+      let tab = SettingsTab(rawValue: rawSettingsTab)
+    {
+      ForgeWindowRouter.shared.openSettings(tab)
+      return ["ok": true, "navigated": "settings:\(tab.rawValue)"]
+    }
+    if let rawDest = params["destination"] as? String,
+      let dest = DetaillessDestination(rawValue: rawDest)
+    {
+      ForgeWindowRouter.shared.navigate(to: dest)
+      return ["ok": true, "navigated": dest.rawValue]
+    }
+    if let browserAction = params["browserAction"] as? String {
+      switch browserAction.lowercased() {
+      case "toggle":
+        ForgeWindowRouter.shared.send(.toggleBrowserSplit)
+      case "full":
+        ForgeWindowRouter.shared.navigate(to: .browser)
+      case "open":
+        ForgeWindowRouter.shared.openBrowserPane(
+          ForgeBrowserPaneRequest(action: .open, url: params["url"] as? String)
+        )
+      case "close":
+        ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .close))
+      default:
+        break
+      }
+      return ["ok": true, "navigated": "browser:\(browserAction)"]
+    }
+    return ["ok": false, "error": "MISSING_NAVIGATION_TARGET"]
+  }
+
+  /// Concise runtime capability hint injected into Bot turns so natural-language
+  /// instructions can inspect or modify any Forge system setting via loopback JSON-RPC.
+  static func runtimeCapabilityHint() -> String? {
+    guard ForgeBrowserStore.shared.rpcPort != nil else { return nil }
+    return """
+    [Forge Client Settings RPC]
+    You can read or modify any Forge desktop setting or navigate pages directly via the local authenticated JSON-RPC 2.0 server described in ~/.forge/runtime/client-browser-host.json (POST http://127.0.0.1:<port>/rpc with Authorization: Bearer <token>):
+    - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode).
+    - settings.update: accepts any subset of { clientMode: "bot"|"agent", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "ask"|"full_access" }.
+    - settings.navigate: accepts { destination: "bot"|"requirements"|"workflows"|"project"|"browser"|"knowledge"|"plugins"|"settings", settingsTab?: string, browserAction?: "toggle"|"full"|"open"|"close", url?: string }.
+    When the user asks in natural language to inspect or change any Forge setting (including workspace isolation policy, theme, language, mode, model routing, or permissions), call this RPC directly and report the confirmed result.
+    """
+  }
+}

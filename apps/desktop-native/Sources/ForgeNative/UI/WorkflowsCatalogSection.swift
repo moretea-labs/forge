@@ -34,6 +34,7 @@ struct WorkflowsCatalogSection: View {
     items: [DetaillessActivityItem],
     symbol: String,
     tone: ForgeNeutralTone,
+    isAttentionGroup: Bool = false,
     maxVisible: Int? = nil,
     onViewAll: (() -> Void)? = nil
   ) -> some View {
@@ -57,35 +58,138 @@ struct WorkflowsCatalogSection: View {
         }
       }
       LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 320, maximum: 520), spacing: 18)],
-        spacing: 6
+        columns: [GridItem(.adaptive(minimum: 340, maximum: 540), spacing: 14)],
+        spacing: isAttentionGroup ? 10 : 6
       ) {
         ForEach(displayedItems) { item in
-          ForgeOpenGridItem(
-            title: item.title,
-            subtitle: item.blocker ?? item.stageSummary,
-            symbol: symbol,
-            tone: tone,
-            badge: (
-              item.dimensions.primaryStatusLabel,
-              item.actuallyRunning ? .accent : .caution
-            )
-          ) {
-            Button {
-              onContinueInBot(L10n.t("workflow.catalog.followUpTaskPrompt", "\(item.title)", "\(item.taskRef)"))
-            } label: {
-              ForgeIcon(.arrowUpRight, size: ForgeRhythm.toolbarIconSize)
-                .foregroundStyle(theme.ink.secondary.color)
-                .frame(
-                  width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget
-                )
-                .forgeHoverFill(cornerRadius: 14)
+          if isAttentionGroup {
+            attentionTaskCard(item)
+          } else {
+            ForgeOpenGridItem(
+              title: item.title,
+              subtitle: item.blocker ?? item.stageSummary,
+              symbol: symbol,
+              tone: tone,
+              badge: (
+                item.dimensions.primaryStatusLabel,
+                item.actuallyRunning ? .accent : .caution
+              )
+            ) {
+              Button {
+                onContinueInBot(L10n.t("workflow.catalog.followUpTaskPrompt", "\(item.title)", "\(item.taskRef)"))
+              } label: {
+                ForgeIcon(.arrowUpRight, size: ForgeRhythm.toolbarIconSize)
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .frame(
+                    width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget
+                  )
+                  .forgeHoverFill(cornerRadius: 14)
+              }
+              .buttonStyle(.plain)
+              .help(L10n.t("botDecisionCards.followUpInChat"))
             }
-            .buttonStyle(.plain)
-            .help(L10n.t("botDecisionCards.followUpInChat"))
           }
         }
       }
+    }
+  }
+
+  private func attentionTaskCard(_ item: DetaillessActivityItem) -> some View {
+    let reasonText: String = {
+      if let blocker = item.blocker?.trimmingCharacters(in: .whitespacesAndNewlines), !blocker.isEmpty {
+        return blocker
+      }
+      let summary = item.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+      return summary.isEmpty ? L10n.t("projection.status.needsConfirmation") : summary
+    }()
+    let metaLine: String = {
+      var parts: [String] = []
+      if let project = item.projectName, !project.isEmpty {
+        parts.append(project)
+      } else if item.isStandalone {
+        parts.append(L10n.t("requirements.action.standaloneTask"))
+      }
+      if let relative = TaskRelativeTimeFormatter.relativeLabel(for: item.updatedAt) {
+        parts.append(relative)
+      }
+      return parts.joined(separator: " · ")
+    }()
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(item.title)
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+          if !metaLine.isEmpty {
+            Text(metaLine)
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+          }
+        }
+        Spacer(minLength: 6)
+        ForgeMetaBadge(text: item.dimensions.primaryStatusLabel, tone: .caution)
+          .fixedSize()
+      }
+
+      HStack(alignment: .top, spacing: 7) {
+        ForgeIcon(.alertTriangle, size: 12.5)
+          .foregroundStyle(theme.semantic.decision.color)
+          .padding(.top, 2)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(L10n.t("workflow.catalog.pendingActionLabel"))
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(theme.semantic.decision.color)
+          Text(reasonText)
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.primary.color)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 8)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.08),
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
+
+      HStack(spacing: 8) {
+        Button(L10n.t("workflow.catalog.viewDetails")) {
+          ForgeWindowRouter.shared.openTaskItem(item.requirementId)
+        }
+        .buttonStyle(.forgeSecondary(size: .sm))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+
+        Button(L10n.t("workflow.catalog.handleInChat")) {
+          onContinueInBot(
+            L10n.t("workflow.catalog.followUpTaskPrompt", "\(item.title)", "\(item.taskRef)")
+          )
+        }
+        .buttonStyle(.forgePrimary(size: .sm))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+
+        Spacer(minLength: 0)
+      }
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(
+      theme.surfaces.controlSecondary.color.opacity(0.42),
+      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color.opacity(0.8), lineWidth: 1)
+    )
+    .contentShape(RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous))
+    .onTapGesture {
+      ForgeWindowRouter.shared.openTaskItem(item.requirementId)
     }
   }
 
@@ -112,6 +216,7 @@ struct WorkflowsCatalogSection: View {
             items: needsAttentionItems,
             symbol: "exclamationmark.circle",
             tone: .caution,
+            isAttentionGroup: true,
             maxVisible: 4,
             onViewAll: {
               ForgeWindowRouter.shared.navigate(to: .requirements)

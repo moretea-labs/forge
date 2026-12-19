@@ -8,6 +8,7 @@ struct ProjectWorkspaceView: View {
   let projects: [ForgeProject]
   let activeProject: ForgeProject?
   let activeProjectDisplayName: String?
+  let clientMode: ForgeClientMode
   @Binding var sidebarCollapsed: Bool
   let onRefresh: () async -> Void
   let onOpenProject: (String) -> Void
@@ -20,6 +21,7 @@ struct ProjectWorkspaceView: View {
     projects: [ForgeProject],
     activeProject: ForgeProject?,
     activeProjectDisplayName: String?,
+    clientMode: ForgeClientMode = .bot,
     sidebarCollapsed: Binding<Bool>,
     onRefresh: @escaping () async -> Void,
     onOpenProject: @escaping (String) -> Void,
@@ -31,6 +33,7 @@ struct ProjectWorkspaceView: View {
     self.projects = projects
     self.activeProject = activeProject
     self.activeProjectDisplayName = activeProjectDisplayName
+    self.clientMode = clientMode
     self._sidebarCollapsed = sidebarCollapsed
     self.onRefresh = onRefresh
     self.onOpenProject = onOpenProject
@@ -59,14 +62,18 @@ struct ProjectWorkspaceView: View {
         HStack(spacing: 8) {
           if projects.count > 2 {
             ForgeSearchField(placeholder: L10n.t("projectWorkspace.searchPlaceholder"), text: $searchQuery)
-              .frame(width: 190)
+              .frame(minWidth: 110, idealWidth: 160, maxWidth: 190)
           }
           Button(L10n.t("agentActivityStrip.viewTasks")) {
             ForgeWindowRouter.shared.navigate(to: .requirements)
           }
           .buttonStyle(.forgeGhost)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
           Button(L10n.t("botProjectPicker.addWorkspace"), action: onAddLocalProject)
             .buttonStyle(.forgePrimary(size: .sm))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
             helpText: L10n.t("nav.refreshWorkspace"),
@@ -93,7 +100,10 @@ struct ProjectWorkspaceView: View {
                         Text(activeProjectDisplayName ?? activeProject.displayName)
                           .font(.system(size: 14, weight: .semibold))
                           .foregroundStyle(theme.ink.primary.color)
+                          .lineLimit(1)
+                          .truncationMode(.tail)
                         ForgeMetaBadge(text: L10n.t("projectWorkspace.currentWorkspace"), tone: .neutral)
+                          .fixedSize()
                       }
                       if !activeProject.abbreviatedPath.isEmpty {
                         Text(activeProject.abbreviatedPath)
@@ -108,9 +118,13 @@ struct ProjectWorkspaceView: View {
                       onContinueInBot("")
                     }
                     .buttonStyle(.forgeSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                   }
 
-                  if activeProject.isGitRepository, let checkoutId = activeProject.checkoutId,
+                  if clientMode == .agent,
+                    activeProject.isGitRepository,
+                    let checkoutId = activeProject.checkoutId,
                     !checkoutId.isEmpty
                   {
                     Rectangle()

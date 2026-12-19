@@ -299,7 +299,7 @@ struct TaskDetailPaneView: View {
   }
 
   private var inferredDecisionBanner: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         ForgeIcon(.inbox, size: 13.5)
           .foregroundStyle(theme.semantic.decision.color)
@@ -307,9 +307,15 @@ struct TaskDetailPaneView: View {
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer(minLength: 8)
+        Button(L10n.t("task.decision.handleInChatButton")) {
+          (onHandleDecision ?? onContinueInChat)()
+        }
+        .buttonStyle(.forgePrimary(size: .sm))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
       }
       Text(inferredDecisionSummary)
-        .font(.system(size: 12))
+        .font(.system(size: 12.5))
         .foregroundStyle(theme.ink.primary.color)
         .lineLimit(4)
         .textSelection(.enabled)
@@ -318,7 +324,7 @@ struct TaskDetailPaneView: View {
         .foregroundStyle(theme.ink.secondary.color)
     }
     .padding(.horizontal, 14)
-    .padding(.vertical, 11)
+    .padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(
       theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.09),

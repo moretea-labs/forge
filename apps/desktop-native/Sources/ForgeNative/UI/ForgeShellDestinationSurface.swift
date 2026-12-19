@@ -57,6 +57,7 @@ struct ForgeShellDestinationSurface: View {
           projects: model.projects,
           activeProject: model.project,
           activeProjectDisplayName: model.semanticProject?.displayName,
+          clientMode: clientMode.wrappedValue,
           sidebarCollapsed: $sidebarCollapsed,
           onRefresh: { await model.refresh() },
           onOpenProject: { repoId in model.openProject(repoId) },
@@ -91,6 +92,12 @@ struct ForgeShellDestinationSurface: View {
           onUseInBot: { memory in
             model.useKnowledgeInCurrentConversation(memory)
             onSelectDestination(.bot)
+          },
+          onReviseInBot: { prompt in
+            summonBotRequest = ForgeBotSummonRequest(
+              prompt: prompt,
+              contextTitle: L10n.t("nav.knowledge")
+            )
           }
         )
       case .plugins:

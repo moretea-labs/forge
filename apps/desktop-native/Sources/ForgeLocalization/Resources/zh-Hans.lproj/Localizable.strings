@@ -2465,3 +2465,16 @@
 "workflow.catalog.builtin.xObserveMetrics.desc" = "只读获取指定账号或帖子的阅读与互动指标。";
 "workflow.catalog.builtin.xPublishPost.title" = "发布已确认的 X 帖子";
 "workflow.catalog.builtin.xPublishPost.desc" = "按你确认的文案向指定账号发布一条内容。";
+"knowledgeWorkspace.allTags" = "全部标签";
+"knowledgeWorkspace.reviseWithBot" = "让助手修订";
+"knowledgeWorkspace.revisePrompt" = "请帮我核对并修订这条知识记录（如有过时或可补充之处请直接更新）：\n\n%@";
+"knowledgeWorkspace.tagFilteredEmpty" = "标签「%@」下暂无知识";
+"workflow.catalog.pendingActionLabel" = "待处理事项";
+"workflow.catalog.viewDetails" = "查看详情";
+"workflow.catalog.handleInChat" = "去对话处理";
+"task.list.pendingPrefix" = "待确认：%@";
+"task.decision.handleInChatButton" = "去对话处理决策";
+"task.acceptance.evidencePluginObservation" = "插件观测记录 · #%@";
+"task.acceptance.evidenceVerification" = "验证记录 · #%@";
+"task.acceptance.evidenceExecution" = "执行记录 · #%@";
+"task.acceptance.copyEvidenceRef" = "复制原始编号";

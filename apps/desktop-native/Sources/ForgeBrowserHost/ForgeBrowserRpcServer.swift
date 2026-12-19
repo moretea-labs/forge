@@ -11,6 +11,7 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
     "browser.screenshot",
     "browser.transaction",
     "browser.persistent_handle",
+    "client.settings",
   ]
 
   private let store: ForgeBrowserStore
@@ -19,6 +20,7 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
   private var listener: NWListener?
   public private(set) var port: UInt16 = 0
   public let token: String
+  public var customRpcHandler: (@Sendable (_ method: String, _ params: [String: Any]) async throws -> Any?)?
 
   public init(store: ForgeBrowserStore, manifestURL: URL? = nil) {
     self.store = store
@@ -557,6 +559,9 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       let maxChars = params["maxChars"] as? Int ?? 12_000
       return try await store.extractReadableArticle(tabId: tabId, maxChars: maxChars)
     default:
+      if let handler = customRpcHandler, let customResult = try await handler(method, params) {
+        return customResult
+      }
       throw ForgeBrowserError.unsupportedAction(method)
     }
   }
