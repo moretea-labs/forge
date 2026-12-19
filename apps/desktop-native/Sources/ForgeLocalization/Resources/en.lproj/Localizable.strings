@@ -1753,7 +1753,7 @@
 "settings.permissions.approvalRequired" = "%@ · Approval Required";
 "settings.permissions.sharedAuthorityNote" = "Shares the same authoritative permission state with Bots and Extension details; clicking status badges never implicitly elevates privileges.";
 "settings.permissions.paramsCount" = "Params %@/%@";
-"settings.permissions.workflowSummaryDescription" = "Declared permission boundaries, risk approval gates, and credential bindings for each workflow package (configured dynamically on the Workflows page).";
+"settings.permissions.workflowSummaryDescription" = "Declared permission boundaries, risk approval gates, and credential bindings for each workflow package (configured dynamically on the Automation page).";
 "settings.permissions.workflowOverviewTitle" = "Workflow Permissions & Dynamic Bindings";
 "settings.permissions.noWorkflowsInstalled" = "No workflow packages installed yet. Declared permissions and binding status will appear here once installed.";
 "settings.permissions.workspaceExecutionPolicy" = "Current Workspace Execution Policy";

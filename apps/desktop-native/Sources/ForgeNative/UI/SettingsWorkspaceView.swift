@@ -166,7 +166,7 @@ struct SettingsWorkspaceView: View {
               helpText: L10n.t("common.refresh"),
               isLoading: isCurrentTabLoading
             ) {
-              Task { await loadDataForTab(tab) }
+              Task { await loadDataForTab(tab, isExplicitRefresh: true) }
             }
           }
         }
@@ -346,7 +346,7 @@ struct SettingsWorkspaceView: View {
     }
   }
 
-  private func loadDataForTab(_ current: SettingsTab) async {
+  private func loadDataForTab(_ current: SettingsTab, isExplicitRefresh: Bool = false) async {
     switch current {
     case .general, .bot, .usage:
       break
@@ -359,7 +359,9 @@ struct SettingsWorkspaceView: View {
     case .security:
       await model.loadWorkflowGovernance()
     case .backup:
-      backupRefreshToken += 1
+      if isExplicitRefresh {
+        backupRefreshToken += 1
+      }
     case .runtime:
       await model.loadRuntimePage()
     }

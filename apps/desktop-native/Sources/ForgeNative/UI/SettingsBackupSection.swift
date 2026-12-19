@@ -382,7 +382,13 @@ struct SettingsBackupSection: View {
           domains: row["domains"] as? [String] ?? []
         )
       }
+      if backupBanner?.isError == true {
+        backupBanner = nil
+      }
+    } catch is CancellationError {
+      return
     } catch {
+      if Task.isCancelled { return }
       backupBanner = (L10n.t("settings.backup.loadOverviewFailed", "\(error.localizedDescription)"), true)
     }
   }
@@ -406,7 +412,10 @@ struct SettingsBackupSection: View {
         false
       )
       await loadBackupSnapshot()
+    } catch is CancellationError {
+      return
     } catch {
+      if Task.isCancelled { return }
       backupBanner = (L10n.t("settings.backup.exportFailed", "\(error.localizedDescription)"), true)
     }
   }
@@ -454,7 +463,10 @@ struct SettingsBackupSection: View {
         errors: raw["errors"] as? [String] ?? [],
         domains: items
       )
+    } catch is CancellationError {
+      return
     } catch {
+      if Task.isCancelled { return }
       restorePreview = nil
       backupBanner = (L10n.t("settings.backup.preflightFailed", "\(error.localizedDescription)"), true)
     }
@@ -481,7 +493,10 @@ struct SettingsBackupSection: View {
       restorePreview = nil
       await model.refreshExtensionCatalog()
       await loadBackupSnapshot()
+    } catch is CancellationError {
+      return
     } catch {
+      if Task.isCancelled { return }
       backupBanner = (L10n.t("settings.backup.restoreFailed", "\(error.localizedDescription)"), true)
     }
   }

@@ -81,7 +81,7 @@
 "settings.searchPlaceholder" = "搜索设置…";
 "settings.currentAssistant" = "当前助手";
 "settings.noSearchMatches" = "未找到与「%@」匹配的设置项。";
-"settings.sidebarProjects.title" = "侧栏显示项目 (Projects)";
+"settings.sidebarProjects.title" = "侧栏显示项目";
 "settings.sidebarProjects.subtitle" = "默认隐藏侧栏中的项目分组；开启后可在侧栏直接浏览并切换本地代码项目。";
 
 /* Sidebar */
@@ -1648,7 +1648,7 @@
 "settings.bot.defaultAnimationAndIcon" = "默认机器人动效与图标";
 "settings.bot.defaultMode" = "默认模式";
 "settings.connections.businessScope" = "业务范围";
-"settings.connections.brokeredVaultTitle" = "代理凭据库（Brokered Credential Vault）";
+"settings.connections.brokeredVaultTitle" = "代理凭据库";
 "settings.connections.allowedScope" = "允许范围：%@";
 "settings.connections.refreshCredentials" = "刷新凭据";
 "settings.connections.goToSettings" = "前往设置页";
@@ -1691,7 +1691,7 @@
 "settings.localVault.updatePassword" = "更新密码";
 "settings.localVault.disconnected" = "未连接";
 "settings.localVault.emptyState" = "本地加密凭据库暂无记录。点击「新增 / 更新密码」可直接录入账号密码。";
-"settings.localVault.title" = "本地加密凭据库（Local Vault）";
+"settings.localVault.title" = "本地加密凭据库";
 "settings.localVault.checkingStatus" = "检测状态中…";
 "settings.localVault.loadingVault" = "正在读取本地加密凭据库…";
 "settings.localVault.loginAccountPlaceholder" = "登录账号（如 user@example.com）";
@@ -1753,7 +1753,7 @@
 "settings.permissions.approvalRequired" = "%@ · 需审批";
 "settings.permissions.sharedAuthorityNote" = "与 Bot、扩展详情共享同一权威授权状态；点击状态标签不会隐式扩权。";
 "settings.permissions.paramsCount" = "参数 %@/%@";
-"settings.permissions.workflowSummaryDescription" = "各工作流包自主声明的权限边界、风险审批门禁与凭据绑定状态（在「工作流」页中按声明动态配置）。";
+"settings.permissions.workflowSummaryDescription" = "各工作流包自主声明的权限边界、风险审批门禁与凭据绑定状态（在「自动化」页中按声明动态配置）。";
 "settings.permissions.workflowOverviewTitle" = "工作流权限与动态绑定概览";
 "settings.permissions.noWorkflowsInstalled" = "当前尚未安装任何工作流包；安装后将在此展示其声明权限与绑定状态。";
 "settings.permissions.workspaceExecutionPolicy" = "当前工作区执行授权策略";
