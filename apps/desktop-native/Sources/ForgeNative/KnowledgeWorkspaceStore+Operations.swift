@@ -133,13 +133,15 @@ extension KnowledgeWorkspaceStore {
   func searchKnowledge(
     repoId targetRepoId: String?,
     checkoutId targetCheckoutId: String?,
+    forceCurrentProject: Bool = false,
     isCurrent: @MainActor (Int, String) -> Bool,
     onError: @MainActor (String?) -> Void
   ) async {
     let targetQuery = query
     let trimmedQuery = targetQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     let requestGeneration = beginSearch()
-    let effectiveRepoId = (currentProjectOnly && targetRepoId != nil) ? targetRepoId : nil
+    let effectiveRepoId =
+      ((forceCurrentProject || currentProjectOnly) && targetRepoId != nil) ? targetRepoId : nil
     let effectiveCheckoutId = effectiveRepoId != nil ? targetCheckoutId : nil
     if effectiveRepoId == nil, trimmedQuery.isEmpty {
       loading = false

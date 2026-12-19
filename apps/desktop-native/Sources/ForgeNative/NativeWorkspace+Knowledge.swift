@@ -36,30 +36,36 @@ extension NativeWorkspace {
 
   func knowledgeSearchRequestIsCurrent(
     _ generation: Int, repoId targetRepoId: String?, checkoutId targetCheckoutId: String?,
-    query targetQuery: String, contextGeneration: Int
+    query targetQuery: String, contextGeneration: Int,
+    requireKnowledgePage: Bool = true
   ) -> Bool {
     generation == knowledgeStore.searchRequestGeneration
       && repoId == targetRepoId
       && checkoutId == targetCheckoutId
-      && page == .knowledge
+      && (!requireKnowledgePage || page == .knowledge)
       && knowledgeQuery == targetQuery
       && projectContextGeneration == contextGeneration
   }
 
-  func searchKnowledge() async {
+  func searchKnowledge(
+    requireKnowledgePage: Bool = true,
+    forceCurrentProject: Bool = false
+  ) async {
     let targetRepoId = repoId
     let targetCheckoutId = checkoutId
     let contextGeneration = projectContextGeneration
     await knowledgeStore.searchKnowledge(
       repoId: targetRepoId,
       checkoutId: targetCheckoutId,
+      forceCurrentProject: forceCurrentProject,
       isCurrent: { [weak self] generation, targetQuery in
         self?.knowledgeSearchRequestIsCurrent(
           generation,
           repoId: targetRepoId,
           checkoutId: targetCheckoutId,
           query: targetQuery,
-          contextGeneration: contextGeneration
+          contextGeneration: contextGeneration,
+          requireKnowledgePage: requireKnowledgePage
         ) ?? false
       },
       onError: { [weak self] message in

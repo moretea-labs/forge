@@ -368,6 +368,7 @@ struct BotInspectorPanel: View {
               .foregroundStyle(theme.ink.primary.color)
               .lineLimit(1)
               .truncationMode(.middle)
+              .help(path)
           }
         }
       }
@@ -454,8 +455,7 @@ struct BotInspectorPanel: View {
     case .changes:
       Task { await model.refreshAgentChanges() }
     case .knowledge:
-      model.page = .knowledge
-      Task { await model.searchKnowledge() }
+      Task { await model.searchKnowledge(requireKnowledgePage: false, forceCurrentProject: true) }
     case .capabilities:
       Task {
         await model.loadAgentCapabilities()

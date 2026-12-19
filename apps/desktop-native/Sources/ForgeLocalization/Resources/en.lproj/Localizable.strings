@@ -361,7 +361,7 @@
 "bot.intent.configureProvider.description" = "Configure API or Codex model connections inline in the message stream";
 "bot.intent.appearance.fullTitle" = "Appearance & Primary Button Color";
 "bot.intent.appearance.title" = "Appearance & Button Color";
-"bot.intent.schedule.title" = "Scheduled Tasks (Schedule)";
+"bot.intent.schedule.title" = "Scheduled Tasks";
 "bot.intent.workflows.title" = "Workflow Canvas & Catalog";
 "bot.intent.subsystems.title" = "Open Subsystem";
 "bot.intent.extensions.title" = "Extensions & Component Library";
@@ -373,7 +373,7 @@
 "bot.intent.usage.title" = "Usage & Routing";
 "bot.intent.usage.overviewTitle" = "Usage & Routing Overview";
 "bot.intent.appearance.description" = "Adjust global primary button color and light/dark appearance";
-"bot.intent.subsystems.description" = "Type /subs or /subs(name) to quickly open an enabled subsystem";
+"bot.intent.subsystems.description" = "Type /subs or /subs <name> to quickly open an enabled subsystem";
 "bot.intent.configureProvider.title" = "Configure Provider";
 "bot.intent.configureProvider.fullTitle" = "Configure Model Provider";
 "bot.stream.handledInTaskDetail" = "Handled in Task Details";
@@ -1126,6 +1126,10 @@
 "botInspectorCapabilities.managePluginsAndAuth" = "Manage Plugins & Auth →";
 "botInspectorCapabilities.components" = "Components";
 "botInspectorCapabilities.connectionNeedsRefresh" = "Needs Refresh";
+"botInspectorCapabilities.searchPlaceholder" = "Search skills, agents, or commands…";
+"botInspectorCapabilities.showAll" = "Show all (%@)";
+"botInspectorCapabilities.showLess" = "Show less";
+"botInspectorCapabilities.noFilterMatches" = "No matching capabilities";
 "botInspectorAttachments.expired" = "Expired";
 "botInspectorAttachments.pendingImages" = "Pending Images";
 "botInspectorAttachments.pendingFiles" = "Pending Files";
