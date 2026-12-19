@@ -204,7 +204,7 @@ extension NativeWorkspace {
       }
       let value = try await ForgeBridge.request(
         "read_user_requests",
-        targetRepoId.map { ["repoId": $0] } ?? [:]
+        [:]
       )
       guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
         return false

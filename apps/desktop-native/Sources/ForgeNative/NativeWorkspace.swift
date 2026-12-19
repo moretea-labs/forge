@@ -283,7 +283,7 @@ final class NativeWorkspace: ObservableObject {
   var cachedPendingDecisionCards: [DetaillessInboxDedupeItem] {
     if cachedPendingDecisionCardsRevision != projectionRevision {
       cachedPendingDecisionCardsStorage = DetaillessInboxProjectionEngine.build(
-        from: relevantUserRequests,
+        from: userRequests,
         includeResolved: false
       )
       cachedPendingDecisionCardsRevision = projectionRevision

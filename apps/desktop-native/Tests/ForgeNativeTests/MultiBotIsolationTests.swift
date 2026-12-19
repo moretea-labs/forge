@@ -130,4 +130,48 @@ final class MultiBotIsolationTests: XCTestCase {
     XCTAssertTrue(workspace.deleteBot(workBot.id))
     XCTAssertEqual(workspace.pendingBotFollowUps.map(\.text), ["默认追问"])
   }
+
+  @MainActor
+  func testBotDecisionCardsStayVisibleAcrossProjectsWhenRepoIdDiffers() {
+    let tempStore = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-multibot-decisions-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: tempStore) }
+
+    let workspace = NativeWorkspace(store: tempStore)
+    let defaultId = ForgeBotProfile.defaultId
+    workspace.repoId = "repo-current"
+    let crossRepoRequest = UserRequestDetail(
+      requestId: "req-mail-oauth",
+      kind: "user_action_request",
+      title: "MailClient OAuth required",
+      summary: "Configure OAuth client",
+      actionRequired: "grant_permission",
+      status: "pending",
+      targetRepoId: "repo-other",
+      targetScopeKind: "repository",
+      updatedAt: "2026-12-19T00:00:00Z"
+    )
+    let scopedGlobalRequest = UserRequestDetail(
+      requestId: "req-global",
+      kind: "user_decision_request",
+      title: "Approve release note",
+      summary: "Review copy",
+      actionRequired: "product_decision",
+      status: "pending",
+      targetRepoId: nil,
+      targetScopeKind: "global",
+      updatedAt: "2026-12-19T00:00:01Z"
+    )
+    workspace.userRequests = [crossRepoRequest, scopedGlobalRequest]
+
+    XCTAssertEqual(
+      Set(workspace.cachedPendingDecisionCards.map(\.primaryRequest.requestId)),
+      Set(["req-mail-oauth", "req-global"])
+    )
+    XCTAssertEqual(
+      Set(workspace.cachedPendingDecisionCards(forBot: defaultId).map(\.primaryRequest.requestId)),
+      Set(["req-mail-oauth", "req-global"])
+    )
+    XCTAssertEqual(workspace.pendingDecisionCount(forBot: defaultId), 2)
+  }
 }

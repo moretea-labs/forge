@@ -269,7 +269,9 @@ extension NativeWorkspace {
   }
 
   func userRequests(forBot botId: String) -> [UserRequestDetail] {
-    relevantUserRequests.filter { bot(for: $0).id == botId }
+    DetaillessInboxProjectionEngine.build(from: userRequests)
+      .map(\.primaryRequest)
+      .filter { bot(for: $0).id == botId }
   }
 
   func pendingDecisionCount(forBot botId: String) -> Int {

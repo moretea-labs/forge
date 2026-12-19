@@ -175,11 +175,8 @@ struct ForgeMenuBarPopoverView: View {
 
             ForEach(pendingDecisions.prefix(4)) { item in
               Button {
-                if let reqId = item.primaryRequest.targetRequirementId, !reqId.isEmpty {
-                  onOpenMainWindow(.requirements, reqId)
-                } else {
-                  onOpenMainWindow(.bot, nil)
-                }
+                workspace.openRequestInOwningBot(item.primaryRequest)
+                onOpenMainWindow(.bot, nil)
               } label: {
                 HStack(spacing: 8) {
                   ForgeStatusDot(status: .waitingDecision, size: 7)
