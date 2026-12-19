@@ -113,7 +113,7 @@ extension SettingsModelsSection {
                         showDot: true
                       )
                     }
-                    Text("\(cred.endpoint) · \(cred.credentialRef)")
+                    Text(cred.endpoint)
                       .font(.system(size: 10.5, design: .monospaced))
                       .foregroundStyle(theme.ink.tertiary.color)
                       .lineLimit(1)

@@ -143,10 +143,39 @@ struct WorkflowCatalogItem: Identifiable, Equatable {
   var id: String { workflowId }
 
   var displayTitle: String {
-    if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return title
+    switch workflowId.lowercased() {
+    case "agentmail.mail-watch-event":
+      return L10n.t("workflow.catalog.builtin.agentmailWatch.title")
+    case "appstore.observe-release":
+      return L10n.t("workflow.catalog.builtin.appstoreObserve.title")
+    case "x.observe-post-metrics":
+      return L10n.t("workflow.catalog.builtin.xObserveMetrics.title")
+    case "x.publish-post":
+      return L10n.t("workflow.catalog.builtin.xPublishPost.title")
+    default:
+      if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return title
+      }
+      return workflowId
     }
-    return workflowId
+  }
+
+  var localizedDescription: String? {
+    switch workflowId.lowercased() {
+    case "agentmail.mail-watch-event":
+      return L10n.t("workflow.catalog.builtin.agentmailWatch.desc")
+    case "appstore.observe-release":
+      return L10n.t("workflow.catalog.builtin.appstoreObserve.desc")
+    case "x.observe-post-metrics":
+      return L10n.t("workflow.catalog.builtin.xObserveMetrics.desc")
+    case "x.publish-post":
+      return L10n.t("workflow.catalog.builtin.xPublishPost.desc")
+    default:
+      if let desc = description?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
+        return desc
+      }
+      return nil
+    }
   }
 
   var isActive: Bool {

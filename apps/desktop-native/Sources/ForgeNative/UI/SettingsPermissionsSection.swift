@@ -71,9 +71,10 @@ struct SettingsPermissionsSection: View {
                       }
                     }
                     HStack(spacing: 8) {
-                      Text(wf.workflowId)
-                        .font(.system(size: 10.5, design: .monospaced))
+                      Text(wf.localizedDescription ?? wf.scopeLabel)
+                        .font(.system(size: 11))
                         .foregroundStyle(theme.ink.tertiary.color)
+                        .lineLimit(1)
                       if !wf.permissions.isEmpty {
                         Text(L10n.t("settings.permissions.permissionLabel", "\(wf.permissions.joined(separator: ", "))"))
                           .font(.system(size: 10.5))

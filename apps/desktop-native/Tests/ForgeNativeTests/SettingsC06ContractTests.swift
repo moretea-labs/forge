@@ -116,7 +116,7 @@ final class SettingsC06ContractTests: XCTestCase {
     ])
     XCTAssertTrue(parsed.status.nativeOwnerAttached)
     XCTAssertTrue(parsed.status.unlocked)
-    XCTAssertEqual(parsed.status.keychainLabel, "Keychain 就绪")
+    XCTAssertEqual(parsed.status.keychainLabel, "钥匙串就绪")
     XCTAssertNotNil(parsed.status.expiresSummary)
     XCTAssertEqual(parsed.entries.count, 1)
     XCTAssertEqual(parsed.entries.first?.origin, "https://accounts.example.com")

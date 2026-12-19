@@ -22,10 +22,6 @@ extension ExtensionsWorkspaceView {
               ForgeMetaBadge(text: L10n.t("library.installed"), tone: .positive)
             }
           }
-          Text(item.pluginId)
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(theme.ink.tertiary.color)
-            .textSelection(.enabled)
         }
         Spacer()
         Button(L10n.t("botComposerRouting.close")) { selectedOfficialPlugin = nil }
@@ -103,10 +99,6 @@ extension ExtensionsWorkspaceView {
               showDot: true
             )
           }
-          Text(item.pluginId)
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(theme.ink.tertiary.color)
-            .textSelection(.enabled)
         }
         Spacer()
         Button(L10n.t("botComposerRouting.close")) { selectedConnectedPlugin = nil }

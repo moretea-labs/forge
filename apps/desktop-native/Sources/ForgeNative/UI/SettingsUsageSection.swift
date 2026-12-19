@@ -273,15 +273,19 @@ struct SettingsUsageSection: View {
         } else {
           ForgeListContainer {
             ForEach(Array(data.modelRows.enumerated()), id: \.element.id) { idx, row in
+              let displayModel = UsageAnalyticsEngine.displayProviderName(row.model)
+              let displayProvider = UsageAnalyticsEngine.displayProviderName(row.provider)
               ForgeListRow(showDivider: idx < data.modelRows.count - 1, verticalPadding: 9) {
                 HStack(spacing: 8) {
                   VStack(alignment: .leading, spacing: 2) {
-                    Text(row.model)
-                      .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    Text(displayModel)
+                      .font(.system(size: 12.5, weight: .medium))
                       .foregroundStyle(theme.ink.primary.color)
-                    Text(row.provider)
-                      .font(.system(size: 11))
-                      .foregroundStyle(theme.ink.tertiary.color)
+                    if displayProvider.lowercased() != displayModel.lowercased() {
+                      Text(displayProvider)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
                   }
                   Spacer()
                   if row.missingReceiptMessages > 0 {

@@ -158,7 +158,7 @@ struct SettingsModelsSection: View {
           Spacer()
           if let chosen = effectiveRouting.modelId, !chosen.isEmpty {
             ForgeMetaBadge(
-              text: chosen,
+              text: displayModelLabel(chosen),
               tone: effectiveRouting.fellBack ? .caution : .positive
             )
           } else if routingStore.policy.selectionMode == .strictPin {
@@ -358,5 +358,9 @@ struct SettingsModelsSection: View {
 
       managedApiKeysSection
     }
+  }
+
+  private func displayModelLabel(_ raw: String) -> String {
+    UsageAnalyticsEngine.displayProviderName(raw)
   }
 }

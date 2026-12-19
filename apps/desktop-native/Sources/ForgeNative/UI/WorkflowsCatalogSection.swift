@@ -245,7 +245,7 @@ struct WorkflowsCatalogSection: View {
           separator: ", ")
         return L10n.t("workflow.catalog.missingDependencyFormat", "\(missing)")
       }
-      if let desc = wf.description, !desc.isEmpty { return desc }
+      if let desc = wf.localizedDescription, !desc.isEmpty { return desc }
       return wf.scopeLabel
     }()
     return ForgeOpenGridItem(
