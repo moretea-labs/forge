@@ -1821,6 +1821,8 @@
 "settings.runtime.cleanupCompletedAll" = "Cleanup complete: safely removed %@ redundant runtime items.";
 "settings.runtime.cleanupCompletedPartial" = "Cleanup complete: removed %@ items; %@ could not be cleaned.";
 "settings.runtime.diagnosing" = "Diagnosing…";
+"settings.runtime.controllerConfigured" = "Forge Controller Configured";
+"settings.runtime.secureMcpTunnel" = "Secure MCP Tunnel";
 "settings.runtime.diagnosticProbeResult" = "Diagnostic Probe Results (%@ passed / %@ failed)";
 "settings.runtime.runtimeStatus" = "Runtime Status";
 "settings.runtime.runDiagnostics" = "Run Diagnostics";

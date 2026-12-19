@@ -132,4 +132,35 @@ final class ForgeLocalizationTests: XCTestCase {
       }
     }
   }
+
+  @MainActor
+  func testRuntimeConnectionTitlesLocalizeKnownBridgeLabels() {
+    let store = ForgeLanguageStore.shared
+    let original = store.language
+    defer { store.language = original }
+
+    store.language = .zhHans
+    XCTAssertEqual(
+      SettingsRuntimeSection.localizedConnectionTitle("Forge controller configured"),
+      "Forge 控制器配置"
+    )
+    XCTAssertEqual(
+      SettingsRuntimeSection.localizedConnectionTitle("OpenAI Secure MCP Tunnel"),
+      "安全 MCP 隧道"
+    )
+    XCTAssertEqual(
+      SettingsRuntimeSection.localizedConnectionTitle("Custom Endpoint"),
+      "Custom Endpoint"
+    )
+
+    store.language = .en
+    XCTAssertEqual(
+      SettingsRuntimeSection.localizedConnectionTitle("Forge controller configured"),
+      "Forge Controller Configured"
+    )
+    XCTAssertEqual(
+      SettingsRuntimeSection.localizedConnectionTitle("OpenAI Secure MCP Tunnel"),
+      "Secure MCP Tunnel"
+    )
+  }
 }

@@ -1821,6 +1821,8 @@
 "settings.runtime.cleanupCompletedAll" = "清理完成：已安全移除 %@ 项冗余运行数据。";
 "settings.runtime.cleanupCompletedPartial" = "清理完成：已移除 %@ 项，%@ 项未能清理。";
 "settings.runtime.diagnosing" = "诊断中…";
+"settings.runtime.controllerConfigured" = "Forge 控制器配置";
+"settings.runtime.secureMcpTunnel" = "安全 MCP 隧道";
 "settings.runtime.diagnosticProbeResult" = "诊断探针结果（通过 %@ / 失败 %@）";
 "settings.runtime.runtimeStatus" = "运行状态";
 "settings.runtime.runDiagnostics" = "运行诊断";

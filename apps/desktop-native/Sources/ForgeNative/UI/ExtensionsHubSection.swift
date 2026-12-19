@@ -284,6 +284,7 @@ struct ForgeExtensionsGalleryView: View {
 
   private func installedGalleryTile(_ entry: ForgeExtensionRegistryEntry) -> some View {
     let component = coordinator.componentsByID[entry.id]
+    let subsystem = coordinator.subsystemsByID[entry.id]
     let isHoveringPreview = hoveringPreviewID == entry.id
 
     return VStack(alignment: .leading, spacing: 10) {
@@ -327,7 +328,7 @@ struct ForgeExtensionsGalleryView: View {
 
       // Middle: Direct clickable component preview (no redundant 预览 button)
       ZStack(alignment: .topTrailing) {
-        specimenViewport(entry: entry, component: component)
+        specimenViewport(entry: entry, component: component, subsystem: subsystem)
           .saturation(entry.enabled ? 1.0 : 0.25)
 
         if isHoveringPreview && (filterKind == .component || entry.enabled) {
@@ -423,7 +424,8 @@ struct ForgeExtensionsGalleryView: View {
   @ViewBuilder
   private func specimenViewport(
     entry: ForgeExtensionRegistryEntry,
-    component: ForgeComponentManifest?
+    component: ForgeComponentManifest?,
+    subsystem: ForgeSubsystemManifest?
   ) -> some View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     if filterKind == .component,
@@ -436,28 +438,67 @@ struct ForgeExtensionsGalleryView: View {
         .allowsHitTesting(false)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: 152, alignment: .top)
+        .overlay(alignment: .bottom) {
+          LinearGradient(
+            colors: [.clear, theme.surfaces.warmCanvas.color.opacity(0.95)],
+            startPoint: .top,
+            endPoint: .bottom
+          )
+          .frame(height: 28)
+          .allowsHitTesting(false)
+        }
         .clipShape(shape)
+        .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.6), lineWidth: 0.5))
         .contentShape(shape)
     } else {
+      let summaryText: String = {
+        if let desc = subsystem?.description.trimmingCharacters(in: .whitespacesAndNewlines),
+          !desc.isEmpty
+        {
+          return desc
+        }
+        if let desc = component?.description.trimmingCharacters(in: .whitespacesAndNewlines),
+          !desc.isEmpty
+        {
+          return desc
+        }
+        return entry.id
+      }()
+      let linkedCount = subsystem?.linkedComponentIds.count ?? 0
+
       ZStack(alignment: .topLeading) {
         shape.fill(theme.surfaces.canvasRecessed.color)
 
         VStack(alignment: .leading, spacing: 8) {
-          HStack {
+          HStack(spacing: 6) {
             ForgeIcon(
               systemName: filterKind == .component ? "square.grid.2x2" : "square.stack.3d.up",
-              size: 17
+              size: 16
             )
             .foregroundStyle(
               entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color
             )
-            Spacer()
+            ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .neutral)
+            if linkedCount > 0 {
+              ForgeMetaBadge(
+                text: L10n.t("settings.backup.itemCount", "\(linkedCount)"),
+                tone: .neutral
+              )
+            }
+            Spacer(minLength: 0)
           }
+
+          Text(summaryText)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+
           Spacer(minLength: 0)
         }
         .padding(12)
       }
-      .frame(height: 84)
+      .frame(height: 92)
       .overlay(shape.strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
       .contentShape(Rectangle())
     }

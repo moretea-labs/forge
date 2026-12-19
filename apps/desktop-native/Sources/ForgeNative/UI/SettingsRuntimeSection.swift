@@ -21,8 +21,20 @@ struct SettingsRuntimeSection: View {
   @State private var cleanupCandidates:
     [(id: String, title: String, kind: String, reason: String, safe: Bool)] = []
   @State private var cleanupNotice: String?
+  @State private var diagnosing = false
   @State var historyCleanupShown = false
   @State var copiedEndpoint = false
+
+  static func localizedConnectionTitle(_ raw: String) -> String {
+    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "forge controller configured":
+      return L10n.t("settings.runtime.controllerConfigured")
+    case "openai secure mcp tunnel":
+      return L10n.t("settings.runtime.secureMcpTunnel")
+    default:
+      return raw
+    }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
@@ -49,7 +61,7 @@ struct SettingsRuntimeSection: View {
           if let conn = model.connectionStatus {
             ForgeListRow {
               HStack {
-                Text(conn.controller.title)
+                Text(Self.localizedConnectionTitle(conn.controller.title))
                   .font(.system(size: 12.5))
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
@@ -62,7 +74,7 @@ struct SettingsRuntimeSection: View {
             }
             ForgeListRow(showDivider: model.runtimeStatus?.detail.isEmpty == false) {
               HStack {
-                Text(conn.tunnel.title)
+                Text(Self.localizedConnectionTitle(conn.tunnel.title))
                   .font(.system(size: 12.5))
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
@@ -88,13 +100,17 @@ struct SettingsRuntimeSection: View {
             Task { await model.loadRuntimePage() }
           }
           .buttonStyle(.forgeSecondary)
-          .disabled(model.runtimeLoading)
+          .disabled(model.runtimeLoading || diagnosing)
 
-          Button(model.runtimeLoading ? L10n.t("settings.runtime.diagnosing") : L10n.t("settings.runtime.runDiagnostics")) {
-            Task { await model.diagnoseRuntime() }
+          Button(diagnosing ? L10n.t("settings.runtime.diagnosing") : L10n.t("settings.runtime.runDiagnostics")) {
+            Task {
+              diagnosing = true
+              defer { diagnosing = false }
+              await model.diagnoseRuntime()
+            }
           }
           .buttonStyle(.forgeSecondary)
-          .disabled(model.runtimeLoading)
+          .disabled(model.runtimeLoading || diagnosing)
 
           if model.connectionStatus?.repairAvailable == true {
             Button(model.connectionStatus?.repairLabel ?? L10n.t("settings.runtime.repairConnection")) {
