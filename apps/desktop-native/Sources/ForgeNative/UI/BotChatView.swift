@@ -62,6 +62,15 @@ struct BotChatView: View {
     model.cachedPendingDecisionCards(forBot: model.selectedBotId)
   }
 
+  private var waitingDecisionTasks: [DetaillessActivityItem] {
+    let covered = Set(pendingDecisionCards.compactMap { $0.primaryRequest.targetRequirementId })
+    return Array(
+      model.globalActivityItems
+        .filter { $0.status == .waitingDecision && !covered.contains($0.requirementId) }
+        .prefix(5)
+    )
+  }
+
   private var inlineSystemItems: [BotInlineSystemItem] {
     botStreamStore.items(for: model.selectedThreadId)
   }
@@ -69,6 +78,7 @@ struct BotChatView: View {
   var body: some View {
     let currentMessages = messages
     let currentPendingDecisionCards = pendingDecisionCards
+    let currentWaitingDecisionTasks = waitingDecisionTasks
     let currentInlineSystemItems = inlineSystemItems
     let emptyHero =
       currentMessages.isEmpty && !model.isActiveThreadBusy
@@ -243,6 +253,7 @@ struct BotChatView: View {
 
                   if windowModel.isAnchoredToTail {
                     if !currentPendingDecisionCards.isEmpty
+                      || !currentWaitingDecisionTasks.isEmpty
                       || !botStreamStore.decisionReceipts(forBot: model.selectedBotId).isEmpty
                     {
                       BotDecisionCardsSection(
@@ -251,6 +262,7 @@ struct BotChatView: View {
                         botName: model.activeBot.name,
                         botMascotStyle: model.activeBotMascotStyle,
                         pendingDecisionCards: currentPendingDecisionCards,
+                        waitingDecisionTasks: currentWaitingDecisionTasks,
                         isBotMode: true
                       )
                       .id("decisions")
@@ -401,6 +413,7 @@ struct BotChatView: View {
           if model.userRequests.isEmpty {
             await model.loadUserRequests(includeAllProjects: true)
           }
+          await model.loadGlobalActivityIfNeeded()
         }
         .sheet(isPresented: $creatingBotSheet) {
           BotEditorSheet(

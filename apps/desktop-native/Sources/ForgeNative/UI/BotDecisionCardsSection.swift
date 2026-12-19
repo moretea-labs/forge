@@ -9,6 +9,7 @@ struct BotDecisionCardsSection: View {
   let botName: String
   let botMascotStyle: ForgeBotMascotStyle
   let pendingDecisionCards: [DetaillessInboxDedupeItem]
+  var waitingDecisionTasks: [DetaillessActivityItem] = []
   var isBotMode: Bool = true
 
   @ObservedObject private var botStreamStore = BotStreamStore.shared
@@ -22,6 +23,7 @@ struct BotDecisionCardsSection: View {
     botName: String,
     botMascotStyle: ForgeBotMascotStyle,
     pendingDecisionCards: [DetaillessInboxDedupeItem],
+    waitingDecisionTasks: [DetaillessActivityItem] = [],
     isBotMode: Bool = true
   ) {
     self.model = model
@@ -30,6 +32,7 @@ struct BotDecisionCardsSection: View {
     self.botName = botName
     self.botMascotStyle = botMascotStyle
     self.pendingDecisionCards = pendingDecisionCards
+    self.waitingDecisionTasks = waitingDecisionTasks
     self.isBotMode = isBotMode
   }
 
@@ -60,6 +63,11 @@ struct BotDecisionCardsSection: View {
                   removal: .scale(scale: 0.96, anchor: .top).combined(with: .opacity)
                 )
             )
+        }
+      }
+      if !waitingDecisionTasks.isEmpty {
+        ForEach(waitingDecisionTasks) { task in
+          waitingDecisionTaskCard(task, botName: activeBotName, mascotStyle: activeBotMascot)
         }
       }
       if let error = userRequestsStatusStore.error, !error.isEmpty, !pendingDecisionCards.isEmpty {
@@ -192,6 +200,53 @@ struct BotDecisionCardsSection: View {
           model.draft = L10n.t("botDecisionCards.followUpPrompt", "\(req.title)", "\(req.summary)")
         }
         .buttonStyle(.forgeGhost)
+      }
+    }
+    .padding(isBotMode ? 16 : 14)
+    .forgeElevatedSurface(
+      cornerRadius: isBotMode ? 18 : 16,
+      surfaceColor: theme.surfaces.cardElevated.color
+    )
+  }
+
+  private func waitingDecisionTaskCard(
+    _ task: DetaillessActivityItem,
+    botName: String,
+    mascotStyle: ForgeBotMascotStyle
+  ) -> some View {
+    let detailText = (task.blocker?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+      ?? (task.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : task.stageSummary)
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 7) {
+        ForgeBotMascotView(overrideStyle: mascotStyle, scale: 0.21)
+          .frame(width: 20, height: 20)
+        Text(botName)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        ForgeMetaBadge(text: L10n.t("designSystem.status.needsDecision"), tone: .caution)
+        if let projectName = task.projectName, !projectName.isEmpty {
+          ForgeMetaBadge(text: projectName, tone: .neutral)
+        }
+        Spacer()
+      }
+      Text(task.title)
+        .font(.system(size: 13.5, weight: .semibold))
+        .foregroundStyle(theme.ink.primary.color)
+        .lineLimit(2)
+      if let detailText {
+        Text(detailText)
+          .font(.system(size: 12.5))
+          .lineSpacing(2)
+          .foregroundStyle(theme.ink.secondary.color)
+          .lineLimit(3)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      HStack(spacing: 8) {
+        Button(L10n.t("task.decision.handleInChatButton")) {
+          Task { await model.prepareGlobalTaskConversation(task.requirementId) }
+        }
+        .buttonStyle(.forgePrimary(size: .sm))
+        Spacer()
       }
     }
     .padding(isBotMode ? 16 : 14)
