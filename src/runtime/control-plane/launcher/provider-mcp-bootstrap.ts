@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import type { ExternalMcpServerConfig } from '../../../../packages/protocols/client/external-mcp-contract';
 import { resolveExternalMcpBearerToken } from '../../extensions/external-mcp-client';
@@ -54,12 +55,13 @@ function runtimeMcpUrl(controllerHome: string): string {
 const EXACT_ENV_VAR_HEADER_RE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
 
 export function externalMcpBearerTokenEnvVar(serverId: string): string {
-  const normalized = serverId
-    .trim()
+  const trimmed = serverId.trim();
+  const normalized = trimmed
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  return `FORGE_EXT_MCP_TOKEN_${normalized || 'SERVER'}`;
+  const digest = createHash('sha256').update(trimmed).digest('hex').slice(0, 8).toUpperCase();
+  return `FORGE_EXT_MCP_TOKEN_${normalized || 'SERVER'}_${digest}`;
 }
 
 function resolveEffectiveBearerTokenEnvVar(
@@ -114,16 +116,27 @@ export function resolveProviderMcpBootstrap(
   controllerHome: string,
   provider: 'codex' | 'claude',
   reservationId: string,
+  options?: ProviderMcpBootstrapArgsOptions,
 ): ProviderMcpBootstrap {
   const config = readForgeRuntimeServiceConfig(forgeRuntimeServicePaths(controllerHome).configPath);
   const token = readFileSync(config.authTokenFile, 'utf8').trim();
   if (!token) throw new Error('LAUNCHER_RUNTIME_MCP_TOKEN_EMPTY');
   const identity = providerMcpReservationIdentity(provider, reservationId);
-  const externalMcpServers = loadEnabledExternalMcpServers(controllerHome);
+  const includeExternalMcpServers = options?.includeExternalMcpServers !== false;
+  const externalMcpServers = includeExternalMcpServers
+    ? loadEnabledExternalMcpServers(controllerHome)
+    : [];
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     [FORGE_RUNTIME_MCP_TOKEN_ENV]: token,
   };
+  if (!includeExternalMcpServers) {
+    for (const key of Object.keys(childEnv)) {
+      if (key.startsWith('FORGE_EXT_MCP_TOKEN_')) {
+        delete childEnv[key];
+      }
+    }
+  }
   for (const server of externalMcpServers) {
     if (!server.enabled || server.id === 'forge' || server.transport !== 'http') continue;
     if (!server.bearerTokenFile?.path?.trim()) continue;

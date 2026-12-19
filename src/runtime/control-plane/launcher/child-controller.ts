@@ -8,7 +8,11 @@ import { getRepository, selectRepositoryCheckout } from '../../repositories/regi
 import { createGoalDelegation, type AuthorizationRiskClass } from '../governance/authorization';
 import { currentPermissionSnapshotVersion } from '../execution/session-repository-binding';
 import { startExecutionSession, updateExecutionSession } from '../execution/session-store';
-import { resolveProviderMcpBootstrap, type ProviderMcpBootstrap } from './provider-mcp-bootstrap';
+import {
+  resolveProviderMcpBootstrap,
+  type ProviderMcpBootstrap,
+  type ProviderMcpBootstrapArgsOptions,
+} from './provider-mcp-bootstrap';
 import { buildSuperControllerInvocation, resolveLauncherExecutable } from './thin-launcher';
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,120}$/;
@@ -63,7 +67,12 @@ type SelectedRepository = ReturnType<typeof selectRepositoryCheckout>;
 export interface ForgeReadonlyChildControllerDependencies {
   getRepository(repoId: string, controllerHome?: string): RepositoryRecord;
   selectRepositoryCheckout(repository: RepositoryRecord, checkoutId: string): SelectedRepository;
-  resolveProviderMcpBootstrap(controllerHome: string, provider: 'claude', reservationId: string): ProviderMcpBootstrap;
+  resolveProviderMcpBootstrap(
+    controllerHome: string,
+    provider: 'claude',
+    reservationId: string,
+    options?: ProviderMcpBootstrapArgsOptions,
+  ): ProviderMcpBootstrap;
   currentPermissionSnapshotVersion(controllerHome: string, repoId: string): number;
   startExecutionSession: typeof startExecutionSession;
   updateExecutionSession: typeof updateExecutionSession;
@@ -190,7 +199,12 @@ export async function startForgeReadonlyChildController(
   const hash = requestHash(normalized.requestId);
   const reservationId = 'child-' + hash;
   const commandId = 'child-controller:' + hash;
-  const bootstrap = dependencies.resolveProviderMcpBootstrap(normalized.controllerHome, 'claude', reservationId);
+  const bootstrap = dependencies.resolveProviderMcpBootstrap(
+    normalized.controllerHome,
+    'claude',
+    reservationId,
+    { includeExternalMcpServers: false },
+  );
   const permissionSnapshotVersion = dependencies.currentPermissionSnapshotVersion(
     normalized.controllerHome,
     normalized.repoId,

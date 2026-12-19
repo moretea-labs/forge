@@ -44,8 +44,13 @@ function harness() {
         canonicalRoot: '/canonical/repo',
       } as any;
     },
-    resolveProviderMcpBootstrap(controllerHome: string, provider: 'claude', reservationId: string) {
-      calls.bootstrap = { controllerHome, provider, reservationId };
+    resolveProviderMcpBootstrap(
+      controllerHome: string,
+      provider: 'claude',
+      reservationId: string,
+      options?: { includeExternalMcpServers?: boolean },
+    ) {
+      calls.bootstrap = { controllerHome, provider, reservationId, options };
       return bootstrap;
     },
     currentPermissionSnapshotVersion(controllerHome: string, repoId: string) {
@@ -104,6 +109,7 @@ describe('Forge read-only Child Controller', () => {
 
     expect(calls.getRepository).toEqual({ repoId: 'repo-1', controllerHome: '/controller' });
     expect(calls.selectRepositoryCheckout.checkoutId).toBe('checkout-1');
+    expect(calls.bootstrap.options).toEqual({ includeExternalMcpServers: false });
     expect(calls.resolveLauncher).toEqual({
       controllerType: 'claude',
       cwd: '/canonical/repo',

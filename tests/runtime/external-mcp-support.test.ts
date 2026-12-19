@@ -827,7 +827,7 @@ rl.on('line', (line) => {
     );
 
     const expectedEnvVar = externalMcpBearerTokenEnvVar('vercel-cli');
-    expect(expectedEnvVar).toBe('FORGE_EXT_MCP_TOKEN_VERCEL_CLI');
+    expect(expectedEnvVar).toMatch(/^FORGE_EXT_MCP_TOKEN_VERCEL_CLI_[A-F0-9]{8}$/);
 
     try {
       const codexBootstrap = resolveProviderMcpBootstrap(controllerHome, 'codex', 'res-file-1');
@@ -848,6 +848,131 @@ rl.on('line', (line) => {
         mcpServers: Record<string, { headers?: Record<string, string> }>;
       };
       expect(parsedClaude.mcpServers['vercel-cli']?.headers?.Authorization).toBe(`Bearer \${${expectedEnvVar}}`);
+
+      // forge-mcp-only bootstrap (includeExternalMcpServers: false) must never inject external MCP servers or bearerTokenFile secrets into child env
+      const prevInheritedExt = process.env.FORGE_EXT_MCP_TOKEN_INHERITED_LEAK;
+      process.env.FORGE_EXT_MCP_TOKEN_INHERITED_LEAK = 'parent-leaked-secret';
+      try {
+        const isolatedBootstrap = resolveProviderMcpBootstrap(controllerHome, 'claude', 'res-isolated-1', {
+          includeExternalMcpServers: false,
+        });
+        expect(isolatedBootstrap.externalMcpServers).toBeUndefined();
+        expect(isolatedBootstrap.env[expectedEnvVar]).toBeUndefined();
+        expect(isolatedBootstrap.env.FORGE_EXT_MCP_TOKEN_INHERITED_LEAK).toBeUndefined();
+        expect(Object.keys(isolatedBootstrap.env).some((k) => k.startsWith('FORGE_EXT_MCP_TOKEN_'))).toBe(false);
+        expect(JSON.stringify(isolatedBootstrap.env)).not.toContain(rawExternalSecret);
+      } finally {
+        if (prevInheritedExt === undefined) {
+          delete process.env.FORGE_EXT_MCP_TOKEN_INHERITED_LEAK;
+        } else {
+          process.env.FORGE_EXT_MCP_TOKEN_INHERITED_LEAK = prevInheritedExt;
+        }
+      }
+    } finally {
+      ownership.release();
+    }
+  });
+
+  test('externalMcpBearerTokenEnvVar avoids hyphen/underscore collisions and keeps per-server bearerTokenFile secrets isolated', () => {
+    const hyphenVar = externalMcpBearerTokenEnvVar('vercel-prod');
+    const underscoreVar = externalMcpBearerTokenEnvVar('vercel_prod');
+    const doubleHyphenVar = externalMcpBearerTokenEnvVar('a--b');
+    const singleUnderscoreVar = externalMcpBearerTokenEnvVar('a_b');
+    expect(hyphenVar).not.toBe(underscoreVar);
+    expect(doubleHyphenVar).not.toBe(singleUnderscoreVar);
+    expect(hyphenVar).toMatch(/^FORGE_EXT_MCP_TOKEN_VERCEL_PROD_[A-F0-9]{8}$/);
+    expect(underscoreVar).toMatch(/^FORGE_EXT_MCP_TOKEN_VERCEL_PROD_[A-F0-9]{8}$/);
+
+    const root = makeTempDir('forge-ext-mcp-collision-');
+    const controllerHome = join(root, 'controller-home');
+    const repositoryRoot = join(root, 'repo');
+    mkdirSync(repositoryRoot, { recursive: true });
+    const service = forgeRuntimeServicePaths(controllerHome);
+    mkdirSync(service.serviceRoot, { recursive: true });
+    const runtimeTokenPath = join(controllerHome, 'mcp', 'runtime-token');
+    mkdirSync(join(controllerHome, 'mcp'), { recursive: true });
+    writeFileSync(runtimeTokenPath, 'runtime-secret-token\n', { mode: 0o600 });
+    writeFileSync(
+      service.configPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        controllerHome,
+        repositoryRoot,
+        host: '127.0.0.1',
+        port: 9877,
+        authTokenFile: runtimeTokenPath,
+      }),
+    );
+    const ownership = acquireRuntimeOwnership(controllerHome, 'external-mcp-collision-test');
+    const now = new Date().toISOString();
+    writeRuntimeStatusSnapshot(controllerHome, {
+      schemaVersion: 1,
+      runtimeInstanceId: ownership.record.runtimeInstanceId,
+      pid: ownership.record.pid,
+      releaseId: 'release-test',
+      artifactIdentity: 'artifact-test',
+      endpoint: 'http://127.0.0.1:9877/mcp',
+      readiness: {
+        ready: true,
+        reasonCodes: [],
+        diagnostics: {
+          database: { outcome: 'pass' },
+          scheduler: { outcome: 'pass' },
+          releaseCoherence: { outcome: 'pass' },
+          mcpEndToEnd: { outcome: 'pass' },
+        },
+        observedAt: now,
+      },
+      startedAt: now,
+      updatedAt: now,
+    });
+
+    const hyphenTokenPath = join(root, 'hyphen-auth.json');
+    const underscoreTokenPath = join(root, 'underscore-auth.json');
+    writeFileSync(hyphenTokenPath, JSON.stringify({ token: 'secret-hyphen-prod-001' }), 'utf8');
+    writeFileSync(underscoreTokenPath, JSON.stringify({ token: 'secret-underscore-prod-002' }), 'utf8');
+
+    upsertExternalMcpServer(
+      {
+        id: 'vercel-prod',
+        title: 'Vercel Hyphen Prod',
+        enabled: true,
+        transport: 'http',
+        url: VERCEL_MCP_URL,
+        bearerTokenFile: { path: hyphenTokenPath, jsonKey: 'token' },
+      },
+      controllerHome,
+    );
+    upsertExternalMcpServer(
+      {
+        id: 'vercel_prod',
+        title: 'Vercel Underscore Prod',
+        enabled: true,
+        transport: 'http',
+        url: VERCEL_MCP_URL,
+        bearerTokenFile: { path: underscoreTokenPath, jsonKey: 'token' },
+      },
+      controllerHome,
+    );
+
+    try {
+      const bootstrap = resolveProviderMcpBootstrap(controllerHome, 'codex', 'res-collision-1');
+      expect(bootstrap.env[hyphenVar]).toBe('secret-hyphen-prod-001');
+      expect(bootstrap.env[underscoreVar]).toBe('secret-underscore-prod-002');
+
+      const codexArgs = codexMcpConfigArgs(bootstrap);
+      const hyphenArg = codexArgs.find((arg) => arg.startsWith('mcp_servers.vercel-prod=')) ?? '';
+      const underscoreArg = codexArgs.find((arg) => arg.startsWith('mcp_servers.vercel_prod=')) ?? '';
+      expect(hyphenArg).toContain(`bearer_token_env_var="${hyphenVar}"`);
+      expect(underscoreArg).toContain(`bearer_token_env_var="${underscoreVar}"`);
+
+      const claudeArgs = claudeMcpConfigArgs(bootstrap);
+      const configIdx = claudeArgs.indexOf('--mcp-config');
+      const parsedClaude = JSON.parse(claudeArgs[configIdx + 1]!) as {
+        mcpServers: Record<string, { headers?: Record<string, string> }>;
+      };
+      expect(parsedClaude.mcpServers['vercel-prod']?.headers?.Authorization).toBe(`Bearer \${${hyphenVar}}`);
+      expect(parsedClaude.mcpServers['vercel_prod']?.headers?.Authorization).toBe(`Bearer \${${underscoreVar}}`);
     } finally {
       ownership.release();
     }
