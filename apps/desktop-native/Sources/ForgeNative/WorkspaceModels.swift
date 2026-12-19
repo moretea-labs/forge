@@ -138,7 +138,8 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
   }
 
   static func displayTitle(for label: String) -> String {
-    toolDisplayTitles[label] ?? label
+    guard let key = toolDisplayTitleKeys[label] else { return label }
+    return L10n.t(key)
   }
 
   static func elapsedMilliseconds(startedAt: String, completedAt: String) -> Double? {
@@ -154,36 +155,48 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
     ForgeISO8601.parse(value)
   }
 
-  private static let toolDisplayTitles: [String: String] = [
-    "read_repository_file": L10n.t("workspace.activity.readFile"),
-    "repository_git_status": L10n.t("workspace.activity.checkGitStatus"),
-    "repository_git_diff": L10n.t("workspace.activity.viewCodeDiff"),
-    "git_diff_paths": L10n.t("workspace.activity.viewCodeDiff"),
-    "execute_command": L10n.t("workspace.activity.executeCommand"),
-    "run_command": L10n.t("workspace.activity.runCommand"),
-    "repository_safe_patch_apply": L10n.t("workspace.activity.editSourceCode"),
-    "apply_patch": L10n.t("workspace.activity.editSourceCode"),
-    "repository_git_commit": L10n.t("workspace.activity.commitCode"),
-    "git_commit_paths": L10n.t("workspace.activity.commitCode"),
-    "rh_status": L10n.t("workspace.activity.readRuntimeStatus"),
-    "rh_context": L10n.t("feedback.live.readProjectContext"),
-    "requirement_get": L10n.t("feedback.live.readTaskRequirements"),
-    "ios.xcode_test": L10n.t("feedback.live.runIosTests"),
-    "forge_ext_save_component": L10n.t("feedback.live.savePrivateComponent"),
-    "forge_ext_catalog": L10n.t("feedback.live.readComponentCatalog"),
-    "forge_task_list": L10n.t("feedback.live.readTaskList"),
-    "forge_task_admit": L10n.t("feedback.live.registerTaskRequirements"),
-    "forge_task_revise": L10n.t("feedback.live.updateTaskRequirements"),
-    "rh_project": L10n.t("feedback.live.updateTaskRecord"),
-    "forge_project": L10n.t("workspace.activity.readForgeProjectContext"),
-    "forge_context": L10n.t("workspace.activity.discoverForgeCapabilities"),
-    "forge_status": L10n.t("workspace.activity.readForgeRuntimeStatus"),
-    "forge_capability_execute": L10n.t("workspace.activity.executeForgeCapability"),
-    "mcp_doctor": L10n.t("workspace.activity.checkMcpConnection"),
-    "process_get": L10n.t("workspace.activity.checkExecutionStatus"),
-    "process_wait": L10n.t("feedback.live.awaitingExecutionResult"),
-    "plugin_action_execute": L10n.t("workspace.activity.invokePlugin"),
-    "computer": L10n.t("workspace.activity.desktopAction"),
+  private static let toolDisplayTitleKeys: [String: String] = [
+    "read_repository_file": "workspace.activity.readFile",
+    "read_file": "workspace.activity.readFile",
+    "search_code": "feedback.live.searchCode",
+    "repository_git_status": "workspace.activity.checkGitStatus",
+    "git_status": "workspace.activity.checkGitStatus",
+    "repository_git_diff": "workspace.activity.viewCodeDiff",
+    "git_diff": "workspace.activity.viewCodeDiff",
+    "git_diff_paths": "workspace.activity.viewCodeDiff",
+    "execute_command": "workspace.activity.executeCommand",
+    "run_command": "workspace.activity.runCommand",
+    "repository_safe_patch_apply": "workspace.activity.editSourceCode",
+    "apply_patch": "workspace.activity.editSourceCode",
+    "patch_plan": "workspace.activity.previewPatchPlan",
+    "repository_git_commit": "workspace.activity.commitCode",
+    "git_commit": "workspace.activity.commitCode",
+    "git_commit_paths": "workspace.activity.commitCode",
+    "rh_status": "workspace.activity.readRuntimeStatus",
+    "rh_context": "feedback.live.readProjectContext",
+    "requirement_get": "feedback.live.readTaskRequirements",
+    "ios.xcode_test": "feedback.live.runIosTests",
+    "forge_ext_save_component": "feedback.live.savePrivateComponent",
+    "forge_ext_catalog": "feedback.live.readComponentCatalog",
+    "forge_extensions": "workspace.activity.discoverExtensions",
+    "forge_task_list": "feedback.live.readTaskList",
+    "forge_task_admit": "feedback.live.registerTaskRequirements",
+    "forge_task_revise": "feedback.live.updateTaskRequirements",
+    "rh_project": "feedback.live.updateTaskRecord",
+    "forge_project": "workspace.activity.readForgeProjectContext",
+    "forge_context": "workspace.activity.discoverForgeCapabilities",
+    "forge_status": "workspace.activity.readForgeRuntimeStatus",
+    "forge_capability_execute": "workspace.activity.executeForgeCapability",
+    "mcp_doctor": "workspace.activity.checkMcpConnection",
+    "process_get": "workspace.activity.checkExecutionStatus",
+    "process_status": "workspace.activity.checkExecutionStatus",
+    "process_cancel": "workspace.activity.cancelProcess",
+    "process_wait": "feedback.live.awaitingExecutionResult",
+    "recall_knowledge": "feedback.live.recallKnowledge",
+    "record_learning": "feedback.live.recordLearning",
+    "memory_feedback": "feedback.live.updateMemoryFeedback",
+    "plugin_action_execute": "workspace.activity.invokePlugin",
+    "computer": "workspace.activity.desktopAction",
   ]
 }
 

@@ -2126,6 +2126,9 @@
 "workspace.activity.invokePlugin" = "调用插件";
 "workspace.activity.streamingOutput" = "输出中";
 "workspace.activity.runCommand" = "运行命令";
+"workspace.activity.discoverExtensions" = "发现本地扩展";
+"workspace.activity.previewPatchPlan" = "预检代码修改";
+"workspace.activity.cancelProcess" = "取消运行进程";
 "workspace.metrics.firstToken" = "首 token %@";
 "workspace.metrics.firstTokenWithTurns" = "首 token %@ · %@ 轮 %@";
 "workspace.metrics.firstTokenWithCurrentTurn" = "首 token %@ · 本轮 %@";

@@ -237,11 +237,7 @@ struct BotArtifactsPanelContent: View {
       Text(L10n.t("artifacts.supportedTypesLabel"))
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(theme.ink.tertiary.color)
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 112), spacing: 6, alignment: .leading)],
-        alignment: .leading,
-        spacing: 6
-      ) {
+      ForgeFlowLayout(alignment: .leading, spacing: 6) {
         ForEach(ForgeArtifactRegistry.supportedTypes) { type in
           HStack(spacing: 5) {
             ForgeIcon(systemName: type.iconName, size: 11)

@@ -2126,6 +2126,9 @@
 "workspace.activity.invokePlugin" = "Invoke Plugin";
 "workspace.activity.streamingOutput" = "Streaming Output";
 "workspace.activity.runCommand" = "Run Command";
+"workspace.activity.discoverExtensions" = "Discover Local Extensions";
+"workspace.activity.previewPatchPlan" = "Preview Patch Plan";
+"workspace.activity.cancelProcess" = "Cancel Running Process";
 "workspace.metrics.firstToken" = "First token %@";
 "workspace.metrics.firstTokenWithTurns" = "First token %@ · %@ turns %@";
 "workspace.metrics.firstTokenWithCurrentTurn" = "First token %@ · Turn %@";

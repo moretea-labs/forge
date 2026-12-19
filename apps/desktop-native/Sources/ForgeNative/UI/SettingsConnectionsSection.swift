@@ -197,11 +197,7 @@ struct SettingsConnectionsSection: View {
         Text(L10n.t("settings.connections.protocol"))
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
-        LazyVGrid(
-          columns: [GridItem(.adaptive(minimum: 100), spacing: 6, alignment: .leading)],
-          alignment: .leading,
-          spacing: 6
-        ) {
+        ForgeFlowLayout(alignment: .leading, spacing: 6) {
           ForEach(availableProtocols, id: \.id) { proto in
             Button(proto.label) {
               enrollProtocol = proto.id

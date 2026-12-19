@@ -102,4 +102,34 @@ final class ForgeLocalizationTests: XCTestCase {
     XCTAssertEqual(SettingsTab.general.title, "外观与通用")
     XCTAssertEqual(ForgeAppearanceMode.dark.title, "暗色")
   }
+
+  @MainActor
+  func testLocalAgentToolCatalogDisplayTitlesAreLocalizedInBothLanguages() {
+    let store = ForgeLanguageStore.shared
+    let original = store.language
+    defer { store.language = original }
+
+    let localTools = [
+      "read_file", "search_code", "git_status", "git_diff", "git_commit",
+      "run_command", "patch_plan", "apply_patch", "process_status", "process_cancel",
+      "recall_knowledge", "record_learning", "memory_feedback", "forge_extensions",
+      "forge_task_list", "forge_task_admit", "forge_task_revise", "forge_project",
+      "forge_context", "forge_status", "forge_capability_execute",
+    ]
+
+    for language in [ForgeAppLanguage.zhHans, ForgeAppLanguage.en] {
+      store.language = language
+      for tool in localTools {
+        let title = AgentLiveActivityEvent.displayTitle(for: tool)
+        XCTAssertNotEqual(
+          title, tool,
+          "Expected localized display title for \(tool) in \(language.rawValue), got raw tool name"
+        )
+        XCTAssertFalse(
+          title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          "Expected non-empty display title for \(tool) in \(language.rawValue)"
+        )
+      }
+    }
+  }
 }

@@ -57,6 +57,7 @@ struct TaskAcceptanceSectionView: View {
                 Text(line)
                   .font(.system(size: 12.5))
                   .foregroundStyle(theme.ink.primary.color)
+                  .fixedSize(horizontal: false, vertical: true)
                   .textSelection(.enabled)
               }
             }
@@ -69,12 +70,14 @@ struct TaskAcceptanceSectionView: View {
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             ForEach(Array(evidence.enumerated()), id: \.offset) { _, ref in
-              HStack(spacing: 6) {
+              HStack(alignment: .top, spacing: 6) {
                 ForgeIcon(.checkCircle, size: 12)
                   .foregroundStyle(theme.semantic.delivered.color)
+                  .padding(.top, 2)
                 Text(ref)
                   .font(.system(size: 11.5, design: .monospaced))
                   .foregroundStyle(theme.ink.primary.color)
+                  .fixedSize(horizontal: false, vertical: true)
                   .textSelection(.enabled)
               }
             }
@@ -96,6 +99,8 @@ struct TaskAcceptanceSectionView: View {
               Text("• \(work)")
                 .font(.system(size: 12))
                 .foregroundStyle(theme.ink.secondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
             }
           }
         }

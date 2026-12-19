@@ -78,10 +78,7 @@ struct ForgeExtensionDetailSheet: View {
           Text(L10n.t("extensionDetail.grantedPermissions"))
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(theme.ink.tertiary.color)
-          LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], alignment: .leading,
-            spacing: 6
-          ) {
+          ForgeFlowLayout(alignment: .leading, spacing: 6) {
             ForEach(caps, id: \.self) { cap in
               Button {
                 onRevokeCapability(cap)
