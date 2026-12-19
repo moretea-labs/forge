@@ -100,7 +100,7 @@ struct BotInlineScheduleBody: View {
         Button(L10n.t("botInlineCard.openSchedulesPage")) {
           context.onOpenSchedules()
         }
-        .buttonStyle(.forgePrimary)
+        .buttonStyle(.forgeGhost)
       }
     }
     .task {
@@ -170,7 +170,7 @@ struct BotInlineWorkflowBody: View {
       Button(L10n.t("botInlineCard.openWorkflowCanvas")) {
         context.onOpenWorkflow(nil)
       }
-      .buttonStyle(.forgePrimary)
+      .buttonStyle(.forgeGhost)
     }
   }
 }
@@ -231,7 +231,7 @@ struct BotInlineCredentialBody: View {
       }
 
       Button(L10n.t("botInlineCard.openCredentialsPanel")) { context.onOpenCredentialVault() }
-        .buttonStyle(.forgePrimary)
+        .buttonStyle(.forgeGhost)
     }
   }
 }
@@ -294,7 +294,7 @@ struct BotInlineExtensionBody: View {
       }
 
       Button(L10n.t("botInlineCard.openExtensionsCenter")) { context.onOpenExtensions() }
-        .buttonStyle(.forgePrimary)
+        .buttonStyle(.forgeGhost)
     }
   }
 }
@@ -312,7 +312,7 @@ struct BotInlineUsageBody: View {
         statPill(title: L10n.t("botInlineCard.extensions"), value: "\(context.extensions.count)")
       }
       Button(L10n.t("botInlineCard.viewDetailedUsage")) { context.onOpenUsage() }
-        .buttonStyle(.forgePrimary)
+        .buttonStyle(.forgeSecondary)
     }
   }
 
