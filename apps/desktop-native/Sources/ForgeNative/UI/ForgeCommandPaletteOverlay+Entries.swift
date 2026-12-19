@@ -97,7 +97,7 @@ extension ForgeCommandPaletteOverlay {
         )
       }
 
-      if !q.isEmpty {
+      if !q.isEmpty, debouncedQuery == q {
         for hit in cachedFtsHits where !seenThreadIds.contains(hit.threadId) {
           seenThreadIds.insert(hit.threadId)
           let snippet = hit.snippet

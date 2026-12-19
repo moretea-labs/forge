@@ -245,7 +245,8 @@ struct RequirementsWorkspaceView: View {
     isInitialLoading: Bool,
     isSplit: Bool
   ) -> some View {
-    ForgeScrollView {
+    let useFullWidth = isSplit || viewMode == .board
+    return ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
         filterRow(counts: snapshot.filterCounts)
         DataLoadStatusBanner(
@@ -266,8 +267,8 @@ struct RequirementsWorkspaceView: View {
           contentBody(currentItems: snapshot.currentItems)
         }
       }
-      .frame(maxWidth: isSplit ? .infinity : 960, alignment: .leading)
-      .padding(.horizontal, isSplit ? 20 : 32)
+      .frame(maxWidth: useFullWidth ? .infinity : 960, alignment: .leading)
+      .padding(.horizontal, useFullWidth ? 20 : 32)
       .padding(.vertical, 16)
       .frame(maxWidth: .infinity, alignment: .center)
     }

@@ -1,3 +1,4 @@
+import AppKit
 import ForgeExtensionHost
 import SwiftUI
 
@@ -63,13 +64,13 @@ struct ForgeCommandPaletteOverlay: View {
   @Environment(\.forgeTheme) private var theme
   @FocusState private var commandInputFocused: Bool
   @State private var commandQuery = ""
-  @State private var debouncedQuery = ""
+  @State var debouncedQuery = ""
   @State var category: CommandPaletteCategory = .all
   @State private var selectedIndex = 0
   @State var cachedFtsHits: [ThreadSearchHit] = []
 
   var body: some View {
-    let q = debouncedQuery
+    let q = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     let quickActions = buildQuickActions()
     let matchedActions = quickActions.filter {
       q.isEmpty
@@ -121,8 +122,12 @@ struct ForgeCommandPaletteOverlay: View {
           .buttonStyle(.plain)
         }
         .onAppear {
-          commandInputFocused = true
           selectedIndex = 0
+          (NSApp.keyWindow ?? NSApp.mainWindow)?.makeFirstResponder(nil)
+          commandInputFocused = true
+          DispatchQueue.main.async {
+            commandInputFocused = true
+          }
         }
         .onChange(of: commandQuery) { _ in
           selectedIndex = 0
@@ -136,9 +141,9 @@ struct ForgeCommandPaletteOverlay: View {
           }
           try? await Task.sleep(for: .milliseconds(90))
           guard !Task.isCancelled else { return }
-          debouncedQuery = trimmed
           let hits = await model.searchConversationHistoryAsync(trimmed, limit: 8)
           guard !Task.isCancelled else { return }
+          debouncedQuery = trimmed
           cachedFtsHits = hits
         }
         .onChange(of: category) { _ in selectedIndex = 0 }
