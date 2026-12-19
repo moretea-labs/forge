@@ -80,21 +80,23 @@ struct WorkflowsCatalogSection: View {
       !($0.actuallyRunning || $0.dimensions.executionState == .running)
     }
     VStack(alignment: .leading, spacing: 24) {
-      if !runningItems.isEmpty {
-        activeAutopilotGroup(
-          title: L10n.t("designSystem.status.running"),
-          items: runningItems,
-          symbol: "bolt.fill",
-          tone: .accent
-        )
-      }
-      if !needsAttentionItems.isEmpty {
-        activeAutopilotGroup(
-          title: L10n.t("task.status.needsMyAttention"),
-          items: needsAttentionItems,
-          symbol: "exclamationmark.circle",
-          tone: .caution
-        )
+      if viewMode == .list {
+        if !runningItems.isEmpty {
+          activeAutopilotGroup(
+            title: L10n.t("designSystem.status.running"),
+            items: runningItems,
+            symbol: "bolt.fill",
+            tone: .accent
+          )
+        }
+        if !needsAttentionItems.isEmpty {
+          activeAutopilotGroup(
+            title: L10n.t("task.status.needsMyAttention"),
+            items: needsAttentionItems,
+            symbol: "exclamationmark.circle",
+            tone: .caution
+          )
+        }
       }
 
       if filteredWorkflows.isEmpty && governanceLoading {
@@ -133,9 +135,11 @@ struct WorkflowsCatalogSection: View {
                   HStack(spacing: 6) {
                     Circle()
                       .fill(
-                        wf.isActive
-                          ? theme.semantic.delivered.color
-                          : theme.ink.tertiary.color.opacity(0.45)
+                        isSelected
+                          ? theme.semantic.primaryButtonForeground.color.opacity(wf.isActive ? 0.95 : 0.5)
+                          : (wf.isActive
+                            ? theme.semantic.delivered.color
+                            : theme.ink.tertiary.color.opacity(0.45))
                       )
                       .frame(width: 6, height: 6)
                     Text(wf.displayTitle)

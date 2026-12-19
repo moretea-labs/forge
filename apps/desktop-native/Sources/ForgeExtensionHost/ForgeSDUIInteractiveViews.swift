@@ -128,43 +128,54 @@ struct ForgeSDUIDataTableView: View {
           .foregroundStyle(.secondary)
           .padding(.vertical, 6)
       } else {
-        ScrollView(.horizontal, showsIndicators: false) {
-          LazyVStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-              ForEach(Array(currentColumns.enumerated()), id: \.offset) { _, col in
-                Text(col.label)
-                  .font(.system(size: 11, weight: .semibold))
-                  .foregroundStyle(.secondary)
-                  .frame(minWidth: 84, alignment: .leading)
-              }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.04))
-
-            ForEach(Array(currentRows.enumerated()), id: \.offset) { idx, row in
-              HStack(spacing: 12) {
-                ForEach(Array(currentColumns.enumerated()), id: \.offset) { _, col in
-                  let cellText = row[col.key].map(ForgeSDUIDocument.stringify) ?? "—"
-                  Text(cellText)
-                    .font(
-                      col.monospace ? .system(size: 11, design: .monospaced) : .system(size: 11.5)
-                    )
-                    .foregroundStyle(.primary)
-                    .frame(minWidth: 84, alignment: .leading)
-                    .textSelection(.enabled)
-                }
-              }
-              .padding(.horizontal, 8)
-              .padding(.vertical, 5.5)
-              if idx + 1 < currentRows.count {
-                Rectangle()
-                  .fill(Color.primary.opacity(0.06))
-                  .frame(height: 0.5)
-              }
+        let tableContent = Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 0) {
+          GridRow {
+            ForEach(Array(currentColumns.enumerated()), id: \.offset) { _, col in
+              Text(col.label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
           }
-          .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .padding(.horizontal, 10)
+          .background(Color.primary.opacity(0.04))
+
+          ForEach(Array(currentRows.enumerated()), id: \.offset) { idx, row in
+            GridRow {
+              ForEach(Array(currentColumns.enumerated()), id: \.offset) { _, col in
+                let cellText = row[col.key].map(ForgeSDUIDocument.stringify) ?? "—"
+                Text(cellText)
+                  .font(
+                    col.monospace ? .system(size: 11, design: .monospaced) : .system(size: 11.5)
+                  )
+                  .foregroundStyle(.primary)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .padding(.vertical, 7)
+                  .frame(maxWidth: .infinity, alignment: .topLeading)
+                  .textSelection(.enabled)
+              }
+            }
+            .padding(.horizontal, 10)
+            if idx + 1 < currentRows.count {
+              Rectangle()
+                .fill(Color.primary.opacity(0.06))
+                .frame(height: 0.5)
+                .gridCellUnsizedAxes([.horizontal])
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+        if currentColumns.count > 8 {
+          ScrollView(.horizontal, showsIndicators: true) {
+            tableContent
+              .frame(minWidth: CGFloat(currentColumns.count) * 120)
+          }
+        } else {
+          tableContent
         }
       }
     }

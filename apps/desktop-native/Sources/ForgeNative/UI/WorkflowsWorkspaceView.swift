@@ -306,7 +306,9 @@ struct WorkflowsWorkspaceView: View {
       await model.loadSchedulePage()
     } else {
       if model.page == .schedule { model.page = .agent }
-      await model.loadWorkflowGovernance()
+      async let governance: Void = model.loadWorkflowGovernance()
+      async let globalActivity: Void = model.loadGlobalActivityIfNeeded()
+      _ = await (governance, globalActivity)
       guard !Task.isCancelled, tab == .workflows else { return }
       await model.refreshSchedulesForBot()
       applyPendingCanvasDeepLink()
