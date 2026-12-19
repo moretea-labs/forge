@@ -5,7 +5,6 @@ import type { MemoryEdge, MemoryUnit } from '../../../../packages/kernel/cogniti
 import { validateMemoryEdge, validateMemoryUnit } from '../../../../packages/kernel/cognition/api/index';
 import type { BackupDomainSummary } from '../../../../packages/protocols/client/backup-contract';
 import {
-  type CognitionBackupSnapshot,
   type CognitiveUsageObservation,
   cognitionCasRoot,
   exportCognitionBackupSnapshot,
@@ -57,14 +56,6 @@ function assertPathInside(baseDir: string, relPath: string, errorCode: string): 
 
 function memoryKey(memory: Pick<MemoryUnit, 'scope' | 'id'>): string {
   return `${memory.scope.kind}:${memory.scope.id}:${memory.id}`;
-}
-
-function safeReadSnapshot(controllerHome: string): CognitionBackupSnapshot {
-  try {
-    return exportCognitionBackupSnapshot(controllerHome);
-  } catch {
-    return { schemaVersion: 1, memories: [], edges: [], usageObservations: [] };
-  }
 }
 
 function loadMemoryBundle(domainBundleDir: string): MemoryBackupBundle {
@@ -127,7 +118,7 @@ export const memoryBackupProvider: BackupProvider = {
   includesSensitiveData: true,
 
   inspect(controllerHome: string): BackupDomainSummary {
-    const snapshot = safeReadSnapshot(controllerHome);
+    const snapshot = exportCognitionBackupSnapshot(controllerHome);
     const casUsage = measureDirectoryUsage(cognitionCasRoot(controllerHome));
     const estimatedJsonBytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
     let latestUpdatedAt: string | undefined;
@@ -151,7 +142,7 @@ export const memoryBackupProvider: BackupProvider = {
   },
 
   exportDomain({ controllerHome, mode, domainOutputDir, bundleRelativeDir }) {
-    const snapshot = safeReadSnapshot(controllerHome);
+    const snapshot = exportCognitionBackupSnapshot(controllerHome);
     const payloads: MemoryPayloadBundleEntry[] = [];
     const checksums: Record<string, string> = {};
     const seenDigests = new Set<string>();
@@ -205,7 +196,7 @@ export const memoryBackupProvider: BackupProvider = {
   previewRestore({ controllerHome, domainBundleDir }) {
     const bundle = loadMemoryBundle(domainBundleDir);
     const errors = validateMemoryBundleContent(domainBundleDir, bundle);
-    const existing = safeReadSnapshot(controllerHome);
+    const existing = exportCognitionBackupSnapshot(controllerHome);
     const existingKeys = new Set(existing.memories.map(memoryKey));
 
     let willAddCount = 0;

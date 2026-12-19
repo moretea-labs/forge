@@ -67,13 +67,9 @@ function readExistingWorkflowsState(controllerHome: string): {
   workflowEntries: WorkflowRegistryEntry[];
   eventRules: EventRuleV1[];
 } {
-  try {
-    const workflowEntries = listWorkflowRegistryEntries(controllerHome, { kind: 'controller' }).map((r) => r.value);
-    const eventRules = listEventRules(controllerHome).map((r) => r.value);
-    return { workflowEntries, eventRules };
-  } catch {
-    return { workflowEntries: [], eventRules: [] };
-  }
+  const workflowEntries = listWorkflowRegistryEntries(controllerHome, { kind: 'controller' }).map((r) => r.value);
+  const eventRules = listEventRules(controllerHome).map((r) => r.value);
+  return { workflowEntries, eventRules };
 }
 
 function loadWorkflowsBundle(domainBundleDir: string): WorkflowsBackupBundle {

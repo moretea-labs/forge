@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ScopeRef } from '../../packages/kernel/identity/api/index';
@@ -17,7 +17,9 @@ import {
   readCognitiveUsageFeedback,
   recordCognitiveUsageObservation,
 } from '../../src/runtime/control-plane/persistence/cognition-store';
+import { controlPlaneDatabasePath } from '../../src/runtime/control-plane/persistence/sqlite-store';
 import {
+  externalPluginRegistrationPath,
   installExternalPluginRegistration,
   listExternalPluginRegistrations,
 } from '../../src/runtime/plugins/external-registration';
@@ -214,6 +216,124 @@ describe('controller.backup memory and plugins providers', () => {
     } finally {
       rmSync(sourceHome, { recursive: true, force: true });
       rmSync(targetHome, { recursive: true, force: true });
+    }
+  });
+
+  test('fails honestly on corrupt memory SQLite instead of silently exporting empty memory backup', () => {
+    const sourceHome = createTempHome('forge-backup-mem-honest-src-');
+    const corruptHome = createTempHome('forge-backup-mem-honest-dst-');
+    try {
+      const exported = exportGlobalBackup({
+        controllerHome: sourceHome,
+        mode: 'full_backup',
+        domains: ['memory'],
+      });
+
+      const dbPath = controlPlaneDatabasePath(corruptHome);
+      mkdirSync(join(corruptHome, 'system'), { recursive: true });
+      writeFileSync(dbPath, 'corrupted-sqlite-bytes', 'utf8');
+
+      expect(() =>
+        exportGlobalBackup({
+          controllerHome: corruptHome,
+          mode: 'full_backup',
+          domains: ['memory'],
+        }),
+      ).toThrow('CONTROL_PLANE_SQLITE_CORRUPT');
+
+      const preview = previewGlobalBackupRestore({
+        controllerHome: corruptHome,
+        bundleDir: exported.bundleDir,
+      });
+      expect(preview.valid).toBe(false);
+      expect(preview.errors.some((e) => e.includes('CONTROL_PLANE_SQLITE_CORRUPT'))).toBe(true);
+    } finally {
+      rmSync(sourceHome, { recursive: true, force: true });
+      rmSync(corruptHome, { recursive: true, force: true });
+    }
+  });
+
+  test('fails honestly on corrupt first-party plugin state or corrupt external plugin registration', () => {
+    const cleanHome = createTempHome('forge-backup-plg-honest-clean-');
+    const corruptFirstPartyHome = createTempHome('forge-backup-plg-honest-fp-');
+    const invalidSchemaFirstPartyHome = createTempHome('forge-backup-plg-honest-fp-schema-');
+    const corruptExternalHome = createTempHome('forge-backup-plg-honest-ext-');
+    try {
+      const cleanExport = exportGlobalBackup({
+        controllerHome: cleanHome,
+        mode: 'full_backup',
+        domains: ['plugins'],
+      });
+
+      // 1. Corrupt JSON in first-party-state.json
+      const fpDir = join(corruptFirstPartyHome, 'system', 'plugins');
+      mkdirSync(fpDir, { recursive: true });
+      writeFileSync(join(fpDir, 'first-party-state.json'), '{broken-json', 'utf8');
+
+      expect(() => readFirstPartyPluginState(corruptFirstPartyHome)).toThrow('FIRST_PARTY_PLUGIN_STATE_CORRUPT');
+      expect(() => inspectBackupDomains(corruptFirstPartyHome)).toThrow('FIRST_PARTY_PLUGIN_STATE_CORRUPT');
+      expect(() =>
+        exportGlobalBackup({
+          controllerHome: corruptFirstPartyHome,
+          mode: 'full_backup',
+          domains: ['plugins'],
+        }),
+      ).toThrow('FIRST_PARTY_PLUGIN_STATE_CORRUPT');
+      const fpPreview = previewGlobalBackupRestore({
+        controllerHome: corruptFirstPartyHome,
+        bundleDir: cleanExport.bundleDir,
+      });
+      expect(fpPreview.valid).toBe(false);
+      expect(fpPreview.errors.some((e) => e.includes('FIRST_PARTY_PLUGIN_STATE_CORRUPT'))).toBe(true);
+
+      // 2. Invalid schema in first-party-state.json
+      const fpSchemaDir = join(invalidSchemaFirstPartyHome, 'system', 'plugins');
+      mkdirSync(fpSchemaDir, { recursive: true });
+      writeFileSync(
+        join(fpSchemaDir, 'first-party-state.json'),
+        JSON.stringify({ schemaVersion: 99, plugins: [] }),
+        'utf8',
+      );
+      expect(() => readFirstPartyPluginState(invalidSchemaFirstPartyHome)).toThrow('FIRST_PARTY_PLUGIN_STATE_INVALID');
+      expect(() =>
+        exportGlobalBackup({
+          controllerHome: invalidSchemaFirstPartyHome,
+          mode: 'full_backup',
+          domains: ['plugins'],
+        }),
+      ).toThrow('FIRST_PARTY_PLUGIN_STATE_INVALID');
+
+      // 3. Corrupt external plugin registration file
+      const brokenRegPath = externalPluginRegistrationPath(corruptExternalHome, 'broken_plugin');
+      mkdirSync(join(corruptExternalHome, 'system', 'plugins', 'external', 'registrations'), { recursive: true });
+      writeFileSync(brokenRegPath, '{corrupted-external-registration', 'utf8');
+
+      expect(() => listExternalPluginRegistrations(corruptExternalHome)).toThrow(
+        'EXTERNAL_PLUGIN_REGISTRATION_INVALID(broken_plugin.json)',
+      );
+      expect(() => inspectBackupDomains(corruptExternalHome)).toThrow(
+        'EXTERNAL_PLUGIN_REGISTRATION_INVALID(broken_plugin.json)',
+      );
+      expect(() =>
+        exportGlobalBackup({
+          controllerHome: corruptExternalHome,
+          mode: 'full_backup',
+          domains: ['plugins'],
+        }),
+      ).toThrow('EXTERNAL_PLUGIN_REGISTRATION_INVALID(broken_plugin.json)');
+      const extPreview = previewGlobalBackupRestore({
+        controllerHome: corruptExternalHome,
+        bundleDir: cleanExport.bundleDir,
+      });
+      expect(extPreview.valid).toBe(false);
+      expect(
+        extPreview.errors.some((e) => e.includes('EXTERNAL_PLUGIN_REGISTRATION_INVALID(broken_plugin.json)')),
+      ).toBe(true);
+    } finally {
+      rmSync(cleanHome, { recursive: true, force: true });
+      rmSync(corruptFirstPartyHome, { recursive: true, force: true });
+      rmSync(invalidSchemaFirstPartyHome, { recursive: true, force: true });
+      rmSync(corruptExternalHome, { recursive: true, force: true });
     }
   });
 });

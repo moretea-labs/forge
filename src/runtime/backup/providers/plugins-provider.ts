@@ -37,16 +37,12 @@ function readCurrentPluginsState(controllerHome: string): {
   firstPartyOverrides: Record<string, FirstPartyPluginOverrideRecord>;
   externalRegistrations: ExternalPluginRegistration[];
 } {
-  try {
-    const firstParty = readFirstPartyPluginState(controllerHome);
-    const externalRegistrations = listExternalPluginRegistrations(controllerHome);
-    return {
-      firstPartyOverrides: firstParty.plugins,
-      externalRegistrations,
-    };
-  } catch {
-    return { firstPartyOverrides: {}, externalRegistrations: [] };
-  }
+  const firstParty = readFirstPartyPluginState(controllerHome);
+  const externalRegistrations = listExternalPluginRegistrations(controllerHome);
+  return {
+    firstPartyOverrides: firstParty.plugins,
+    externalRegistrations,
+  };
 }
 
 function loadPluginsBundle(domainBundleDir: string): PluginsBackupBundle {

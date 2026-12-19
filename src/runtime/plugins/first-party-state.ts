@@ -1,3 +1,4 @@
+import { existsSync } from 'fs';
 import { join } from 'path';
 import { controllerSystemRoot } from '../../effects/controller-home';
 import { readJsonFile, writeJsonAtomic } from '../shared/json-files';
@@ -28,8 +29,8 @@ function now(): string {
 }
 
 export function readFirstPartyPluginState(controllerHome: string): FirstPartyPluginStateFile {
-  const stored = readJsonFile<FirstPartyPluginStateFile | undefined>(statePath(controllerHome), undefined);
-  if (!stored || stored.schemaVersion !== 1 || !stored.plugins || typeof stored.plugins !== 'object') {
+  const path = statePath(controllerHome);
+  if (!existsSync(path)) {
     return {
       schemaVersion: 1,
       revision: 0,
@@ -37,11 +38,46 @@ export function readFirstPartyPluginState(controllerHome: string): FirstPartyPlu
       plugins: {},
     };
   }
+  let stored: unknown;
+  try {
+    stored = readJsonFile<unknown>(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+      return {
+        schemaVersion: 1,
+        revision: 0,
+        updatedAt: now(),
+        plugins: {},
+      };
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    throw new AssistantPluginError(
+      'FIRST_PARTY_PLUGIN_STATE_CORRUPT',
+      `Failed to read first-party plugin state at ${path}: ${message}`,
+      { retryable: false },
+    );
+  }
+  const candidate = stored as Partial<FirstPartyPluginStateFile> | null;
+  if (
+    !candidate ||
+    typeof candidate !== 'object' ||
+    Array.isArray(candidate) ||
+    candidate.schemaVersion !== 1 ||
+    !candidate.plugins ||
+    typeof candidate.plugins !== 'object' ||
+    Array.isArray(candidate.plugins)
+  ) {
+    throw new AssistantPluginError(
+      'FIRST_PARTY_PLUGIN_STATE_INVALID',
+      `Invalid first-party plugin state schema at ${path}.`,
+      { retryable: false },
+    );
+  }
   return {
     schemaVersion: 1,
-    revision: Number.isInteger(stored.revision) && stored.revision >= 0 ? stored.revision : 0,
-    updatedAt: typeof stored.updatedAt === 'string' ? stored.updatedAt : now(),
-    plugins: stored.plugins,
+    revision: Number.isInteger(candidate.revision) && (candidate.revision as number) >= 0 ? (candidate.revision as number) : 0,
+    updatedAt: typeof candidate.updatedAt === 'string' ? candidate.updatedAt : now(),
+    plugins: candidate.plugins,
   };
 }
 

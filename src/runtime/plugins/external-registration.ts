@@ -332,16 +332,19 @@ export function getExternalPluginRegistration(controllerHome: string, pluginId: 
 export function listExternalPluginRegistrations(controllerHome: string): ExternalPluginRegistration[] {
   const root = registrationRoot(controllerHome);
   if (!existsSync(root)) return [];
-  return readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
-    .flatMap((entry) => {
-      try {
-        return [validateExternalPluginRegistration(readJsonFile<ExternalPluginRegistration>(join(root, entry.name)))];
-      } catch {
-        return [];
-      }
-    })
-    .sort((left, right) => left.pluginId.localeCompare(right.pluginId));
+  const registrations: ExternalPluginRegistration[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    const filePath = join(root, entry.name);
+    try {
+      registrations.push(validateExternalPluginRegistration(readJsonFile<ExternalPluginRegistration>(filePath)));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') continue;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`EXTERNAL_PLUGIN_REGISTRATION_INVALID(${entry.name}): ${message}`);
+    }
+  }
+  return registrations.sort((left, right) => left.pluginId.localeCompare(right.pluginId));
 }
 
 export interface ExternalPluginRegistrationPreview {

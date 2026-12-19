@@ -11,6 +11,7 @@ import {
   restoreGlobalBackup,
 } from '../../src/runtime/backup';
 import { createEventRule, listEventRules } from '../../src/runtime/events/event-rule-store';
+import { controlPlaneDatabasePath } from '../../src/runtime/control-plane/persistence/sqlite-store';
 import {
   exportExtensionBackup,
   importExtensionBackup,
@@ -430,6 +431,47 @@ describe('controller.backup global backup architecture', () => {
     } finally {
       rmSync(sourceHome, { recursive: true, force: true });
       rmSync(targetHome, { recursive: true, force: true });
+    }
+  });
+
+  test('fails honestly instead of silently exporting empty workflows when control-plane SQLite is corrupt', () => {
+    const sourceHome = createTempHome('forge-backup-wf-corrupt-src-');
+    const corruptHome = createTempHome('forge-backup-wf-corrupt-dst-');
+    try {
+      const exported = exportGlobalBackup({
+        controllerHome: sourceHome,
+        mode: 'full_backup',
+        domains: ['workflows'],
+      });
+
+      const dbPath = controlPlaneDatabasePath(corruptHome);
+      mkdirSync(join(corruptHome, 'system'), { recursive: true });
+      writeFileSync(dbPath, 'not-a-valid-sqlite-database', 'utf8');
+
+      expect(() => inspectBackupDomains(corruptHome)).toThrow('CONTROL_PLANE_SQLITE_CORRUPT');
+      expect(() =>
+        exportGlobalBackup({
+          controllerHome: corruptHome,
+          mode: 'full_backup',
+          domains: ['workflows'],
+        }),
+      ).toThrow('CONTROL_PLANE_SQLITE_CORRUPT');
+
+      const preview = previewGlobalBackupRestore({
+        controllerHome: corruptHome,
+        bundleDir: exported.bundleDir,
+      });
+      expect(preview.valid).toBe(false);
+      expect(preview.errors.some((e) => e.includes('CONTROL_PLANE_SQLITE_CORRUPT'))).toBe(true);
+      expect(() =>
+        restoreGlobalBackup({
+          controllerHome: corruptHome,
+          bundleDir: exported.bundleDir,
+        }),
+      ).toThrow('BACKUP_VERIFICATION_FAILED');
+    } finally {
+      rmSync(sourceHome, { recursive: true, force: true });
+      rmSync(corruptHome, { recursive: true, force: true });
     }
   });
 });
