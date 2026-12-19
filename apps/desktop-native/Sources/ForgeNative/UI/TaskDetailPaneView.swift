@@ -307,10 +307,6 @@ struct TaskDetailPaneView: View {
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer(minLength: 8)
-        if isLatestProgressRedundantWithDecisionBanner {
-          Button(L10n.t("task.detail.viewLiveActivity"), action: onOpenActivity)
-            .buttonStyle(.forgeGhost)
-        }
       }
       Text(inferredDecisionSummary)
         .font(.system(size: 12))

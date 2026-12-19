@@ -29,44 +29,72 @@ struct WorkflowsCatalogSection: View {
 
   @Environment(\.forgeTheme) private var theme
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 24) {
-      if !activeAutopilotItems.isEmpty {
-        VStack(alignment: .leading, spacing: 10) {
-          Text(L10n.t("designSystem.status.running"))
-            .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(theme.ink.primary.color)
-          LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 320, maximum: 520), spacing: 18)],
-            spacing: 6
+  private func activeAutopilotGroup(
+    title: String,
+    items: [DetaillessActivityItem],
+    symbol: String,
+    tone: ForgeNeutralTone
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(title)
+        .font(.system(size: 13.5, weight: .semibold))
+        .foregroundStyle(theme.ink.primary.color)
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 320, maximum: 520), spacing: 18)],
+        spacing: 6
+      ) {
+        ForEach(items) { item in
+          ForgeOpenGridItem(
+            title: item.title,
+            subtitle: item.blocker ?? item.stageSummary,
+            symbol: symbol,
+            tone: tone,
+            badge: (
+              item.dimensions.primaryStatusLabel,
+              item.actuallyRunning ? .accent : .caution
+            )
           ) {
-            ForEach(activeAutopilotItems) { item in
-              ForgeOpenGridItem(
-                title: item.title,
-                subtitle: item.blocker ?? item.stageSummary,
-                symbol: "bolt.fill",
-                tone: .accent,
-                badge: (
-                  item.dimensions.primaryStatusLabel,
-                  item.actuallyRunning ? .accent : .caution
+            Button {
+              onContinueInBot(L10n.t("workflow.catalog.followUpTaskPrompt", "\(item.title)", "\(item.taskRef)"))
+            } label: {
+              ForgeIcon(.arrowUpRight, size: ForgeRhythm.toolbarIconSize)
+                .foregroundStyle(theme.ink.secondary.color)
+                .frame(
+                  width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget
                 )
-              ) {
-                Button {
-                  onContinueInBot(L10n.t("workflow.catalog.followUpTaskPrompt", "\(item.title)", "\(item.taskRef)"))
-                } label: {
-                  ForgeIcon(.arrowUpRight, size: ForgeRhythm.toolbarIconSize)
-                    .foregroundStyle(theme.ink.secondary.color)
-                    .frame(
-                      width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget
-                    )
-                    .forgeHoverFill(cornerRadius: 14)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.t("botDecisionCards.followUpInChat"))
-              }
+                .forgeHoverFill(cornerRadius: 14)
             }
+            .buttonStyle(.plain)
+            .help(L10n.t("botDecisionCards.followUpInChat"))
           }
         }
+      }
+    }
+  }
+
+  var body: some View {
+    let runningItems = activeAutopilotItems.filter {
+      $0.actuallyRunning || $0.dimensions.executionState == .running
+    }
+    let needsAttentionItems = activeAutopilotItems.filter {
+      !($0.actuallyRunning || $0.dimensions.executionState == .running)
+    }
+    VStack(alignment: .leading, spacing: 24) {
+      if !runningItems.isEmpty {
+        activeAutopilotGroup(
+          title: L10n.t("designSystem.status.running"),
+          items: runningItems,
+          symbol: "bolt.fill",
+          tone: .accent
+        )
+      }
+      if !needsAttentionItems.isEmpty {
+        activeAutopilotGroup(
+          title: L10n.t("task.status.needsMyAttention"),
+          items: needsAttentionItems,
+          symbol: "exclamationmark.circle",
+          tone: .caution
+        )
       }
 
       if filteredWorkflows.isEmpty && governanceLoading {
