@@ -517,6 +517,8 @@
 "plugin.service.connectedTitle" = "Connected Services";
 "plugin.service.devEnvTitle" = "Development Environment";
 "plugin.service.currentStateHint" = "Current state (%@ / %@) · Check configuration or re-probe";
+"plugin.service.enabledUnprobed" = "Enabled";
+"plugin.service.unprobedHint" = "Enabled · Availability is probed on first use";
 "plugin.service.disabledHint" = "Service disabled · Auto model routing won't invoke this capability";
 "plugin.service.notReady" = "Not Ready";
 "plugin.service.devEnvDescription" = "Local builds, device debugging, and engineering execution environments";

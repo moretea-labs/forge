@@ -149,6 +149,16 @@ enum PluginServiceDirectory {
       )
     }
 
+    if normalizedHealth.isEmpty || normalizedHealth == "unprobed" || normalizedHealth == "unknown" || normalizedHealth == "idle" {
+      return PluginServiceActionableStatus(
+        badge: L10n.t("plugin.service.enabledUnprobed"),
+        summary: L10n.t("plugin.service.unprobedHint"),
+        repairActionTitle: L10n.t("plugin.service.reprobe"),
+        taskStatus: .idleRequirement,
+        needsAttention: false
+      )
+    }
+
     return PluginServiceActionableStatus(
       badge: L10n.t("plugin.service.notReady"),
       summary: L10n.t("plugin.service.currentStateHint", "\(plugin.lifecycle)", "\(plugin.health)"),

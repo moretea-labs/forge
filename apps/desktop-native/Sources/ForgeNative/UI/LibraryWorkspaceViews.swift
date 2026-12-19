@@ -122,6 +122,8 @@ struct ExtensionsWorkspaceView: View {
   private var pluginsCatalogBody: some View {
     let groups = PluginServiceDirectory.grouped(filteredPlugins)
     let officialItems = filteredOfficialPlugins
+    let connectedPluginIds = Set(model.plugins.map(\.pluginId))
+    let connectedPluginNames = Set(model.plugins.map { $0.displayName.lowercased() })
     let trimmedQuery = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
     return ForgeScrollView {
@@ -173,7 +175,9 @@ struct ExtensionsWorkspaceView: View {
                             ? theme.semantic.decision.color
                             : (item.enabled && item.ready
                               ? theme.semantic.delivered.color
-                              : theme.ink.tertiary.color.opacity(0.4))
+                              : (item.enabled
+                                ? theme.semantic.accent.color.opacity(0.6)
+                                : theme.ink.tertiary.color.opacity(0.38)))
                         )
                         .frame(width: 7, height: 7)
                       ForgeFlatIconButton(systemName: "ellipsis", helpText: L10n.t("designSystem.action.details")) {
@@ -203,7 +207,14 @@ struct ExtensionsWorkspaceView: View {
               spacing: 6
             ) {
               ForEach(officialItems) { item in
-                let needsInstallOrUpdate = item.compatible && item.installedVersion != item.version
+                let isLocallyConnected =
+                  connectedPluginIds.contains(item.pluginId)
+                  || connectedPluginNames.contains(item.name.lowercased())
+                let hasUpdate =
+                  item.compatible && item.installedVersion != nil
+                  && item.installedVersion != item.version
+                let needsFreshInstall =
+                  item.compatible && item.installedVersion == nil && !isLocallyConnected
                 let badge = pluginBadgeStyle(id: item.pluginId)
 
                 ForgeOpenGridItem(
@@ -219,20 +230,23 @@ struct ExtensionsWorkspaceView: View {
                         selectedOfficialPlugin = item
                         Task { await model.loadPluginAuthorizations(for: item.pluginId) }
                       }
-                    } else if needsInstallOrUpdate {
+                    } else if needsFreshInstall || hasUpdate {
                       Button {
                         Task { await model.installOfficialPlugin(item) }
                       } label: {
-                        ForgeIcon(.plus, size: ForgeRhythm.toolbarIconSize)
-                          .foregroundStyle(theme.ink.primary.color)
-                          .frame(
-                            width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget
-                          )
-                          .forgeHoverFill(cornerRadius: 14)
+                        ForgeIcon(
+                          systemName: hasUpdate ? "arrow.up.circle" : "plus",
+                          size: ForgeRhythm.toolbarIconSize
+                        )
+                        .foregroundStyle(theme.ink.primary.color)
+                        .frame(
+                          width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget
+                        )
+                        .forgeHoverFill(cornerRadius: 14)
                       }
                       .buttonStyle(.plain)
                       .disabled(model.pluginManagementLoading)
-                      .help(item.installedVersion == nil ? L10n.t("libraryWorkspace.install") : L10n.t("library.update"))
+                      .help(hasUpdate ? L10n.t("library.update") : L10n.t("libraryWorkspace.install"))
                     } else {
                       Circle()
                         .fill(theme.semantic.delivered.color)
@@ -375,7 +389,10 @@ struct ExtensionsWorkspaceView: View {
       }
 
       HStack(spacing: 8) {
-        ForgeMetaBadge(text: status.badge, tone: status.needsAttention ? .caution : .positive)
+        ForgeMetaBadge(
+          text: status.badge,
+          tone: status.needsAttention ? .caution : (item.ready ? .positive : .neutral)
+        )
         Text(status.summary)
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)

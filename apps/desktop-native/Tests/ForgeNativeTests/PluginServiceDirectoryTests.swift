@@ -51,6 +51,13 @@ final class PluginServiceDirectoryTests: XCTestCase {
     XCTAssertEqual(disabled.badge, "已禁用")
     XCTAssertEqual(disabled.repairActionTitle, "重新检查")
     XCTAssertFalse(disabled.needsAttention)
+
+    let unprobed = PluginServiceDirectory.actionableStatus(
+      for: makePlugin(id: "agentmail", name: "AgentMail", enabled: true, ready: false, lifecycle: "enabled", health: "unprobed")
+    )
+    XCTAssertEqual(unprobed.badge, "已启用")
+    XCTAssertFalse(unprobed.needsAttention)
+    XCTAssertFalse(unprobed.summary.lowercased().contains("unprobed"))
   }
 
   func testPluginsPaneUsesServiceGroupingAndNeverDisplaysActionCountInPrimaryRow() throws {

@@ -55,12 +55,14 @@ struct MemoryOverviewCard: View {
         }
         .buttonStyle(.plain)
 
-        ForgeFlatIconButton(
-          systemName: "arrow.clockwise",
-          helpText: L10n.t("knowledgeWorkspace.overviewRefresh"),
-          isLoading: loading
-        ) {
-          onRefresh()
+        if expanded {
+          ForgeFlatIconButton(
+            systemName: "arrow.clockwise",
+            helpText: L10n.t("knowledgeWorkspace.overviewRefresh"),
+            isLoading: loading
+          ) {
+            onRefresh()
+          }
         }
       }
       .padding(.horizontal, 24)

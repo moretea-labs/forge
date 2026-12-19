@@ -120,23 +120,6 @@ struct KnowledgeWorkspaceView: View {
       title: L10n.t("nav.knowledge"),
       metaBadge: badgeText.map { (.neutral, $0) },
       showHeaderDivider: true,
-      leadingExtra: {
-        HStack(spacing: 4) {
-          layerFilterChip(title: L10n.t("knowledgeWorkspace.filterAll"), value: nil)
-          layerFilterChip(title: L10n.t("knowledgeWorkspace.filterKnowledge"), value: "knowledge")
-          layerFilterChip(title: L10n.t("knowledgeWorkspace.filterMemory"), value: "memory")
-          if model.repoId != nil {
-            Button(L10n.t("knowledgeWorkspace.currentProjectOnly")) {
-              knowledgeStore.currentProjectOnly.toggle()
-            }
-            .buttonStyle(
-              knowledgeStore.currentProjectOnly
-                ? .forgeSecondary(size: .sm)
-                : .forgeGhost
-            )
-          }
-        }
-      },
       trailing: {
         HStack(spacing: 8) {
           ForgeSearchField(
@@ -161,6 +144,29 @@ struct KnowledgeWorkspaceView: View {
       },
       content: {
         VStack(alignment: .leading, spacing: 0) {
+          HStack(spacing: 4) {
+            layerFilterChip(title: L10n.t("knowledgeWorkspace.filterAll"), value: nil)
+            layerFilterChip(title: L10n.t("knowledgeWorkspace.filterKnowledge"), value: "knowledge")
+            layerFilterChip(title: L10n.t("knowledgeWorkspace.filterMemory"), value: "memory")
+            if model.repoId != nil {
+              Button(L10n.t("knowledgeWorkspace.currentProjectOnly")) {
+                knowledgeStore.currentProjectOnly.toggle()
+              }
+              .buttonStyle(
+                knowledgeStore.currentProjectOnly
+                  ? .forgeSecondary(size: .sm)
+                  : .forgeGhost
+              )
+            }
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 24)
+          .padding(.vertical, 8)
+
+          Rectangle()
+            .fill(theme.strokes.hairline.color.opacity(0.6))
+            .frame(height: 0.5)
+
           MemoryOverviewCard(
             overview: knowledgeStore.overview,
             loading: knowledgeStore.overviewLoading,

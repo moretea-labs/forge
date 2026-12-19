@@ -517,6 +517,8 @@
 "plugin.service.connectedTitle" = "已连接服务";
 "plugin.service.devEnvTitle" = "开发环境";
 "plugin.service.currentStateHint" = "当前状态（%@ / %@）· 检查配置或重新探测";
+"plugin.service.enabledUnprobed" = "已启用";
+"plugin.service.unprobedHint" = "已启用 · 首次调用时自动探测可用性";
 "plugin.service.disabledHint" = "服务已停用 · 模型自动路由不会调用此能力";
 "plugin.service.notReady" = "未就绪";
 "plugin.service.devEnvDescription" = "本地构建、设备调试与工程执行环境";
