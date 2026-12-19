@@ -219,7 +219,7 @@ enum DetaillessActivityProjectionEngine {
         }
       }
       let blocker: String? =
-        (derived.status == .blocked || derived.status == .failed)
+        (derived.status == .waitingDecision || derived.status == .blocked || derived.status == .failed)
         ? autopilot?.stopReason
         : nil
 

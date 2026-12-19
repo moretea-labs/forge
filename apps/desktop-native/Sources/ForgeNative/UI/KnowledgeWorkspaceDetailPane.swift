@@ -53,7 +53,9 @@ struct KnowledgeWorkspaceDetailPane: View {
         }
 
         ForgeContentRenderView(
-          text: detail.memory.canonicalText,
+          text: (!split.preview.isEmpty && split.preview != detail.memory.canonicalText && !detail.memory.canonicalText.contains("\n"))
+            ? split.preview
+            : detail.memory.canonicalText,
           style: .from(theme, compact: false),
           componentResolver: { componentId in
             model.extensionHost.resolveActiveComponent(id: componentId)
@@ -69,7 +71,7 @@ struct KnowledgeWorkspaceDetailPane: View {
         if !detail.memory.concepts.isEmpty {
           ForgeFlowLayout(alignment: .leading, spacing: 6) {
             ForEach(detail.memory.concepts.prefix(8), id: \.self) { concept in
-              let isActive = selectedTag == concept
+              let isActive = selectedTag?.caseInsensitiveCompare(concept) == .orderedSame
               Button {
                 withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
                   selectedTag = isActive ? nil : concept

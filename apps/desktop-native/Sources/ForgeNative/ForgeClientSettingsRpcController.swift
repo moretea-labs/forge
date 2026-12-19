@@ -252,7 +252,7 @@ final class ForgeClientSettingsRpcController {
     guard ForgeBrowserStore.shared.rpcPort != nil else { return nil }
     return """
     [Forge Client Settings RPC]
-    You can read or modify any Forge desktop setting or navigate pages directly via the local authenticated JSON-RPC 2.0 server described in ~/.forge/runtime/client-browser-host.json (POST http://127.0.0.1:<port>/rpc with Authorization: Bearer <token>):
+    You can read or modify any Forge desktop setting or navigate pages directly via the local authenticated JSON-RPC 2.0 server. Read JSON keys "endpoint" and "token" from ~/.forge/runtime/client-browser-host.json and POST JSON-RPC 2.0 to <endpoint> with header "Authorization: Bearer <token>":
     - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode).
     - settings.update: accepts any subset of { clientMode: "bot"|"agent", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "ask"|"full_access" }.
     - settings.navigate: accepts { destination: "bot"|"requirements"|"workflows"|"project"|"browser"|"knowledge"|"plugins"|"settings", settingsTab?: string, browserAction?: "toggle"|"full"|"open"|"close", url?: string }.

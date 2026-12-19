@@ -88,6 +88,12 @@ final class WaveMProductUpgradeTests: XCTestCase {
     XCTAssertEqual(chineseSentence.headline, "工作区隔离策略仅在 Agent 模式展示")
     XCTAssertEqual(chineseSentence.preview, "Bot 模式默认由助手按需调整。")
 
+    let colonPrefix = KnowledgeWorkspaceView.splitHeadlineAndBody(
+      "用户明确全局工作流规则：所有接入 Forge MCP 的开发会话，开工前必须检查活跃 BotRun。"
+    )
+    XCTAssertEqual(colonPrefix.headline, "用户明确全局工作流规则")
+    XCTAssertEqual(colonPrefix.preview, "所有接入 Forge MCP 的开发会话，开工前必须检查活跃 BotRun。")
+
     let shortSingle = KnowledgeWorkspaceView.splitHeadlineAndBody("简短备忘")
     XCTAssertEqual(shortSingle.headline, "简短备忘")
     XCTAssertEqual(shortSingle.preview, "")

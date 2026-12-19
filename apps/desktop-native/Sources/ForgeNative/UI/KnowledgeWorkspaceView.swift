@@ -65,6 +65,19 @@ struct KnowledgeWorkspaceView: View {
       return (headline, rest)
     }
 
+    // Prefer splitting at a short topic-prefix colon ("主题：正文" or "Topic: body")
+    // so cards and detail headers never duplicate the entire first sentence.
+    if let colonRange = cleanedFirst.range(of: "：") ?? cleanedFirst.range(of: ": ") {
+      let dist = cleanedFirst.distance(from: cleanedFirst.startIndex, to: colonRange.lowerBound)
+      if dist >= 4 && dist <= 36 {
+        let headline = String(cleanedFirst[..<colonRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let rest = String(cleanedFirst[colonRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+        if !rest.isEmpty {
+          return (headline, rest)
+        }
+      }
+    }
+
     let separators: [Character] = ["。", "；", ";", "\n"]
     if let sepIdx = cleanedFirst.firstIndex(where: { separators.contains($0) }) {
       let dist = cleanedFirst.distance(from: cleanedFirst.startIndex, to: sepIdx)
@@ -76,8 +89,9 @@ struct KnowledgeWorkspaceView: View {
       }
     }
 
-    if cleanedFirst.count > 64 {
-      return (String(cleanedFirst.prefix(64)) + "…", cleanedFirst)
+    if cleanedFirst.count > 48 {
+      let splitIdx = cleanedFirst.index(cleanedFirst.startIndex, offsetBy: 48)
+      return (String(cleanedFirst[..<splitIdx]) + "…", cleanedFirst)
     }
     return (cleanedFirst, "")
   }
@@ -91,16 +105,24 @@ struct KnowledgeWorkspaceView: View {
 
   private func topTags(from items: [KnowledgeItemDetail]) -> [(tag: String, count: Int)] {
     var counts: [String: Int] = [:]
+    var canonicalLabel: [String: String] = [:]
     for item in items {
-      for concept in Set(item.memory.concepts) {
+      var seenInItem: Set<String> = []
+      for concept in item.memory.concepts {
         let trimmed = concept.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { counts[trimmed, default: 0] += 1 }
+        guard !trimmed.isEmpty else { continue }
+        let key = trimmed.lowercased()
+        guard seenInItem.insert(key).inserted else { continue }
+        counts[key, default: 0] += 1
+        if canonicalLabel[key] == nil || trimmed == key {
+          canonicalLabel[key] = trimmed
+        }
       }
     }
     return counts
       .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
       .prefix(10)
-      .map { ($0.key, $0.value) }
+      .map { (canonicalLabel[$0.key] ?? $0.key, $0.value) }
   }
 
   private func localizedScopeLabel(_ kind: String) -> String {
@@ -299,7 +321,9 @@ struct KnowledgeWorkspaceView: View {
     let allItems = knowledgeStore.result?.items ?? []
     let tags = topTags(from: allItems)
     let visibleItems = selectedTag.map { tag in
-      allItems.filter { $0.memory.concepts.contains(tag) }
+      allItems.filter {
+        $0.memory.concepts.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+      }
     } ?? allItems
     let selectedItem = resolveSelectedItem(in: visibleItems)
     let selectedId = selectedItem?.memory.id

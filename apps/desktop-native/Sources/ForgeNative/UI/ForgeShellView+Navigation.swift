@@ -110,7 +110,7 @@ extension ForgeShellView {
         await model.refreshPlanningAutopilotStatuses()
       }
     case .browser:
-      break
+      if rightRailPane == .browser { rightRailPane = .none }
     case .workflows:
       break
     case .knowledge:

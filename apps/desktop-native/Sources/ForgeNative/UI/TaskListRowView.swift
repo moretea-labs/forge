@@ -31,11 +31,15 @@ struct TaskListRowView: View, Equatable {
   }
 
   private var attentionBlockerText: String? {
-    guard needsUserAttention,
-      let blocker = item.blocker?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !blocker.isEmpty
-    else { return nil }
-    return L10n.t("task.list.pendingPrefix", blocker)
+    guard needsUserAttention else { return nil }
+    let raw: String
+    if let blocker = item.blocker?.trimmingCharacters(in: .whitespacesAndNewlines), !blocker.isEmpty {
+      raw = blocker
+    } else {
+      raw = item.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    guard !raw.isEmpty else { return nil }
+    return L10n.t("task.list.pendingPrefix", raw)
   }
 
   private var subtitleText: String {

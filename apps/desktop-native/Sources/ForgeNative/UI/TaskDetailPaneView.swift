@@ -190,16 +190,20 @@ struct TaskDetailPaneView: View {
   }
 
   private var actionToolbar: some View {
-    HStack(spacing: 8) {
-      Button {
-        executeAction(actionPlan.primary.kind)
-      } label: {
-        HStack(spacing: 6) {
-          ForgeIcon(actionPlan.primary.icon, size: 12.5)
-          Text(actionPlan.primary.title)
+    let suppressDuplicatePrimary =
+      showsInferredDecisionBanner && actionPlan.primary.kind == .handleDecision
+    return HStack(spacing: 8) {
+      if !suppressDuplicatePrimary {
+        Button {
+          executeAction(actionPlan.primary.kind)
+        } label: {
+          HStack(spacing: 6) {
+            ForgeIcon(actionPlan.primary.icon, size: 12.5)
+            Text(actionPlan.primary.title)
+          }
         }
+        .buttonStyle(.forgePrimary(size: .md))
       }
-      .buttonStyle(.forgePrimary(size: .md))
 
       Button {
         executeAction(actionPlan.secondary.kind)
