@@ -11,9 +11,11 @@ struct BotDecisionCardsSection: View {
   let pendingDecisionCards: [DetaillessInboxDedupeItem]
   var waitingDecisionTasks: [DetaillessActivityItem] = []
   var isBotMode: Bool = true
+  var compactCollapsedByDefault: Bool = false
 
   @ObservedObject private var botStreamStore = BotStreamStore.shared
   @State private var resolvingDecisionIds: Set<String> = []
+  @State private var expandedInActiveChat: Bool = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -24,7 +26,8 @@ struct BotDecisionCardsSection: View {
     botMascotStyle: ForgeBotMascotStyle,
     pendingDecisionCards: [DetaillessInboxDedupeItem],
     waitingDecisionTasks: [DetaillessActivityItem] = [],
-    isBotMode: Bool = true
+    isBotMode: Bool = true,
+    compactCollapsedByDefault: Bool = false
   ) {
     self.model = model
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
@@ -34,6 +37,15 @@ struct BotDecisionCardsSection: View {
     self.pendingDecisionCards = pendingDecisionCards
     self.waitingDecisionTasks = waitingDecisionTasks
     self.isBotMode = isBotMode
+    self.compactCollapsedByDefault = compactCollapsedByDefault
+  }
+
+  private var totalDecisionCount: Int {
+    pendingDecisionCards.count + waitingDecisionTasks.count
+  }
+
+  private var shouldRenderCompactSummary: Bool {
+    compactCollapsedByDefault && !expandedInActiveChat && totalDecisionCount > 0
   }
 
   var body: some View {
@@ -41,40 +53,56 @@ struct BotDecisionCardsSection: View {
     let activeBotName = botName
     let activeBotMascot = botMascotStyle
     VStack(alignment: .leading, spacing: 10) {
-      if !pendingDecisionCards.isEmpty {
-        if !isBotMode {
+      if shouldRenderCompactSummary {
+        compactDecisionSummaryBar
+      } else {
+        if compactCollapsedByDefault && totalDecisionCount > 0 {
           HStack(spacing: 6) {
-            Text(L10n.t("botDecisionCards.pendingDecisions"))
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(theme.ink.tertiary.color)
-            if pendingDecisionCards.count > 1 {
-              ForgeMetaBadge(text: "\(pendingDecisionCards.count)", tone: .caution)
-            }
+            ForgeMetaBadge(text: L10n.t("bot.decision.pendingCountBadge", "\(totalDecisionCount)"), tone: .caution, showDot: true)
             Spacer()
+            Button(L10n.t("bot.decision.collapse")) {
+              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                expandedInActiveChat = false
+              }
+            }
+            .buttonStyle(.forgeGhost)
           }
         }
-        ForEach(pendingDecisionCards) { item in
-          botDecisionCard(item, botName: activeBotName, mascotStyle: activeBotMascot)
-            .transition(
-              reduceMotion
-                ? .opacity
-                : .asymmetric(
-                  insertion: .move(edge: .bottom).combined(with: .opacity),
-                  removal: .scale(scale: 0.96, anchor: .top).combined(with: .opacity)
-                )
-            )
+        if !pendingDecisionCards.isEmpty {
+          if !isBotMode {
+            HStack(spacing: 6) {
+              Text(L10n.t("botDecisionCards.pendingDecisions"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.ink.tertiary.color)
+              if pendingDecisionCards.count > 1 {
+                ForgeMetaBadge(text: "\(pendingDecisionCards.count)", tone: .caution)
+              }
+              Spacer()
+            }
+          }
+          ForEach(pendingDecisionCards) { item in
+            botDecisionCard(item, botName: activeBotName, mascotStyle: activeBotMascot)
+              .transition(
+                reduceMotion
+                  ? .opacity
+                  : .asymmetric(
+                    insertion: .move(edge: .bottom).combined(with: .opacity),
+                    removal: .scale(scale: 0.96, anchor: .top).combined(with: .opacity)
+                  )
+              )
+          }
         }
-      }
-      if !waitingDecisionTasks.isEmpty {
-        ForEach(waitingDecisionTasks) { task in
-          waitingDecisionTaskCard(task, botName: activeBotName, mascotStyle: activeBotMascot)
+        if !waitingDecisionTasks.isEmpty {
+          ForEach(waitingDecisionTasks) { task in
+            waitingDecisionTaskCard(task, botName: activeBotName, mascotStyle: activeBotMascot)
+          }
         }
-      }
-      if let error = userRequestsStatusStore.error, !error.isEmpty, !pendingDecisionCards.isEmpty {
-        Text(error)
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.semantic.decision.color)
-          .fixedSize(horizontal: false, vertical: true)
+        if let error = userRequestsStatusStore.error, !error.isEmpty, !pendingDecisionCards.isEmpty {
+          Text(error)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.semantic.decision.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
       ForEach(receipts) { receipt in
         HStack(spacing: 8) {
@@ -119,6 +147,70 @@ struct BotDecisionCardsSection: View {
       reduceMotion ? nil : ForgeTheme.interactiveSpring, value: pendingDecisionCards.map(\.id)
     )
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: receipts.map(\.id))
+  }
+
+  private var compactDecisionSummaryBar: some View {
+    let topQuote: BotQuotedDecision? = {
+      if let req = pendingDecisionCards.first?.primaryRequest {
+        return BotQuotedDecision(
+          id: req.requestId,
+          title: req.title,
+          projectName: nil,
+          summary: req.summary.isEmpty ? req.actionRequired : req.summary,
+          requirementId: req.targetRequirementId,
+          requestId: req.requestId
+        )
+      }
+      if let task = waitingDecisionTasks.first {
+        let detail = (task.blocker?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+          $0.isEmpty ? nil : $0
+        } ?? task.stageSummary
+        return BotQuotedDecision(
+          id: task.requirementId,
+          title: task.title,
+          projectName: task.projectName,
+          summary: detail,
+          requirementId: task.requirementId,
+          requestId: nil
+        )
+      }
+      return nil
+    }()
+
+    return HStack(spacing: 8) {
+      ForgeMetaBadge(text: L10n.t("bot.decision.pendingCountBadge", "\(totalDecisionCount)"), tone: .caution, showDot: true)
+      if let topTitle = topQuote?.title {
+        Text(topTitle)
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+          .lineLimit(1)
+      }
+      Spacer(minLength: 4)
+      if let topQuote {
+        Button(L10n.t("bot.decision.quoteReply")) {
+          model.composerState.quoteDecision(topQuote)
+        }
+        .buttonStyle(.forgeSecondary)
+        .accessibilityIdentifier("bot.decisions.compactQuoteReply")
+      }
+      Button(L10n.t("bot.decision.expand")) {
+        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+          expandedInActiveChat = true
+        }
+      }
+      .buttonStyle(.forgeGhost)
+      .accessibilityIdentifier("bot.decisions.expandAll")
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .background(
+      theme.surfaces.cardElevated.color,
+      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75)
+    )
   }
 
   private func botDecisionCard(
@@ -196,10 +288,19 @@ struct BotDecisionCardsSection: View {
 
         Spacer()
 
-        Button(isBotMode ? L10n.t("botDecisionCards.discussDetails") : L10n.t("botDecisionCards.followUpInChat")) {
-          model.draft = L10n.t("botDecisionCards.followUpPrompt", "\(req.title)", "\(req.summary)")
+        Button(L10n.t("bot.decision.quoteReply")) {
+          model.composerState.quoteDecision(
+            BotQuotedDecision(
+              id: req.requestId,
+              title: req.title,
+              projectName: nil,
+              summary: req.summary.isEmpty ? req.actionRequired : req.summary,
+              requirementId: req.targetRequirementId,
+              requestId: req.requestId
+            )
+          )
         }
-        .buttonStyle(.forgeGhost)
+        .buttonStyle(.forgeSecondary)
       }
     }
     .padding(isBotMode ? 16 : 14)
@@ -242,10 +343,25 @@ struct BotDecisionCardsSection: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       HStack(spacing: 8) {
+        Button(L10n.t("bot.decision.quoteReply")) {
+          model.composerState.quoteDecision(
+            BotQuotedDecision(
+              id: task.requirementId,
+              title: task.title,
+              projectName: task.projectName,
+              summary: detailText,
+              requirementId: task.requirementId,
+              requestId: nil
+            )
+          )
+        }
+        .buttonStyle(.forgePrimary(size: .sm))
+        .accessibilityIdentifier("bot.decision.quoteReply.\(task.requirementId)")
+
         Button(L10n.t("task.decision.handleInChatButton")) {
           Task { await model.prepareGlobalTaskConversation(task.requirementId) }
         }
-        .buttonStyle(.forgePrimary(size: .sm))
+        .buttonStyle(.forgeGhost)
         Spacer()
       }
     }

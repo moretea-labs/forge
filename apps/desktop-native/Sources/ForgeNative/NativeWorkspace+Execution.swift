@@ -288,6 +288,11 @@ extension NativeWorkspace {
       let recordedClientMode =
         UserDefaults.standard.string(forKey: "forge.v3.clientMode") ?? ForgeClientMode.bot.rawValue
       let recordedRoutingMode = DetaillessRoutingPolicyStore.shared.policy.selectionMode.rawValue
+      let shouldRefreshExt = Self.turnMayHaveUpdatedExtensions(
+        activityEvents: activityEvents, answer: answer)
+      if shouldRefreshExt {
+        _ = await self.refreshExtensionCatalog()
+      }
       threads[current].messages.append(
         ChatMessage(
           role: "assistant", text: answer, toolActivityCount: toolActivityCount,
@@ -312,20 +317,15 @@ extension NativeWorkspace {
       guard await persistDurable() else { return }
       error = nil
       let shouldRefreshDiff = threads.first(where: { $0.id == id })?.repoId == repoId
-      let shouldRefreshExt = Self.turnMayHaveUpdatedExtensions(
-        activityEvents: activityEvents, answer: answer)
       let hasResolvedRequirement = resolvedRequirementId != nil
-      if shouldRefreshDiff || hasResolvedRequirement || shouldRefreshExt {
+      if shouldRefreshDiff || hasResolvedRequirement {
         Task { @MainActor [weak self] in
           guard let self else { return }
           async let diffTask: Void = { if shouldRefreshDiff { await self.refreshAgentChanges() } }()
           async let activityTask: Void = {
             if hasResolvedRequirement { await self.loadGlobalActivity() }
           }()
-          async let extTask: Void = {
-            if shouldRefreshExt { _ = await self.refreshExtensionCatalog() }
-          }()
-          _ = await (diffTask, activityTask, extTask)
+          _ = await (diffTask, activityTask)
         }
       }
     } catch {

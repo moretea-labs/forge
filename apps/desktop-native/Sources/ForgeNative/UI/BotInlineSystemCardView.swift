@@ -16,6 +16,11 @@ struct BotInlineCardContext {
   let modelOptions: [BotModelRouteOption]
   let codexStatus: CodexChatgptStatus?
   let managedCredentials: [ManagedApiCredentialDetail]
+  let localVaultStatus: LocalVaultStatusSnapshot?
+  let localVaultEntries: [LocalVaultEntryItem]
+  let localVaultLoading: Bool
+  let localVaultError: String?
+  let localVaultNotice: String?
   let schedules: [ProjectScheduleDetail]
   let schedulesLoading: Bool
   let workflows: [WorkflowCatalogItem]
@@ -28,6 +33,10 @@ struct BotInlineCardContext {
   let onOpenSettingsModels: () -> Void
   let onOpenCredentialVault: () -> Void
   let onToggleCredentialAuth: (String, Bool) async -> Void
+  let onRefreshLocalVault: () async -> Void
+  let onUnlockLocalVault: () async -> Void
+  let onLockLocalVault: () async -> Void
+  let onSaveLocalVaultEntry: (String, String, String, String, Bool) async -> Bool
   let onControlSchedule: (ProjectScheduleDetail, ProjectScheduleAction) async -> String?
   let onRefreshSchedules: () async -> Void
   let onOpenSchedules: () -> Void
@@ -256,6 +265,11 @@ extension NativeWorkspace {
       modelOptions: options,
       codexStatus: model.codexChatgptStatus,
       managedCredentials: model.managedApiCredentials,
+      localVaultStatus: model.localVaultStatus,
+      localVaultEntries: model.localVaultEntries,
+      localVaultLoading: model.localVaultLoading,
+      localVaultError: model.localVaultError,
+      localVaultNotice: model.localVaultNotice,
       schedules: model.schedules,
       schedulesLoading: model.schedulesReadLoading,
       workflows: model.workflowCatalog,
@@ -339,6 +353,19 @@ extension NativeWorkspace {
       },
       onToggleCredentialAuth: { ref, authorized in
         _ = await model.setManagedApiCredentialAuthorization(ref, authorized: authorized)
+      },
+      onRefreshLocalVault: {
+        await model.loadLocalVaultState()
+      },
+      onUnlockLocalVault: {
+        await model.unlockLocalVault(ttlMinutes: 60)
+      },
+      onLockLocalVault: {
+        await model.lockLocalVault()
+      },
+      onSaveLocalVaultEntry: { origin, account, kind, secret, authorize in
+        await model.upsertLocalVaultEntry(
+          origin: origin, account: account, kind: kind, secret: secret, authorize: authorize)
       },
       onControlSchedule: { schedule, action in
         await model.controlScheduleForBot(schedule, action: action)

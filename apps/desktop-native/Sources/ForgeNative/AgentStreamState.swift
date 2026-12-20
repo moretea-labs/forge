@@ -20,12 +20,50 @@ final class AgentStreamState: ObservableObject {
   }
 }
 
+struct BotQuotedDecision: Equatable, Sendable {
+  let id: String
+  let title: String
+  let projectName: String?
+  let summary: String?
+  let requirementId: String?
+  let requestId: String?
+
+  var formattedPromptPrefix: String {
+    var meta: [String] = []
+    if let projectName, !projectName.isEmpty {
+      meta.append(projectName)
+    }
+    if let requirementId, !requirementId.isEmpty {
+      meta.append("Requirement: \(requirementId)")
+    }
+    if let requestId, !requestId.isEmpty {
+      meta.append("Request: \(requestId)")
+    }
+    let metaSuffix = meta.isEmpty ? "" : L10n.t("bot.decision.quoteMetaWrap", meta.joined(separator: " · "))
+    var lines = [L10n.t("bot.decision.quotePrefix", title, metaSuffix)]
+    if let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+      lines.append("> \(summary.prefix(180))")
+    }
+    return lines.joined(separator: "\n") + "\n\n"
+  }
+}
+
 @MainActor
 final class ForgeComposerState: ObservableObject {
   @Published var text = ""
+  @Published var quotedDecision: BotQuotedDecision? = nil
   @Published private(set) var focusRequestToken: Int = 0
 
   func requestFocus() {
     focusRequestToken &+= 1
+  }
+
+  func quoteDecision(_ decision: BotQuotedDecision) {
+    quotedDecision = decision
+    requestFocus()
+  }
+
+  func clearQuotedDecision() {
+    quotedDecision = nil
   }
 }

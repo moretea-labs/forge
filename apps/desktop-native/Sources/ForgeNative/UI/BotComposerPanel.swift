@@ -178,6 +178,52 @@ struct BotComposerPanel: View {
         }
       }
 
+      if let quoted = composerState.quotedDecision {
+        HStack(alignment: .center, spacing: 8) {
+          RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            .fill(theme.semantic.accent.color)
+            .frame(width: 3, height: 28)
+          VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+              Text(L10n.t("bot.decision.quoteReply"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(theme.semantic.accent.color)
+              Text(quoted.title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.ink.primary.color)
+                .lineLimit(1)
+              if let projectName = quoted.projectName, !projectName.isEmpty {
+                ForgeMetaBadge(text: projectName, tone: .neutral)
+              }
+            }
+            if let summary = quoted.summary, !summary.isEmpty {
+              Text(summary)
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .lineLimit(1)
+            }
+          }
+          Spacer(minLength: 4)
+          Button {
+            composerState.clearQuotedDecision()
+          } label: {
+            ForgeIcon(.x, size: 11)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 20, height: 20)
+              .forgeHoverFill(cornerRadius: 5)
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("bot.composer.clearQuotedDecision")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+          theme.surfaces.canvasRecessed.color,
+          in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .accessibilityIdentifier("bot.composer.quotedDecisionStrip")
+      }
+
       TextField(
         clientMode == .bot
           ? L10n.t("botComposer.botInputPlaceholder")

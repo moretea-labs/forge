@@ -178,15 +178,186 @@ struct BotInlineWorkflowBody: View {
 struct BotInlineCredentialBody: View {
   let context: BotInlineCardContext
   @State private var togglingRef: String?
+  @State private var showAddForm = false
+  @State private var originInput = ""
+  @State private var accountInput = ""
+  @State private var secretInput = ""
+  @State private var authorizeOnSave = true
+  @State private var savingEntry = false
+  @State private var localFeedback: String?
   @Environment(\.forgeTheme) private var theme
 
+  private var isVaultUnlocked: Bool {
+    context.localVaultStatus?.unlocked == true
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if context.managedCredentials.isEmpty {
-        Text(L10n.t("botInlineCard.noManagedCredentials"))
-          .font(.system(size: 12.5))
-          .foregroundStyle(theme.ink.secondary.color)
-      } else {
+    VStack(alignment: .leading, spacing: 10) {
+      // 1. Local Encrypted Vault (Website accounts / passwords — zero chat plaintext)
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 6) {
+          Text(L10n.t("bot.vault.localVaultTitle"))
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          ForgeMetaBadge(
+            text: isVaultUnlocked ? L10n.t("bot.vault.statusUnlocked") : L10n.t("bot.vault.statusLocked"),
+            tone: isVaultUnlocked ? .positive : .caution,
+            showDot: true
+          )
+          Spacer(minLength: 4)
+          Button(isVaultUnlocked ? L10n.t("bot.vault.actionLock") : L10n.t("bot.vault.actionUnlock")) {
+            Task {
+              if isVaultUnlocked {
+                await context.onLockLocalVault()
+              } else {
+                await context.onUnlockLocalVault()
+              }
+            }
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(context.localVaultLoading)
+
+          Button(showAddForm ? L10n.t("bot.vault.toggleCollapseForm") : L10n.t("bot.vault.toggleAddSecure")) {
+            showAddForm.toggle()
+            localFeedback = nil
+          }
+          .buttonStyle(.forgePrimary(size: .sm))
+          .accessibilityIdentifier("bot.vault.toggleAddForm")
+        }
+
+        if showAddForm {
+          VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.t("bot.vault.zeroPlaintextHint"))
+              .font(.system(size: 10.5))
+              .foregroundStyle(theme.ink.tertiary.color)
+
+            TextField(L10n.t("bot.vault.originPlaceholder"), text: $originInput)
+              .textFieldStyle(.plain)
+              .font(.system(size: 12))
+              .padding(.horizontal, 9)
+              .padding(.vertical, 6)
+              .background(
+                theme.surfaces.input.color,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+              )
+              .accessibilityIdentifier("bot.vault.originField")
+
+            TextField(L10n.t("bot.vault.accountPlaceholder"), text: $accountInput)
+              .textFieldStyle(.plain)
+              .font(.system(size: 12))
+              .padding(.horizontal, 9)
+              .padding(.vertical, 6)
+              .background(
+                theme.surfaces.input.color,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+              )
+              .accessibilityIdentifier("bot.vault.accountField")
+
+            SecureField(L10n.t("bot.vault.secretPlaceholder"), text: $secretInput)
+              .textFieldStyle(.plain)
+              .font(.system(size: 12))
+              .padding(.horizontal, 9)
+              .padding(.vertical, 6)
+              .background(
+                theme.surfaces.input.color,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+              )
+              .accessibilityIdentifier("bot.vault.secretField")
+
+            Toggle(L10n.t("bot.vault.authorizeAutofillToggle"), isOn: $authorizeOnSave)
+              .toggleStyle(.switch)
+              .controlSize(.mini)
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+
+            HStack(spacing: 8) {
+              Button(savingEntry ? L10n.t("bot.vault.saving") : L10n.t("bot.vault.saveToVault")) {
+                let origin = originInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                let account = accountInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                let secret = secretInput
+                guard !origin.isEmpty, !account.isEmpty, !secret.isEmpty else {
+                  localFeedback = L10n.t("bot.vault.missingFieldsError")
+                  return
+                }
+                savingEntry = true
+                localFeedback = nil
+                Task {
+                  if !isVaultUnlocked {
+                    await context.onUnlockLocalVault()
+                  }
+                  let ok = await context.onSaveLocalVaultEntry(
+                    origin, account, "password", secret, authorizeOnSave)
+                  savingEntry = false
+                  if ok {
+                    secretInput = ""
+                    showAddForm = false
+                    localFeedback = L10n.t("bot.vault.savedLocalFeedback", origin, account)
+                    context.onMarkResolved(L10n.t("bot.vault.savedResolvedSummary", origin, account))
+                  } else {
+                    localFeedback = context.localVaultError ?? L10n.t("bot.vault.saveFailedFallback")
+                  }
+                }
+              }
+              .buttonStyle(.forgePrimary(size: .sm))
+              .disabled(savingEntry || context.localVaultLoading)
+              .accessibilityIdentifier("bot.vault.saveEntryButton")
+
+              Button(L10n.t("common.cancel")) {
+                secretInput = ""
+                showAddForm = false
+                localFeedback = nil
+              }
+              .buttonStyle(.forgeGhost)
+            }
+          }
+          .padding(10)
+          .background(
+            theme.surfaces.canvasRecessed.color,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+          )
+        }
+
+        if let feedback = localFeedback ?? context.localVaultError ?? context.localVaultNotice,
+          !feedback.isEmpty
+        {
+          Text(feedback)
+            .font(.system(size: 11))
+            .foregroundStyle(
+              context.localVaultError != nil
+                ? theme.semantic.decision.color : theme.semantic.delivered.color)
+        }
+
+        if !context.localVaultEntries.isEmpty {
+          VStack(spacing: 4) {
+            ForEach(context.localVaultEntries.prefix(4)) { entry in
+              HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(entry.origin)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.ink.primary.color)
+                    .lineLimit(1)
+                  Text(entry.account)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                ForgeMetaBadge(text: entry.kindLabel, tone: .neutral)
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(
+                theme.surfaces.canvasRecessed.color,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+              )
+            }
+          }
+        }
+      }
+
+      // 2. Managed API Credentials
+      if !context.managedCredentials.isEmpty {
+        Divider().opacity(0.4)
         VStack(spacing: 5) {
           ForEach(context.managedCredentials.prefix(5), id: \.credentialRef) { cred in
             HStack(spacing: 8) {
@@ -228,10 +399,17 @@ struct BotInlineCredentialBody: View {
             )
           }
         }
+      } else if context.localVaultEntries.isEmpty {
+        Text(L10n.t("botInlineCard.noManagedCredentials"))
+          .font(.system(size: 12))
+          .foregroundStyle(theme.ink.tertiary.color)
       }
 
       Button(L10n.t("botInlineCard.openCredentialsPanel")) { context.onOpenCredentialVault() }
         .buttonStyle(.forgeGhost)
+    }
+    .task {
+      await context.onRefreshLocalVault()
     }
   }
 }

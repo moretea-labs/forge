@@ -222,45 +222,58 @@ extension NativeWorkspace {
   }
 
   func sendOrAppendInBot(modelOverride: String? = nil) async {
-    let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty || !pendingImageURLs.isEmpty else { return }
+    let rawTrimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !rawTrimmed.isEmpty || !pendingImageURLs.isEmpty else { return }
+    let quoted = composerState.quotedDecision
     let threadBusy = isSelectedThreadBusy
-    if pendingImageURLs.isEmpty, pendingContextPaths.isEmpty {
-      if handleBrowserSlashCommand(trimmed) { return }
-      if !threadBusy, handleSubsSlashCommand(trimmed) { return }
+    if quoted == nil, pendingImageURLs.isEmpty, pendingContextPaths.isEmpty {
+      if handleBrowserSlashCommand(rawTrimmed) { return }
+      if !threadBusy, handleSubsSlashCommand(rawTrimmed) { return }
     }
     if !threadBusy {
-      if pendingImageURLs.isEmpty,
+      if quoted == nil,
+        pendingImageURLs.isEmpty,
         pendingContextPaths.isEmpty,
-        let localMatch = BotLocalIntentRouter.match(trimmed),
+        let localMatch = BotLocalIntentRouter.match(rawTrimmed),
         let id = selectedThreadId,
         let index = threads.firstIndex(where: { $0.id == id })
       {
-        let userMessage = ChatMessage(role: "user", text: trimmed)
+        let userMessage = ChatMessage(role: "user", text: rawTrimmed)
         threads[index].messages.append(userMessage)
         if threads[index].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          threads[index].title = String(trimmed.prefix(32))
+          threads[index].title = String(rawTrimmed.prefix(32))
         }
         persist()
         draft = ""
         BotStreamStore.shared.appendLocalCard(
           threadId: id,
           afterMessageId: userMessage.id,
-          userPrompt: trimmed,
+          userPrompt: rawTrimmed,
           match: localMatch
         )
         return
       }
+      if let quoted {
+        composerState.clearQuotedDecision()
+        draft = quoted.formattedPromptPrefix + rawTrimmed
+      }
       await send(modelOverride: modelOverride)
       return
     }
-    guard !trimmed.isEmpty, let activeThreadId = selectedThreadId else {
+    guard !rawTrimmed.isEmpty, let activeThreadId = selectedThreadId else {
       return
     }
     let targetBotId = threads.first(where: { $0.id == activeThreadId })?.botId ?? selectedBotId
+    let composedFollowUp: String
+    if let quoted {
+      composerState.clearQuotedDecision()
+      composedFollowUp = quoted.formattedPromptPrefix + rawTrimmed
+    } else {
+      composedFollowUp = rawTrimmed
+    }
     draft = ""
     pendingBotFollowUps.append(
-      BotFollowUpItem(botId: targetBotId, threadId: activeThreadId, text: trimmed))
+      BotFollowUpItem(botId: targetBotId, threadId: activeThreadId, text: composedFollowUp))
   }
 
   nonisolated static func shouldStartProjectlessThreadForQuickPrompt(

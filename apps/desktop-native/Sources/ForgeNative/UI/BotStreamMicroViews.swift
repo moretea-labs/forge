@@ -213,6 +213,11 @@ struct BotInlineModelSwitcherBody: View {
           .buttonStyle(.forgeSecondary)
       }
     }
+    .task {
+      if context.codexStatus == nil {
+        await context.onCheckCodexStatus()
+      }
+    }
   }
 }
 

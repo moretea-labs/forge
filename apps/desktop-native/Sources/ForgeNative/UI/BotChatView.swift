@@ -267,7 +267,8 @@ struct BotChatView: View {
                         botMascotStyle: model.activeBotMascotStyle,
                         pendingDecisionCards: currentPendingDecisionCards,
                         waitingDecisionTasks: currentWaitingDecisionTasks,
-                        isBotMode: true
+                        isBotMode: true,
+                        compactCollapsedByDefault: !currentMessages.isEmpty
                       )
                       .id("decisions")
                     }
