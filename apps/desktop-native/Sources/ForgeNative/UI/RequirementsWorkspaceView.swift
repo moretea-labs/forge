@@ -58,6 +58,29 @@ struct RequirementsWorkspaceView: View {
     RequirementViewMode(rawValue: viewModeRaw) ?? .tree
   }
 
+  static func resolveHeaderCount(
+    scope: TaskScope,
+    statusFilter: TaskWorkspaceFilter,
+    searchQuery: String,
+    currentItemsCount: Int,
+    globalTotalCount: Int,
+    globalStatusCounts: [String: Int]
+  ) -> Int {
+    if scope == .allTasks && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if statusFilter == .all {
+        return max(currentItemsCount, globalTotalCount)
+      }
+      return globalStatusCounts[statusFilter.rawValue] ?? currentItemsCount
+    }
+    return currentItemsCount
+  }
+
+  static func shouldShowGlobalPagination(scope: TaskScope, hasMore: Bool) -> Bool {
+    guard hasMore else { return false }
+    if case .project = scope { return false }
+    return true
+  }
+
   private func isInitialLoading(allScopeItemsEmpty: Bool) -> Bool {
     switch scope {
     case .allTasks, .standalone:
@@ -79,7 +102,14 @@ struct RequirementsWorkspaceView: View {
   var body: some View {
     let snapshot = computeWorkspaceSnapshot(query: debouncedSearchQuery)
     let firstLoad = isInitialLoading(allScopeItemsEmpty: snapshot.allScopeItems.isEmpty)
-    let totalCount = max(snapshot.currentItems.count, globalActivityStore.totalCount)
+    let totalCount = Self.resolveHeaderCount(
+      scope: scope,
+      statusFilter: statusFilter,
+      searchQuery: debouncedSearchQuery,
+      currentItemsCount: snapshot.currentItems.count,
+      globalTotalCount: globalActivityStore.totalCount,
+      globalStatusCounts: globalActivityStore.statusCounts
+    )
     ForgePageShell(
       title: L10n.t("nav.requirements"),
       metaBadge: !firstLoad ? (.neutral, "\(totalCount)") : nil,
@@ -327,7 +357,7 @@ struct RequirementsWorkspaceView: View {
             }
           }
         }
-        if globalActivityStore.hasMore {
+        if Self.shouldShowGlobalPagination(scope: scope, hasMore: globalActivityStore.hasMore) {
           HStack(spacing: 8) {
             if globalActivityStore.loadingMore {
               ProgressView().controlSize(.small)

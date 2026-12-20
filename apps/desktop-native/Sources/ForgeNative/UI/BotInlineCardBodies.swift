@@ -117,7 +117,14 @@ struct BotInlineWorkflowBody: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if context.workflows.isEmpty {
+      if context.workflowsLoading && context.workflows.isEmpty {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text(L10n.t("common.loading"))
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+      } else if context.workflows.isEmpty {
         Text(L10n.t("botInlineCard.noWorkflowsAvailable"))
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
@@ -167,10 +174,23 @@ struct BotInlineWorkflowBody: View {
         }
       }
 
-      Button(L10n.t("botInlineCard.openWorkflowCanvas")) {
-        context.onOpenWorkflow(nil)
+      HStack(spacing: 8) {
+        Button(L10n.t("common.refresh")) {
+          Task { await context.onRefreshWorkflows() }
+        }
+        .buttonStyle(.forgeSecondary)
+        .disabled(context.workflowsLoading)
+
+        Button(L10n.t("botInlineCard.openWorkflowCanvas")) {
+          context.onOpenWorkflow(nil)
+        }
+        .buttonStyle(.forgeGhost)
       }
-      .buttonStyle(.forgeGhost)
+    }
+    .task {
+      if context.workflows.isEmpty {
+        await context.onRefreshWorkflows()
+      }
     }
   }
 }
@@ -550,7 +570,7 @@ struct BotInlineUsageBody: View {
       HStack(spacing: 8) {
         statPill(title: L10n.t("botInlineCard.availableModels"), value: "\(context.modelOptions.count)")
         statPill(title: L10n.t("shell.context.workflow"), value: "\(context.workflows.count)")
-        statPill(title: "Schedule", value: "\(context.schedules.count)")
+        statPill(title: L10n.t("activitySchedules.scheduledTasks"), value: "\(context.schedules.count)")
         statPill(title: L10n.t("botInlineCard.extensions"), value: "\(context.extensions.count)")
       }
       Button(L10n.t("botInlineCard.viewDetailedUsage")) { context.onOpenUsage() }

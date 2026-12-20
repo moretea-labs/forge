@@ -124,4 +124,45 @@ final class BotAutopilotInlineCardTests: XCTestCase {
     let empty = ChatThread(title: "")
     XCTAssertFalse(empty.sidebarDisplayTitle.isEmpty)
   }
+
+  @MainActor
+  func testRequirementsHeaderCountAndPaginationRespectScopeAndFilters() {
+    let statusCounts = [TaskWorkspaceFilter.needsMe.rawValue: 23]
+    XCTAssertEqual(
+      RequirementsWorkspaceView.resolveHeaderCount(
+        scope: .allTasks, statusFilter: .all, searchQuery: "",
+        currentItemsCount: 50, globalTotalCount: 513, globalStatusCounts: statusCounts
+      ),
+      513
+    )
+    XCTAssertEqual(
+      RequirementsWorkspaceView.resolveHeaderCount(
+        scope: .allTasks, statusFilter: .needsMe, searchQuery: "",
+        currentItemsCount: 23, globalTotalCount: 513, globalStatusCounts: statusCounts
+      ),
+      23
+    )
+    XCTAssertEqual(
+      RequirementsWorkspaceView.resolveHeaderCount(
+        scope: .project(projectId: "proj_1", repoId: "repo_1", label: "Demo"),
+        statusFilter: .all, searchQuery: "",
+        currentItemsCount: 12, globalTotalCount: 513, globalStatusCounts: statusCounts
+      ),
+      12
+    )
+    XCTAssertEqual(
+      RequirementsWorkspaceView.resolveHeaderCount(
+        scope: .allTasks, statusFilter: .all, searchQuery: "autopilot",
+        currentItemsCount: 4, globalTotalCount: 513, globalStatusCounts: statusCounts
+      ),
+      4
+    )
+    XCTAssertTrue(RequirementsWorkspaceView.shouldShowGlobalPagination(scope: .allTasks, hasMore: true))
+    XCTAssertFalse(
+      RequirementsWorkspaceView.shouldShowGlobalPagination(
+        scope: .project(projectId: "proj_1", repoId: "repo_1", label: "Demo"),
+        hasMore: true
+      )
+    )
+  }
 }

@@ -33,6 +33,7 @@ struct BotInlineCardContext {
   let schedules: [ProjectScheduleDetail]
   let schedulesLoading: Bool
   let workflows: [WorkflowCatalogItem]
+  let workflowsLoading: Bool
   let extensions: [ForgeExtensionRegistryEntry]
   let hasActiveCheckout: Bool
   let autopilotTasks: [BotAutopilotTaskRow]
@@ -53,6 +54,7 @@ struct BotInlineCardContext {
   let onControlSchedule: (ProjectScheduleDetail, ProjectScheduleAction) async -> String?
   let onRefreshSchedules: () async -> Void
   let onOpenSchedules: () -> Void
+  let onRefreshWorkflows: () async -> Void
   let onOpenWorkflow: (String?) -> Void
   let onRunWorkflowInBot: (WorkflowCatalogItem) -> Void
   let onToggleExtension: (ForgeExtensionRegistryEntry) async -> Void
@@ -316,6 +318,7 @@ extension NativeWorkspace {
       schedules: model.schedules,
       schedulesLoading: model.schedulesReadLoading,
       workflows: model.workflowCatalog,
+      workflowsLoading: model.governanceStore.loading,
       extensions: model.extensionHost.entries,
       hasActiveCheckout: model.repoId != nil && model.checkoutId != nil,
       autopilotTasks: autopilotRows,
@@ -422,6 +425,9 @@ extension NativeWorkspace {
       },
       onOpenSchedules: {
         ForgeWindowRouter.shared.openAutomation(AutomationTab.schedules)
+      },
+      onRefreshWorkflows: {
+        await model.loadWorkflowGovernance()
       },
       onOpenWorkflow: { workflowId in
         if let workflowId, !workflowId.isEmpty {
