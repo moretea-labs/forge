@@ -87,4 +87,40 @@ describe('non-blocking read-only Runtime owner verification', () => {
     expect(stale.stale).toBe(true);
     expect(stale).toEqual(observeRuntimeStatus(home, () => now));
   });
+
+  test('sync and async process identity verification stay invariant across caller locales (#769)', async () => {
+    const previousLcAll = process.env.LC_ALL;
+    const previousLang = process.env.LANG;
+    const previousLcTime = process.env.LC_TIME;
+    try {
+      process.env.LC_ALL = 'C';
+      process.env.LANG = 'C';
+      delete process.env.LC_TIME;
+      const baseline = defaultProcessIdentityProbe.inspect?.(process.pid);
+      expect(baseline?.command).toBeTruthy();
+      expect(baseline?.startTime).toBeTruthy();
+
+      const expected = {
+        pid: process.pid,
+        processStartTime: baseline!.startTime!,
+        executableFingerprint: executableFingerprint(baseline!.command!),
+      };
+
+      for (const locale of ['C.UTF-8', 'zh_CN.UTF-8', 'C']) {
+        process.env.LC_ALL = locale;
+        process.env.LANG = locale;
+        process.env.LC_TIME = locale;
+        const inspected = defaultProcessIdentityProbe.inspect?.(process.pid);
+        expect(inspected).toEqual(baseline);
+        expect((await processIdentityMatchesAsync(expected, process.pid)).matches).toBe(true);
+      }
+    } finally {
+      if (previousLcAll === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = previousLcAll;
+      if (previousLang === undefined) delete process.env.LANG;
+      else process.env.LANG = previousLang;
+      if (previousLcTime === undefined) delete process.env.LC_TIME;
+      else process.env.LC_TIME = previousLcTime;
+    }
+  });
 });

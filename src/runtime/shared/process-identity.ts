@@ -22,10 +22,15 @@ export interface ExpectedProcessIdentity {
   executableFingerprint: string;
 }
 
+function psLocaleEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, LC_ALL: 'C', LANG: 'C' };
+}
+
 function inspectProcess(pid: number): { command?: string; startTime?: string } {
   const result = runProcess('ps', ['-o', 'lstart=', '-o', 'command=', '-p', String(pid)], {
     timeoutMs: 1_000,
     maxOutputBytes: 32 * 1024,
+    env: psLocaleEnv(),
   });
   if (!result.ok) return {};
   const match = /^\s*(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+([\s\S]+?)\s*$/.exec(result.stdout);
@@ -72,7 +77,11 @@ const defaultProbe: ProcessIdentityProbe = {
   command: (pid) => inspectDefaultProcess(pid).command ?? inspectProcess(pid).command,
   startTime: (pid) => inspectDefaultProcess(pid).startTime ?? inspectProcess(pid).startTime,
   listProcesses: () => {
-    const result = runProcess('ps', ['-axo', 'pid=,command='], { timeoutMs: 2_000, maxOutputBytes: 1024 * 1024 });
+    const result = runProcess('ps', ['-axo', 'pid=,command='], {
+      timeoutMs: 2_000,
+      maxOutputBytes: 1024 * 1024,
+      env: psLocaleEnv(),
+    });
     if (!result.ok) return [];
     return result.stdout
       .split('\n')
@@ -131,7 +140,7 @@ export async function processIdentityMatchesAsync(
     execFile(
       'ps',
       ['-o', 'stat=', '-o', 'lstart=', '-o', 'command=', '-p', String(actualPid)],
-      { encoding: 'utf8', timeout: 1_000, maxBuffer: 32 * 1024 },
+      { encoding: 'utf8', timeout: 1_000, maxBuffer: 32 * 1024, env: psLocaleEnv() },
       (error, stdout) => {
         if (error) return resolve({});
         const match = /^\s*(\S+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+([\s\S]+?)\s*$/.exec(stdout);
