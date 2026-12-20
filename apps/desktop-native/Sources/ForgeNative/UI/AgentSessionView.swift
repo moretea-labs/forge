@@ -367,6 +367,9 @@ struct AgentSessionView: View {
                 }
                 .id("queued-\(queued.id)")
               }
+              Color.clear
+                .frame(height: 1)
+                .id("agent-stream-tail")
             }
             .frame(maxWidth: 760, alignment: .leading)
             .padding(.horizontal, 24)
@@ -405,10 +408,8 @@ struct AgentSessionView: View {
               isStreaming: isThreadRunning
             )
             guard windowModel.isAnchoredToTail || isThreadRunning else { return }
-            if isThreadRunning {
-              proxy.scrollTo("streaming", anchor: .bottom)
-            } else if let lastId = messages.last?.id {
-              proxy.scrollTo(lastId, anchor: .bottom)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+              proxy.scrollTo("agent-stream-tail", anchor: .bottom)
             }
           }
           .onReceive(ForgeWindowRouter.shared.routes) { route in
@@ -417,18 +418,27 @@ struct AgentSessionView: View {
             }
           }
           .onChange(of: pendingDecisionCards.count) { count in
-            guard count > 0 else { return }
-            proxy.scrollTo("decisions", anchor: .bottom)
+            guard count > 0, windowModel.isAnchoredToTail else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+              proxy.scrollTo("agent-stream-tail", anchor: .bottom)
+            }
           }
           .onChange(of: isThreadRunning) { isRunning in
-            if isRunning {
-              proxy.scrollTo("streaming", anchor: .bottom)
-            } else if !currentPendingFollowUps.isEmpty {
+            if isRunning || windowModel.isAnchoredToTail {
+              DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                proxy.scrollTo("agent-stream-tail", anchor: .bottom)
+              }
+            }
+            if !isRunning && !currentPendingFollowUps.isEmpty {
               Task { await model.drainNextBotFollowUpIfReady() }
             }
           }
           .onChange(of: streamState.liveActivity?.events?.count ?? 0) { _ in
-            if isThreadRunning { proxy.scrollTo("streaming", anchor: .bottom) }
+            if isThreadRunning {
+              DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                proxy.scrollTo("agent-stream-tail", anchor: .bottom)
+              }
+            }
           }
         }
       }

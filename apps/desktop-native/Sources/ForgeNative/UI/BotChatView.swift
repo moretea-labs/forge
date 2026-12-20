@@ -319,6 +319,10 @@ struct BotChatView: View {
                       .id("decisions")
                     }
                   }
+
+                  Color.clear
+                    .frame(height: 1)
+                    .id("bot-stream-tail")
                 }
                 .frame(maxWidth: contentMaxWidth, alignment: .leading)
                 .padding(.horizontal, 24)
@@ -363,19 +367,11 @@ struct BotChatView: View {
                   isStreaming: model.isActiveThreadBusy
                 )
                 guard windowModel.isAnchoredToTail || model.isActiveThreadBusy else { return }
-                if model.isActiveThreadBusy {
-                  proxy.scrollTo("streaming", anchor: .bottom)
-                } else if let lastId = messages.last?.id {
-                  proxy.scrollTo(lastId, anchor: .bottom)
-                }
+                scrollToStreamTail(proxy)
               }
               .onChange(of: currentInlineSystemItems.count) { _ in
-                guard let lastCardId = currentInlineSystemItems.last?.id else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                  withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                    proxy.scrollTo(lastCardId, anchor: .bottom)
-                  }
-                }
+                guard !currentInlineSystemItems.isEmpty else { return }
+                scrollToStreamTail(proxy)
               }
               .onReceive(ForgeWindowRouter.shared.routes) { route in
                 if case .returnToMessage(let targetId) = route, !targetId.isEmpty {
@@ -383,19 +379,24 @@ struct BotChatView: View {
                 }
               }
               .onChange(of: currentPendingDecisionCards.count) { count in
-                guard count > 0 else { return }
-                proxy.scrollTo("decisions", anchor: .bottom)
+                guard count > 0, windowModel.isAnchoredToTail else { return }
+                scrollToStreamTail(proxy)
               }
               .onChange(of: model.isActiveThreadBusy) { activeBusy in
                 if activeBusy {
-                  proxy.scrollTo("streaming", anchor: .bottom)
-                } else if !model.activePendingBotFollowUps.isEmpty {
-                  Task { await model.drainNextBotFollowUpIfReady() }
+                  scrollToStreamTail(proxy)
+                } else {
+                  if windowModel.isAnchoredToTail {
+                    scrollToStreamTail(proxy)
+                  }
+                  if !model.activePendingBotFollowUps.isEmpty {
+                    Task { await model.drainNextBotFollowUpIfReady() }
+                  }
                 }
               }
               .onChange(of: model.activePendingBotFollowUps.count) { _ in
-                guard let last = model.activePendingBotFollowUps.last else { return }
-                proxy.scrollTo("queued-\(last.id)", anchor: .bottom)
+                guard !model.activePendingBotFollowUps.isEmpty else { return }
+                scrollToStreamTail(proxy)
               }
             }
           }
@@ -489,6 +490,18 @@ struct BotChatView: View {
     ])
     .receive(on: RunLoop.main)
     .eraseToAnyPublisher()
+  }
+
+  private func scrollToStreamTail(_ proxy: ScrollViewProxy) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+      if reduceMotion {
+        proxy.scrollTo("bot-stream-tail", anchor: .bottom)
+      } else {
+        withAnimation(.easeOut(duration: 0.18)) {
+          proxy.scrollTo("bot-stream-tail", anchor: .bottom)
+        }
+      }
+    }
   }
 
   private var composerDock: some View {
