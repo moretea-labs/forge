@@ -87,7 +87,7 @@ struct WorkflowsWorkspaceView: View {
     let scoped = model.cachedScopedActivityItems
     let scopedIds = Set(scoped.map(\.id))
     let merged = scoped + model.globalActivityItems.filter { !scopedIds.contains($0.id) }
-    return merged.filter { $0.actuallyRunning || $0.status == .waitingDecision }
+    return merged.filter { $0.actuallyRunning || $0.dimensions.executionState == .running }
   }
   var body: some View {
     let catalog = governanceStore.workflowCatalog

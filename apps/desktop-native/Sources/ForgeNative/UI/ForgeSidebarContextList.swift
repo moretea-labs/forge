@@ -365,7 +365,7 @@ struct ForgeSidebarContextList: View {
         .onExitCommand { renamingThreadId = nil }
     } else {
       ForgeSidebarThreadRow(
-        title: item.title.isEmpty ? L10n.t("nav.newChat") : item.title,
+        title: item.sidebarDisplayTitle,
         isSelected: isSelected,
         isBusy: isThreadBusy,
         hasUnsent: hasUnsent,

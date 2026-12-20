@@ -64,12 +64,6 @@ struct ProjectWorkspaceView: View {
             ForgeSearchField(placeholder: L10n.t("projectWorkspace.searchPlaceholder"), text: $searchQuery)
               .frame(minWidth: 110, idealWidth: 160, maxWidth: 190)
           }
-          Button(L10n.t("agentActivityStrip.viewTasks")) {
-            ForgeWindowRouter.shared.navigate(to: .requirements)
-          }
-          .buttonStyle(.forgeGhost)
-          .lineLimit(1)
-          .fixedSize(horizontal: true, vertical: false)
           Button(L10n.t("botProjectPicker.addWorkspace"), action: onAddLocalProject)
             .buttonStyle(.forgePrimary(size: .sm))
             .lineLimit(1)
@@ -87,61 +81,38 @@ struct ProjectWorkspaceView: View {
         ForgeScrollView {
           VStack(alignment: .leading, spacing: 24) {
 
-            if let activeProject {
+            if clientMode == .agent,
+              let activeProject,
+              activeProject.isGitRepository,
+              let checkoutId = activeProject.checkoutId,
+              !checkoutId.isEmpty
+            {
               ForgeSpatialTile(
                 recessed: true, cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14
               ) {
-                VStack(alignment: .leading, spacing: 12) {
-                  HStack(spacing: 12) {
-                    ForgeIcon(.folder, size: 16)
+                VStack(alignment: .leading, spacing: 10) {
+                  HStack(spacing: 8) {
+                    ForgeIcon(.folder, size: 15)
                       .foregroundStyle(theme.semantic.accent.color)
-                    VStack(alignment: .leading, spacing: 3) {
-                      HStack(spacing: 6) {
-                        Text(activeProjectDisplayName ?? activeProject.displayName)
-                          .font(.system(size: 14, weight: .semibold))
-                          .foregroundStyle(theme.ink.primary.color)
-                          .lineLimit(1)
-                          .truncationMode(.tail)
-                        ForgeMetaBadge(text: L10n.t("projectWorkspace.currentWorkspace"), tone: .neutral)
-                          .fixedSize()
-                      }
-                      if !activeProject.abbreviatedPath.isEmpty {
-                        Text(activeProject.abbreviatedPath)
-                          .font(.system(size: 11.5, design: .monospaced))
-                          .foregroundStyle(theme.ink.tertiary.color)
-                          .lineLimit(1)
-                          .truncationMode(.middle)
-                      }
-                    }
+                    Text(activeProjectDisplayName ?? activeProject.displayName)
+                      .font(.system(size: 13.5, weight: .semibold))
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                    ForgeMetaBadge(text: L10n.t("projectWorkspace.currentWorkspace"), tone: .neutral)
+                      .fixedSize()
                     Spacer(minLength: 8)
-                    Button(L10n.t("projectWorkspace.collaborateInChat")) {
-                      onContinueInBot("")
-                    }
-                    .buttonStyle(.forgeSecondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
                   }
-
-                  if clientMode == .agent,
-                    activeProject.isGitRepository,
-                    let checkoutId = activeProject.checkoutId,
-                    !checkoutId.isEmpty
-                  {
-                    Rectangle()
-                      .fill(theme.strokes.hairline.color)
-                      .frame(height: 0.5)
-                    ProjectCheckoutPolicyStrip(
-                      repoId: activeProject.repoId,
-                      checkoutId: checkoutId
-                    )
-                  }
+                  ProjectCheckoutPolicyStrip(
+                    repoId: activeProject.repoId,
+                    checkoutId: checkoutId
+                  )
                 }
               }
             }
 
             WorkspaceGroupsSection(
               projects: projects,
-              activeProjectId: activeProject?.repoId,
+              activeProjectId: clientMode == .agent ? activeProject?.repoId : nil,
               searchQuery: projects.count > 2 ? debouncedSearchQuery : "",
               onOpenProject: onOpenProject,
               onRemoveProject: onRemoveProject

@@ -89,4 +89,41 @@ struct ChatThread: Codable, Identifiable {
   var hasMessages: Bool {
     displayMessageCount > 0
   }
+
+  /// Derives a clean sidebar display title so legacy or slash-only threads with messages
+  /// do not render as duplicate generic New Chat / New Session rows.
+  var sidebarDisplayTitle: String {
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let defaultLocalized = L10n.t("nav.newChat")
+    let genericDefaults: Set<String> = [
+      "", "new chat", "new thread", "new session", "untitled",
+      defaultLocalized.lowercased(),
+      L10n.t("chat.model.newSession").lowercased(),
+      L10n.t("nav.newChat", language: .zhHans).lowercased(),
+      L10n.t("chat.model.newSession", language: .zhHans).lowercased(),
+      L10n.t("nav.newChat", language: .en).lowercased(),
+      L10n.t("chat.model.newSession", language: .en).lowercased(),
+    ]
+    if !genericDefaults.contains(trimmed.lowercased()) {
+      return trimmed
+    }
+    let fallbackRaw =
+      messages.first(where: { $0.role == "user" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.text
+      ?? cachedLastMessagePreview
+      ?? messages.first(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.text
+      ?? ""
+    let collapsed = fallbackRaw
+      .replacingOccurrences(of: "\n", with: " ")
+      .replacingOccurrences(of: "\r", with: " ")
+      .split(whereSeparator: { $0.isWhitespace })
+      .joined(separator: " ")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if collapsed.isEmpty {
+      return defaultLocalized
+    }
+    if collapsed.count <= 36 {
+      return collapsed
+    }
+    return String(collapsed.prefix(35)) + "…"
+  }
 }

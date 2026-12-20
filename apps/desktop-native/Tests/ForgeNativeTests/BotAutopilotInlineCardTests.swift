@@ -102,4 +102,17 @@ final class BotAutopilotInlineCardTests: XCTestCase {
     )
     XCTAssertEqual(rows.map(\.requirementId), ["req_running", "req_wip", "req_planned"])
   }
+
+  func testSidebarDisplayTitleReplacesGenericNewChatWithPreview() {
+    var generic = ChatThread(title: "新会话")
+    generic.cachedMessageCount = 2
+    generic.cachedLastMessagePreview = "帮我检查\n当前项目的   Autopilot 状态"
+    XCTAssertEqual(generic.sidebarDisplayTitle, "帮我检查 当前项目的 Autopilot 状态")
+
+    let named = ChatThread(title: "自定义标题")
+    XCTAssertEqual(named.sidebarDisplayTitle, "自定义标题")
+
+    let empty = ChatThread(title: "")
+    XCTAssertFalse(empty.sidebarDisplayTitle.isEmpty)
+  }
 }
