@@ -278,6 +278,24 @@ extension NativeWorkspace {
     cachedPendingDecisionCards(forBot: botId).count
   }
 
+  func waitingDecisionTasks(forBot botId: String, limit: Int? = 5) -> [DetaillessActivityItem] {
+    let covered = Set(
+      cachedPendingDecisionCards(forBot: botId).compactMap { $0.primaryRequest.targetRequirementId }
+    )
+    let filtered = globalActivityItems.filter {
+      $0.status == .waitingDecision && !covered.contains($0.requirementId)
+    }
+    if let limit {
+      return Array(filtered.prefix(limit))
+    }
+    return filtered
+  }
+
+  func totalPendingDecisionCount(forBot botId: String) -> Int {
+    cachedPendingDecisionCards(forBot: botId).count
+      + waitingDecisionTasks(forBot: botId, limit: 5).count
+  }
+
   func threads(forBot botId: String) -> [ChatThread] {
     threads.filter { ($0.botId ?? ForgeBotProfile.defaultId) == botId }
   }

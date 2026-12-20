@@ -1,0 +1,105 @@
+import XCTest
+@testable import ForgeNative
+
+final class BotAutopilotInlineCardTests: XCTestCase {
+  func testChunkRequirementIdsSplitsOverBridgeLimitAndDeduplicates() {
+    let ids = (1...185).map { "req_\($0)" } + ["req_1", "  ", "req_42"]
+    let chunks = NativeWorkspace.chunkRequirementIds(ids, batchSize: 80)
+    XCTAssertEqual(chunks.count, 3)
+    XCTAssertEqual(chunks[0].count, 80)
+    XCTAssertEqual(chunks[1].count, 80)
+    XCTAssertEqual(chunks[2].count, 25)
+    XCTAssertEqual(chunks.flatMap { $0 }.count, 185)
+    XCTAssertEqual(Set(chunks.flatMap { $0 }).count, 185)
+  }
+
+  @MainActor
+  func testBuildTaskRowsExcludesCompletedAndPrioritizesActiveAutopilot() {
+    let completed = ForgeRecord(
+      recordId: "req_done",
+      title: "Completed Task",
+      state: "completed",
+      kind: .requirement,
+      depth: 0,
+      requirementId: nil,
+      parentPlanId: nil,
+      taskStatus: "done"
+    )
+    let archived = ForgeRecord(
+      recordId: "req_arch",
+      title: "Archived Task",
+      state: "planned",
+      kind: .requirement,
+      depth: 0,
+      requirementId: nil,
+      parentPlanId: nil,
+      taskStatus: "planned",
+      archivedAt: "2026-12-18T00:00:00Z"
+    )
+    let planned = ForgeRecord(
+      recordId: "req_planned",
+      title: "Planned Task",
+      state: "planned",
+      kind: .requirement,
+      depth: 0,
+      requirementId: nil,
+      parentPlanId: nil,
+      taskStatus: "planned"
+    )
+    let inProgress = ForgeRecord(
+      recordId: "req_wip",
+      title: "In Progress Task",
+      state: "in_progress",
+      kind: .requirement,
+      depth: 0,
+      requirementId: nil,
+      parentPlanId: nil,
+      taskStatus: "in_progress"
+    )
+    let running = ForgeRecord(
+      recordId: "req_running",
+      title: "Running Task",
+      state: "planned",
+      kind: .requirement,
+      depth: 0,
+      requirementId: nil,
+      parentPlanId: nil,
+      taskStatus: "planned"
+    )
+
+    let runningStatus = AutopilotStatusDetail(
+      authorized: true,
+      providerReady: true,
+      runtimeActive: true,
+      requiresReapproval: false,
+      requirementRevision: 1,
+      approvedRevision: 1,
+      runStatus: "running",
+      runId: "run_1",
+      pendingProcessId: nil,
+      pendingCommandRequestId: nil,
+      stopReason: nil,
+      currentPlanId: nil,
+      lastSummary: nil,
+      evidenceRefs: [],
+      updatedAt: nil,
+      model: "gpt-5.4",
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      maxTotalTokens: nil,
+      turns: 1,
+      maxTurns: nil,
+      toolCalls: 2,
+      maxToolCalls: nil,
+      checkpointPlanIds: [],
+      providerBlocker: nil
+    )
+
+    let rows = BotInlineAutopilotBody.buildTaskRows(
+      records: [completed, archived, planned, inProgress, running],
+      statuses: ["req_running": runningStatus]
+    )
+    XCTAssertEqual(rows.map(\.requirementId), ["req_running", "req_wip", "req_planned"])
+  }
+}

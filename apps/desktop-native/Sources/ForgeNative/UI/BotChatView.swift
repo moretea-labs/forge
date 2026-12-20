@@ -65,12 +65,7 @@ struct BotChatView: View {
   }
 
   private var waitingDecisionTasks: [DetaillessActivityItem] {
-    let covered = Set(pendingDecisionCards.compactMap { $0.primaryRequest.targetRequirementId })
-    return Array(
-      model.globalActivityItems
-        .filter { $0.status == .waitingDecision && !covered.contains($0.requirementId) }
-        .prefix(5)
-    )
+    model.waitingDecisionTasks(forBot: model.selectedBotId, limit: 5)
   }
 
   private var inlineSystemItems: [BotInlineSystemItem] {

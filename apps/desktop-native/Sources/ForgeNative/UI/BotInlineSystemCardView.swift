@@ -37,6 +37,7 @@ struct BotInlineCardContext {
   let hasActiveCheckout: Bool
   let autopilotTasks: [BotAutopilotTaskRow]
   let autopilotLoading: Bool
+  let autopilotError: String?
   let onSelectModelRoute: (BotModelRouteOption) -> Void
   let onSaveQuickProvider: (String, String, String, String, String?) async -> String?
   let onCheckCodexStatus: () async -> Void
@@ -81,7 +82,9 @@ struct BotInlineSystemCardView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var showsBypassAction: Bool {
-    !item.matchedRule.hasPrefix("hero:")
+    !item.isExplicitSlashCommand
+      && !item.matchedRule.hasPrefix("slash:")
+      && !item.matchedRule.hasPrefix("hero:")
       && !item.matchedRule.hasPrefix("action:")
       && !item.matchedRule.hasPrefix("rpc:")
   }
@@ -293,16 +296,10 @@ extension NativeWorkspace {
       )
     }
 
-    let autopilotRows: [BotAutopilotTaskRow] = model.records
-      .filter { $0.kind == .requirement }
-      .map { record in
-        BotAutopilotTaskRow(
-          requirementId: record.recordId,
-          title: record.title.isEmpty ? record.recordId : record.title,
-          taskStatus: record.state,
-          autopilot: model.planningAutopilotStatuses[record.recordId]
-        )
-      }
+    let autopilotRows = BotInlineAutopilotBody.buildTaskRows(
+      records: model.records,
+      statuses: model.planningAutopilotStatuses
+    )
 
     return BotInlineCardContext(
       botName: model.activeBot.name,
@@ -323,6 +320,7 @@ extension NativeWorkspace {
       hasActiveCheckout: model.repoId != nil && model.checkoutId != nil,
       autopilotTasks: autopilotRows,
       autopilotLoading: model.autopilotLoading,
+      autopilotError: model.planningAutopilotStatusError,
       onSelectModelRoute: { option in
         Task { _ = await model.selectDefaultProvider(option.providerId) }
         BotStreamStore.shared.markResolved(

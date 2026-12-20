@@ -5,8 +5,52 @@ struct BotInlineAutopilotBody: View {
   let context: BotInlineCardContext
 
   @State private var busyRequirementId: String?
+  @State private var isRefreshing = false
   @State private var notice: String?
   @Environment(\.forgeTheme) private var theme
+
+  private static let terminalStates: Set<String> = [
+    "completed", "done", "closed", "cancelled", "canceled", "archived", "accepted", "verified", "released",
+  ]
+
+  static func buildTaskRows(
+    records: [ForgeRecord],
+    statuses: [String: AutopilotStatusDetail]
+  ) -> [BotAutopilotTaskRow] {
+    let requirements = records.filter { $0.kind == .requirement }
+    let openRequirements = requirements.filter { record in
+      if let archivedAt = record.archivedAt, !archivedAt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return false
+      }
+      let normalizedTask = (record.taskStatus ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let normalizedState = record.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      return !terminalStates.contains(normalizedTask) && !terminalStates.contains(normalizedState)
+    }
+    let candidates = openRequirements.isEmpty ? requirements : openRequirements
+    return candidates.enumerated().sorted { lhs, rhs in
+      let lhsRank = sortRank(record: lhs.element, status: statuses[lhs.element.recordId])
+      let rhsRank = sortRank(record: rhs.element, status: statuses[rhs.element.recordId])
+      if lhsRank != rhsRank { return lhsRank < rhsRank }
+      return lhs.offset < rhs.offset
+    }.map { _, record in
+      BotAutopilotTaskRow(
+        requirementId: record.recordId,
+        title: record.title.isEmpty ? record.recordId : record.title,
+        taskStatus: record.taskStatus ?? record.state,
+        autopilot: statuses[record.recordId]
+      )
+    }
+  }
+
+  private static func sortRank(record: ForgeRecord, status: AutopilotStatusDetail?) -> Int {
+    if status?.runtimeActive == true { return 0 }
+    if status?.checkpointPlanId != nil { return 1 }
+    if status?.runStatus == "paused" || status?.requiresReapproval == true { return 2 }
+    let state = (record.taskStatus ?? record.state).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if ["in_progress", "active", "running", "executing"].contains(state) { return 3 }
+    if ["planned", "open", "ready", "todo"].contains(state) { return 4 }
+    return 5
+  }
 
   private var detectedBlocker: String? {
     for task in context.autopilotTasks {
@@ -90,14 +134,31 @@ struct BotInlineAutopilotBody: View {
         Text(notice)
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.secondary.color)
+      } else if let err = context.autopilotError, !err.isEmpty {
+        Text(err)
+          .font(.system(size: 11))
+          .foregroundStyle(theme.semantic.decision.color)
+          .fixedSize(horizontal: false, vertical: true)
       }
 
       HStack(spacing: 8) {
-        Button(L10n.t("common.refresh")) {
-          Task { await context.onRefreshAutopilot() }
+        Button {
+          guard !isRefreshing else { return }
+          isRefreshing = true
+          Task {
+            await context.onRefreshAutopilot()
+            isRefreshing = false
+          }
+        } label: {
+          HStack(spacing: 5) {
+            if isRefreshing || context.autopilotLoading {
+              ProgressView().controlSize(.mini)
+            }
+            Text(L10n.t("common.refresh"))
+          }
         }
         .buttonStyle(.forgeSecondary)
-        .disabled(context.autopilotLoading || !context.hasActiveCheckout)
+        .disabled(isRefreshing || context.autopilotLoading || !context.hasActiveCheckout)
 
         Button(L10n.t("botInlineCard.autopilot.openTasksPage")) {
           context.onOpenTasksPage()
@@ -107,7 +168,9 @@ struct BotInlineAutopilotBody: View {
     }
     .task {
       if context.hasActiveCheckout {
+        isRefreshing = true
         await context.onRefreshAutopilot()
+        isRefreshing = false
       }
     }
   }

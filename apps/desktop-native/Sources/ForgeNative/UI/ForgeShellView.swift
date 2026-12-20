@@ -456,7 +456,7 @@ struct ForgeShellView: View {
         isBrowserOpen: rightRailPane == .browser || destination == .browser,
         activeSubsystemId: activeSubsystemId,
         enabledSubsystems: enabledSubsystems,
-        pendingDecisionCount: model.cachedPendingDecisionCards.count,
+        pendingDecisionCount: model.totalPendingDecisionCount(forBot: model.selectedBotId),
         runningCount: model.cachedGlobalRunningCount,
         libraryExpanded: $libraryExpanded,
         onSelectDestination: selectDestination,

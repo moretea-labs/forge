@@ -2,6 +2,27 @@ import Foundation
 
 @MainActor
 extension NativeWorkspace {
+  nonisolated static func chunkRequirementIds(_ ids: [String], batchSize: Int = 80) -> [[String]] {
+    let clampedSize = max(1, min(batchSize, 100))
+    var seen = Set<String>()
+    var unique: [String] = []
+    unique.reserveCapacity(ids.count)
+    for raw in ids {
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+      unique.append(trimmed)
+    }
+    guard !unique.isEmpty else { return [] }
+    var chunks: [[String]] = []
+    var start = 0
+    while start < unique.count {
+      let end = min(start + clampedSize, unique.count)
+      chunks.append(Array(unique[start..<end]))
+      start = end
+    }
+    return chunks
+  }
+
   func loadPlanningAutopilotStatuses(_ requirementIds: [String]) async {
     guard let repoId = projectRepositoryId, let checkoutId else {
       invalidateAutopilotRequests()
@@ -10,7 +31,8 @@ extension NativeWorkspace {
       return
     }
     let projectId = selectedProjectId
-    guard !requirementIds.isEmpty else {
+    let chunks = Self.chunkRequirementIds(requirementIds, batchSize: 80)
+    guard !chunks.isEmpty else {
       invalidateAutopilotRequests()
       planningAutopilotStatuses = [:]
       planningAutopilotStatusError = nil
@@ -19,79 +41,90 @@ extension NativeWorkspace {
     guard !autopilotLoading, !autopilotControlPending else { return }
     let requestGeneration = beginAutopilotRequest()
     let contextGeneration = projectContextGeneration
-    do {
-      let value = try await ForgeBridge.request(
-        "read_project_autopilot_statuses",
-        [
-          "repoId": repoId,
-          "checkoutId": checkoutId,
-          "requirementIds": requirementIds,
-        ])
-      guard
-        autopilotRequestIsCurrent(
-          requestGeneration, repoId: repoId, checkoutId: checkoutId,
-          contextGeneration: contextGeneration
-        )
-      else { return }
-      let raw = value["statuses"] as? [String: Any] ?? [:]
-      var failed: [(String, String)] = []
-      var next: [String: AutopilotStatusDetail] = [:]
-      for requirementId in requirementIds {
-        guard let dictionary = raw[requirementId] as? [String: Any] else {
-          failed.append((requirementId, L10n.t("workspace.autopilotLoading.emptyState")))
-          continue
-        }
-        let payload = dictionary["data"] as? [String: Any] ?? dictionary
-        if let message = payload["error"] as? String, !message.isEmpty {
-          failed.append((requirementId, message))
-          continue
-        }
-        if let error = payload["error"] as? [String: Any] {
-          let message = error["message"] as? String ?? error["code"] as? String ?? L10n.t("workspace.autopilotLoading.readFailed")
-          failed.append((requirementId, message))
-          continue
-        }
+    var failed: [(String, String)] = []
+    var next: [String: AutopilotStatusDetail] = [:]
+    var batchTransportErrors: [String] = []
+
+    for chunk in chunks {
+      do {
+        let value = try await ForgeBridge.request(
+          "read_project_autopilot_statuses",
+          [
+            "repoId": repoId,
+            "checkoutId": checkoutId,
+            "requirementIds": chunk,
+          ])
         guard
-          let status = Self.autopilotStatusReadbackDetail(
-            dictionary, repoId: repoId, checkoutId: checkoutId, requirementId: requirementId
+          autopilotRequestIsCurrent(
+            requestGeneration, repoId: repoId, checkoutId: checkoutId,
+            contextGeneration: contextGeneration
           )
-        else {
-          failed.append((requirementId, L10n.t("workspace.autopilotLoading.invalidRevisionOrWorkspace")))
-          continue
+        else { return }
+        let raw = value["statuses"] as? [String: Any] ?? [:]
+        for requirementId in chunk {
+          guard let dictionary = raw[requirementId] as? [String: Any] else {
+            failed.append((requirementId, L10n.t("workspace.autopilotLoading.emptyState")))
+            continue
+          }
+          let payload = dictionary["data"] as? [String: Any] ?? dictionary
+          if let message = payload["error"] as? String, !message.isEmpty {
+            failed.append((requirementId, message))
+            continue
+          }
+          if let error = payload["error"] as? [String: Any] {
+            let message = error["message"] as? String ?? error["code"] as? String ?? L10n.t("workspace.autopilotLoading.readFailed")
+            failed.append((requirementId, message))
+            continue
+          }
+          guard
+            let status = Self.autopilotStatusReadbackDetail(
+              dictionary, repoId: repoId, checkoutId: checkoutId, requirementId: requirementId
+            )
+          else {
+            failed.append((requirementId, L10n.t("workspace.autopilotLoading.invalidRevisionOrWorkspace")))
+            continue
+          }
+          next[requirementId] = status
+          resolveAutopilotOutcomeUnknown(
+            projectId: projectId, repoId: repoId, checkoutId: checkoutId, requirementId: requirementId
+          )
+          clearAutopilotOutcomeUnknownMessage(for: requirementId)
         }
-        next[requirementId] = status
-        resolveAutopilotOutcomeUnknown(
-          projectId: projectId, repoId: repoId, checkoutId: checkoutId, requirementId: requirementId
-        )
-        clearAutopilotOutcomeUnknownMessage(for: requirementId)
+      } catch {
+        guard
+          autopilotRequestIsCurrent(
+            requestGeneration, repoId: repoId, checkoutId: checkoutId,
+            contextGeneration: contextGeneration
+          )
+        else { return }
+        batchTransportErrors.append(error.localizedDescription)
       }
-      planningAutopilotStatuses = next
-      if let selectedId = selectedRecord,
-        let selected = records.first(where: { $0.id == selectedId })
-      {
-        let requirementId =
-          selected.kind == .requirement ? selected.recordId : selected.requirementId
-        autopilotStatus = requirementId.flatMap { next[$0] }
-      }
-      if let first = failed.first {
-        let failure =
-          failed.count == 1
-          ? "\(first.0): \(first.1)"
-          : L10n.t("workspace.autopilotLoading.partialRefreshFailed", "\(failed.count)", "\(first.0)", "\(first.1)")
-        planningAutopilotStatusError = failure
-      } else {
-        planningAutopilotStatusError = nil
-      }
-    } catch {
-      guard
-        autopilotRequestIsCurrent(
-          requestGeneration, repoId: repoId, checkoutId: checkoutId,
-          contextGeneration: contextGeneration
-        )
-      else { return }
+    }
+
+    if next.isEmpty, let firstTransportError = batchTransportErrors.first {
       planningAutopilotStatuses = [:]
       autopilotStatus = nil
-      planningAutopilotStatusError = error.localizedDescription
+      planningAutopilotStatusError = firstTransportError
+      return
+    }
+    planningAutopilotStatuses = next
+    if let selectedId = selectedRecord,
+      let selected = records.first(where: { $0.id == selectedId })
+    {
+      let requirementId =
+        selected.kind == .requirement ? selected.recordId : selected.requirementId
+      autopilotStatus = requirementId.flatMap { next[$0] }
+    }
+    if let first = failed.first {
+      let failure =
+        failed.count == 1
+        ? "\(first.0): \(first.1)"
+        : L10n.t("workspace.autopilotLoading.partialRefreshFailed", "\(failed.count)", "\(first.0)", "\(first.1)")
+      planningAutopilotStatusError = failure
+    } else if let firstTransportError = batchTransportErrors.first {
+      planningAutopilotStatusError = firstTransportError
+    } else {
+      planningAutopilotStatusError = nil
     }
   }
 
