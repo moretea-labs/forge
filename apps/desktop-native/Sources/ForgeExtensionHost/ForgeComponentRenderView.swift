@@ -41,7 +41,10 @@ public struct ForgeComponentPayload: Equatable, Sendable {
     guard let data = raw.data(using: .utf8),
       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { return nil }
-    let explicitId = (obj["componentId"] as? String) ?? (obj["id"] as? String)
+    let explicitId =
+      (obj["componentId"] as? String)
+      ?? (obj["id"] as? String)
+      ?? (obj["component"] as? String)
     let id: String
     if let explicitId, !explicitId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       id = explicitId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -60,6 +63,7 @@ public struct ForgeComponentPayload: Equatable, Sendable {
       var remaining = obj
       remaining.removeValue(forKey: "componentId")
       remaining.removeValue(forKey: "id")
+      remaining.removeValue(forKey: "component")
       payloadObj = remaining
     }
     guard

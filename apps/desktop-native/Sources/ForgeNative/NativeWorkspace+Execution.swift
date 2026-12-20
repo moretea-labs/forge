@@ -445,7 +445,7 @@ extension NativeWorkspace {
     guard !enabled.isEmpty else { return nil }
     var lines: [String] = [
       "[Forge Installed Message Components]",
-      "You can directly reuse any installed component below by outputting a fenced ```forge-component JSON block {\"component\":\"<id>\",\"data\":{...}} without needing to fetch the full catalog:",
+      "You can directly reuse any installed component below by outputting a fenced ```forge-component JSON block {\"componentId\":\"<id>\",\"data\":{...}} without needing to fetch the full catalog:",
     ]
     for comp in enabled {
       let keys = extractTemplatePropKeys(from: comp.template)

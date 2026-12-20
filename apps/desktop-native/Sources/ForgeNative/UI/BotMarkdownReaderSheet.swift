@@ -31,13 +31,35 @@ struct BotMarkdownReaderSheet: View {
   @Environment(\.forgeTheme) private var theme
 
   static func hasRichMarkdown(_ text: String) -> Bool {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return false }
-    if trimmed.hasPrefix("# ") || trimmed.hasPrefix("## ") || trimmed.hasPrefix("### ") {
+    let stripped = stripInlineWidgetFences(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !stripped.isEmpty else { return false }
+    if stripped.hasPrefix("# ") || stripped.hasPrefix("## ") || stripped.hasPrefix("### ") {
       return true
     }
     let markers = ["```", "\n# ", "\n## ", "\n### ", "| ---", "|---", "\n- [ ] ", "\n- [x] ", "\n> "]
-    return markers.contains { trimmed.contains($0) }
+    return markers.contains { stripped.contains($0) }
+  }
+
+  private static func stripInlineWidgetFences(_ text: String) -> String {
+    guard text.contains("forge-component") || text.contains("forge-options") else { return text }
+    var output: [String] = []
+    var skipping = false
+    for line in text.components(separatedBy: .newlines) {
+      let clean = line.trimmingCharacters(in: .whitespaces)
+      if !skipping {
+        let lower = clean.lowercased()
+        if lower.hasPrefix("```forge-component") || lower.hasPrefix("~~~forge-component")
+          || lower.hasPrefix("```forge-options") || lower.hasPrefix("~~~forge-options")
+        {
+          skipping = true
+          continue
+        }
+        output.append(line)
+      } else if clean.hasPrefix("```") || clean.hasPrefix("~~~") {
+        skipping = false
+      }
+    }
+    return output.joined(separator: "\n")
   }
 
   /// Counts Markdown ATX headings (`# `, `## `, `### `) outside fenced code blocks.

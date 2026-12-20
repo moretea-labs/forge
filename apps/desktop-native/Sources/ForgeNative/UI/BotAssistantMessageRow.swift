@@ -177,7 +177,7 @@ struct BotAssistantMessageRow: View {
             }
           }
 
-          if hovering || copied {
+          if hovering || copied || isLatestAssistant {
             Button {
               quoteThisMessage()
             } label: {
