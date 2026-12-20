@@ -241,13 +241,11 @@ extension NativeWorkspace {
         let id = selectedThreadId,
         let index = threads.firstIndex(where: { $0.id == id })
       {
-        let userMessage = ChatMessage(role: "user", text: rawTrimmed)
-        threads[index].messages.append(userMessage)
-        persist()
+        let afterMessageId = threads[index].messages.last?.id
         draft = ""
         BotStreamStore.shared.appendLocalCard(
           threadId: id,
-          afterMessageId: userMessage.id,
+          afterMessageId: afterMessageId,
           userPrompt: rawTrimmed,
           match: localMatch
         )
@@ -338,12 +336,10 @@ extension NativeWorkspace {
         let id = selectedThreadId,
         let index = threads.firstIndex(where: { $0.id == id })
       {
-        let userMessage = ChatMessage(role: "user", text: trimmed)
-        threads[index].messages.append(userMessage)
-        persist()
+        let afterMessageId = threads[index].messages.last?.id
         BotStreamStore.shared.appendLocalCard(
           threadId: id,
-          afterMessageId: userMessage.id,
+          afterMessageId: afterMessageId,
           userPrompt: trimmed,
           match: localMatch
         )

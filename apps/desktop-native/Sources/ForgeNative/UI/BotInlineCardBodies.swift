@@ -192,8 +192,29 @@ struct BotInlineCredentialBody: View {
     self.item = item
     self.context = context
     self._showAddForm = State(initialValue: item.autoExpandForm)
-    self._originInput = State(initialValue: item.prefillOrigin ?? "")
+    let initialOrigin = item.prefillOrigin.map(Self.normalizeVaultOrigin) ?? ""
+    self._originInput = State(initialValue: initialOrigin)
     self._accountInput = State(initialValue: item.prefillAccount ?? "")
+  }
+
+  nonisolated static func normalizeVaultOrigin(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return "" }
+    let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+    guard let components = URLComponents(string: candidate),
+      let scheme = components.scheme?.lowercased(),
+      (scheme == "https" || scheme == "http"),
+      let host = components.host?.lowercased(),
+      !host.isEmpty
+    else {
+      return trimmed
+    }
+    if let port = components.port,
+      !((scheme == "https" && port == 443) || (scheme == "http" && port == 80))
+    {
+      return "\(scheme)://\(host):\(port)"
+    }
+    return "\(scheme)://\(host)"
   }
 
   private var isVaultUnlocked: Bool {
@@ -314,7 +335,8 @@ struct BotInlineCredentialBody: View {
 
             HStack(spacing: 8) {
               Button(savingEntry ? L10n.t("bot.vault.saving") : L10n.t("bot.vault.saveToVault")) {
-                let origin = originInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                let origin = Self.normalizeVaultOrigin(originInput)
+                originInput = origin
                 let account = accountInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 let secret = secretInput
                 guard !origin.isEmpty, !account.isEmpty, !secret.isEmpty else {
