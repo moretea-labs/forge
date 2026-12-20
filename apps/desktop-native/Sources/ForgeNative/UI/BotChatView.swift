@@ -383,6 +383,9 @@ struct BotChatView: View {
                   messages: messages,
                   isStreaming: model.isActiveThreadBusy
                 )
+                if !messages.isEmpty || !currentInlineSystemItems.isEmpty {
+                  scrollToStreamTail(proxy, animated: false)
+                }
               }
               .onChange(of: model.selectedThreadId) { nextId in
                 windowModel.sync(
@@ -390,6 +393,9 @@ struct BotChatView: View {
                   messages: messages,
                   isStreaming: model.isActiveThreadBusy
                 )
+                if !messages.isEmpty || !currentInlineSystemItems.isEmpty {
+                  scrollToStreamTail(proxy, animated: false)
+                }
               }
               .onChange(of: messages.count) { _ in
                 windowModel.sync(
@@ -523,9 +529,9 @@ struct BotChatView: View {
     .eraseToAnyPublisher()
   }
 
-  private func scrollToStreamTail(_ proxy: ScrollViewProxy) {
+  private func scrollToStreamTail(_ proxy: ScrollViewProxy, animated: Bool = true) {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-      if reduceMotion {
+      if !animated || reduceMotion {
         proxy.scrollTo("bot-stream-tail", anchor: .bottom)
       } else {
         withAnimation(.easeOut(duration: 0.18)) {

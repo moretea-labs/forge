@@ -40,7 +40,7 @@ struct BotMarkdownReaderSheet: View {
     return markers.contains { stripped.contains($0) }
   }
 
-  private static func stripInlineWidgetFences(_ text: String) -> String {
+  static func stripInlineWidgetFences(_ text: String) -> String {
     guard text.contains("forge-component") || text.contains("forge-options") else { return text }
     var output: [String] = []
     var skipping = false

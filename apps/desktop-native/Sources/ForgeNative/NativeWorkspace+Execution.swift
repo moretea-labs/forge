@@ -410,14 +410,34 @@ extension NativeWorkspace {
     let lines = prompt.components(separatedBy: .newlines)
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty }
+    let raw: String
     if let bodyLine = lines.first(where: { !$0.hasPrefix(">") }) {
-      return String(bodyLine.prefix(46))
+      raw = bodyLine
+    } else if let quoteLine = lines.first {
+      raw = String(quoteLine.drop(while: { $0 == ">" || $0 == " " }))
+    } else {
+      raw = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    if let quoteLine = lines.first {
-      let cleaned = quoteLine.drop(while: { $0 == ">" || $0 == " " })
-      return String(cleaned.prefix(46))
+    return String(compactURLsForTitle(raw).prefix(46))
+  }
+
+  nonisolated private static func compactURLsForTitle(_ text: String) -> String {
+    guard text.contains("://"),
+      let regex = try? NSRegularExpression(pattern: "https?://[^\\s\\)\\]>,]+")
+    else { return text }
+    let ns = text as NSString
+    let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+    guard !matches.isEmpty else { return text }
+    var result = text
+    for match in matches.reversed() {
+      let rawURL = ns.substring(with: match.range)
+      if let host = URLComponents(string: rawURL)?.host, !host.isEmpty,
+        let range = Range(match.range, in: result)
+      {
+        result.replaceSubrange(range, with: host)
+      }
     }
-    return String(prompt.trimmingCharacters(in: .whitespacesAndNewlines).prefix(46))
+    return result
   }
 
   static func turnMayHaveUpdatedExtensions(

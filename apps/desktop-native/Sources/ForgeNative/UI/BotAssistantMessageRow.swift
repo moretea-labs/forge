@@ -266,12 +266,14 @@ struct BotAssistantMessageRow: View {
   }
 
   private func quoteThisMessage() {
-    let cleaned = message.text
+    let withoutWidgets = BotMarkdownReaderSheet.stripInlineWidgetFences(message.text)
+    let cleaned = withoutWidgets
       .components(separatedBy: .newlines)
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty && !$0.hasPrefix("```") && !$0.hasPrefix("~~~") }
       .joined(separator: " ")
-    let snippet = cleaned.isEmpty ? message.text.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+    let fallback = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let snippet = cleaned.isEmpty ? fallback : cleaned
     model.composerState.quoteDecision(
       BotQuotedDecision(
         id: "msg:\(message.id)",
