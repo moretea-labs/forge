@@ -406,9 +406,9 @@ struct AgentSessionView: View {
             )
             guard windowModel.isAnchoredToTail || isThreadRunning else { return }
             if isThreadRunning {
-              proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
+              proxy.scrollTo("streaming", anchor: .bottom)
             } else if let lastId = messages.last?.id {
-              proxy.scrollTo(AnyHashable(lastId), anchor: .bottom)
+              proxy.scrollTo(lastId, anchor: .bottom)
             }
           }
           .onReceive(ForgeWindowRouter.shared.routes) { route in
@@ -418,17 +418,17 @@ struct AgentSessionView: View {
           }
           .onChange(of: pendingDecisionCards.count) { count in
             guard count > 0 else { return }
-            proxy.scrollTo(AnyHashable("decisions"), anchor: .bottom)
+            proxy.scrollTo("decisions", anchor: .bottom)
           }
           .onChange(of: isThreadRunning) { isRunning in
             if isRunning {
-              proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
+              proxy.scrollTo("streaming", anchor: .bottom)
             } else if !currentPendingFollowUps.isEmpty {
               Task { await model.drainNextBotFollowUpIfReady() }
             }
           }
           .onChange(of: streamState.liveActivity?.events?.count ?? 0) { _ in
-            if isThreadRunning { proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom) }
+            if isThreadRunning { proxy.scrollTo("streaming", anchor: .bottom) }
           }
         }
       }

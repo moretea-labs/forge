@@ -64,7 +64,9 @@ struct BotInlineSystemCardView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var showsBypassAction: Bool {
-    !item.matchedRule.hasPrefix("hero:") && !item.matchedRule.hasPrefix("action:")
+    !item.matchedRule.hasPrefix("hero:")
+      && !item.matchedRule.hasPrefix("action:")
+      && !item.matchedRule.hasPrefix("rpc:")
   }
 
   private var isCollapsedResolved: Bool {
@@ -216,7 +218,7 @@ struct BotInlineSystemCardView: View {
     case .appearanceAndButtonColor:
       BotInlineAppearanceBody(onMarkResolved: context.onMarkResolved)
     case .credentialVault:
-      BotInlineCredentialBody(context: context)
+      BotInlineCredentialBody(item: item, context: context)
     case .scheduleOverview:
       BotInlineScheduleBody(context: context)
     case .workflowCatalog:

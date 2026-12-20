@@ -58,7 +58,10 @@ final class BotStreamStore: ObservableObject {
     afterMessageId: String?,
     userPrompt: String,
     match: BotLocalIntentMatch,
-    retryPromptOnResolve: String? = nil
+    retryPromptOnResolve: String? = nil,
+    autoExpandForm: Bool = false,
+    prefillOrigin: String? = nil,
+    prefillAccount: String? = nil
   ) -> BotInlineSystemItem {
     let item = BotInlineSystemItem(
       id: "bot-card-\(UUID().uuidString)",
@@ -69,7 +72,10 @@ final class BotStreamStore: ObservableObject {
       matchedRule: match.matchedRule,
       isExplicitSlashCommand: match.isExplicitSlashCommand,
       createdAt: Date(),
-      retryPromptOnResolve: retryPromptOnResolve
+      retryPromptOnResolve: retryPromptOnResolve,
+      autoExpandForm: autoExpandForm,
+      prefillOrigin: prefillOrigin,
+      prefillAccount: prefillAccount
     )
     inlineItemsByThread[threadId, default: []].append(item)
     heroTransitionedThreadIds.insert(threadId)

@@ -179,6 +179,9 @@ struct BotInlineSystemItem: Identifiable, Equatable, Sendable {
   var isCollapsed: Bool = false
   var resolvedSummary: String? = nil
   var retryPromptOnResolve: String? = nil
+  var autoExpandForm: Bool = false
+  var prefillOrigin: String? = nil
+  var prefillAccount: String? = nil
 }
 
 extension NativeWorkspace {

@@ -275,7 +275,7 @@ final class ConversationWindowModel: ObservableObject {
 
     DispatchQueue.main.async {
       withAnimation(.easeOut(duration: 0.16)) {
-        scrollProxy.scrollTo(AnyHashable(node.id), anchor: .center)
+        scrollProxy.scrollTo(node.id, anchor: .center)
       }
     }
 
@@ -304,7 +304,7 @@ final class ConversationWindowModel: ObservableObject {
   func jumpToMessageId(_ targetId: String, in messages: [ChatMessage], scrollProxy: ScrollViewProxy) {
     guard let idx = messages.firstIndex(where: { $0.id == targetId }) else { return }
     if loadedRange.contains(idx) {
-      scrollProxy.scrollTo(AnyHashable(targetId), anchor: .center)
+      scrollProxy.scrollTo(targetId, anchor: .center)
     } else {
       let node = ConversationKeyNode(
         id: targetId,
@@ -335,7 +335,7 @@ final class ConversationWindowModel: ObservableObject {
     )
     if let anchorId, let scrollProxy {
       DispatchQueue.main.async {
-        scrollProxy.scrollTo(AnyHashable(anchorId), anchor: .top)
+        scrollProxy.scrollTo(anchorId, anchor: .top)
       }
     }
   }
@@ -376,7 +376,7 @@ final class ConversationWindowModel: ObservableObject {
     )
     if let lastMessageId {
       DispatchQueue.main.async {
-        scrollProxy.scrollTo(AnyHashable(lastMessageId), anchor: .bottom)
+        scrollProxy.scrollTo(lastMessageId, anchor: .bottom)
       }
     }
   }

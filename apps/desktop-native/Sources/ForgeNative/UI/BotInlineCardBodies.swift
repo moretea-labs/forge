@@ -176,16 +176,25 @@ struct BotInlineWorkflowBody: View {
 }
 
 struct BotInlineCredentialBody: View {
+  let item: BotInlineSystemItem
   let context: BotInlineCardContext
   @State private var togglingRef: String?
-  @State private var showAddForm = false
-  @State private var originInput = ""
-  @State private var accountInput = ""
+  @State private var showAddForm: Bool
+  @State private var originInput: String
+  @State private var accountInput: String
   @State private var secretInput = ""
   @State private var authorizeOnSave = true
   @State private var savingEntry = false
   @State private var localFeedback: String?
   @Environment(\.forgeTheme) private var theme
+
+  init(item: BotInlineSystemItem, context: BotInlineCardContext) {
+    self.item = item
+    self.context = context
+    self._showAddForm = State(initialValue: item.autoExpandForm)
+    self._originInput = State(initialValue: item.prefillOrigin ?? "")
+    self._accountInput = State(initialValue: item.prefillAccount ?? "")
+  }
 
   private var isVaultUnlocked: Bool {
     context.localVaultStatus?.unlocked == true

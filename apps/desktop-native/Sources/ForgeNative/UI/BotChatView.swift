@@ -364,16 +364,16 @@ struct BotChatView: View {
                 )
                 guard windowModel.isAnchoredToTail || model.isActiveThreadBusy else { return }
                 if model.isActiveThreadBusy {
-                  proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
+                  proxy.scrollTo("streaming", anchor: .bottom)
                 } else if let lastId = messages.last?.id {
-                  proxy.scrollTo(AnyHashable(lastId), anchor: .bottom)
+                  proxy.scrollTo(lastId, anchor: .bottom)
                 }
               }
               .onChange(of: currentInlineSystemItems.count) { _ in
                 guard let lastCardId = currentInlineSystemItems.last?.id else { return }
-                DispatchQueue.main.async {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                   withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                    proxy.scrollTo(AnyHashable(lastCardId), anchor: .bottom)
+                    proxy.scrollTo(lastCardId, anchor: .bottom)
                   }
                 }
               }
@@ -384,18 +384,18 @@ struct BotChatView: View {
               }
               .onChange(of: currentPendingDecisionCards.count) { count in
                 guard count > 0 else { return }
-                proxy.scrollTo(AnyHashable("decisions"), anchor: .bottom)
+                proxy.scrollTo("decisions", anchor: .bottom)
               }
               .onChange(of: model.isActiveThreadBusy) { activeBusy in
                 if activeBusy {
-                  proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
+                  proxy.scrollTo("streaming", anchor: .bottom)
                 } else if !model.activePendingBotFollowUps.isEmpty {
                   Task { await model.drainNextBotFollowUpIfReady() }
                 }
               }
               .onChange(of: model.activePendingBotFollowUps.count) { _ in
                 guard let last = model.activePendingBotFollowUps.last else { return }
-                proxy.scrollTo(AnyHashable("queued-\(last.id)"), anchor: .bottom)
+                proxy.scrollTo("queued-\(last.id)", anchor: .bottom)
               }
             }
           }

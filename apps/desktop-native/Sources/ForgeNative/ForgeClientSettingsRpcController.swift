@@ -23,6 +23,8 @@ final class ForgeClientSettingsRpcController {
       return try await applySettingsUpdate(params)
     case "settings.navigate":
       return applyNavigation(params)
+    case "bot.open_inline_card":
+      return applyOpenInlineCard(params)
     default:
       return nil
     }
@@ -87,7 +89,9 @@ final class ForgeClientSettingsRpcController {
       "permissions": [
         "accessMode": accessMode
       ],
-      "supportedMethods": ["settings.get_all", "settings.update", "settings.navigate"],
+      "supportedMethods": [
+        "settings.get_all", "settings.update", "settings.navigate", "bot.open_inline_card",
+      ],
     ]
   }
 
@@ -299,16 +303,80 @@ final class ForgeClientSettingsRpcController {
     return ["ok": false, "error": "MISSING_NAVIGATION_TARGET"]
   }
 
+  private func applyOpenInlineCard(_ params: [String: Any]) -> [String: Any] {
+    guard let ws = workspace else {
+      return ["ok": false, "error": "WORKSPACE_UNAVAILABLE"]
+    }
+    let rawKind = (params["kind"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let kind: BotInlineCardKind?
+    if let exact = BotInlineCardKind(rawValue: rawKind) {
+      kind = exact
+    } else {
+      switch rawKind.lowercased() {
+      case "vault", "credential", "credentials", "password", "local_vault":
+        kind = .credentialVault
+      case "model", "models":
+        kind = .modelSwitcher
+      case "provider":
+        kind = .providerSetup
+      case "theme", "appearance":
+        kind = .appearanceAndButtonColor
+      case "schedule", "schedules":
+        kind = .scheduleOverview
+      case "workflow", "workflows":
+        kind = .workflowCatalog
+      case "extension", "extensions", "plugins":
+        kind = .extensionCatalog
+      case "usage":
+        kind = .usageSummary
+      default:
+        kind = nil
+      }
+    }
+    guard let resolvedKind = kind else {
+      return ["ok": false, "error": "INVALID_INLINE_CARD_KIND"]
+    }
+    guard let threadId = ws.ensureActiveThreadForBotInlineCard() else {
+      return ["ok": false, "error": "NO_ACTIVE_THREAD"]
+    }
+    let autoExpand = params["autoExpandForm"] as? Bool ?? (resolvedKind == .credentialVault)
+    let origin = (params["origin"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let account = (params["account"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let afterMessageId = ws.thread?.messages.last?.id
+    let card = BotStreamStore.shared.appendLocalCard(
+      threadId: threadId,
+      afterMessageId: afterMessageId,
+      userPrompt: resolvedKind.slashCommand,
+      match: BotLocalIntentMatch(
+        kind: resolvedKind,
+        confidence: 1.0,
+        matchedRule: "rpc:bot.open_inline_card",
+        isExplicitSlashCommand: false
+      ),
+      autoExpandForm: autoExpand,
+      prefillOrigin: (origin?.isEmpty == false) ? origin : nil,
+      prefillAccount: (account?.isEmpty == false) ? account : nil
+    )
+    return [
+      "ok": true,
+      "cardId": card.id,
+      "kind": resolvedKind.rawValue,
+      "autoExpandForm": autoExpand,
+    ]
+  }
+
   /// Concise runtime capability hint injected into Bot turns so natural-language
   /// instructions can inspect or modify any Forge system setting via loopback JSON-RPC.
   static func runtimeCapabilityHint() -> String? {
     guard ForgeBrowserStore.shared.rpcPort != nil else { return nil }
     return """
     [Forge Client Settings RPC]
-    You can read or modify any Forge desktop setting or navigate pages directly via the local authenticated JSON-RPC 2.0 server. Read JSON keys "endpoint" and "token" from ~/.forge/runtime/client-browser-host.json and POST JSON-RPC 2.0 to <endpoint> with header "Authorization: Bearer <token>":
+    You can read or modify any Forge desktop setting, open native inline cards in the Bot stream, or navigate pages directly via the local authenticated JSON-RPC 2.0 server. Read JSON keys "endpoint" and "token" from ~/.forge/runtime/client-browser-host.json and POST JSON-RPC 2.0 to <endpoint> with header "Authorization: Bearer <token>":
     - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, preferEmbeddedBrowser, mascotStyle, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode: "request"|"full_access").
     - settings.update: accepts any subset of { clientMode: "bot"|"agent", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, preferEmbeddedBrowser: bool, mascotStyle: string, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "request"|"full_access" }.
     - settings.navigate: accepts { destination: "bot"|"requirements"|"workflows"|"project"|"browser"|"knowledge"|"plugins"|"settings", settingsTab?: string, browserAction?: "toggle"|"full"|"open"|"close", url?: string }.
+    - bot.open_inline_card: opens a native interactive card directly inside the current Bot chat stream. Accepts { kind: "credentialVault"|"modelSwitcher"|"providerSetup"|"appearanceAndButtonColor"|"scheduleOverview"|"workflowCatalog"|"extensionCatalog"|"usageSummary", autoExpandForm?: bool, origin?: string, account?: string }.
+    SECURITY RULE: Whenever the user asks in natural language to save, update, or enter a website account/password or API secret, NEVER ask them to type plaintext passwords into chat — call bot.open_inline_card with { "kind": "credentialVault", "autoExpandForm": true, "origin": <site if known>, "account": <account if known> } so the native macOS Keychain SecureField form appears inline in the Bot stream, and tell them to enter the password directly inside that card.
     When the user asks in natural language to inspect or change any Forge setting (including workspace isolation policy, theme, language, mode, model routing, or permissions), call this RPC directly and report the confirmed result.
     """
   }
