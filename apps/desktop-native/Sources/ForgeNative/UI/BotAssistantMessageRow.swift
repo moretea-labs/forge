@@ -129,6 +129,35 @@ struct BotAssistantMessageRow: View {
           RoundedRectangle(cornerRadius: 16, style: .continuous)
             .strokeBorder(theme.strokes.hairline.color.opacity(0.85), lineWidth: 0.5)
         )
+        .contextMenu {
+          Button {
+            quoteThisMessage()
+          } label: {
+            Label(L10n.t("bot.decision.quoteReply"), systemImage: "arrowshape.turn.up.left")
+          }
+          Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(message.text, forType: .string)
+            copied = true
+            Task {
+              try? await Task.sleep(for: .seconds(1.5))
+              copied = false
+            }
+          } label: {
+            Label(L10n.t("agentMessageRow.copy"), systemImage: "doc.on.doc")
+          }
+          Button(action: openInDocumentWorkspace) {
+            Label(L10n.t("docWorkspace.openInWorkspace"), systemImage: "doc.richtext")
+          }
+          Button {
+            let actId = BotLiveFeedbackProjection.attributedActivityId(for: message)
+            ForgeWindowRouter.shared.send(
+              .openActivityPanel(
+                ForgeActivityOpenRequest(itemId: actId, sourceMessageId: message.id)))
+          } label: {
+            Label(L10n.t("activityCorner.viewInActivity"), systemImage: "clock.arrow.circlepath")
+          }
+        }
 
         let messageActivityId = BotLiveFeedbackProjection.attributedActivityId(for: message)
         let completedSummary = BotLiveFeedbackProjection.completedSummaryLine(for: message)

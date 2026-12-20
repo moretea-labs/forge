@@ -1,3 +1,4 @@
+import ForgeExtensionHost
 import Foundation
 
 /// Lightweight metadata-only index entry for a conversation thread.
@@ -138,6 +139,12 @@ struct ThreadPersistenceSnapshot: Sendable {
   let deletedThreadIds: Set<String>
 }
 
+struct ExtensionCatalogDiskSnapshot: Codable, Sendable {
+  let entries: [ForgeExtensionRegistryEntry]
+  let components: [ForgeComponentManifest]
+  let subsystems: [ForgeSubsystemManifest]
+}
+
 actor ThreadPersistenceActor {
   static let shared = ThreadPersistenceActor()
 
@@ -180,6 +187,17 @@ actor ThreadPersistenceActor {
     try indexData.write(to: snapshot.storeURL, options: .atomic)
     ThreadSQLiteIndexStore.applySnapshot(snapshot)
     latestAppliedSequenceByStore[storeKey] = snapshot.sequence
+  }
+
+  /// Persists the latest extension catalog snapshot off the main actor for instant cold-start hydration.
+  func persistExtensionCatalog(_ snapshot: ExtensionCatalogDiskSnapshot, to url: URL) {
+    try? FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    if let encoded = try? JSONEncoder().encode(snapshot) {
+      try? encoded.write(to: url, options: .atomic)
+    }
   }
 
   /// Resets sequence tracking for a given store URL (used by tests reusing temp paths).
@@ -372,6 +390,11 @@ enum ThreadStorageEngine {
       quarantinedCorruptStoreURL: quarantined,
       recoveryErrorMessage: note
     )
+  }
+
+  static func loadExtensionCatalog(from url: URL) -> ExtensionCatalogDiskSnapshot? {
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return try? JSONDecoder().decode(ExtensionCatalogDiskSnapshot.self, from: data)
   }
 
   static func loadMessages(threadId: String, storeURL: URL) -> [ChatMessage]? {

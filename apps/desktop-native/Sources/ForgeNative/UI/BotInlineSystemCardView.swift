@@ -10,6 +10,14 @@ struct BotModelRouteOption: Identifiable, Equatable {
   let cooldownSeconds: Int?
 }
 
+struct BotAutopilotTaskRow: Identifiable {
+  let requirementId: String
+  let title: String
+  let taskStatus: String?
+  let autopilot: AutopilotStatusDetail?
+  var id: String { requirementId }
+}
+
 struct BotInlineCardContext {
   let botName: String
   let mascotStyle: ForgeBotMascotStyle
@@ -26,6 +34,9 @@ struct BotInlineCardContext {
   let schedulesLoading: Bool
   let workflows: [WorkflowCatalogItem]
   let extensions: [ForgeExtensionRegistryEntry]
+  let hasActiveCheckout: Bool
+  let autopilotTasks: [BotAutopilotTaskRow]
+  let autopilotLoading: Bool
   let onSelectModelRoute: (BotModelRouteOption) -> Void
   let onSaveQuickProvider: (String, String, String, String, String?) async -> String?
   let onCheckCodexStatus: () async -> Void
@@ -46,6 +57,10 @@ struct BotInlineCardContext {
   let onToggleExtension: (ForgeExtensionRegistryEntry) async -> Void
   let onOpenExtensions: () -> Void
   let onOpenUsage: () -> Void
+  let onRefreshAutopilot: () async -> Void
+  let onControlAutopilot: (String, String) async -> String?
+  let onOpenModelSwitcherInline: () -> Void
+  let onOpenTasksPage: () -> Void
   let onBypassToLLM: () -> Void
   let onReopen: () -> Void
   let onCollapse: () -> Void
@@ -242,6 +257,8 @@ struct BotInlineSystemCardView: View {
       BotInlineExtensionBody(context: context)
     case .usageSummary:
       BotInlineUsageBody(context: context)
+    case .autopilotControl:
+      BotInlineAutopilotBody(context: context)
     }
   }
 }
@@ -276,6 +293,17 @@ extension NativeWorkspace {
       )
     }
 
+    let autopilotRows: [BotAutopilotTaskRow] = model.records
+      .filter { $0.kind == .requirement }
+      .map { record in
+        BotAutopilotTaskRow(
+          requirementId: record.recordId,
+          title: record.title.isEmpty ? record.recordId : record.title,
+          taskStatus: record.state,
+          autopilot: model.planningAutopilotStatuses[record.recordId]
+        )
+      }
+
     return BotInlineCardContext(
       botName: model.activeBot.name,
       mascotStyle: model.activeBotMascotStyle,
@@ -292,6 +320,9 @@ extension NativeWorkspace {
       schedulesLoading: model.schedulesReadLoading,
       workflows: model.workflowCatalog,
       extensions: model.extensionHost.entries,
+      hasActiveCheckout: model.repoId != nil && model.checkoutId != nil,
+      autopilotTasks: autopilotRows,
+      autopilotLoading: model.autopilotLoading,
       onSelectModelRoute: { option in
         Task { _ = await model.selectDefaultProvider(option.providerId) }
         BotStreamStore.shared.markResolved(
@@ -424,6 +455,37 @@ extension NativeWorkspace {
       },
       onOpenUsage: {
         ForgeWindowRouter.shared.openSettings(.usage)
+      },
+      onRefreshAutopilot: {
+        if model.records.filter({ $0.kind == .requirement }).isEmpty,
+          let loaded = try? await model.readPlanningRecords(
+            projectId: model.selectedProjectId,
+            repoId: model.repoId
+          )
+        {
+          model.records = loaded
+        }
+        await model.refreshPlanningAutopilotStatuses()
+      },
+      onControlAutopilot: { requirementId, operation in
+        let ok = await model.executeAutopilotAction(requirementId: requirementId, operation: operation)
+        return ok ? nil : (model.error ?? L10n.t("workspace.autopilot.resultUnconfirmed"))
+      },
+      onOpenModelSwitcherInline: {
+        _ = BotStreamStore.shared.appendLocalCard(
+          threadId: item.threadId,
+          afterMessageId: item.afterMessageId,
+          userPrompt: "/model",
+          match: BotLocalIntentMatch(
+            kind: .modelSwitcher,
+            confidence: 1.0,
+            matchedRule: "action:autopilot_switch_model",
+            isExplicitSlashCommand: true
+          )
+        )
+      },
+      onOpenTasksPage: {
+        ForgeWindowRouter.shared.navigate(to: DetaillessDestination.requirements)
       },
       onBypassToLLM: {
         Task { await model.bypassLocalIntentAndSend(item) }

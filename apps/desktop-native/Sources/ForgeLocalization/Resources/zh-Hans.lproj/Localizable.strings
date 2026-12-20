@@ -2504,5 +2504,17 @@
 "bot.vault.savedLocalFeedback" = "已安全保存 %@（%@）到本地加密凭据库。";
 "bot.vault.savedResolvedSummary" = "已安全保存站点凭据：%@（%@）";
 "bot.vault.saveFailedFallback" = "保存失败，请检查站点格式（需 https://）。";
+"bot.intent.autopilot.title" = "自动持续推进";
+"bot.intent.autopilot.fullTitle" = "自动持续推进 (Autopilot)";
+"bot.intent.autopilot.description" = "查看当前项目任务推进状态、授权启动、暂停或处理阻塞";
+"botInlineCard.autopilot.noProject" = "当前尚未关联项目工作区，请先选择项目或工作区后再使用自动持续推进。";
+"botInlineCard.autopilot.noTasks" = "当前项目下暂无可推进的需求任务。";
+"botInlineCard.autopilot.loading" = "正在核对 Autopilot 执行状态…";
+"botInlineCard.autopilot.codexBlockerNotice" = "当前模型「ChatGPT · Codex」暂不支持后台持续推进，请切换至支持 API 密钥的模型服务。";
+"botInlineCard.autopilot.managedCredBlockerNotice" = "当前受管凭据线路暂不支持后台持续推进，请切换至本地直连 API 密钥配置。";
+"botInlineCard.autopilot.switchModelAction" = "切换模型";
+"botInlineCard.autopilot.openTasksPage" = "打开任务面板 →";
+"botInlineCard.autopilot.actionSucceeded" = "已对「%@」执行：%@";
+"botChatEmpty.tooltipQuoteDecision" = "点击引用到输入框回复你的决定";
 
 "common.cancel" = "取消";

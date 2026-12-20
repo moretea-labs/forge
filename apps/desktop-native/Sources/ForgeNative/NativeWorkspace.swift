@@ -195,6 +195,7 @@ final class NativeWorkspace: ObservableObject {
       self.store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ForgeNative/conversations.json")
     }
+    hydrateExtensionCatalogCacheIfAvailable()
     executionRegistrySyncCancellable = executionRegistry.$runningThreadIds
       .removeDuplicates()
       .dropFirst()

@@ -83,7 +83,10 @@ struct ChatThread: Codable, Identifiable {
   var isPinned: Bool? = nil
   var cachedMessageCount: Int? = nil
   var cachedLastMessagePreview: String? = nil
+  var displayMessageCount: Int {
+    messages.isEmpty ? (cachedMessageCount ?? 0) : messages.count
+  }
   var hasMessages: Bool {
-    !messages.isEmpty || (cachedMessageCount ?? 0) > 0
+    displayMessageCount > 0
   }
 }

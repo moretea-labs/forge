@@ -44,7 +44,7 @@ extension BotChatView {
               BotThreadHistoryPopover.ThreadRow(
                 id: t.id,
                 title: t.title,
-                messageCount: t.messages.count,
+                messageCount: t.displayMessageCount,
                 isCurrent: t.id == model.selectedThreadId,
                 isPinned: t.isPinned == true
               )

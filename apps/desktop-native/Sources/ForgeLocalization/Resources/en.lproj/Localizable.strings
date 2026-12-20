@@ -2504,5 +2504,17 @@
 "bot.vault.savedLocalFeedback" = "Saved %@ (%@) to local encrypted vault.";
 "bot.vault.savedResolvedSummary" = "Saved site credential: %@ (%@)";
 "bot.vault.saveFailedFallback" = "Save failed. Check site URL format (https:// required).";
+"bot.intent.autopilot.title" = "Autopilot";
+"bot.intent.autopilot.fullTitle" = "Autopilot Control";
+"bot.intent.autopilot.description" = "Inspect task Autopilot status, authorize & start, pause, or resolve blockers";
+"botInlineCard.autopilot.noProject" = "No project workspace linked yet. Select a project workspace first to use Autopilot.";
+"botInlineCard.autopilot.noTasks" = "No requirements available for Autopilot in this project.";
+"botInlineCard.autopilot.loading" = "Checking Autopilot status…";
+"botInlineCard.autopilot.codexBlockerNotice" = "ChatGPT · Codex does not support background Autopilot yet. Switch to an API-key model provider.";
+"botInlineCard.autopilot.managedCredBlockerNotice" = "Managed credential routes do not support background Autopilot yet. Switch to a direct API-key profile.";
+"botInlineCard.autopilot.switchModelAction" = "Switch Model";
+"botInlineCard.autopilot.openTasksPage" = "Open Tasks →";
+"botInlineCard.autopilot.actionSucceeded" = "Applied %2$@ to \"%1$@\"";
+"botChatEmpty.tooltipQuoteDecision" = "Click to quote in the composer and reply with your decision";
 
 "common.cancel" = "Cancel";

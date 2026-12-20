@@ -24,6 +24,21 @@ private struct LossyDecodableArray<Element: Decodable>: Decodable {
 
 @MainActor
 extension NativeWorkspace {
+  private var extensionCatalogCacheURL: URL {
+    store.deletingLastPathComponent().appendingPathComponent("extension-catalog-cache.json")
+  }
+
+  func hydrateExtensionCatalogCacheIfAvailable() {
+    guard extensionHost.entries.isEmpty,
+      let cached = ThreadStorageEngine.loadExtensionCatalog(from: extensionCatalogCacheURL)
+    else { return }
+    extensionHost.applyCatalog(
+      entries: cached.entries,
+      components: cached.components,
+      subsystems: cached.subsystems
+    )
+  }
+
   @discardableResult
   func refreshExtensionCatalog() async -> Bool? {
     guard !extensionCatalogLoading else { return nil }
@@ -47,6 +62,15 @@ extension NativeWorkspace {
         components: components,
         subsystems: subsystems
       )
+      let cacheURL = extensionCatalogCacheURL
+      let snapshot = ExtensionCatalogDiskSnapshot(
+        entries: entries,
+        components: components,
+        subsystems: subsystems
+      )
+      Task.detached(priority: .utility) {
+        await ThreadPersistenceActor.shared.persistExtensionCatalog(snapshot, to: cacheURL)
+      }
       return true
     } catch {
       // Preserve the last catalog but let callers distinguish failure from an empty result.

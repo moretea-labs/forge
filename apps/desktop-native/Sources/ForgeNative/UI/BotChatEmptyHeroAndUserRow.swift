@@ -21,6 +21,7 @@ struct BotEmptyHeroView: View {
   var waitingDecisionTasks: [DetaillessActivityItem] = []
   let onSelectStarter: (String) -> Void
   let onSendStarter: (String) -> Void
+  var onQuoteDecisionCard: ((DetaillessInboxDedupeItem) -> Void)? = nil
   var onHandleWaitingTask: ((DetaillessActivityItem) -> Void)? = nil
   let onOpenProviderSetup: () -> Void
 
@@ -61,7 +62,7 @@ struct BotEmptyHeroView: View {
           symbol: "checkmark.circle",
           title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"),
           prompt: L10n.t("botChatEmpty.promptReviewPending", "\(title)"),
-          autoSend: true
+          autoSend: onQuoteDecisionCard == nil
         )
       )
     }
@@ -149,8 +150,14 @@ struct BotEmptyHeroView: View {
       ForgeFlowLayout(alignment: .center, spacing: 8) {
         ForEach(starterSuggestions) { item in
           let hovering = hoveredStarterId == item.id
+          let isDecisionChip = item.id.hasPrefix("decision-")
           Button {
-            if item.id.hasPrefix("waiting-task-"),
+            if isDecisionChip,
+              let card = pendingDecisionCards.first(where: { "decision-\($0.id)" == item.id }),
+              let onQuoteDecisionCard
+            {
+              onQuoteDecisionCard(card)
+            } else if item.id.hasPrefix("waiting-task-"),
               let task = waitingDecisionTasks.first(where: { "waiting-task-\($0.requirementId)" == item.id }),
               let onHandleWaitingTask
             {
@@ -164,11 +171,11 @@ struct BotEmptyHeroView: View {
             HStack(alignment: .center, spacing: 6) {
               ForgeIcon(systemName: item.symbol, size: ForgeRhythm.compactIconSize)
                 .foregroundStyle(
-                  item.id.hasPrefix("decision-") || item.id.hasPrefix("waiting-task-")
+                  isDecisionChip || item.id.hasPrefix("waiting-task-")
                     ? theme.semantic.decision.color
                     : (hovering ? theme.semantic.accent.color : theme.ink.tertiary.color)
                 )
-              Text(item.autoSend ? item.title : "\(item.title)…")
+              Text((item.autoSend || isDecisionChip) ? item.title : "\(item.title)…")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
                 .lineLimit(1)
@@ -191,7 +198,11 @@ struct BotEmptyHeroView: View {
             .contentShape(Capsule())
           }
           .buttonStyle(.plain)
-          .help(item.autoSend ? L10n.t("botChatEmpty.tooltipSendDirectly") : L10n.t("botChatEmpty.tooltipInsertToInput"))
+          .help(
+            isDecisionChip && onQuoteDecisionCard != nil
+              ? L10n.t("botChatEmpty.tooltipQuoteDecision")
+              : (item.autoSend ? L10n.t("botChatEmpty.tooltipSendDirectly") : L10n.t("botChatEmpty.tooltipInsertToInput"))
+          )
           .onHover { inside in
             hoveredStarterId =
               inside ? item.id : (hoveredStarterId == item.id ? nil : hoveredStarterId)

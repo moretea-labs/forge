@@ -6,6 +6,7 @@ enum BotInlineCardKind: String, CaseIterable, Codable, Sendable {
   case modelSwitcher
   case appearanceAndButtonColor
   case credentialVault
+  case autopilotControl
   case scheduleOverview
   case workflowCatalog
   case extensionCatalog
@@ -17,6 +18,7 @@ enum BotInlineCardKind: String, CaseIterable, Codable, Sendable {
     case .modelSwitcher: return L10n.t("bot.intent.switchModel.subtitle")
     case .appearanceAndButtonColor: return L10n.t("bot.intent.appearance.fullTitle")
     case .credentialVault: return L10n.t("bot.intent.credentials.title")
+    case .autopilotControl: return L10n.t("bot.intent.autopilot.fullTitle")
     case .scheduleOverview: return L10n.t("bot.intent.schedule.title")
     case .workflowCatalog: return L10n.t("bot.intent.workflows.title")
     case .extensionCatalog: return L10n.t("bot.intent.extensions.title")
@@ -30,6 +32,7 @@ enum BotInlineCardKind: String, CaseIterable, Codable, Sendable {
     case .modelSwitcher: return "/model"
     case .appearanceAndButtonColor: return "/theme"
     case .credentialVault: return "/vault"
+    case .autopilotControl: return "/autopilot"
     case .scheduleOverview: return "/schedule"
     case .workflowCatalog: return "/workflow"
     case .extensionCatalog: return "/extensions"
@@ -61,6 +64,12 @@ struct BotLocalIntentMatch: Equatable, Sendable {
 /// or compound instructions are never swallowed by substring or length heuristics.
 enum BotLocalIntentRouter {
   static let builtInCommands: [BotSlashCommandSpec] = [
+    BotSlashCommandSpec(
+      command: "/autopilot",
+      title: L10n.t("bot.intent.autopilot.title"),
+      description: L10n.t("bot.intent.autopilot.description"),
+      kind: .autopilotControl
+    ),
     BotSlashCommandSpec(
       command: "/model",
       title: L10n.t("bot.intent.switchModel.title"),

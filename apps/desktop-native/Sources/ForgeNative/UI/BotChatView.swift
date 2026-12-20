@@ -11,6 +11,7 @@ struct BotChatView: View {
   @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
+  @ObservedObject private var automationStore: AutomationWorkspaceStore
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Binding var sidebarCollapsed: Bool
   @Binding var clientMode: ForgeClientMode
@@ -29,6 +30,7 @@ struct BotChatView: View {
     self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
     self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
+    self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)
     self._sidebarCollapsed = sidebarCollapsed
     self._clientMode = clientMode
@@ -130,6 +132,19 @@ struct BotChatView: View {
                 onSendStarter: { prompt in
                   model.draft = prompt
                   Task { await model.sendOrAppendInBot() }
+                },
+                onQuoteDecisionCard: { card in
+                  let req = card.primaryRequest
+                  model.composerState.quoteDecision(
+                    BotQuotedDecision(
+                      id: req.requestId,
+                      title: req.title,
+                      projectName: nil,
+                      summary: req.summary.isEmpty ? req.actionRequired : req.summary,
+                      requirementId: req.targetRequirementId,
+                      requestId: req.requestId
+                    )
+                  )
                 },
                 onHandleWaitingTask: { task in
                   Task { await model.prepareGlobalTaskConversation(task.requirementId) }
