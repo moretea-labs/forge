@@ -240,9 +240,6 @@ extension NativeWorkspace {
       {
         let userMessage = ChatMessage(role: "user", text: rawTrimmed)
         threads[index].messages.append(userMessage)
-        if threads[index].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          threads[index].title = String(rawTrimmed.prefix(32))
-        }
         persist()
         draft = ""
         BotStreamStore.shared.appendLocalCard(
@@ -340,9 +337,6 @@ extension NativeWorkspace {
       {
         let userMessage = ChatMessage(role: "user", text: trimmed)
         threads[index].messages.append(userMessage)
-        if threads[index].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          threads[index].title = String(trimmed.prefix(32))
-        }
         persist()
         BotStreamStore.shared.appendLocalCard(
           threadId: id,

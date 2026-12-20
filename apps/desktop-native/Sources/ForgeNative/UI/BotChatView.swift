@@ -369,6 +369,14 @@ struct BotChatView: View {
                   proxy.scrollTo(AnyHashable(lastId), anchor: .bottom)
                 }
               }
+              .onChange(of: currentInlineSystemItems.count) { _ in
+                guard let lastCardId = currentInlineSystemItems.last?.id else { return }
+                DispatchQueue.main.async {
+                  withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    proxy.scrollTo(AnyHashable(lastCardId), anchor: .bottom)
+                  }
+                }
+              }
               .onReceive(ForgeWindowRouter.shared.routes) { route in
                 if case .returnToMessage(let targetId) = route, !targetId.isEmpty {
                   windowModel.jumpToMessageId(targetId, in: messages, scrollProxy: proxy)

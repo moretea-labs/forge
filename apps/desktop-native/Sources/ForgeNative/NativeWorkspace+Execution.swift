@@ -168,8 +168,14 @@ extension NativeWorkspace {
         contextPaths: contextPaths.isEmpty ? nil : contextPaths,
         requirementId: previousThread.requirementId, clientTurnId: turnId
       ))
-    if threads[indexAfterLoad].messages.count == 1 {
-      threads[indexAfterLoad].title = String(prompt.prefix(46))
+    if Self.shouldAutoTitleThread(
+      currentTitle: threads[indexAfterLoad].title,
+      botName: activeBot.name
+    ) {
+      let derived = Self.derivedAutoThreadTitle(from: prompt)
+      if !derived.isEmpty {
+        threads[indexAfterLoad].title = derived
+      }
     }
     threads[indexAfterLoad].updatedAt = Date()
     dirtyThreadIds.insert(id)
@@ -382,6 +388,29 @@ extension NativeWorkspace {
       }
       self.error = recoveryNote
     }
+  }
+
+  nonisolated static func shouldAutoTitleThread(currentTitle: String, botName: String) -> Bool {
+    let trimmed = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return true }
+    if trimmed == L10n.t("chat.model.newSession") { return true }
+    if trimmed == botName.trimmingCharacters(in: .whitespacesAndNewlines) { return true }
+    if trimmed.hasPrefix("/") { return true }
+    return false
+  }
+
+  nonisolated static func derivedAutoThreadTitle(from prompt: String) -> String {
+    let lines = prompt.components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    if let bodyLine = lines.first(where: { !$0.hasPrefix(">") }) {
+      return String(bodyLine.prefix(46))
+    }
+    if let quoteLine = lines.first {
+      let cleaned = quoteLine.drop(while: { $0 == ">" || $0 == " " })
+      return String(cleaned.prefix(46))
+    }
+    return String(prompt.trimmingCharacters(in: .whitespacesAndNewlines).prefix(46))
   }
 
   static func turnMayHaveUpdatedExtensions(

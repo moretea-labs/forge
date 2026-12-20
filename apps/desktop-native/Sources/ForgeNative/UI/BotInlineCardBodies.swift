@@ -191,6 +191,28 @@ struct BotInlineCredentialBody: View {
     context.localVaultStatus?.unlocked == true
   }
 
+  private var isVaultAttached: Bool {
+    context.localVaultStatus?.nativeOwnerAttached == true
+  }
+
+  private var vaultStatusText: String {
+    guard let status = context.localVaultStatus else {
+      return context.localVaultLoading
+        ? L10n.t("settings.localVault.checkingStatus")
+        : L10n.t("settings.localVault.disconnected")
+    }
+    if status.unlocked { return L10n.t("settings.localVault.unlocked") }
+    if status.nativeOwnerAttached { return L10n.t("settings.localVault.locked") }
+    return L10n.t("settings.localVault.disconnected")
+  }
+
+  private var vaultStatusTone: ForgeNeutralTone {
+    guard let status = context.localVaultStatus else { return .neutral }
+    if status.unlocked { return .positive }
+    if status.nativeOwnerAttached { return .caution }
+    return .neutral
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       // 1. Local Encrypted Vault (Website accounts / passwords — zero chat plaintext)
@@ -200,22 +222,33 @@ struct BotInlineCredentialBody: View {
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           ForgeMetaBadge(
-            text: isVaultUnlocked ? L10n.t("bot.vault.statusUnlocked") : L10n.t("bot.vault.statusLocked"),
-            tone: isVaultUnlocked ? .positive : .caution,
+            text: vaultStatusText,
+            tone: vaultStatusTone,
             showDot: true
           )
+          if let keychainLabel = context.localVaultStatus?.keychainLabel, !keychainLabel.isEmpty {
+            ForgeMetaBadge(text: keychainLabel, tone: .neutral)
+          }
           Spacer(minLength: 4)
-          Button(isVaultUnlocked ? L10n.t("bot.vault.actionLock") : L10n.t("bot.vault.actionUnlock")) {
-            Task {
-              if isVaultUnlocked {
-                await context.onLockLocalVault()
-              } else {
-                await context.onUnlockLocalVault()
+          if isVaultAttached {
+            Button(isVaultUnlocked ? L10n.t("bot.vault.actionLock") : L10n.t("bot.vault.actionUnlock")) {
+              Task {
+                if isVaultUnlocked {
+                  await context.onLockLocalVault()
+                } else {
+                  await context.onUnlockLocalVault()
+                }
               }
             }
+            .buttonStyle(.forgeSecondary)
+            .disabled(context.localVaultLoading)
+          } else {
+            Button(L10n.t("settings.localVault.refreshStatus")) {
+              Task { await context.onRefreshLocalVault() }
+            }
+            .buttonStyle(.forgeGhost)
+            .disabled(context.localVaultLoading)
           }
-          .buttonStyle(.forgeSecondary)
-          .disabled(context.localVaultLoading)
 
           Button(showAddForm ? L10n.t("bot.vault.toggleCollapseForm") : L10n.t("bot.vault.toggleAddSecure")) {
             showAddForm.toggle()
