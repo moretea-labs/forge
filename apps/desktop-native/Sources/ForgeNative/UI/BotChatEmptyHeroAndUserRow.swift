@@ -259,26 +259,56 @@ struct BotUserMessageRow: View {
             }
           }
 
-          Text(message.text)
-            .font(.system(size: 14))
-            .lineSpacing(3)
-            .foregroundStyle(theme.ink.primary.color)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .background(
-              theme.surfaces.userBubble.color,
-              in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(
-                  theme.semantic.accent.color.opacity(theme.isDark ? 0.20 : 0.10),
-                  lineWidth: 0.5
-                )
-            )
+          let parsed = Self.splitQuotedHeader(from: message.text)
+          VStack(alignment: .leading, spacing: 8) {
+            if !parsed.quoteLines.isEmpty {
+              HStack(alignment: .top, spacing: 8) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                  .fill(theme.semantic.accent.color.opacity(0.8))
+                  .frame(width: 2.5)
+                VStack(alignment: .leading, spacing: 2) {
+                  if let firstLine = parsed.quoteLines.first {
+                    Text(firstLine)
+                      .font(.system(size: 11.5, weight: .semibold))
+                      .foregroundStyle(theme.ink.secondary.color)
+                      .lineLimit(2)
+                  }
+                  if parsed.quoteLines.count > 1 {
+                    Text(parsed.quoteLines.dropFirst().joined(separator: " "))
+                      .font(.system(size: 11))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                      .lineLimit(2)
+                  }
+                }
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 6)
+              .background(
+                theme.surfaces.canvasRecessed.color.opacity(0.75),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+              )
+            }
+            Text(parsed.body.isEmpty ? message.text : parsed.body)
+              .font(.system(size: 14))
+              .lineSpacing(3)
+              .foregroundStyle(theme.ink.primary.color)
+              .multilineTextAlignment(.leading)
+              .fixedSize(horizontal: false, vertical: true)
+              .textSelection(.enabled)
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 11)
+          .background(
+            theme.surfaces.userBubble.color,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+              .strokeBorder(
+                theme.semantic.accent.color.opacity(theme.isDark ? 0.20 : 0.10),
+                lineWidth: 0.5
+              )
+          )
         }
 
         if showAvatar {
@@ -341,6 +371,27 @@ struct BotUserMessageRow: View {
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+  }
+
+  private static func splitQuotedHeader(from text: String) -> (quoteLines: [String], body: String) {
+    let lines = text.components(separatedBy: "\n")
+    var quoteLines: [String] = []
+    var idx = 0
+    while idx < lines.count {
+      let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+      if trimmed.hasPrefix("> ") {
+        quoteLines.append(String(trimmed.dropFirst(2)))
+        idx += 1
+      } else {
+        break
+      }
+    }
+    guard !quoteLines.isEmpty else { return ([], text) }
+    while idx < lines.count && lines[idx].trimmingCharacters(in: .whitespaces).isEmpty {
+      idx += 1
+    }
+    let body = lines[idx...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    return (quoteLines, body)
   }
 }
 

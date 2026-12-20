@@ -289,6 +289,11 @@ struct BotDecisionCardsSection: View {
         Spacer()
 
         Button(L10n.t("bot.decision.quoteReply")) {
+          if compactCollapsedByDefault {
+            withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+              expandedInActiveChat = false
+            }
+          }
           model.composerState.quoteDecision(
             BotQuotedDecision(
               id: req.requestId,
@@ -344,6 +349,11 @@ struct BotDecisionCardsSection: View {
       }
       HStack(spacing: 8) {
         Button(L10n.t("bot.decision.quoteReply")) {
+          if compactCollapsedByDefault {
+            withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+              expandedInActiveChat = false
+            }
+          }
           model.composerState.quoteDecision(
             BotQuotedDecision(
               id: task.requirementId,

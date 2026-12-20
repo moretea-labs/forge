@@ -102,7 +102,8 @@ struct BotChatView: View {
       trailing: {
         botHeaderControls(
           hasMessages: !currentMessages.isEmpty,
-          hasPendingDecisionCards: !currentPendingDecisionCards.isEmpty || !currentWaitingDecisionTasks.isEmpty
+          hasPendingDecisionCards: !currentPendingDecisionCards.isEmpty || !currentWaitingDecisionTasks.isEmpty,
+          sidebarCollapsed: sidebarCollapsed
         )
       },
       content: {
@@ -255,40 +256,21 @@ struct BotChatView: View {
                     }
                   )
 
-                  if windowModel.isAnchoredToTail {
-                    if !currentPendingDecisionCards.isEmpty
-                      || !currentWaitingDecisionTasks.isEmpty
-                      || !botStreamStore.decisionReceipts(forBot: model.selectedBotId).isEmpty
-                    {
-                      BotDecisionCardsSection(
-                        model: model,
-                        botId: model.selectedBotId,
-                        botName: model.activeBot.name,
-                        botMascotStyle: model.activeBotMascotStyle,
-                        pendingDecisionCards: currentPendingDecisionCards,
-                        waitingDecisionTasks: currentWaitingDecisionTasks,
-                        isBotMode: true,
-                        compactCollapsedByDefault: !currentMessages.isEmpty
-                      )
-                      .id("decisions")
-                    }
-
-                    if model.isActiveThreadBusy {
-                      BotStreamingRowView(
-                        botName: model.activeBot.name,
-                        selectReply: { model.draft = $0 },
-                        handleAction: { model.handleExtensionAction(action: $0, payload: $1) },
-                        invoke: {
-                          try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
-                        },
-                        mascotStyle: model.activeBotMascotStyle,
-                        streamState: model.streamState(for: model.selectedThreadId),
-                        extensionHost: extensionHost,
-                        hasPendingDecision: !currentPendingDecisionCards.isEmpty,
-                        namespace: botStageNamespace
-                      )
-                      .id("streaming")
-                    }
+                  if windowModel.isAnchoredToTail && model.isActiveThreadBusy {
+                    BotStreamingRowView(
+                      botName: model.activeBot.name,
+                      selectReply: { model.draft = $0 },
+                      handleAction: { model.handleExtensionAction(action: $0, payload: $1) },
+                      invoke: {
+                        try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
+                      },
+                      mascotStyle: model.activeBotMascotStyle,
+                      streamState: model.streamState(for: model.selectedThreadId),
+                      extensionHost: extensionHost,
+                      hasPendingDecision: !currentPendingDecisionCards.isEmpty,
+                      namespace: botStageNamespace
+                    )
+                    .id("streaming")
                   }
 
                   ForEach(model.activePendingBotFollowUps) { queued in
@@ -318,11 +300,30 @@ struct BotChatView: View {
                     }
                     .id("queued-\(queued.id)")
                   }
+
+                  if windowModel.isAnchoredToTail {
+                    if !currentPendingDecisionCards.isEmpty
+                      || !currentWaitingDecisionTasks.isEmpty
+                      || !botStreamStore.decisionReceipts(forBot: model.selectedBotId).isEmpty
+                    {
+                      BotDecisionCardsSection(
+                        model: model,
+                        botId: model.selectedBotId,
+                        botName: model.activeBot.name,
+                        botMascotStyle: model.activeBotMascotStyle,
+                        pendingDecisionCards: currentPendingDecisionCards,
+                        waitingDecisionTasks: currentWaitingDecisionTasks,
+                        isBotMode: true,
+                        compactCollapsedByDefault: !currentMessages.isEmpty
+                      )
+                      .id("decisions")
+                    }
+                  }
                 }
                 .frame(maxWidth: contentMaxWidth, alignment: .leading)
                 .padding(.horizontal, 24)
                 .padding(.top, 16)
-                .padding(.bottom, 64)
+                .padding(.bottom, 108)
                 .frame(maxWidth: .infinity)
               }
               .overlay(alignment: .leading) {
@@ -444,22 +445,7 @@ struct BotChatView: View {
             }
           )
         }
-        .onReceive(
-          Publishers.MergeMany([
-            model.$threads.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.$selectedThreadId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.$bots.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.$selectedBotId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.$projects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.$semanticProjects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.$selectedProjectId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.$repoId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.$records.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            model.composerState.$text
-              .map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-              .removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
-          ]).receive(on: RunLoop.main)
-        ) { _ in scopeRevision &+= 1 }
+        .onReceive(scopeRevisionPublisher) { _ in scopeRevision &+= 1 }
         .sheet(item: $editingBotSheet) { bot in
           BotEditorSheet(
             input: BotEditorInput(
@@ -476,6 +462,25 @@ struct BotChatView: View {
         }
       }
     )
+  }
+
+  private var scopeRevisionPublisher: AnyPublisher<Void, Never> {
+    Publishers.MergeMany([
+      model.$threads.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.$selectedThreadId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.$bots.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.$selectedBotId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.$projects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.$semanticProjects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.$selectedProjectId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.$repoId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.$records.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+      model.composerState.$text
+        .map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        .removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+    ])
+    .receive(on: RunLoop.main)
+    .eraseToAnyPublisher()
   }
 
   private var composerDock: some View {

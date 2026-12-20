@@ -2502,3 +2502,5 @@
 "bot.vault.savedLocalFeedback" = "Saved %@ (%@) to local encrypted vault.";
 "bot.vault.savedResolvedSummary" = "Saved site credential: %@ (%@)";
 "bot.vault.saveFailedFallback" = "Save failed. Check site URL format (https:// required).";
+
+"common.cancel" = "Cancel";

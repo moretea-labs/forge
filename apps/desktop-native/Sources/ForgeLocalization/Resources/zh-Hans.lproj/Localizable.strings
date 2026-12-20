@@ -2502,3 +2502,5 @@
 "bot.vault.savedLocalFeedback" = "已安全保存 %@（%@）到本地加密凭据库。";
 "bot.vault.savedResolvedSummary" = "已安全保存站点凭据：%@（%@）";
 "bot.vault.saveFailedFallback" = "保存失败，请检查站点格式（需 https://）。";
+
+"common.cancel" = "取消";

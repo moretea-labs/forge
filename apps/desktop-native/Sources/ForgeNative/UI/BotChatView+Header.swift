@@ -5,7 +5,8 @@ extension BotChatView {
 
   func botHeaderControls(
     hasMessages: Bool,
-    hasPendingDecisionCards: Bool
+    hasPendingDecisionCards: Bool,
+    sidebarCollapsed: Bool = true
   ) -> some View {
     let historyThreads = model.activeBotThreads.filter { $0.hasMessages }
     let canStartNewThread = hasMessages || !model.draft.isEmpty
@@ -28,7 +29,7 @@ extension BotChatView {
         .accessibilityIdentifier("bot.header.newThread")
       }
 
-      if !historyThreads.isEmpty {
+      if sidebarCollapsed && !historyThreads.isEmpty {
         ForgeFlatIconButton(
           systemName: "clock",
           helpText: L10n.t("shell.threadHistory")
@@ -62,6 +63,7 @@ extension BotChatView {
 
       BrowserPaneHeaderToggleButton()
 
+      if sidebarCollapsed {
       Button {
         showBotSwitcher.toggle()
       } label: {
@@ -133,6 +135,7 @@ extension BotChatView {
       .accessibilityIdentifier("bot.header.botSwitcher")
       .popover(isPresented: $showBotSwitcher, arrowEdge: .bottom) {
         botSwitcherPopover()
+      }
       }
     }
   }
