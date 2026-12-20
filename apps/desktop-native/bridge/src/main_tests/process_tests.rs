@@ -277,6 +277,46 @@ fn managed_process_receipt_pauses_without_replaying_the_command() {
 }
 
 #[tokio::test]
+async fn await_with_cancel_aborts_pending_wait_immediately_and_ignores_dropped_sender() {
+    // 1. Pre-cancelled (including already-seen) receiver returns None without polling future.
+    let (tx, mut rx) = tokio::sync::watch::channel(false);
+    tx.send(true).unwrap();
+    let _ = *rx.borrow_and_update();
+    let polled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let polled_clone = polled.clone();
+    let res = await_with_cancel(&rx, async move {
+        polled_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+        42
+    }).await;
+    assert_eq!(res, None);
+    assert!(!polled.load(std::sync::atomic::Ordering::SeqCst));
+
+    // 2. In-flight wait cancels promptly when receiver flips true (well under 10s).
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let started = tokio::time::Instant::now();
+    let cancel_task = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        let _ = tx.send(true);
+    });
+    let res = await_with_cancel(&rx, async {
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        99
+    }).await;
+    cancel_task.await.unwrap();
+    assert_eq!(res, None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+
+    // 3. Dropped sender does not spuriously cancel or busy-spin a completing wait.
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    drop(tx);
+    let res = await_with_cancel(&rx, async {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        "done"
+    }).await;
+    assert_eq!(res, Some("done"));
+}
+
+#[tokio::test]
 async fn agent_process_interrupted_observation_pauses_without_reattaching() {
     struct InterruptedHost(std::sync::Mutex<Vec<Value>>);
     impl LocalApiHost for InterruptedHost {

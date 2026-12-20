@@ -305,6 +305,32 @@ pub(crate) fn local_terminal_process_receipt(process_id: &str, query: &Value) ->
     }}))
 }
 
+pub(crate) async fn await_with_cancel<T>(
+    cancel_receiver: &tokio::sync::watch::Receiver<bool>,
+    future: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let mut cancel_rx = cancel_receiver.clone();
+    if *cancel_rx.borrow_and_update() {
+        return None;
+    }
+    let cancelled = async move {
+        loop {
+            if cancel_rx.changed().await.is_err() {
+                std::future::pending::<()>().await;
+                return;
+            }
+            if *cancel_rx.borrow_and_update() {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = cancelled => None,
+        value = future => Some(value),
+    }
+}
+
 pub(crate) async fn local_wait_running_process<H: LocalApiHost + Sync>(
     host: &H, session: &mut Option<LocalToolSession>,
     repo_id: &str, checkout_id: Option<&str>,
@@ -320,11 +346,20 @@ pub(crate) async fn local_wait_running_process<H: LocalApiHost + Sync>(
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() { return None; }
         let wait_ms = (remaining.as_millis().min(10_000) as u64).max(1);
-        let query = run_local_forge_tool(
-            host, session, repo_id.to_string(), checkout_id.map(str::to_owned),
-            conversation_id.to_string(), "process_status".to_string(),
-            json!({"process_id":process_id,"wait_ms":wait_ms}), false
-        ).await.ok()?;
+        let Some(query_result) = await_with_cancel(
+            cancel_receiver,
+            run_local_forge_tool(
+                host, session, repo_id.to_string(), checkout_id.map(str::to_owned),
+                conversation_id.to_string(), "process_status".to_string(),
+                json!({"process_id":process_id,"wait_ms":wait_ms}), false
+            ),
+        ).await else {
+            if let Some(mut in_flight) = session.take() {
+                let _ = in_flight._child.kill().await;
+            }
+            return None;
+        };
+        let query = query_result.ok()?;
         if let Some(terminal) = local_terminal_process_receipt(process_id, &query) {
             return Some(terminal);
         }
