@@ -43,7 +43,7 @@ extension BotChatView {
             threads: historyThreads.map { t in
               BotThreadHistoryPopover.ThreadRow(
                 id: t.id,
-                title: t.title,
+                title: t.sidebarDisplayTitle,
                 messageCount: t.displayMessageCount,
                 isCurrent: t.id == model.selectedThreadId,
                 isPinned: t.isPinned == true
@@ -81,7 +81,7 @@ extension BotChatView {
               .lineLimit(1)
               .fixedSize(horizontal: true, vertical: false)
 
-            let totalPending = model.cachedPendingDecisionCards.count
+            let totalPending = model.bots.reduce(0) { $0 + model.totalPendingDecisionCount(forBot: $1.id) }
             if hasPendingDecisionCards {
               Circle()
                 .fill(theme.semantic.decision.color)
@@ -153,12 +153,12 @@ extension BotChatView {
         BotSwitcherPopoverView.BotRow(
           bot: bot,
           isCurrent: bot.id == model.selectedBotId,
-          pendingCount: model.pendingDecisionCount(forBot: bot.id),
+          pendingCount: model.totalPendingDecisionCount(forBot: bot.id),
           threadCount: threadCounts[bot.id] ?? 0
         )
       },
       specialists: activeSpecialists,
-      totalPendingDecisions: model.cachedPendingDecisionCards.count,
+      totalPendingDecisions: model.bots.reduce(0) { $0 + model.totalPendingDecisionCount(forBot: $1.id) },
       canStartNewThread: false,
       hasThreadHistory: false,
       onNewThread: {
@@ -197,7 +197,7 @@ extension BotChatView {
       },
       onOpenDecisions: {
         showBotSwitcher = false
-        if let targetBot = model.bots.first(where: { model.pendingDecisionCount(forBot: $0.id) > 0 }) {
+        if let targetBot = model.bots.first(where: { model.totalPendingDecisionCount(forBot: $0.id) > 0 }) {
           model.selectBot(targetBot.id)
         } else if let waitingTask = model.globalActivityItems.first(where: { $0.status == .waitingDecision }) {
           Task { await model.prepareGlobalTaskConversation(waitingTask.requirementId) }

@@ -112,6 +112,15 @@ final class BotAutopilotInlineCardTests: XCTestCase {
     let named = ChatThread(title: "自定义标题")
     XCTAssertEqual(named.sidebarDisplayTitle, "自定义标题")
 
+    var withUserMsg = ChatThread(title: "New Chat")
+    withUserMsg.messages = [
+      ChatMessage(role: "assistant", text: "你好"),
+      ChatMessage(role: "user", text: "请帮我排查客户端端到端验收中的侧边栏标题和待决策角标同步问题，并补充完整的单元测试覆盖"),
+    ]
+    XCTAssertTrue(withUserMsg.sidebarDisplayTitle.hasPrefix("请帮我排查客户端端到端验收"))
+    XCTAssertTrue(withUserMsg.sidebarDisplayTitle.hasSuffix("…"))
+    XCTAssertLessThanOrEqual(withUserMsg.sidebarDisplayTitle.count, 36)
+
     let empty = ChatThread(title: "")
     XCTAssertFalse(empty.sidebarDisplayTitle.isEmpty)
   }

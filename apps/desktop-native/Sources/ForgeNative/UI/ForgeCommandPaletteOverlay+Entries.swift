@@ -64,7 +64,8 @@ extension ForgeCommandPaletteOverlay {
         if !visible { return false }
         if q.isEmpty { return true }
         let botName = botNameById[thread.botId ?? ForgeBotProfile.defaultId] ?? ""
-        return thread.title.localizedCaseInsensitiveContains(q)
+        return thread.sidebarDisplayTitle.localizedCaseInsensitiveContains(q)
+          || thread.title.localizedCaseInsensitiveContains(q)
           || botName.localizedCaseInsensitiveContains(q)
       }.sorted { lhs, rhs in
         if (lhs.isPinned == true) != (rhs.isPinned == true) {
@@ -85,7 +86,7 @@ extension ForgeCommandPaletteOverlay {
             id: "thread.\(thread.id)",
             section: q.isEmpty ? L10n.t("palette.section.recentChats") : L10n.t("palette.section.matchedChats"),
             symbol: "bubble.left",
-            title: thread.title.isEmpty ? L10n.t("nav.newChat") : thread.title,
+            title: thread.sidebarDisplayTitle,
             trailingTag: combinedTag.isEmpty ? nil : combinedTag,
             shortcut: nil,
             statusDot: thread.isPinned == true || model.isThreadRunning(thread.id),

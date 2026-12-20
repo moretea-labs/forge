@@ -44,6 +44,7 @@ struct ForgeMenuBarPopoverView: View {
       $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
     }
     let pendingDecisions = workspace.cachedPendingDecisionCards
+    let totalPendingCount = workspace.bots.reduce(0) { $0 + workspace.totalPendingDecisionCount(forBot: $1.id) }
     let hasRunningExecution = executionRegistry.hasAnyRunning
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
@@ -53,8 +54,8 @@ struct ForgeMenuBarPopoverView: View {
 
         if hasRunningExecution || activeTasks.contains(where: { $0.actuallyRunning }) {
           ForgeMetaBadge(text: L10n.t("menubar.status.running"), tone: .caution, showDot: true)
-        } else if !pendingDecisions.isEmpty {
-          ForgeMetaBadge(text: L10n.t("menubar.status.pendingCount", pendingDecisions.count), tone: .caution, showDot: true)
+        } else if totalPendingCount > 0 {
+          ForgeMetaBadge(text: L10n.t("menubar.status.pendingCount", totalPendingCount), tone: .caution, showDot: true)
         } else {
           ForgeMetaBadge(text: L10n.t("menubar.status.idle"), tone: .neutral)
         }

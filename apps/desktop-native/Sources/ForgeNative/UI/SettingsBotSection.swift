@@ -155,7 +155,7 @@ struct SettingsBotSection: View {
             let isSelected = bot.id == selectedBotId
             let isRunning = runningBotIds.contains(bot.id)
             let threadCount = threadCounts[bot.id] ?? 0
-            let pendingCount = model.pendingDecisionCount(forBot: bot.id)
+            let pendingCount = model.totalPendingDecisionCount(forBot: bot.id)
             let expertiseBadge = botExpertiseBadgeText(for: bot)
 
             ForgeListRow(showDivider: index < bots.count - 1) {

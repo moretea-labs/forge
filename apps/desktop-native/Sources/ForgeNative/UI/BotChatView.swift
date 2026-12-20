@@ -84,7 +84,7 @@ struct BotChatView: View {
     let _ = scopeRevision
     let title: String = {
       guard !emptyHero else { return "" }
-      let raw = model.thread?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let raw = model.thread?.sidebarDisplayTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       return raw.isEmpty ? model.activeBot.name : raw
     }()
 
@@ -107,15 +107,15 @@ struct BotChatView: View {
         VStack(spacing: 0) {
           if emptyHero {
             let recentThread = model.activeBotThreads.first(where: {
-              !$0.messages.isEmpty
-                && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              $0.hasMessages
+                && !$0.sidebarDisplayTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             })
             VStack(spacing: 22) {
               Spacer(minLength: 16)
               BotEmptyHeroView(
                 activeContextName: model.semanticProject?.displayName ?? model.project?.displayName
                   ?? model.projects.first?.displayName,
-                recentThreadTitle: recentThread?.title,
+                recentThreadTitle: recentThread?.sidebarDisplayTitle,
                 recentThreadId: recentThread?.id,
                 isTyping: !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 mascotStyle: model.activeBotMascotStyle,

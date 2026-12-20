@@ -286,7 +286,7 @@ struct BotInspectorPanel: View {
     } else {
       VStack(spacing: 8) {
         progressTreeNode(
-          title: model.thread?.title.isEmpty == false ? (model.thread?.title ?? L10n.t("botInspector.currentSession")) : L10n.t("botInspector.currentSession"),
+          title: model.thread?.sidebarDisplayTitle ?? L10n.t("botInspector.currentSession"),
           subtitle: model.busy ? L10n.t("botInspector.runningLive") : L10n.t("plugin.service.ready"),
           tone: model.busy ? .caution : .accent
         )
