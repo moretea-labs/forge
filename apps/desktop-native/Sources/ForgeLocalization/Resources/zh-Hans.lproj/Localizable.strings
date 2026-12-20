@@ -2481,6 +2481,8 @@
 "bot.decision.quotePrefix" = "> 引用待决策：%@%@";
 "bot.decision.quoteMetaWrap" = "（%@）";
 "bot.decision.quoteReply" = "引用回复";
+"bot.message.quotePrefix" = "> 回复 %@";
+"bot.message.replyingTo" = "回复 %@";
 "bot.decision.pendingCountBadge" = "待决策 %@";
 "bot.decision.expand" = "展开";
 "bot.decision.collapse" = "收起";

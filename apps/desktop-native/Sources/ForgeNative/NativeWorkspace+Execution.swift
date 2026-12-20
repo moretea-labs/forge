@@ -246,6 +246,13 @@ extension NativeWorkspace {
           advisoryKnowledge = settingsHint
         }
       }
+      if let componentsHint = Self.installedComponentsCapabilityHint(from: extensionHost) {
+        if let existing = advisoryKnowledge, !existing.isEmpty {
+          advisoryKnowledge = existing + "\n\n" + componentsHint
+        } else {
+          advisoryKnowledge = componentsHint
+        }
+      }
       executionRegistry.updateLiveActivityText(
         Self.initialAgentActivityText(provider: turnProvider, requiresKnowledgeRecall: false),
         threadId: id
@@ -428,6 +435,44 @@ extension NativeWorkspace {
     return matchedTool
       || answer.contains("```forge-component")
       || answer.contains("~~~forge-component")
+  }
+
+  static func installedComponentsCapabilityHint(from host: ForgeExtensionHostCoordinator) -> String? {
+    let enabled = host.componentsByID.values
+      .filter(\.enabled)
+      .sorted { $0.id < $1.id }
+      .prefix(20)
+    guard !enabled.isEmpty else { return nil }
+    var lines: [String] = [
+      "[Forge Installed Message Components]",
+      "You can directly reuse any installed component below by outputting a fenced ```forge-component JSON block {\"component\":\"<id>\",\"data\":{...}} without needing to fetch the full catalog:",
+    ]
+    for comp in enabled {
+      let keys = extractTemplatePropKeys(from: comp.template)
+      let propsPart = keys.isEmpty ? "" : " props=[" + keys.joined(separator: ",") + "]"
+      let desc = comp.description.trimmingCharacters(in: .whitespacesAndNewlines)
+      let descPart = desc.isEmpty ? "" : " desc=\"\(String(desc.prefix(80)))\""
+      lines.append("- id=\"\(comp.id)\" title=\"\(comp.title)\" v\(comp.version)\(propsPart)\(descPart)")
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  nonisolated static func extractTemplatePropKeys(from template: String) -> [String] {
+    guard let regex = try? NSRegularExpression(pattern: "\\{\\{\\s*([a-zA-Z0-9_\\.]+)\\s*\\}\\}") else {
+      return []
+    }
+    let ns = template as NSString
+    let matches = regex.matches(in: template, range: NSRange(location: 0, length: ns.length))
+    var seen = Set<String>()
+    var ordered: [String] = []
+    for m in matches where m.numberOfRanges > 1 {
+      let key = ns.substring(with: m.range(at: 1))
+      if !key.hasPrefix("#"), !key.hasPrefix("/"), seen.insert(key).inserted {
+        ordered.append(key)
+        if ordered.count >= 12 { break }
+      }
+    }
+    return ordered
   }
 
 }

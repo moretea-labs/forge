@@ -27,8 +27,16 @@ struct BotQuotedDecision: Equatable, Sendable {
   let summary: String?
   let requirementId: String?
   let requestId: String?
+  var isMessageReply: Bool = false
 
   var formattedPromptPrefix: String {
+    if isMessageReply {
+      var lines = [L10n.t("bot.message.quotePrefix", title)]
+      if let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+        lines.append("> \(summary.prefix(180))")
+      }
+      return lines.joined(separator: "\n") + "\n\n"
+    }
     var meta: [String] = []
     if let projectName, !projectName.isEmpty {
       meta.append(projectName)

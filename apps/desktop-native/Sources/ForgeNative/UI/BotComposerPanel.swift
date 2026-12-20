@@ -185,13 +185,19 @@ struct BotComposerPanel: View {
             .frame(width: 3, height: 28)
           VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
-              Text(L10n.t("bot.decision.quoteReply"))
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(theme.semantic.accent.color)
-              Text(quoted.title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(theme.ink.primary.color)
-                .lineLimit(1)
+              if quoted.isMessageReply {
+                Text(L10n.t("bot.message.replyingTo", quoted.title))
+                  .font(.system(size: 11, weight: .semibold))
+                  .foregroundStyle(theme.semantic.accent.color)
+              } else {
+                Text(L10n.t("bot.decision.quoteReply"))
+                  .font(.system(size: 10.5, weight: .semibold))
+                  .foregroundStyle(theme.semantic.accent.color)
+                Text(quoted.title)
+                  .font(.system(size: 11.5, weight: .medium))
+                  .foregroundStyle(theme.ink.primary.color)
+                  .lineLimit(1)
+              }
               if let projectName = quoted.projectName, !projectName.isEmpty {
                 ForgeMetaBadge(text: projectName, tone: .neutral)
               }

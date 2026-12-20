@@ -2481,6 +2481,8 @@
 "bot.decision.quotePrefix" = "> Replying to decision: %@%@";
 "bot.decision.quoteMetaWrap" = " (%@)";
 "bot.decision.quoteReply" = "Quote Reply";
+"bot.message.quotePrefix" = "> Replying to %@";
+"bot.message.replyingTo" = "Replying to %@";
 "bot.decision.pendingCountBadge" = "Pending %@";
 "bot.decision.expand" = "Expand";
 "bot.decision.collapse" = "Collapse";

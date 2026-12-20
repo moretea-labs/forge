@@ -77,9 +77,20 @@ final class BotStreamStore: ObservableObject {
       prefillOrigin: prefillOrigin,
       prefillAccount: prefillAccount
     )
-    inlineItemsByThread[threadId, default: []].append(item)
+    var existing = inlineItemsByThread[threadId] ?? []
+    existing.removeAll {
+      $0.kind == match.kind && $0.resolvedSummary == nil && !$0.isBypassedToLLM
+    }
+    existing.append(item)
+    inlineItemsByThread[threadId] = existing
     heroTransitionedThreadIds.insert(threadId)
     return item
+  }
+
+  func dismissCard(itemId: String, threadId: String) {
+    guard var list = inlineItemsByThread[threadId] else { return }
+    list.removeAll { $0.id == itemId }
+    inlineItemsByThread[threadId] = list
   }
 
   func markBypassed(itemId: String, threadId: String) {

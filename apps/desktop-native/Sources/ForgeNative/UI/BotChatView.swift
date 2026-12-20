@@ -178,29 +178,54 @@ struct BotChatView: View {
                   let hiddenAfter = max(
                     0, currentMessages.count - windowModel.loadedRange.upperBound)
                   let visibleIds = Set(visibleMessages.map(\.id))
-                  let (anchoredByMessageId, trailingCards):
+                  let (leadingCards, anchoredByMessageId, trailingCards):
                     (
-                      [String: [BotInlineSystemItem]], [BotInlineSystemItem]
+                      [BotInlineSystemItem], [String: [BotInlineSystemItem]], [BotInlineSystemItem]
                     ) = {
+                      var leading: [BotInlineSystemItem] = []
                       var anchored: [String: [BotInlineSystemItem]] = [:]
                       var trailing: [BotInlineSystemItem] = []
                       for item in currentInlineSystemItems {
-                        if let afterId = item.afterMessageId, visibleIds.contains(afterId) {
-                          anchored[afterId, default: []].append(item)
-                        } else {
-                          trailing.append(item)
+                        if let afterId = item.afterMessageId {
+                          if visibleIds.contains(afterId) {
+                            anchored[afterId, default: []].append(item)
+                          } else {
+                            trailing.append(item)
+                          }
+                        } else if hiddenBefore == 0 {
+                          leading.append(item)
                         }
                       }
-                      return (anchored, trailing)
+                      return (leading, anchored, trailing)
                     }()
                   ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
                     windowModel.loadOlderSegment(
                       totalCount: currentMessages.count, messages: currentMessages,
                       scrollProxy: proxy)
                   }
+                  ForEach(Array(leadingCards.enumerated()), id: \.element.id) { cardIdx, card in
+                    BotInlineSystemCardView(
+                      item: card,
+                      showAvatar: cardIdx == 0,
+                      context: model.inlineCardContext(for: card)
+                    )
+                    .id(card.id)
+                  }
                   ForEach(Array(visibleMessages.enumerated()), id: \.element.id) { idx, message in
-                    let prevRole = idx > 0 ? visibleMessages[idx - 1].role : nil
-                    let showAvatar = prevRole != message.role
+                    let prevMessage = idx > 0 ? visibleMessages[idx - 1] : nil
+                    let prevEndedWithBotCard: Bool = {
+                      if let prev = prevMessage {
+                        return !(anchoredByMessageId[prev.id]?.isEmpty ?? true)
+                      }
+                      return !leadingCards.isEmpty
+                    }()
+                    let showAvatar: Bool = {
+                      if message.role == "assistant" {
+                        if prevEndedWithBotCard { return false }
+                        return prevMessage?.role != "assistant"
+                      }
+                      return prevMessage?.role != message.role
+                    }()
                     if message.role == "user" {
                       BotUserMessageRow(
                         message: message,
@@ -228,18 +253,24 @@ struct BotChatView: View {
                     }
 
                     if let anchoredCards = anchoredByMessageId[message.id] {
-                      ForEach(anchoredCards) { card in
+                      ForEach(Array(anchoredCards.enumerated()), id: \.element.id) { cardIdx, card in
                         BotInlineSystemCardView(
-                          item: card, showAvatar: true, context: model.inlineCardContext(for: card)
+                          item: card,
+                          showAvatar: cardIdx == 0 && message.role != "assistant",
+                          context: model.inlineCardContext(for: card)
                         )
                         .id(card.id)
                       }
                     }
                   }
 
-                  ForEach(trailingCards) { card in
+                  let lastMsgIsAssistant = visibleMessages.last?.role == "assistant"
+                  let lastMsgHasCards = visibleMessages.last.map { !(anchoredByMessageId[$0.id]?.isEmpty ?? true) } ?? false
+                  ForEach(Array(trailingCards.enumerated()), id: \.element.id) { cardIdx, card in
                     BotInlineSystemCardView(
-                      item: card, showAvatar: true, context: model.inlineCardContext(for: card)
+                      item: card,
+                      showAvatar: cardIdx == 0 && !lastMsgIsAssistant && !lastMsgHasCards,
+                      context: model.inlineCardContext(for: card)
                     )
                     .id(card.id)
                   }
@@ -314,7 +345,7 @@ struct BotChatView: View {
                         pendingDecisionCards: currentPendingDecisionCards,
                         waitingDecisionTasks: currentWaitingDecisionTasks,
                         isBotMode: true,
-                        compactCollapsedByDefault: !currentMessages.isEmpty
+                        compactCollapsedByDefault: !(currentMessages.isEmpty && currentInlineSystemItems.isEmpty)
                       )
                       .id("decisions")
                     }

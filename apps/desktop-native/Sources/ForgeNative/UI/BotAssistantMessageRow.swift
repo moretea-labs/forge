@@ -179,6 +179,24 @@ struct BotAssistantMessageRow: View {
 
           if hovering || copied {
             Button {
+              quoteThisMessage()
+            } label: {
+              HStack(alignment: .center, spacing: 4) {
+                ForgeIcon(systemName: "arrowshape.turn.up.left", size: 11.5)
+                Text(L10n.t("bot.decision.quoteReply"))
+                  .font(.system(size: 11.5, weight: .medium))
+                  .lineLimit(1)
+              }
+              .fixedSize(horizontal: true, vertical: false)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 3)
+              .forgeHoverFill(cornerRadius: 6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("bot.assistantRow.quoteReply")
+
+            Button {
               NSPasteboard.general.clearContents()
               NSPasteboard.general.setString(message.text, forType: .string)
               copied = true
@@ -245,6 +263,26 @@ struct BotAssistantMessageRow: View {
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+  }
+
+  private func quoteThisMessage() {
+    let cleaned = message.text
+      .components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && !$0.hasPrefix("```") && !$0.hasPrefix("~~~") }
+      .joined(separator: " ")
+    let snippet = cleaned.isEmpty ? message.text.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+    model.composerState.quoteDecision(
+      BotQuotedDecision(
+        id: "msg:\(message.id)",
+        title: botName,
+        projectName: nil,
+        summary: String(snippet.prefix(160)),
+        requirementId: message.requirementId,
+        requestId: nil,
+        isMessageReply: true
+      )
+    )
   }
 
   private func openInDocumentWorkspace() {

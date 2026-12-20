@@ -11,6 +11,7 @@ struct BotModelRouteOption: Identifiable, Equatable {
 }
 
 struct BotInlineCardContext {
+  let botName: String
   let mascotStyle: ForgeBotMascotStyle
   let hasConfiguredProvider: Bool
   let modelOptions: [BotModelRouteOption]
@@ -48,6 +49,7 @@ struct BotInlineCardContext {
   let onBypassToLLM: () -> Void
   let onReopen: () -> Void
   let onCollapse: () -> Void
+  let onDismiss: () -> Void
   let onMarkResolved: (String) -> Void
   let onRetryWithNewModel: ((String) -> Void)?
 }
@@ -76,25 +78,12 @@ struct BotInlineSystemCardView: View {
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
       if showAvatar {
-        ZStack(alignment: .bottomTrailing) {
-          ForgeBotMascotView(
-            state: item.isBypassedToLLM ? .idle : (isCollapsedResolved ? .completed : .localAction),
-            overrideStyle: context.mascotStyle,
-            scale: 0.35
-          )
-          .frame(width: 34, height: 34)
-
-          Circle()
-            .fill(
-              isCollapsedResolved ? theme.semantic.delivered.color : theme.semantic.accent.color
-            )
-            .frame(width: 14, height: 14)
-            .overlay {
-              ForgeIcon(isCollapsedResolved ? .check : .zap, size: 8)
-                .foregroundStyle(theme.semantic.primaryButtonForeground.color)
-            }
-            .overlay(Circle().strokeBorder(theme.surfaces.warmCanvas.color, lineWidth: 1.5))
-        }
+        ForgeBotMascotView(
+          state: item.isBypassedToLLM ? .idle : (isCollapsedResolved ? .completed : .localAction),
+          overrideStyle: context.mascotStyle,
+          scale: 0.35
+        )
+        .frame(width: 34, height: 34)
         .padding(.top, 2)
       } else {
         Color.clear.frame(width: 34, height: 1)
@@ -142,34 +131,60 @@ struct BotInlineSystemCardView: View {
           .overlay(Capsule().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75))
           .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
         } else {
-          HStack(spacing: 6) {
-            Text(item.kind.displayTitle)
-              .font(.system(size: 12, weight: .semibold))
-              .foregroundStyle(theme.ink.secondary.color)
-            ForgeMetaBadge(text: L10n.t("botSystemCard.localDirect"), tone: .accent, showDot: true)
-              .help(L10n.t("botSystemCard.localInstantResponse"))
-            if item.resolvedSummary != nil {
-              Button(L10n.t("designSystem.action.collapse")) {
-                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-                  context.onCollapse()
-                }
-              }
-              .buttonStyle(.forgeGhost)
+          if showAvatar {
+            HStack(spacing: 6) {
+              Text(context.botName)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.ink.tertiary.color)
+              ForgeMetaBadge(text: L10n.t("botSystemCard.localDirect"), tone: .accent, showDot: true)
+                .help(L10n.t("botSystemCard.localInstantResponse"))
             }
           }
 
           HStack(alignment: .bottom, spacing: 10) {
-            cardBody
-              .frame(maxWidth: 460, alignment: .leading)
-              .padding(14)
-              .background(
-                theme.surfaces.cardElevated.color,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-              )
-              .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                  .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75)
-              )
+            VStack(alignment: .leading, spacing: 10) {
+              HStack(spacing: 6) {
+                Text(item.kind.displayTitle)
+                  .font(.system(size: 12.5, weight: .semibold))
+                  .foregroundStyle(theme.ink.primary.color)
+                if !showAvatar {
+                  ForgeMetaBadge(text: L10n.t("botSystemCard.localDirect"), tone: .accent, showDot: true)
+                    .help(L10n.t("botSystemCard.localInstantResponse"))
+                }
+                Spacer(minLength: 4)
+                if item.resolvedSummary != nil {
+                  Button(L10n.t("designSystem.action.collapse")) {
+                    withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                      context.onCollapse()
+                    }
+                  }
+                  .buttonStyle(.forgeGhost)
+                }
+                Button {
+                  withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                    context.onDismiss()
+                  }
+                } label: {
+                  ForgeIcon(.x, size: 11)
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .frame(width: 22, height: 22)
+                    .forgeHoverFill(cornerRadius: 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("bot.localCard.dismiss")
+              }
+              cardBody
+            }
+            .frame(maxWidth: 460, alignment: .leading)
+            .padding(14)
+            .background(
+              theme.surfaces.cardElevated.color,
+              in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75)
+            )
 
             if showsBypassAction {
               Button {
@@ -262,6 +277,7 @@ extension NativeWorkspace {
     }
 
     return BotInlineCardContext(
+      botName: model.activeBot.name,
       mascotStyle: model.activeBotMascotStyle,
       hasConfiguredProvider: model.hasConfiguredModelProvider,
       modelOptions: options,
@@ -417,6 +433,9 @@ extension NativeWorkspace {
       },
       onCollapse: {
         BotStreamStore.shared.collapseCard(itemId: item.id, threadId: item.threadId)
+      },
+      onDismiss: {
+        BotStreamStore.shared.dismissCard(itemId: item.id, threadId: item.threadId)
       },
       onMarkResolved: { summary in
         BotStreamStore.shared.markResolved(
