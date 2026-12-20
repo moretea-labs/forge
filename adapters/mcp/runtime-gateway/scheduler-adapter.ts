@@ -19,6 +19,7 @@ import {
 } from '../../../src/runtime/workflow/schedules/browser-observation';
 import { createSupervisorHealthSchedule } from '../../../src/runtime/workflow/schedules/supervisor-health';
 import { createGithubIssueWatchSchedule } from '../../../src/runtime/workflow/schedules/github-issue-watch';
+import { createMailWatchPollSchedule } from '../../../src/runtime/workflow/schedules/mail-watch-poll';
 import { evaluateSchedule } from '../../../src/runtime/workflow/schedules/engine';
 import { result } from './result-adapter';
 import { selected } from './shared-adapter';
@@ -42,7 +43,7 @@ const RH_PROJECT_SCHEDULE_OPERATIONS = new Set<RhProjectScheduleOperation>([
   'schedule_trigger',
 ]);
 
-const OPERATOR_OBSERVATION_OPERATIONS = new Set(['browser_probe', 'supervisor_healthcheck', 'github_issue_watch']);
+const OPERATOR_OBSERVATION_OPERATIONS = new Set(['browser_probe', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll']);
 
 function assertOperatorObservationSchedule(operation: string): void {
   if (!OPERATOR_OBSERVATION_OPERATIONS.has(operation)) throw new Error('SCHEDULE_NOT_BROWSER_OBSERVATION');
@@ -103,7 +104,7 @@ export async function callRhProjectScheduleAdapter(
         : undefined;
       const scheduleModeRaw = String(args.schedule_mode ?? 'browser_watch').trim();
       if (
-        !['browser_watch', 'browser_keepalive', 'supervisor_healthcheck', 'github_issue_watch'].includes(
+        !['browser_watch', 'browser_keepalive', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll'].includes(
           scheduleModeRaw,
         )
       )
@@ -128,6 +129,32 @@ export async function callRhProjectScheduleAdapter(
         return result(
           buildFacadeResult({
             summary: `Supervisor rescue schedule ${created.schedule.scheduleId} configured.`,
+            data: { schedule: created.schedule },
+          }) as unknown as Record<string, unknown>,
+        );
+      }
+      if (scheduleModeRaw === 'mail_watch_poll') {
+        const created = createMailWatchPollSchedule(ctx.controllerHome, repository.repoId, {
+          accountEmail: String(args.mail_account ?? ''),
+          mailbox: typeof args.mail_mailbox === 'string' ? args.mail_mailbox : undefined,
+          scheduleName: typeof args.schedule_name === 'string' ? args.schedule_name : undefined,
+          requestId: typeof args.schedule_request_id === 'string' ? args.schedule_request_id : undefined,
+          triggerType,
+          everyMinutes: typeof args.every_minutes === 'number' ? args.every_minutes : undefined,
+          cronExpression: typeof args.cron_expression === 'string' ? args.cron_expression : undefined,
+          timezone: typeof args.schedule_timezone === 'string' ? args.schedule_timezone : undefined,
+          catchUpMinutes: typeof args.catch_up_minutes === 'number' ? args.catch_up_minutes : undefined,
+          maxFailures: typeof args.max_failures === 'number' ? args.max_failures : undefined,
+          cooldownMinutes: typeof args.cooldown_minutes === 'number' ? args.cooldown_minutes : undefined,
+          dailyBudgetMinutes: typeof args.daily_budget_minutes === 'number' ? args.daily_budget_minutes : undefined,
+          shadowMode: typeof args.shadow_mode === 'boolean' ? args.shadow_mode : undefined,
+          backoffBaseMinutes: typeof args.backoff_base_minutes === 'number' ? args.backoff_base_minutes : undefined,
+          backoffMaxMinutes: typeof args.backoff_max_minutes === 'number' ? args.backoff_max_minutes : undefined,
+          stopConditions: Array.isArray(args.stop_conditions) ? args.stop_conditions.map(String) : undefined,
+        });
+        return result(
+          buildFacadeResult({
+            summary: `Mail watch poll schedule ${created.schedule.scheduleId} is configured.`,
             data: { schedule: created.schedule },
           }) as unknown as Record<string, unknown>,
         );

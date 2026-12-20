@@ -667,7 +667,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       schedule_request_id: { type: 'string', description: 'Stable idempotency key for schedule_create.' },
       schedule_mode: {
         type: 'string',
-        enum: ['browser_watch', 'browser_keepalive', 'supervisor_healthcheck', 'github_issue_watch'],
+        enum: ['browser_watch', 'browser_keepalive', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll'],
         description:
           'Observe-only browser, GitHub issue, or fixed external Supervisor patrol. These modes never dispatch a model continuation.',
       },
@@ -682,6 +682,14 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       probe_selector: { type: 'string', description: 'Optional selector limiting text extraction for browser_watch.' },
       probe_max_chars: { type: 'number', description: 'Bounded extracted text size for browser_watch.' },
       probe_timeout_ms: { type: 'number', description: 'Bounded browser probe timeout.' },
+      mail_account: {
+        type: 'string',
+        description: 'Configured plugin.mail account email polled by mail_watch_poll (e.g. 2583427929@qq.com).',
+      },
+      mail_mailbox: {
+        type: 'string',
+        description: 'Mailbox polled by mail_watch_poll (defaults to INBOX).',
+      },
       github_repository: {
         type: 'string',
         description: 'owner/repository watched by github_issue_watch through the trusted local gh CLI.',

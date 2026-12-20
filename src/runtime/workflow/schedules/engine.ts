@@ -30,6 +30,7 @@ import { listUserRequests } from '../../../../packages/kernel/identity/api/index
 import { classifyScheduledBrowserObservation, executeScheduledBrowserProbe } from './browser-probe';
 import { executeSupervisorHealthcheck } from './supervisor-health';
 import { executeScheduledGithubIssueWatch } from './github-issue-watch';
+import { executeScheduledMailWatchPoll, MAIL_WATCH_POLL_OPERATION } from './mail-watch-poll';
 import { executeScheduledWorkflowOccurrence } from '../../workflows/schedule-runtime';
 import { isWorkflowSchedule } from '../../workflows/schedule-invocation';
 import {
@@ -56,6 +57,7 @@ function isDeterministicSchedule(schedule: RepositorySchedule): boolean {
     schedule.action.operation === LIVE_MAINTENANCE_OPERATION ||
     schedule.action.operation === BROWSER_PROBE_OPERATION ||
     schedule.action.operation === GITHUB_ISSUE_WATCH_OPERATION ||
+    schedule.action.operation === MAIL_WATCH_POLL_OPERATION ||
     schedule.action.operation === SUPERVISOR_HEALTH_OPERATION ||
     isWorkflowSchedule(schedule)
   );
@@ -549,6 +551,72 @@ export async function evaluateSchedule(
           ? 'Supervisor patrol completed; unresolved failures remain with their original owners.'
           : 'Supervisor patrol completed without unresolved script failures.',
         occurrenceDecisionEvidence(report),
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      const failed = applyScheduleFailure(
+        controllerHome,
+        schedule.scheduleId,
+        schedule.repoId,
+        occurrence.occurrenceId,
+        {
+          outcome: 'failed',
+          decision: 'execute',
+          reason,
+        },
+      );
+      return failed.occurrence ?? occurrence;
+    }
+  }
+
+  if (schedule.action.operation === MAIL_WATCH_POLL_OPERATION) {
+    try {
+      const repository = getRepository(schedule.repoId, controllerHome, { includeRemoved: true });
+      const observation = await executeScheduledMailWatchPoll({
+        controllerHome,
+        repoId: schedule.repoId,
+        repoRoot: repository.canonicalRoot,
+        args,
+        requestId: `schedule-mail-watch:${schedule.scheduleId}:${occurrenceId}`,
+      });
+      const observedSchedule = updateSchedule(controllerHome, schedule.repoId, schedule.scheduleId, (current) => {
+        if (current.action.operation !== MAIL_WATCH_POLL_OPERATION)
+          throw new Error('SCHEDULE_ACTION_CHANGED_DURING_MAIL_WATCH_POLL');
+        return {
+          lastTriggeredAt: timestamp,
+          lastOccurrenceId: occurrenceId,
+          lastObservationAt: timestamp,
+          lastObservationStatus: observation.status,
+          lastObservationChangedAt: observation.shouldWake ? timestamp : current.lastObservationChangedAt,
+          consecutiveFailures: 0,
+          consecutiveNoops: observation.shouldWake ? 0 : (current.consecutiveNoops ?? 0) + 1,
+          nextEligibleAt: undefined,
+          ...(current.enabled ? { pausedReason: undefined } : {}),
+        };
+      });
+      const evidence = occurrenceDecisionEvidence({
+        observationStatus: observation.status,
+        observedIssueCount: observation.scannedCount,
+      });
+      if (!observation.shouldWake) {
+        return decideOccurrence(
+          controllerHome,
+          observedSchedule,
+          occurrence,
+          'nothing_to_do',
+          'skipped',
+          `Mail watch poll (${observation.account}:${observation.mailbox}) found no new matching messages (uid ${observation.previousUid} -> ${observation.highestUid}).`,
+          evidence,
+        );
+      }
+      return decideOccurrence(
+        controllerHome,
+        observedSchedule,
+        occurrence,
+        'execute',
+        'succeeded',
+        `Mail watch poll matched ${observation.matchedCount} message(s), projected ${observation.inboxRequestIds.length} high-priority rh_inbox request(s).`,
+        evidence,
       );
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
