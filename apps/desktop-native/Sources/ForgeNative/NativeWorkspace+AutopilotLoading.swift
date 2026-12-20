@@ -24,7 +24,7 @@ extension NativeWorkspace {
   }
 
   func loadPlanningAutopilotStatuses(_ requirementIds: [String]) async {
-    guard let repoId = projectRepositoryId, let checkoutId else {
+    guard let repoId = projectRepositoryId ?? self.repoId, let checkoutId else {
       invalidateAutopilotRequests()
       planningAutopilotStatuses = [:]
       planningAutopilotStatusError = nil
@@ -89,6 +89,9 @@ extension NativeWorkspace {
             projectId: projectId, repoId: repoId, checkoutId: checkoutId, requirementId: requirementId
           )
           clearAutopilotOutcomeUnknownMessage(for: requirementId)
+        }
+        if !next.isEmpty {
+          planningAutopilotStatuses.merge(next) { _, updated in updated }
         }
       } catch {
         guard

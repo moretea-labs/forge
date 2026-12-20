@@ -112,12 +112,16 @@ struct ChatThread: Codable, Identifiable {
       ?? cachedLastMessagePreview
       ?? messages.first(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.text
       ?? ""
-    let collapsed = fallbackRaw
+    let cleaned = fallbackRaw
+      .replacingOccurrences(of: "**", with: "")
+      .replacingOccurrences(of: "__", with: "")
+      .replacingOccurrences(of: "`", with: "")
       .replacingOccurrences(of: "\n", with: " ")
       .replacingOccurrences(of: "\r", with: " ")
       .split(whereSeparator: { $0.isWhitespace })
       .joined(separator: " ")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "#")))
+    let collapsed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     if collapsed.isEmpty {
       return defaultLocalized
     }

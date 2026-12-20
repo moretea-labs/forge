@@ -106,7 +106,7 @@ final class BotAutopilotInlineCardTests: XCTestCase {
   func testSidebarDisplayTitleReplacesGenericNewChatWithPreview() {
     var generic = ChatThread(title: "新会话")
     generic.cachedMessageCount = 2
-    generic.cachedLastMessagePreview = "帮我检查\n当前项目的   Autopilot 状态"
+    generic.cachedLastMessagePreview = "**帮我检查**\n当前项目的   `Autopilot` 状态"
     XCTAssertEqual(generic.sidebarDisplayTitle, "帮我检查 当前项目的 Autopilot 状态")
 
     let named = ChatThread(title: "自定义标题")
@@ -164,5 +164,23 @@ final class BotAutopilotInlineCardTests: XCTestCase {
         hasMore: true
       )
     )
+  }
+
+  func testPrioritizedPlanningRequirementIdsPlacesOpenBeforeTerminal() {
+    let done = ForgeRecord(
+      recordId: "req_a_done", title: "Done", state: "completed",
+      kind: .requirement, depth: 0, requirementId: nil, parentPlanId: nil, taskStatus: "done"
+    )
+    let open = ForgeRecord(
+      recordId: "req_z_open", title: "Open", state: "in_progress",
+      kind: .requirement, depth: 0, requirementId: nil, parentPlanId: nil, taskStatus: "in_progress"
+    )
+    let archived = ForgeRecord(
+      recordId: "req_b_arch", title: "Arch", state: "planned",
+      kind: .requirement, depth: 0, requirementId: nil, parentPlanId: nil, taskStatus: "planned",
+      archivedAt: "2026-12-18T00:00:00Z"
+    )
+    let ids = NativeWorkspace.prioritizedPlanningRequirementIds(records: [done, open, archived])
+    XCTAssertEqual(ids, ["req_z_open", "req_a_done", "req_b_arch"])
   }
 }

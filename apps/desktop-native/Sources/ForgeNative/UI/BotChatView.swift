@@ -420,6 +420,10 @@ struct BotChatView: View {
                 guard !currentInlineSystemItems.isEmpty else { return }
                 scrollToStreamTail(proxy)
               }
+              .onChange(of: model.records.count) { _ in
+                guard !currentInlineSystemItems.isEmpty, windowModel.isAnchoredToTail else { return }
+                scrollToStreamTail(proxy)
+              }
               .onReceive(ForgeWindowRouter.shared.routes) { route in
                 if case .returnToMessage(let targetId) = route, !targetId.isEmpty {
                   windowModel.jumpToMessageId(targetId, in: messages, scrollProxy: proxy)

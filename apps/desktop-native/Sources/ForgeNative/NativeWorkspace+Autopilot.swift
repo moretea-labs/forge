@@ -161,14 +161,32 @@ extension NativeWorkspace {
     return parsed
   }
 
+  nonisolated static func prioritizedPlanningRequirementIds(records: [ForgeRecord]) -> [String] {
+    let terminalStates: Set<String> = [
+      "completed", "done", "closed", "cancelled", "canceled", "archived", "accepted", "verified", "released",
+    ]
+    var openIds = Set<String>()
+    var terminalIds = Set<String>()
+    for item in records {
+      let reqId = item.kind == .requirement ? item.recordId : item.requirementId
+      guard let rawId = reqId?.trimmingCharacters(in: .whitespacesAndNewlines), !rawId.isEmpty else {
+        continue
+      }
+      let isArchived = !(item.archivedAt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+      let taskState = (item.taskStatus ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let state = item.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if isArchived || terminalStates.contains(taskState) || terminalStates.contains(state) {
+        terminalIds.insert(rawId)
+      } else {
+        openIds.insert(rawId)
+      }
+    }
+    terminalIds.subtract(openIds)
+    return openIds.sorted() + terminalIds.sorted()
+  }
+
   var planningRequirementIds: [String] {
-    Array(
-      Set(
-        records.compactMap { item in
-          if item.kind == .requirement { return item.recordId }
-          return item.requirementId
-        })
-    ).sorted()
+    Self.prioritizedPlanningRequirementIds(records: records)
   }
 
   func markAutopilotOutcomeUnknown(
