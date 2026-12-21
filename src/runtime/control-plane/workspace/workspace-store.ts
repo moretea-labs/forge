@@ -110,6 +110,14 @@ export function bindProjectRootRequirementWithinTransaction(
 export const DEFAULT_PERSONAL_WORKSPACE_ID = 'workspace-personal';
 export const DEFAULT_PERSONAL_WORKSPACE_TITLE = 'Personal workspace';
 
+export function resolveDefaultWorkspaceId(env: NodeJS.ProcessEnv = process.env): string {
+  return env.FORGE_DEFAULT_WORKSPACE_ID?.trim() || DEFAULT_PERSONAL_WORKSPACE_ID;
+}
+
+export function resolveDefaultWorkspaceTitle(env: NodeJS.ProcessEnv = process.env): string {
+  return env.FORGE_DEFAULT_WORKSPACE_TITLE?.trim() || DEFAULT_PERSONAL_WORKSPACE_TITLE;
+}
+
 export interface EnsureProjectWorkspaceBindingInput {
   controllerHome: string;
   preferredProjectId?: string;
@@ -296,11 +304,12 @@ export function createProjectIdentity(input: {
       value.workspaceId,
     );
     if (!workspace) {
-      if (value.workspaceId !== DEFAULT_PERSONAL_WORKSPACE_ID)
+      const defaultWorkspaceId = resolveDefaultWorkspaceId();
+      if (value.workspaceId !== defaultWorkspaceId)
         throw new Error(`PROJECT_WORKSPACE_NOT_FOUND: ${value.workspaceId}`);
       const workspaceValue = workspaceIdentity({
         workspaceId: value.workspaceId,
-        title: DEFAULT_PERSONAL_WORKSPACE_TITLE,
+        title: resolveDefaultWorkspaceTitle(),
       });
       workspace = writeControlPlaneRecordWithinTransaction(database, {
         namespace: WORKSPACE_SEMANTIC_NAMESPACE,
@@ -367,8 +376,8 @@ export function ensureProjectWorkspaceBinding(
   const sourceFingerprint = input.sourceFingerprint?.trim().toLowerCase();
   const displayName = input.displayName.trim();
   if (!displayName) throw new Error('PROJECT_DISPLAY_NAME_INVALID');
-  const defaultWorkspaceId = input.defaultWorkspaceId?.trim() || DEFAULT_PERSONAL_WORKSPACE_ID;
-  const defaultWorkspaceTitle = input.defaultWorkspaceTitle?.trim() || DEFAULT_PERSONAL_WORKSPACE_TITLE;
+  const defaultWorkspaceId = input.defaultWorkspaceId?.trim() || resolveDefaultWorkspaceId();
+  const defaultWorkspaceTitle = input.defaultWorkspaceTitle?.trim() || resolveDefaultWorkspaceTitle();
 
   return withControlPlaneTransaction(input.controllerHome, (database) => {
     const projects = listControlPlaneRecordsWithinTransaction<ProjectIdentity>(database, {
