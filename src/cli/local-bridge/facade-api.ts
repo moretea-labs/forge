@@ -222,6 +222,7 @@ export function summarizeChangedFiles(paths: readonly string[]): ChangedFilesSum
       status,
       statusLabel:
         status === 'added' ? '新增' : status === 'deleted' ? '删除' : status === 'renamed' ? '重命名' : '修改',
+      statusLabelKey: `console.diff.status.${status}`,
     };
   });
   const added = files.filter((entry) => entry.status === 'added').length;
@@ -239,6 +240,8 @@ export function summarizeChangedFiles(paths: readonly string[]): ChangedFilesSum
     deleted,
     files,
     summaryLabel: parts.join(' · '),
+    summaryLabelKey: 'console.diff.summary',
+    summaryLabelParams: { total: files.length, modified, added, deleted },
   };
 }
 
@@ -256,60 +259,92 @@ function describeHandoffDecision(item: HandoffItem): HandoffCardViewModel['decis
   const canApproveAndContinue = false;
   if (isApproval) {
     const destructive = reason === 'destructive_action_requires_confirmation' || approvalAction?.risk === 'destructive';
+    const keyBase = destructive ? 'console.handoff.decision.approval_destructive' : 'console.handoff.decision.approval';
     return {
       type: 'approval',
       typeLabel: destructive ? '高风险操作审批' : '执行授权',
+      typeLabelKey: `${keyBase}.typeLabel`,
       requestedAction: item.blockingDecision || item.summary,
       necessityLabel: '必须确认',
+      necessityLabelKey: `${keyBase}.necessityLabel`,
       necessityExplanation: destructive
         ? '此操作包含高风险或潜在不可逆副作用，系统不能替你默认同意。'
         : '当前安全策略要求显式授权；缩小范围或改为只读预览后可避免本次审批。',
+      necessityExplanationKey: `${keyBase}.necessityExplanation`,
       impact: '当前审批没有可执行的现行动作，只能记录决定。',
+      impactKey: `${keyBase}.impact`,
       afterApproval: '只会记录你的决定，不会自动执行。需要继续时请从当前任务与仓库原生能力发起操作。',
+      afterApprovalKey: `${keyBase}.afterApproval`,
       ifRejected: '相关操作保持未执行；你可以缩小范围、改成预览、补充信息或取消。',
+      ifRejectedKey: `${keyBase}.ifRejected`,
       canApproveAndContinue,
       primaryActionLabel: '仅记录决定',
+      primaryActionLabelKey: `${keyBase}.primaryActionLabel`,
     };
   }
   if (reason === 'missing_authorization') {
+    const keyBase = 'console.handoff.decision.authorization';
     return {
       type: 'authorization',
       typeLabel: '缺少权限',
+      typeLabelKey: `${keyBase}.typeLabel`,
       requestedAction: item.blockingDecision || item.summary,
       necessityLabel: '不是审批',
+      necessityLabelKey: `${keyBase}.necessityLabel`,
       necessityExplanation: '系统缺少执行所需的账号、插件或仓库权限；单击“批准”不能补齐权限。',
+      necessityExplanationKey: `${keyBase}.necessityExplanation`,
       impact: '补齐权限后需要重新检查任务，系统才会决定是否继续。',
+      impactKey: `${keyBase}.impact`,
       afterApproval: '配置或授权完成后，返回任务页重新运行检查或继续任务。',
+      afterApprovalKey: `${keyBase}.afterApproval`,
       ifRejected: '任务保持阻塞，但不会产生额外副作用。',
+      ifRejectedKey: `${keyBase}.ifRejected`,
       canApproveAndContinue: false,
       primaryActionLabel: '记录处理结果',
+      primaryActionLabelKey: `${keyBase}.primaryActionLabel`,
     };
   }
   if (reason === 'invalid_objective') {
+    const keyBase = 'console.handoff.decision.clarification';
     return {
       type: 'clarification',
       typeLabel: '需要补充范围',
+      typeLabelKey: `${keyBase}.typeLabel`,
       requestedAction: item.blockingDecision || item.summary,
       necessityLabel: '需要澄清',
+      necessityLabelKey: `${keyBase}.necessityLabel`,
       necessityExplanation: '目标或修改边界不足，继续执行可能偏离你的真实需求。',
+      necessityExplanationKey: `${keyBase}.necessityExplanation`,
       impact: '补充目标、允许路径和验收标准后，系统会重新选择执行方式。',
+      impactKey: `${keyBase}.impact`,
       afterApproval: '此项不能通过“批准”自动解决，需要修改任务描述后重新提交。',
+      afterApprovalKey: `${keyBase}.afterApproval`,
       ifRejected: '当前请求不会执行。',
+      ifRejectedKey: `${keyBase}.ifRejected`,
       canApproveAndContinue: false,
       primaryActionLabel: '记录补充说明',
+      primaryActionLabelKey: `${keyBase}.primaryActionLabel`,
     };
   }
+  const keyBase = 'console.handoff.decision.review';
   return {
     type: 'review',
     typeLabel: '结果审阅',
+    typeLabelKey: `${keyBase}.typeLabel`,
     requestedAction: item.blockingDecision || item.summary,
     necessityLabel: '需要判断',
+    necessityLabelKey: `${keyBase}.necessityLabel`,
     necessityExplanation: '系统遇到了验收失败、结果歧义或助手产出，需要你选择修复、调整范围或停止。',
+    necessityExplanationKey: `${keyBase}.necessityExplanation`,
     impact: '你的决定会影响下一步采用修复、重新验证还是结束任务。',
+    impactKey: `${keyBase}.impact`,
     afterApproval: '记录决定后，请从相关任务进入对应的修复、验证或收尾动作。',
+    afterApprovalKey: `${keyBase}.afterApproval`,
     ifRejected: '任务保持在审阅状态，不会自动继续。',
+    ifRejectedKey: `${keyBase}.ifRejected`,
     canApproveAndContinue: false,
     primaryActionLabel: '记录审阅决定',
+    primaryActionLabelKey: `${keyBase}.primaryActionLabel`,
   };
 }
 
@@ -330,6 +365,7 @@ export function mapHandoffCard(item: HandoffItem): HandoffCardViewModel {
             : item.severity === 'ready_to_continue'
               ? '可继续'
               : '提示',
+    severityLabelKey: `console.handoff.severity.${item.severity || 'info'}`,
     tone: handoffTone(item.severity),
     statusLabel:
       item.status === 'pending'
@@ -341,6 +377,8 @@ export function mapHandoffCard(item: HandoffItem): HandoffCardViewModel {
             : item.status === 'dismissed'
               ? '已忽略'
               : item.status,
+    statusLabelKey: `console.handoff.status.${item.status}`,
+
     workTitle: item.currentState.statusSummary,
     attemptedActions: item.attemptedActions ?? [],
     evidenceLabels: item.evidenceRefs.map((entry) => entry.title || '证据').slice(0, 6),
@@ -362,16 +400,26 @@ function displayPath(path: string): string {
 export function mapRepositoryCard(repository: RepositoryRecord, current: boolean): RepositoryCardViewModel {
   let branchLabel: string | undefined;
   let dirtyLabel: string | undefined;
+  let dirtyLabelKey: string | undefined;
   let readinessLabel: string | undefined;
+  let readinessLabelKey: string | undefined;
   if (current || repository.enabled !== false) {
     try {
       const git = repositoryGitStatus(repository);
       branchLabel = git.branch || repository.defaultBranch || 'detached';
       dirtyLabel = git.clean ? '工作区干净' : '有未提交变更';
+      dirtyLabelKey = git.clean ? 'console.repo.dirty.clean' : 'console.repo.dirty.dirty';
       readinessLabel = repository.enabled === false ? '已停用' : git.clean ? '可执行' : '可执行（脏工作区）';
+      readinessLabelKey =
+        repository.enabled === false
+          ? 'console.repo.readiness.disabled'
+          : git.clean
+            ? 'console.repo.readiness.ready'
+            : 'console.repo.readiness.ready_dirty';
     } catch {
       branchLabel = repository.defaultBranch || undefined;
       readinessLabel = repository.enabled === false ? '已停用' : '可用';
+      readinessLabelKey = repository.enabled === false ? 'console.repo.readiness.disabled' : 'console.repo.readiness.available';
     }
   }
   return {
@@ -379,11 +427,18 @@ export function mapRepositoryCard(repository: RepositoryRecord, current: boolean
     name: repository.displayName || repository.repoId,
     path: displayPath(repository.canonicalRoot),
     statusLabel: current ? '当前' : repository.enabled === false ? '已停用' : '可用',
+    statusLabelKey: current
+      ? 'console.repo.status.current'
+      : repository.enabled === false
+        ? 'console.repo.status.disabled'
+        : 'console.repo.status.available',
     tone: current ? 'green' : repository.enabled === false ? 'gray' : 'blue',
     current,
     branchLabel,
     dirtyLabel,
+    dirtyLabelKey,
     readinessLabel,
+    readinessLabelKey,
     advanced: {
       repoId: repository.repoId,
       remote: repository.remoteUrl,
@@ -540,7 +595,9 @@ export async function buildSystemReadiness(
     {
       id: 'connector',
       title: 'ChatGPT 连接',
+      titleKey: 'readiness.section.connector.title',
       statusLabel: freshness.sectionStatusLabel,
+      statusKey: `readiness.connector.${freshness.status}`,
       tone: freshness.connectorTone,
       detail: freshness.sectionDetail,
     },
@@ -577,7 +634,10 @@ export async function buildSystemReadiness(
     {
       id: 'handoffs',
       title: '待你决定',
+      titleKey: 'readiness.section.handoffs.title',
       statusLabel: pendingHandoffCount ? `${pendingHandoffCount} 项` : '无',
+      statusKey: pendingHandoffCount ? 'readiness.status.pendingCount' : 'readiness.status.none',
+      detailParams: { count: pendingHandoffCount },
       tone: pendingHandoffCount ? 'amber' : 'green',
       detail: pendingHandoffCount ? '有事项需要你的判断后才能继续。' : '没有待处理决策。',
     },
@@ -676,9 +736,11 @@ function mapPluginAction(action: AssistantPluginManifest['actions'][number]): Pl
     description: action.description || '',
     risk: action.risk,
     riskLabel: riskLabel(action.risk),
+    riskLabelKey: `console.plugin.risk.${action.risk || 'unknown'}`,
     readOnly: action.readOnly === true || action.risk === 'readonly',
     confirmation: action.confirmation,
     confirmationLabel: confirmationLabel(action.confirmation),
+    confirmationLabelKey: `console.plugin.confirmation.${action.confirmation || 'unknown'}`,
     canPreview:
       action.readOnly === true ||
       action.risk === 'readonly' ||
@@ -732,11 +794,15 @@ export function mapPluginCard(manifest: AssistantPluginManifest): PluginCardView
             : status === 'disabled'
               ? '已禁用'
               : '需配置',
+    statusLabelKey: `console.plugin.status.${status}`,
     tone,
     enabled: manifest.enabled !== false,
     actionCount: actions.length,
     description: `${actions.length} 个可用动作 · ${manifest.provider}`,
+    descriptionKey: 'console.plugin.actionCount',
+    descriptionParams: { count: actions.length, provider: manifest.provider },
     nextStep,
+    nextStepKey: `console.plugin.nextStep.${status}`,
     healthLabel: health.state || 'unknown',
     lifecycleLabel: lifecycle.state || 'unknown',
     capabilityLabels: (manifest.capabilities ?? []).slice(0, 6).map((entry) => entry.title || entry.capabilityId),

@@ -42,14 +42,21 @@ export interface VerificationViewModel {
 export interface HandoffDecisionViewModel {
   type: 'approval' | 'authorization' | 'review' | 'clarification';
   typeLabel: string;
+  typeLabelKey?: string;
   requestedAction: string;
   necessityLabel: string;
+  necessityLabelKey?: string;
   necessityExplanation: string;
+  necessityExplanationKey?: string;
   impact: string;
+  impactKey?: string;
   afterApproval: string;
+  afterApprovalKey?: string;
   ifRejected: string;
+  ifRejectedKey?: string;
   canApproveAndContinue: boolean;
   primaryActionLabel: string;
+  primaryActionLabelKey?: string;
 }
 
 export interface HandoffCardViewModel {
@@ -59,8 +66,10 @@ export interface HandoffCardViewModel {
   recommendedDecision: string;
   continuationPrompt: string;
   severityLabel: string;
+  severityLabelKey?: string;
   tone: PlainStatusTone;
   statusLabel: string;
+  statusLabelKey?: string;
   workTitle?: string;
   attemptedActions: string[];
   evidenceLabels: string[];
@@ -77,6 +86,7 @@ export interface ChangedFileEntryViewModel {
   path: string;
   status: 'modified' | 'added' | 'deleted' | 'renamed' | 'unknown';
   statusLabel: string;
+  statusLabelKey?: string;
 }
 
 export interface ChangedFilesSummaryViewModel {
@@ -86,6 +96,8 @@ export interface ChangedFilesSummaryViewModel {
   deleted: number;
   files: ChangedFileEntryViewModel[];
   summaryLabel: string;
+  summaryLabelKey?: string;
+  summaryLabelParams?: Record<string, string | number | boolean>;
 }
 
 export interface ConsoleErrorViewModel {
@@ -168,11 +180,14 @@ export interface RepositoryCardViewModel {
   name: string;
   path: string;
   statusLabel: string;
+  statusLabelKey?: string;
   tone: PlainStatusTone;
   current: boolean;
   branchLabel?: string;
   dirtyLabel?: string;
+  dirtyLabelKey?: string;
   readinessLabel?: string;
+  readinessLabelKey?: string;
   advanced?: {
     repoId: string;
     remote?: string;
@@ -187,9 +202,11 @@ export interface PluginActionViewModel {
   description: string;
   risk: string;
   riskLabel: string;
+  riskLabelKey?: string;
   readOnly: boolean;
   confirmation: string;
   confirmationLabel: string;
+  confirmationLabelKey?: string;
   canPreview: boolean;
   requiredConfirmationText?: string;
 }
@@ -200,11 +217,15 @@ export interface PluginCardViewModel {
   provider: string;
   status: 'ready' | 'authorization_required' | 'failed' | 'disabled' | 'needs_setup';
   statusLabel: string;
+  statusLabelKey?: string;
   tone: PlainStatusTone;
   enabled: boolean;
   actionCount: number;
   description: string;
+  descriptionKey?: string;
+  descriptionParams?: Record<string, string | number | boolean>;
   nextStep: string;
+  nextStepKey?: string;
   healthLabel: string;
   lifecycleLabel: string;
   capabilityLabels: string[];
