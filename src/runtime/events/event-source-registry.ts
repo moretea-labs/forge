@@ -11,7 +11,7 @@ import type { RepositoryRecord } from '../../core/repository/types';
 import {
   ingestAndProcessPluginEventObservation,
   type IngestAndProcessPluginEventObservationResult,
-} from '../plugins/plugin-event-contract';
+} from './plugin-event-ingress';
 import type { EventWorkflowRuntimeDependencies } from './event-workflow-runtime';
 
 const ALLOWED_SCOPE_KINDS = new Set<EventScopeKind>([

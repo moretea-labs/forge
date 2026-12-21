@@ -7,7 +7,7 @@ import {
 import {
   ingestAndProcessPluginEventObservation,
   type IngestAndProcessPluginEventObservationResult,
-} from '../plugins/plugin-event-contract';
+} from '../events/plugin-event-ingress';
 import { getUserPlugin } from './store';
 
 export interface VerifyAndIngestUserPluginWebhookInput {

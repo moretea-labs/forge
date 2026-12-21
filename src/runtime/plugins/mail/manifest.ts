@@ -6,7 +6,10 @@ import type {
   AssistantPluginPermissionScope,
 } from '../types';
 import { hasMailKeychainSecret, MAIL_KEYCHAIN_SERVICE } from './credentials';
-import type { MailPluginConfig } from './mail-adapter';
+export interface MailManifestConfig {
+  enabled: boolean;
+  accounts: ReadonlyArray<{ email: string }>;
+}
 
 export const MAIL_PLUGIN_ID = 'mail';
 
@@ -295,7 +298,7 @@ export function buildMailActions(): AssistantPluginActionDescriptor[] {
   ];
 }
 
-function buildHealth(config: MailPluginConfig, probed: boolean): AssistantPluginHealth {
+function buildHealth(config: MailManifestConfig, probed: boolean): AssistantPluginHealth {
   if (!config.enabled) {
     return {
       state: 'disabled',
@@ -333,7 +336,7 @@ function buildHealth(config: MailPluginConfig, probed: boolean): AssistantPlugin
 }
 
 export function buildMailManifestFromConfig(
-  config: MailPluginConfig,
+  config: MailManifestConfig,
   opts: { previousRevision: number; previousUpdatedAt?: string; probed: boolean },
 ): AssistantPluginManifest {
   const pluginHealth = buildHealth(config, opts.probed);

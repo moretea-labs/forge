@@ -13,7 +13,7 @@ import {
 import { processEventIngressWithRules } from '../../src/runtime/events/event-ingress-pipeline';
 import { createEventActionDefinition } from '../../src/runtime/events/event-action-registry-store';
 import { createEventRule } from '../../src/runtime/events/event-rule-store';
-import { ingestAndProcessPluginEventObservation } from '../../src/runtime/plugins/plugin-event-contract';
+import { ingestAndProcessPluginEventObservation } from '../../src/runtime/events/plugin-event-ingress';
 
 const roots: string[] = [];
 
