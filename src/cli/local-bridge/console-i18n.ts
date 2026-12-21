@@ -408,3 +408,62 @@ export function tConsole(
   const template = table[key] ?? CONSOLE_I18N_MESSAGES.en[key] ?? fallback ?? key;
   return interpolate(template, params);
 }
+
+/** Resolve locale from HTTP query (?lang=...) or Accept-Language header. */
+export function resolveConsoleLocaleFromRequest(input: {
+  queryLang?: unknown;
+  acceptLanguage?: unknown;
+}): ConsoleLocale {
+  const rawQuery = Array.isArray(input.queryLang) ? input.queryLang[0] : input.queryLang;
+  if (typeof rawQuery === 'string' && rawQuery.trim().length > 0) {
+    return resolveConsoleLocale(rawQuery);
+  }
+  if (typeof input.acceptLanguage === 'string' && input.acceptLanguage.trim().length > 0) {
+    const firstTag = input.acceptLanguage.split(',')[0]?.split(';')[0]?.trim();
+    if (firstTag) return resolveConsoleLocale(firstTag);
+  }
+  return 'en';
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
+}
+
+/**
+ * Recursively render *Key / *Params / nextActionKeys pairs into localized display strings
+ * without mutating the source object or removing raw i18n keys.
+ */
+export function localizeConsolePayload<T>(payload: T, locale: ConsoleLocale): T {
+  if (Array.isArray(payload)) {
+    return payload.map((item) => localizeConsolePayload(item, locale)) as unknown as T;
+  }
+  if (!isPlainRecord(payload)) {
+    return payload;
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(payload)) {
+    out[k] = localizeConsolePayload(v, locale);
+  }
+
+  for (const [k, v] of Object.entries(out)) {
+    if (k.endsWith('Key') && k.length > 3 && typeof v === 'string') {
+      const base = k.slice(0, -3);
+      if (typeof out[base] === 'string') {
+        const rawParams = out[base + 'Params'];
+        const params = isPlainRecord(rawParams) ? (rawParams as ConsoleMessageParams) : undefined;
+        out[base] = tConsole(v, params, locale, out[base] as string);
+      }
+    }
+  }
+
+  if (Array.isArray(out.nextActionKeys) && Array.isArray(out.nextActions)) {
+    const prevActions = out.nextActions as unknown[];
+    out.nextActions = (out.nextActionKeys as unknown[]).map((keyItem, idx) => {
+      const fallback = typeof prevActions[idx] === 'string' ? (prevActions[idx] as string) : undefined;
+      return typeof keyItem === 'string' ? tConsole(keyItem, undefined, locale, fallback) : prevActions[idx];
+    });
+  }
+
+  return out as T;
+}

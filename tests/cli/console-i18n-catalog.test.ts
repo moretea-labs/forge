@@ -3,7 +3,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   CONSOLE_I18N_MESSAGES,
+  localizeConsolePayload,
   resolveConsoleLocale,
+  resolveConsoleLocaleFromRequest,
   tConsole,
 } from '../../src/cli/local-bridge/console-i18n';
 import { mapHandoffCard, mapPluginCard, summarizeChangedFiles } from '../../src/cli/local-bridge/facade-api';
@@ -83,5 +85,42 @@ describe('console i18n catalog', () => {
     } as never);
     expect(tConsole(plugin.descriptionKey!, plugin.descriptionParams, 'en')).toBe('1 actions · github');
     expect(tConsole('console.unknown.missing', undefined, 'zh-Hans', 'Fallback')).toBe('Fallback');
+  });
+
+  test('resolveConsoleLocaleFromRequest prioritizes query lang over Accept-Language', () => {
+    expect(resolveConsoleLocaleFromRequest({ queryLang: 'zh-Hans', acceptLanguage: 'en-US,en;q=0.9' })).toBe('zh-Hans');
+    expect(resolveConsoleLocaleFromRequest({ queryLang: 'en', acceptLanguage: 'zh-CN,zh;q=0.9' })).toBe('en');
+    expect(resolveConsoleLocaleFromRequest({ acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8' })).toBe('zh-Hans');
+    expect(resolveConsoleLocaleFromRequest({ acceptLanguage: 'fr-FR,fr;q=0.9' })).toBe('en');
+    expect(resolveConsoleLocaleFromRequest({})).toBe('en');
+  });
+
+  test('localizeConsolePayload renders *Key/*Params and nextActionKeys without mutating raw keys', () => {
+    const plugin = mapPluginCard({
+      pluginId: 'github',
+      displayName: 'GitHub',
+      provider: 'github',
+      enabled: true,
+      health: { ready: true, state: 'ok', errors: [], warnings: [] },
+      lifecycle: { state: 'active' },
+      capabilities: [],
+      actions: [{ actionId: 'list', title: 'List', risk: 'readonly', confirmation: 'none', readOnly: true }],
+    } as never);
+    const original = {
+      plugin,
+      nextActionKeys: ['console.handoff.decision.approval_destructive.typeLabel'],
+      nextActions: ['Original fallback'],
+    };
+
+    const zh = localizeConsolePayload(original, 'zh-Hans');
+    expect(zh.plugin.description).toBe('1 个可用动作 · github');
+    expect(zh.plugin.descriptionKey).toBe(plugin.descriptionKey);
+    expect(zh.plugin.descriptionParams).toEqual(plugin.descriptionParams);
+    expect(zh.nextActions).toEqual(['高风险操作审批']);
+    expect(original.nextActions).toEqual(['Original fallback']);
+
+    const en = localizeConsolePayload(original, 'en');
+    expect(en.plugin.description).toBe('1 actions · github');
+    expect(en.nextActions).toEqual(['High-risk approval']);
   });
 });

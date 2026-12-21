@@ -107,6 +107,7 @@ import {
   verifyMobileIntentRequest,
 } from './mobile-intents';
 import { buildMobileMonitorSnapshot } from './mobile-monitor';
+import { localizeConsolePayload, resolveConsoleLocaleFromRequest } from './console-i18n';
 import { controllerExposureSnapshot } from '../../../adapters/mcp/toolset';
 import { completeGoogleOAuthLogin } from '../../runtime/safe-tooling/google-oauth-broker';
 import { completeResendOAuthLogin } from '../../runtime/safe-tooling/resend-oauth';
@@ -1541,7 +1542,12 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         }
         return mapRepositoryCard(record, entry.current);
       });
-      response.json(await buildCommandCenter(ctx, repositories));
+      const locale = resolveConsoleLocaleFromRequest({
+        queryLang: request.query.lang,
+        acceptLanguage: request.headers['accept-language'],
+      });
+      const payload = await buildCommandCenter(ctx, repositories);
+      response.json({ ...localizeConsolePayload(payload, locale), locale });
     } catch (error) {
       response.status(400).json({ error: errorMessage(error) });
     }
@@ -1555,16 +1561,26 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
     }
   });
 
-  app.get('/api/console/automations', (_request, response) => {
+  app.get('/api/console/automations', (request, response) => {
     try {
+      const locale = resolveConsoleLocaleFromRequest({
+        queryLang: request.query.lang,
+        acceptLanguage: request.headers['accept-language'],
+      });
       const repositories = loadRepositoryRegistry(controllerHome).repositories;
       const automations = listConsoleAutomations(controllerHome, repositories);
-      response.json({
-        schemaVersion: 1,
-        generatedAt: new Date().toISOString(),
-        summary: summarizeConsoleAutomations(automations),
-        automations,
-      });
+      response.json(
+        localizeConsolePayload(
+          {
+            schemaVersion: 1,
+            generatedAt: new Date().toISOString(),
+            locale,
+            summary: summarizeConsoleAutomations(automations),
+            automations,
+          },
+          locale,
+        ),
+      );
     } catch (error) {
       response.status(400).json({ error: errorMessage(error) });
     }
