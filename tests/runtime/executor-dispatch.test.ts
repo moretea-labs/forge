@@ -187,8 +187,8 @@ describe('ForgeExecutorDispatcher', () => {
     const fourProjects = [
       { id: 'leafspan', name: 'Leafspan', aliases: ['leaf', 'ls'], status: 'ready' as const, priority: 40 },
       {
-        id: 'shenbaobao-v2',
-        name: '肾宝保v2',
+        id: 'sample-app',
+        name: 'Sample App',
         aliases: ['sbb', 'yao', '肾宝保'],
         status: 'ready' as const,
         priority: 35,
@@ -272,7 +272,7 @@ describe('ForgeExecutorDispatcher', () => {
         defaultMaxConcurrentPerAccount: 2,
         loadProjects: () => [
           { id: 'leafspan', name: 'Leafspan', status: 'ready', priority: 50 },
-          { id: 'shenbaobao-v2', name: '肾宝保v2', status: 'ready', priority: 40 },
+          { id: 'sample-app', name: 'Sample App', status: 'ready', priority: 40 },
           { id: 'forge', name: 'Forge', status: 'ready', priority: 30 },
           { id: 'metronome', name: '节拍器', status: 'ready', priority: 20 },
           { id: 'avela', name: 'Avela', status: 'ready', priority: 10 },
@@ -379,7 +379,7 @@ describe('ForgeExecutorDispatcher', () => {
             id: 'pulsemetronomeapp',
             name: 'PulseMetronomeApp',
             repositoryId: 'repo_local_c091b50567ea4c50b1d65303cc2aa38c',
-            rootPath: '/Users/greyson/DevProjects/PulseMetronomeApp',
+            rootPath: '/Users/example/DevProjects/sample-ios-app',
             status: 'ready',
             priority: 10,
           },
@@ -390,10 +390,10 @@ describe('ForgeExecutorDispatcher', () => {
             priority: 5,
           },
           {
-            id: 'avela-site',
+            id: 'sample-site',
             name: 'Avela Site',
             repositoryId: 'repo_local_avela',
-            rootPath: '/Users/greyson/DevProjects/avela-site',
+            rootPath: '/Users/example/DevProjects/sample-site',
             status: 'ready',
             priority: 5,
           },
@@ -406,7 +406,7 @@ describe('ForgeExecutorDispatcher', () => {
       const pulse = state.projects.find((p) => p.id === 'pulsemetronomeapp');
       assert.ok(pulse);
       assert.equal(pulse.repositoryId, 'repo_local_c091b50567ea4c50b1d65303cc2aa38c');
-      assert.equal(pulse.rootPath, '/Users/greyson/DevProjects/PulseMetronomeApp');
+      assert.equal(pulse.rootPath, '/Users/example/DevProjects/sample-ios-app');
       assert.ok(pulse.aliases?.includes('project_31752809359a9ebc1205c931'));
       assert.equal(pulse.status, 'running');
 
@@ -427,8 +427,8 @@ describe('ForgeExecutorDispatcher', () => {
         syncRes.leases.some((l) => l.leaseId === legacyLeaseId && l.projectId === 'project_31752809359a9ebc1205c931'),
       );
       assert.equal(syncRes.assignments.length, 1);
-      assert.equal(syncRes.assignments[0]?.projectId, 'avela-site');
-      assert.match(syncRes.assignments[0]?.prompt || '', /\/Users\/greyson\/DevProjects\/avela-site/);
+      assert.equal(syncRes.assignments[0]?.projectId, 'sample-site');
+      assert.match(syncRes.assignments[0]?.prompt || '', /\/Users\/example\/DevProjects\/sample-site/);
 
       // Releasing legacy lease and re-syncing assigns canonical pulsemetronomeapp with rootPath in prompt
       const released = mergedDispatcher.release({
@@ -449,7 +449,7 @@ describe('ForgeExecutorDispatcher', () => {
       });
       assert.equal(nextSync.assignments.length, 1);
       assert.equal(nextSync.assignments[0]?.projectId, 'pulsemetronomeapp');
-      assert.match(nextSync.assignments[0]?.prompt || '', /\/Users\/greyson\/DevProjects\/PulseMetronomeApp/);
+      assert.match(nextSync.assignments[0]?.prompt || '', /\/Users\/example\/DevProjects\/sample-ios-app/);
       assert.match(nextSync.assignments[0]?.prompt || '', /已完成节拍器音频引擎检查/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

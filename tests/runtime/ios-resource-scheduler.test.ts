@@ -50,10 +50,10 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
 
     const queued = await acquireIosResourceSlot(home, {
       taskId: 'ios-queued-only',
-      repoId: 'PulseMetronomeApp',
-      scheme: 'PulseMetronome',
-      bundleId: 'com.greyson.PulseMetronome',
-      destinationUDID: '00008150-000429063E01401C',
+      repoId: 'AlphaApp',
+      scheme: 'AlphaApp',
+      bundleId: 'com.example.AlphaApp',
+      destinationUDID: '00000000-0000000000000001',
       tier: 'interactive_device',
       waitForSlotMs: 0,
       leaseOptions: EPHEMERAL_OPTIONS,
@@ -69,10 +69,10 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
 
     const awaited = await acquireIosResourceSlot(home, {
       taskId: 'ios-wait-admit',
-      repoId: 'PulseMetronomeApp',
-      scheme: 'PulseMetronome',
-      bundleId: 'com.greyson.PulseMetronome',
-      destinationUDID: '00008150-000429063E01401C',
+      repoId: 'AlphaApp',
+      scheme: 'AlphaApp',
+      bundleId: 'com.example.AlphaApp',
+      destinationUDID: '00000000-0000000000000001',
       tier: 'interactive_device',
       waitForSlotMs: 2_000,
       pollIntervalMs: 30,
@@ -80,9 +80,9 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
     });
     expect(awaited.admitted).toBe(true);
     expect(awaited.task.status).toBe('running');
-    expect(listActiveLeases(home, 'PulseMetronomeApp').length).toBeGreaterThanOrEqual(1);
+    expect(listActiveLeases(home, 'AlphaApp').length).toBeGreaterThanOrEqual(1);
     awaited.release();
-    expect(listActiveLeases(home, 'PulseMetronomeApp').length).toBe(0);
+    expect(listActiveLeases(home, 'AlphaApp').length).toBe(0);
   });
 
   test('supersedes stale running and queued tasks with the same bundleId/device and signals old PID', async () => {
@@ -96,10 +96,10 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
 
     const first = await acquireIosResourceSlot(home, {
       taskId: 'ios-run-1',
-      repoId: 'PulseMetronomeApp',
-      scheme: 'PulseMetronome',
-      bundleId: 'com.greyson.PulseMetronome',
-      destinationUDID: '00008150-000429063E01401C',
+      repoId: 'AlphaApp',
+      scheme: 'AlphaApp',
+      bundleId: 'com.example.AlphaApp',
+      destinationUDID: '00000000-0000000000000001',
       tier: 'interactive_device',
       pid: 4242,
       waitForSlotMs: 0,
@@ -110,10 +110,10 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
     // Same bundleId + device arrives: must evict first, release its leases, send SIGTERM to pid 4242, and admit second
     const second = await acquireIosResourceSlot(home, {
       taskId: 'ios-run-2',
-      repoId: 'PulseMetronomeApp',
-      scheme: 'PulseMetronome',
-      bundleId: 'com.greyson.PulseMetronome',
-      destinationUDID: '00008150-000429063E01401C',
+      repoId: 'AlphaApp',
+      scheme: 'AlphaApp',
+      bundleId: 'com.example.AlphaApp',
+      destinationUDID: '00000000-0000000000000001',
       tier: 'interactive_device',
       pid: 5353,
       waitForSlotMs: 0,
@@ -132,8 +132,8 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
     setHostBuildCpuProbeForTest(() => ({ cpus: 10, load: 9.5, memoryFreePercent: 55 }));
     const waitingPromise = acquireIosResourceSlot(home, {
       taskId: 'ios-wait-old',
-      repoId: 'PulseMetronomeApp',
-      bundleId: 'com.greyson.Leafspan',
+      repoId: 'AlphaApp',
+      bundleId: 'com.example.BetaApp',
       destinationUDID: 'SIM-IPAD-1',
       tier: 'ci_verify',
       waitForSlotMs: 2_000,
@@ -144,8 +144,8 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
     await new Promise((r) => setTimeout(r, 60));
     const replacement = await acquireIosResourceSlot(home, {
       taskId: 'ios-wait-new',
-      repoId: 'PulseMetronomeApp',
-      bundleId: 'com.greyson.Leafspan',
+      repoId: 'AlphaApp',
+      bundleId: 'com.example.BetaApp',
       destinationUDID: 'SIM-IPAD-1',
       tier: 'ci_verify',
       waitForSlotMs: 0,
@@ -186,10 +186,10 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
 
     const interactive = await acquireIosResourceSlot(home, {
       taskId: 'interactive-device-1',
-      repoId: 'PulseMetronomeApp',
-      scheme: 'PulseMetronome',
-      bundleId: 'com.greyson.PulseMetronome',
-      destinationUDID: '00008150-000429063E01401C',
+      repoId: 'AlphaApp',
+      scheme: 'AlphaApp',
+      bundleId: 'com.example.AlphaApp',
+      destinationUDID: '00000000-0000000000000001',
       tier: 'interactive_device',
       waitForSlotMs: 0,
       leaseOptions: EPHEMERAL_OPTIONS,
@@ -206,24 +206,24 @@ describe('iOS Resource Scheduler (queueing, dedup supersede, tiered preemption)'
 
   test('infers tier, scheme, UDID, and dedupKey from iOS build/device commands', () => {
     const devSpec = inferIosResourceSpecFromCommand(
-      'xcrun devicectl device install app --device 00008150-000429063E01401C /tmp/App.app',
-      { repoId: 'PulseMetronomeApp', bundleId: 'com.greyson.PulseMetronome' },
+      'xcrun devicectl device install app --device 00000000-0000000000000001 /tmp/App.app',
+      { repoId: 'AlphaApp', bundleId: 'com.example.AlphaApp' },
     );
     expect(devSpec?.tier).toBe('interactive_device');
-    expect(devSpec?.destinationUDID).toBe('00008150-000429063E01401C');
-    expect(devSpec?.dedupKey).toBe('ios:bundle:com.greyson.PulseMetronome:device:00008150-000429063E01401C');
+    expect(devSpec?.destinationUDID).toBe('00000000-0000000000000001');
+    expect(devSpec?.dedupKey).toBe('ios:bundle:com.example.AlphaApp:device:00000000-0000000000000001');
 
     const xcSpec = inferIosResourceSpecFromCommand(
-      'xcodebuild -project PulseMetronome.xcodeproj -scheme PulseMetronome -destination id=00008150-000429063E01401C build',
-      { repoId: 'PulseMetronomeApp' },
+      'xcodebuild -project AlphaApp.xcodeproj -scheme AlphaApp -destination id=00000000-0000000000000001 build',
+      { repoId: 'AlphaApp' },
     );
-    expect(xcSpec?.scheme).toBe('PulseMetronome');
-    expect(xcSpec?.destinationUDID).toBe('00008150-000429063E01401C');
+    expect(xcSpec?.scheme).toBe('AlphaApp');
+    expect(xcSpec?.destinationUDID).toBe('00000000-0000000000000001');
     expect(xcSpec?.dedupKey).toBe(
       buildIosResourceDedupKey({
-        repoId: 'PulseMetronomeApp',
-        scheme: 'PulseMetronome',
-        destinationUDID: '00008150-000429063E01401C',
+        repoId: 'AlphaApp',
+        scheme: 'AlphaApp',
+        destinationUDID: '00000000-0000000000000001',
       }),
     );
   });

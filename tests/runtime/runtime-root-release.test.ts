@@ -32,10 +32,10 @@ const roots: string[] = [];
 
 const STABLE_MACOS_SIGNING: MacOSRuntimeCodeSigning = {
   identifier: FORGE_MACOS_RUNTIME_SIGNING_IDENTIFIER,
-  teamIdentifier: 'K848A29AJ5',
-  authority: 'Developer ID Application: Guilian Zhang (K848A29AJ5)',
+  teamIdentifier: 'TEAMID1234',
+  authority: 'Developer ID Application: Example Developer (TEAMID1234)',
   designatedRequirement:
-    'identifier \"com.moretea.forge.runtime\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = K848A29AJ5',
+    'identifier \"com.moretea.forge.runtime\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = TEAMID1234',
 };
 
 function retentionRelease(home: string, releaseId: string): string {
@@ -959,7 +959,7 @@ describe('runtime release materialization', () => {
         inspectMacOSRuntime: () => ({
           ...STABLE_MACOS_SIGNING,
           teamIdentifier: 'AAAAAAAAAA',
-          designatedRequirement: STABLE_MACOS_SIGNING.designatedRequirement.replaceAll('K848A29AJ5', 'AAAAAAAAAA'),
+          designatedRequirement: STABLE_MACOS_SIGNING.designatedRequirement.replaceAll('TEAMID1234', 'AAAAAAAAAA'),
         }),
       }),
     ).toThrow('RUNTIME_RELEASE_MACOS_SIGNING_MISMATCH');

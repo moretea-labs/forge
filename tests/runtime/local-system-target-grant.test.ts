@@ -1120,11 +1120,11 @@ describe('local_system target adapter', () => {
 
       const result = await executeLocalSystemPluginAction(
         input(controllerHome, 'restart_user_launch_agent', {
-          label: 'com.greyson.investment-decision-mcp',
+          label: 'com.example.sample-mcp',
           expected_program_contains: 'investment-decision-system/scripts/run-mcp-daemon.sh',
         }),
       );
-      expect(result).toMatchObject({ restarted: true, label: 'com.greyson.investment-decision-mcp' });
+      expect(result).toMatchObject({ restarted: true, label: 'com.example.sample-mcp' });
       expect(commands).toHaveLength(2);
       expect(commands[0][0]).toBe('/bin/launchctl');
       expect(commands[0][1]).toBe('print');
@@ -1188,7 +1188,7 @@ describe('local_system target adapter', () => {
       const home = temp('forge-local-system-launchagent-home-');
       const launchAgents = join(home, 'Library', 'LaunchAgents');
       mkdirSync(launchAgents, { recursive: true });
-      const label = 'com.greyson.forge-recovery-watchdog';
+      const label = 'com.example.forge-recovery-watchdog';
       const program = '/opt/forge-fixtures/forge/recovery/current/forge-recovery-watchdog';
       writeFileSync(
         join(launchAgents, `${label}.plist`),
@@ -1250,7 +1250,7 @@ describe('local_system target adapter', () => {
       const home = temp('forge-local-system-launchagent-mismatch-home-');
       const launchAgents = join(home, 'Library', 'LaunchAgents');
       mkdirSync(launchAgents, { recursive: true });
-      const label = 'com.greyson.expected';
+      const label = 'com.example.expected';
       writeFileSync(
         join(launchAgents, `${label}.plist`),
         `<plist><dict><string>${label}</string><string>/tmp/unexpected-service</string></dict></plist>`,
