@@ -190,7 +190,9 @@ struct BotAssistantMessageRow: View {
         HStack(spacing: 8) {
           if let failoverNote { BotFailoverRouteNotice(note: failoverNote) }
           if message.incomplete == true
-            || (isLastMessageInThread && message.text.contains("LOCAL_FORGE_PROCESS_NOT_MANAGED"))
+            || (isLastMessageInThread
+              && (message.text.contains("LOCAL_FORGE_PROCESS_NOT_MANAGED")
+                || message.text.contains("LOCAL_FORGE_PROCESS_HANDLE_EXPIRED")))
           {
             if message.incomplete == true {
               Button(message.effectOutcomeUnknown == true ? L10n.t("agentMessageRow.verifyExecution") : L10n.t("botAssistantRow.continueVerify")) {
@@ -199,7 +201,10 @@ struct BotAssistantMessageRow: View {
               .buttonStyle(.forgeSecondary)
               .disabled(isBusy || !isLastMessageInThread)
             }
-            if message.effectOutcomeUnknown == true || message.text.contains("LOCAL_FORGE_PROCESS_NOT_MANAGED") {
+            if message.effectOutcomeUnknown == true
+              || message.text.contains("LOCAL_FORGE_PROCESS_NOT_MANAGED")
+              || message.text.contains("LOCAL_FORGE_PROCESS_HANDLE_EXPIRED")
+            {
               Button(L10n.t("botAssistantRow.acknowledgeAndContinue")) {
                 model.acknowledgeUnrecoverableProcess(in: message)
               }

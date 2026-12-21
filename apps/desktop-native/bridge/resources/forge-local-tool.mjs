@@ -252,7 +252,10 @@ async function execute(raw) {
       const indexEntry = join(sourceRoot, 'src/runtime/execution/process-runtime/handle-index.ts');
       const { readProcessHandleIndexEntry } = await import(pathToFileURL(indexEntry).href);
       const record = readProcessHandleIndexEntry(controllerHome, processId);
-      if (record?.lane !== 'lightweight' || record.target?.scope !== 'repository'
+      if (!record) {
+        throw Error('LOCAL_FORGE_PROCESS_HANDLE_EXPIRED');
+      }
+      if (record.lane !== 'lightweight' || record.target?.scope !== 'repository'
           || record.target.repositoryId !== repoId) {
         throw Error('LOCAL_FORGE_PROCESS_NOT_MANAGED');
       }
