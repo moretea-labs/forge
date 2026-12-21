@@ -5,11 +5,11 @@
 <p align="center"><a href="#english">English</a> · <a href="#zh-cn">简体中文</a> · <a href="https://moretea-lab.tech/forge/">Product Page</a> · <a href="https://moretea-labs.github.io/forge/">Documentation Site</a> · <a href="https://moretea-labs.github.io/forge/Core-Concepts.html">Features</a> · <a href="https://moretea-labs.github.io/forge/Computer-and-Plugins.html">Plugins</a> · <a href="https://github.com/moretea-labs/forge/releases">Releases</a></p>
 <p align="center"><img alt="CI" src="https://github.com/moretea-labs/forge/actions/workflows/ci.yml/badge.svg"> <img alt="Release" src="https://img.shields.io/github/v/release/moretea-labs/forge?include_prereleases&sort=semver"> <img alt="npm latest" src="https://img.shields.io/npm/v/%40moretea-labs%2Fforge?tag=latest&label=npm%20latest"> <img alt="License" src="https://img.shields.io/github/license/moretea-labs/forge"></p>
 
-**Forge is a local-first, model-agnostic MCP execution runtime for AI assistants**. It provides permission-scoped computer use, software engineering, browser automation, and connected services. It is not an AI model or a hosted AI API.
+**Forge is a local-first, model-agnostic AI orchestration and MCP execution runtime**. It provides permission-scoped computer use, software engineering, browser automation, and connected services.
 
-**Forge has no internal AI brain.** A selected external AI controller owns semantic decisions; Forge provides controlled execution, durable state, permissions, and recovery. ChatGPT is a recommended controller, and you can also use Codex, Claude, or another compatible MCP client. Configure multiple controller entries while keeping one primary controller at a time.
+**Bring your own model or controller.** Run Forge with its native desktop client using any OpenAI-, Responses-, or Anthropic-compatible API endpoint (including local models via Ollama), or connect an external MCP controller such as Codex, Claude, ChatGPT, or another compatible client. Multiple controller entries can be configured while keeping one primary controller active at a time.
 
-With ChatGPT as the controller, Forge does **not** require a separate OpenAI API key or a second per-token model budget. Your existing ChatGPT plan/session limits still apply. Codex and Claude are not Forge dependencies unless you explicitly choose or configure them.
+When using an external MCP controller, Forge does **not** require a separate API key for that controller; your existing plan or session limits still apply. Codex, Claude, and ChatGPT are optional integrations rather than required dependencies.
 
 ## What your AI assistant can do with Forge
 
@@ -69,11 +69,11 @@ Local read/write grants are explicit and expiring; remote or destructive effects
 <p align="center"><strong>让 AI 助手在明确权限边界内操作你的电脑、代码、浏览器和外部服务。</strong></p>
 <p align="center"><a href="#english">English</a> · <a href="#zh-cn">简体中文</a> · <a href="https://moretea-lab.tech/forge/">产品介绍</a> · <a href="https://moretea-labs.github.io/forge/">文档</a> · <a href="https://moretea-labs.github.io/forge/Computer-and-Plugins.zh-CN.html">Computer 教程</a> · <a href="https://moretea-labs.github.io/forge/Core-Concepts.html">功能</a></p>
 
-**Forge 是一个本地优先、支持多种 AI 主控的 MCP 执行运行时**，将 AI 对话连接到有权限边界的电脑操作、代码开发、浏览器自动化和外部服务，而不是额外的在线 AI 模型。
+**Forge 是一个本地优先、模型中立的 AI 编排与 MCP 执行运行时**，将 AI 对话连接到有权限边界的电脑操作、代码开发、浏览器自动化和外部服务。
 
-**Forge 自己没有 AI 大脑。** 语义判断由你选择的外部 AI 主控负责，Forge 负责受控执行、持久状态、权限和恢复。ChatGPT 是推荐选项之一，也可以选择 Codex、Claude 或其他兼容 MCP 的客户端；可以预配置多个入口，但同一时刻只有一个主控负责决策。
+**自由接入你自己的模型或主控。** 你可以直接在原生桌面客户端接入任意兼容 OpenAI、Responses 或 Anthropic 协议的模型端点（包括 Ollama 本地模型），也可以连接 Codex、Claude、ChatGPT 或其他兼容 MCP 的外部客户端作为主控；支持预配置多个入口，同一时刻保持一个主控负责决策。
 
-选择 ChatGPT 时**不要求再配置一份 OpenAI API Key，也不需要额外准备一套按 token 计费的模型预算**；仍受你的 ChatGPT 套餐和会话限制。Codex、Claude 没被选中时就不是 Forge 的依赖。
+使用外部 MCP 主控时不要求为该主控额外配置一份 API Key，仍受你的原有套餐和会话限制。Codex、Claude、ChatGPT 均为可选项，而非 Forge 的强制依赖。
 
 ## AI 助手通过 Forge 能做什么
 

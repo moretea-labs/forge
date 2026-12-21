@@ -382,7 +382,7 @@ pub(crate) fn managed_credential_metadata(row: &Value, has_secret: bool) -> Valu
         "credentialRef":row.get("credentialRef").and_then(Value::as_str).unwrap_or(""),
         "label":row.get("label").and_then(Value::as_str).unwrap_or(""),
         "endpoint":row.get("endpoint").and_then(Value::as_str).unwrap_or(""),
-        "backend":"macos-keychain",
+        "backend": if cfg!(target_os = "macos") { "macos-keychain" } else { "unsupported" },
         "hasSecret":has_secret,
         "createdAtMs":row.get("createdAtMs").and_then(Value::as_u64),
         "updatedAtMs":row.get("updatedAtMs").and_then(Value::as_u64),

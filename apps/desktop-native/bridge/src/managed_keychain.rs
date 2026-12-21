@@ -23,8 +23,21 @@ mod macos {
         ptr,
     };
 
-    const SERVICE: &str = "com.moretea.forge.desktop.credential";
+    const DEFAULT_SERVICE: &str = "com.moretea.forge.desktop.credential";
     const ERR_SEC_INTERACTION_NOT_ALLOWED: OSStatus = -25308;
+
+    fn keychain_service() -> &'static str {
+        static SERVICE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        SERVICE_NAME
+            .get_or_init(|| {
+                env::var("FORGE_DESKTOP_KEYCHAIN_SERVICE")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| DEFAULT_SERVICE.to_string())
+            })
+            .as_str()
+    }
     const GENERIC_PASSWORD_ITEM_CLASS: u32 = u32::from_be_bytes(*b"genp");
     const ACCOUNT_ITEM_ATTR: u32 = u32::from_be_bytes(*b"acct");
     const SERVICE_ITEM_ATTR: u32 = u32::from_be_bytes(*b"svce");
@@ -169,10 +182,11 @@ mod macos {
 
     unsafe fn find_item(account: &str) -> Result<Option<KeychainItemOwned>, String> {
         let mut item: SecKeychainItemRef = ptr::null_mut();
+        let service = keychain_service();
         let status = SecKeychainFindGenericPassword(
             ptr::null(),
-            SERVICE.len() as u32,
-            SERVICE.as_ptr().cast(),
+            service.len() as u32,
+            service.as_ptr().cast(),
             account.len() as u32,
             account.as_ptr().cast(),
             ptr::null_mut(),
@@ -197,7 +211,7 @@ mod macos {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _interaction = SecKeychain::disable_user_interaction()
             .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_INTERACTION_CONTROL_FAILED")?;
-        match generic_password(PasswordOptions::new_generic_password(SERVICE, account)) {
+        match generic_password(PasswordOptions::new_generic_password(keychain_service(), account)) {
             Ok(value) => String::from_utf8(value)
                 .map(Some)
                 .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_SECRET_INVALID".to_string()),
@@ -237,11 +251,12 @@ mod macos {
                 return Ok(());
             }
 
+            let service = keychain_service();
             let mut attributes = [
                 SecKeychainAttribute {
                     tag: SERVICE_ITEM_ATTR,
-                    length: SERVICE.len() as u32,
-                    data: SERVICE.as_ptr().cast_mut().cast(),
+                    length: service.len() as u32,
+                    data: service.as_ptr().cast_mut().cast(),
                 },
                 SecKeychainAttribute {
                     tag: ACCOUNT_ITEM_ATTR,
