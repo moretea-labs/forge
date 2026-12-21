@@ -216,6 +216,7 @@ struct ApiProviderProfileDetail: Identifiable, Equatable {
   let authOptional: Bool
   let hasKey: Bool
   let endpointReady: Bool
+  let availableModels: [String]
 
   init(
     id: String,
@@ -227,7 +228,8 @@ struct ApiProviderProfileDetail: Identifiable, Equatable {
     credentialRef: String? = nil,
     authOptional: Bool = false,
     hasKey: Bool,
-    endpointReady: Bool
+    endpointReady: Bool,
+    availableModels: [String] = []
   ) {
     self.id = id
     self.providerId = providerId
@@ -239,6 +241,7 @@ struct ApiProviderProfileDetail: Identifiable, Equatable {
     self.authOptional = authOptional
     self.hasKey = hasKey
     self.endpointReady = endpointReady
+    self.availableModels = availableModels
   }
 }
 

@@ -38,6 +38,61 @@ extension NativeWorkspace {
     }
   }
 
+  func fetchProviderModels(
+    providerId: String? = nil,
+    endpoint: String? = nil,
+    apiProtocol: String? = nil,
+    credentialRef: String? = nil,
+    apiKey: String? = nil,
+    authOptional: Bool = false
+  ) async throws -> [String] {
+    var args: [String: Any] = [:]
+    if let providerId, !providerId.isEmpty { args["providerId"] = providerId }
+    if let endpoint, !endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      args["endpoint"] = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if let apiProtocol, !apiProtocol.isEmpty { args["apiProtocol"] = apiProtocol }
+    if let credentialRef, !credentialRef.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      args["credentialRef"] = credentialRef.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if let apiKey, !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      args["apiKey"] = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if authOptional { args["authOptional"] = true }
+    let raw = try await ForgeBridge.request("list_provider_models", args, bypassCache: true)
+    let models = (raw["models"] as? [String] ?? [])
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    return models
+  }
+
+  func refreshApiProfileModels(providerId: String) async throws -> [String] {
+    let models = try await fetchProviderModels(providerId: providerId)
+    guard !models.isEmpty else { return [] }
+    let existingProfiles = localApiSettings?.profiles ?? []
+    guard let idx = existingProfiles.firstIndex(where: { $0.providerId == providerId }) else {
+      return models
+    }
+    var updatedProfiles = existingProfiles
+    let current = updatedProfiles[idx]
+    updatedProfiles[idx] = ApiProviderProfileDetail(
+      id: current.id,
+      providerId: current.providerId,
+      label: current.label,
+      endpoint: current.endpoint,
+      model: current.model,
+      apiProtocol: current.apiProtocol,
+      credentialRef: current.credentialRef,
+      authOptional: current.authOptional,
+      hasKey: current.hasKey,
+      endpointReady: current.endpointReady,
+      availableModels: models
+    )
+    let targetDefault = localApiSettings?.defaultProvider ?? providerId
+    _ = await saveLocalApiSettings(defaultProvider: targetDefault, profiles: updatedProfiles)
+    return models
+  }
+
   static func parseCodexChatgptStatus(_ raw: [String: Any]) -> CodexChatgptStatus {
     let rawModels = raw["models"] as? [[String: Any]] ?? []
     let models = rawModels.compactMap { entry -> CodexModelOption? in

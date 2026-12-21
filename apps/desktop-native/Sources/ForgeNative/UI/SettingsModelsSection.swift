@@ -31,6 +31,9 @@ struct SettingsModelsSection: View {
   @State var editorApiKey = ""
   @State var editorCredentialRef = ""
   @State var editorAuthOptional = false
+  @State var editorAvailableModels: [String] = []
+  @State var fetchingEditorModels = false
+  @State private var fetchingProfileModelsId: String?
   @State private var showAdvancedManagedKeys = false
   @State var savingProvider = false
   @State private var deletingProfileId: String?
@@ -38,7 +41,7 @@ struct SettingsModelsSection: View {
   var body: some View {
     let profiles = settingsStore.localApiSettings?.profiles ?? []
     let currentModelId = selectedApiModel.trimmingCharacters(in: .whitespacesAndNewlines)
-    let profileModelIds = profiles.map(\.model).filter {
+    let profileModelIds = profiles.flatMap { [$0.model] + $0.availableModels }.filter {
       !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     let availableModelIds: [String] = {
@@ -352,11 +355,18 @@ struct SettingsModelsSection: View {
                     Text(profile.label)
                       .font(.system(size: 12.5, weight: (isSelected || isDefault) ? .semibold : .medium))
                       .foregroundStyle(theme.ink.primary.color)
-                    Text(profile.model)
-                      .font(.system(size: 10.5, design: .monospaced))
-                      .foregroundStyle(theme.ink.tertiary.color)
-                      .lineLimit(1)
-                      .truncationMode(.middle)
+                    HStack(spacing: 6) {
+                      Text(profile.model)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                      if profile.availableModels.count > 1 {
+                        Text(L10n.t("settings.models.modelsCountBadge", profile.availableModels.count))
+                          .font(.system(size: 10))
+                          .foregroundStyle(theme.ink.tertiary.color)
+                      }
+                    }
                   }
                   .help("\(profile.model) · \(profile.apiProtocol) · \(profile.endpoint)")
                   Spacer()
@@ -380,6 +390,32 @@ struct SettingsModelsSection: View {
                     systemName: "ellipsis",
                     helpText: L10n.t("common.moreActions")
                   ) {
+                    Button {
+                      fetchingProfileModelsId = profile.providerId
+                      Task {
+                        do {
+                          let fetched = try await model.refreshApiProfileModels(providerId: profile.providerId)
+                          modelStatusNotice = (
+                            fetched.isEmpty
+                              ? L10n.t("settings.models.fetchModelsEmpty")
+                              : L10n.t("settings.models.fetchModelsSuccess", fetched.count),
+                            fetched.isEmpty
+                          )
+                        } catch {
+                          modelStatusNotice = (L10n.t("settings.models.fetchModelsFailed", error.localizedDescription), true)
+                        }
+                        fetchingProfileModelsId = nil
+                      }
+                    } label: {
+                      Label(
+                        fetchingProfileModelsId == profile.providerId
+                          ? L10n.t("settings.models.fetchingModels")
+                          : L10n.t("settings.models.fetchModels"),
+                        systemImage: "arrow.triangle.2.circlepath"
+                      )
+                    }
+                    .disabled(!profile.endpointReady || fetchingProfileModelsId != nil)
+
                     Button {
                       testingProviderId = profile.providerId
                       Task {

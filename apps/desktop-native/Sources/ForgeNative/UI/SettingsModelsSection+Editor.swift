@@ -70,6 +70,36 @@ extension SettingsModelsSection {
           .background(
             theme.surfaces.input.color,
             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+        if !editorAvailableModels.isEmpty {
+          ForgeFlatMenuTrigger(
+            systemName: "list.bullet",
+            helpText: L10n.t("settings.models.chooseFetchedModel"),
+            title: L10n.t("settings.models.modelsCountBadge", editorAvailableModels.count)
+          ) {
+            ForEach(editorAvailableModels, id: \.self) { modelId in
+              Button {
+                editorModel = modelId
+              } label: {
+                if editorModel == modelId {
+                  Label(modelId, systemImage: "checkmark")
+                } else {
+                  Text(modelId)
+                }
+              }
+            }
+          }
+        }
+
+        Button(
+          fetchingEditorModels
+            ? L10n.t("settings.models.fetchingModels")
+            : L10n.t("settings.models.fetchModels")
+        ) {
+          fetchModelsForEditor()
+        }
+        .buttonStyle(.forgeSecondary)
+        .disabled(fetchingEditorModels || trimmedEndpoint.isEmpty)
       }
 
       TextField(L10n.t("botProviderSetup.endpointUrlPlaceholder"), text: $editorEndpoint)
@@ -198,6 +228,7 @@ extension SettingsModelsSection {
     editorApiKey = ""
     editorCredentialRef = ""
     editorAuthOptional = false
+    editorAvailableModels = []
     showProviderEditor = true
   }
 
@@ -210,6 +241,7 @@ extension SettingsModelsSection {
     editorApiKey = ""
     editorCredentialRef = profile.credentialRef ?? ""
     editorAuthOptional = profile.authOptional
+    editorAvailableModels = profile.availableModels
     showProviderEditor = true
   }
 
@@ -219,6 +251,45 @@ extension SettingsModelsSection {
     editorApiKey = ""
     editorCredentialRef = ""
     editorAuthOptional = false
+    editorAvailableModels = []
+  }
+
+  func fetchModelsForEditor() {
+    let trimmedEndpoint = editorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedEndpoint.isEmpty else { return }
+    fetchingEditorModels = true
+    modelStatusNotice = nil
+    let proto = editorProtocol
+    let key = editorAuthOptional ? nil : editorApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    let credRef =
+      editorAuthOptional ? nil : editorCredentialRef.trimmingCharacters(in: .whitespacesAndNewlines)
+    let authOptional = editorAuthOptional
+    Task {
+      do {
+        let fetched = try await model.fetchProviderModels(
+          endpoint: trimmedEndpoint,
+          apiProtocol: proto,
+          credentialRef: credRef,
+          apiKey: key,
+          authOptional: authOptional
+        )
+        editorAvailableModels = fetched
+        if editorModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          let first = fetched.first
+        {
+          editorModel = first
+        }
+        modelStatusNotice = (
+          fetched.isEmpty
+            ? L10n.t("settings.models.fetchModelsEmpty")
+            : L10n.t("settings.models.fetchModelsSuccess", fetched.count),
+          fetched.isEmpty
+        )
+      } catch {
+        modelStatusNotice = (L10n.t("settings.models.fetchModelsFailed", error.localizedDescription), true)
+      }
+      fetchingEditorModels = false
+    }
   }
 
   func submitProviderEditor(setAsDefault: Bool) {
@@ -233,6 +304,7 @@ extension SettingsModelsSection {
     let credRef =
       editorAuthOptional ? "" : editorCredentialRef.trimmingCharacters(in: .whitespacesAndNewlines)
     let authOptional = editorAuthOptional
+    let fetchedModels = editorAvailableModels
     Task {
       let result = await model.saveApiProviderProfile(
         editingProfileId: targetEditId,
@@ -243,6 +315,7 @@ extension SettingsModelsSection {
         apiKey: key.isEmpty ? nil : key,
         existingCredentialRef: credRef.isEmpty ? nil : credRef,
         authOptional: authOptional,
+        availableModels: fetchedModels.isEmpty ? nil : fetchedModels,
         setAsDefault: setAsDefault
       )
       savingProvider = false

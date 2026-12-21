@@ -239,12 +239,16 @@ extension NativeWorkspace {
         let model = row["model"] as? String,
         let apiProtocol = row["apiProtocol"] as? String
       else { return nil }
+      let availableModels = (row["availableModels"] as? [String] ?? [])
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
       return ApiProviderProfileDetail(
         id: id, providerId: providerId, label: label, endpoint: endpoint, model: model,
         apiProtocol: apiProtocol, credentialRef: row["credentialRef"] as? String,
         authOptional: row["authOptional"] as? Bool == true,
         hasKey: row["hasKey"] as? Bool == true,
-        endpointReady: row["endpointReady"] as? Bool == true
+        endpointReady: row["endpointReady"] as? Bool == true,
+        availableModels: availableModels
       )
     }
     guard profiles.count == rows.count else { return nil }
@@ -324,6 +328,7 @@ extension NativeWorkspace {
           "model": profile.model.trimmingCharacters(in: .whitespacesAndNewlines),
           "apiProtocol": profile.apiProtocol,
           "authOptional": profile.authOptional,
+          "availableModels": profile.availableModels,
         ]
         if let credentialRef = profile.credentialRef, !credentialRef.isEmpty {
           row["credentialRef"] = credentialRef
@@ -371,6 +376,7 @@ extension NativeWorkspace {
     apiKey: String? = nil,
     existingCredentialRef: String? = nil,
     authOptional: Bool = false,
+    availableModels: [String]? = nil,
     setAsDefault: Bool = true
   ) async -> (profile: ApiProviderProfileDetail?, error: String?) {
     let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -415,6 +421,9 @@ extension NativeWorkspace {
       )
     }
 
+    let preservedModels = availableModels
+      ?? existingProfiles.first(where: { $0.id == profileId })?.availableModels
+      ?? []
     let updatedProfile = ApiProviderProfileDetail(
       id: profileId,
       providerId: "api:\(profileId)",
@@ -425,7 +434,8 @@ extension NativeWorkspace {
       credentialRef: resolvedCredentialRef,
       authOptional: authOptional,
       hasKey: resolvedCredentialRef != nil,
-      endpointReady: isLocalOrPrivate || authOptional || resolvedCredentialRef != nil
+      endpointReady: isLocalOrPrivate || authOptional || resolvedCredentialRef != nil,
+      availableModels: preservedModels
     )
 
     var nextProfiles = existingProfiles

@@ -2545,3 +2545,10 @@
 "settings.models.advancedManagedKeys" = "Advanced · Managed Keys";
 "settings.models.managedKeysCount" = "%d saved";
 "botComposerRouting.clearPendingLock" = "Unlock & Continue";
+"settings.models.fetchModels" = "Fetch Models";
+"settings.models.fetchingModels" = "Fetching…";
+"settings.models.fetchModelsSuccess" = "Fetched %lld models.";
+"settings.models.fetchModelsEmpty" = "No models returned by this endpoint.";
+"settings.models.fetchModelsFailed" = "Failed to fetch models: %@";
+"settings.models.chooseFetchedModel" = "Choose a fetched model";
+"settings.models.modelsCountBadge" = "%lld models";

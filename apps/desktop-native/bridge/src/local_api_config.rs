@@ -70,6 +70,21 @@ pub(crate) fn normalize_api_profile(row: &Value) -> Result<Value, String> {
     let credential_ref = row.get("credentialRef").and_then(Value::as_str)
         .map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
     let auth_optional = row.get("authOptional").and_then(Value::as_bool).unwrap_or(false);
+    let available_models: Vec<Value> = {
+        let mut seen = std::collections::HashSet::new();
+        let mut list = Vec::new();
+        if let Some(items) = row.get("availableModels").and_then(Value::as_array) {
+            for item in items {
+                let Some(m) = item.as_str().map(str::trim) else { continue };
+                if m.is_empty() || m.len() > 120 { continue; }
+                if seen.insert(m.to_string()) {
+                    list.push(Value::String(m.to_string()));
+                }
+                if list.len() >= 200 { break; }
+            }
+        }
+        list
+    };
     if let Some(ref credential_ref) = credential_ref {
         if !valid_managed_credential_ref(credential_ref) {
             return Err("FORGE_DESKTOP_CREDENTIAL_REF_INVALID".into());
@@ -84,6 +99,7 @@ pub(crate) fn normalize_api_profile(row: &Value) -> Result<Value, String> {
         "apiProtocol": api_protocol,
         "credentialRef": credential_ref,
         "authOptional": auth_optional,
+        "availableModels": available_models,
     }))
 }
 
@@ -784,4 +800,97 @@ pub(crate) fn save_local_api_settings(
     }
     persist_local_api_config(&normalized)?;
     read_local_api_settings()
+}
+
+pub(crate) async fn list_provider_models(
+    provider_id: Option<String>,
+    endpoint: Option<String>,
+    api_protocol: Option<String>,
+    credential_ref: Option<String>,
+    api_key: Option<String>,
+    auth_optional: Option<bool>,
+) -> Result<Value, String> {
+    let (resolved_endpoint, resolved_protocol, resolved_cred_ref, resolved_auth_optional) =
+        if let Some(pid) = provider_id.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            let config = local_api_config()?;
+            let profile = api_profile_from_config(&config, pid)?;
+            (
+                profile.get("endpoint").and_then(Value::as_str).unwrap_or("").to_string(),
+                profile.get("apiProtocol").and_then(Value::as_str).unwrap_or("openai").to_string(),
+                profile.get("credentialRef").and_then(Value::as_str).map(str::to_owned),
+                profile.get("authOptional").and_then(Value::as_bool).unwrap_or(false),
+            )
+        } else {
+            (
+                endpoint.unwrap_or_default(),
+                api_protocol.unwrap_or_else(|| "openai".to_string()),
+                credential_ref.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+                auth_optional.unwrap_or(false),
+            )
+        };
+
+    let base_endpoint = validated_local_api_endpoint(&resolved_endpoint)?;
+    let endpoint_url = reqwest::Url::parse(&base_endpoint)
+        .map_err(|_| "FORGE_DESKTOP_API_ENDPOINT_INVALID")?;
+    let local = is_local_or_private_host(endpoint_url.host_str().unwrap_or(""));
+    let direct_key = api_key.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+
+    let key = if let Some(k) = direct_key {
+        Some(k)
+    } else if let Some(cred_ref) = resolved_cred_ref.as_deref().filter(|v| valid_managed_credential_ref(v)) {
+        managed_credential_matches_endpoint(cred_ref, &base_endpoint)?;
+        read_managed_api_credential_secret(cred_ref)?
+    } else if local || resolved_auth_optional {
+        None
+    } else {
+        return Err("FORGE_DESKTOP_API_KEY_MISSING".into());
+    };
+
+    let models_url = if resolved_protocol == "anthropic" {
+        if base_endpoint.ends_with("/v1") {
+            format!("{base_endpoint}/models")
+        } else {
+            format!("{base_endpoint}/v1/models")
+        }
+    } else {
+        format!("{base_endpoint}/models")
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "FORGE_DESKTOP_API_CLIENT_FAILED".to_string())?;
+
+    let mut req = client.get(&models_url);
+    if let Some(ref k) = key {
+        if resolved_protocol == "anthropic" {
+            req = req.header("x-api-key", k).header("anthropic-version", "2023-06-01");
+        } else {
+            req = req.bearer_auth(k);
+        }
+    }
+
+    let resp = req.send().await.map_err(|_| "FORGE_DESKTOP_API_MODELS_FETCH_FAILED".to_string())?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("FORGE_DESKTOP_API_MODELS_HTTP_{}", status.as_u16()));
+    }
+    let body: Value = resp.json().await.map_err(|_| "FORGE_DESKTOP_API_MODELS_INVALID_JSON".to_string())?;
+
+    let mut seen = std::collections::HashSet::new();
+    let mut models: Vec<String> = Vec::new();
+    let items = body.get("data").and_then(Value::as_array).or_else(|| body.as_array());
+    if let Some(items) = items {
+        for item in items {
+            let Some(id) = item.get("id").and_then(Value::as_str).map(str::trim) else { continue };
+            if id.is_empty() || id.len() > 120 { continue; }
+            if seen.insert(id.to_string()) {
+                models.push(id.to_string());
+            }
+            if models.len() >= 200 { break; }
+        }
+    }
+    models.sort();
+    Ok(json!({ "models": models, "endpoint": models_url, "count": models.len() }))
 }

@@ -825,6 +825,17 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                 .await
                 .map_err(|_| "FORGE_NATIVE_BRIDGE_BLOCKING_TASK_FAILED".to_string())?
         }
+        "list_provider_models" => {
+            list_provider_models(
+                args.get("providerId").and_then(Value::as_str).map(str::to_owned),
+                args.get("endpoint").and_then(Value::as_str).map(str::to_owned),
+                args.get("apiProtocol").and_then(Value::as_str).map(str::to_owned),
+                args.get("credentialRef").and_then(Value::as_str).map(str::to_owned),
+                args.get("apiKey").and_then(Value::as_str).map(str::to_owned),
+                args.get("authOptional").and_then(Value::as_bool),
+            )
+            .await
+        }
         "managed_api_credential_control" => {
             managed_api_credential_control(
                 required(args, "operation")?,

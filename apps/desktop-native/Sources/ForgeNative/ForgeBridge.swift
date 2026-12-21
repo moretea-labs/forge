@@ -23,6 +23,7 @@ enum ForgeBridge {
     "read_plugin_authorizations", "revoke_plugin_authorization",
     "read_agent_git_diff", "commit_agent_git_files", "restore_agent_git_files",
     "read_local_api_settings", "save_local_api_settings", "managed_api_credential_control",
+    "list_provider_models",
     "read_codex_chatgpt_status", "login_codex_chatgpt",
     "runtime_cleanup_preview", "runtime_cleanup_apply", "runtime_process_wait",
     "runtime_process_logs", "runtime_process_cancel",

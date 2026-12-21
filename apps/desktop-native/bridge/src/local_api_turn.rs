@@ -142,7 +142,11 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
             return Err("FORGE_DESKTOP_API_KEY_MISSING".into());
         }
         let configured_model = profile.get("model").and_then(Value::as_str).unwrap_or("").to_string();
-    let model = model_override.as_deref().unwrap_or(&configured_model).trim();
+    let model = model_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| configured_model.trim());
     if model.is_empty() || model.len() > 120 {
         return Err("FORGE_DESKTOP_API_MODEL_INVALID".into());
     }
