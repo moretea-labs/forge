@@ -1521,6 +1521,12 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
     return { controllerHome, repository };
   };
 
+  const requestLocale = (request: Request) =>
+    resolveConsoleLocaleFromRequest({
+      queryLang: request.query.lang,
+      acceptLanguage: request.headers['accept-language'],
+    });
+
   app.get('/api/console/command-center', async (request, response) => {
     try {
       const ctx = consoleCtx(request);
@@ -1542,10 +1548,7 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         }
         return mapRepositoryCard(record, entry.current);
       });
-      const locale = resolveConsoleLocaleFromRequest({
-        queryLang: request.query.lang,
-        acceptLanguage: request.headers['accept-language'],
-      });
+      const locale = requestLocale(request);
       const payload = await buildCommandCenter(ctx, repositories);
       response.json({ ...localizeConsolePayload(payload, locale), locale });
     } catch (error) {
@@ -1553,9 +1556,11 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
     }
   });
 
-  app.get('/api/console/requirements', (_request, response) => {
+  app.get('/api/console/requirements', (request, response) => {
     try {
-      response.json(buildRequirementBoard({ controllerHome }));
+      const locale = requestLocale(request);
+      const payload = buildRequirementBoard({ controllerHome });
+      response.json({ ...localizeConsolePayload(payload, locale), locale });
     } catch (error) {
       response.status(400).json({ error: errorMessage(error) });
     }
@@ -1563,10 +1568,7 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
 
   app.get('/api/console/automations', (request, response) => {
     try {
-      const locale = resolveConsoleLocaleFromRequest({
-        queryLang: request.query.lang,
-        acceptLanguage: request.headers['accept-language'],
-      });
+      const locale = requestLocale(request);
       const repositories = loadRepositoryRegistry(controllerHome).repositories;
       const automations = listConsoleAutomations(controllerHome, repositories);
       response.json(
@@ -1596,7 +1598,8 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         String(request.params.automationId ?? ''),
         String(request.params.action ?? ''),
       );
-      response.json({ result });
+      const locale = requestLocale(request);
+      response.json({ ...localizeConsolePayload({ result }, locale), locale });
     } catch (error) {
       response.status(400).json({ error: errorMessage(error) });
     }
@@ -1604,7 +1607,9 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
 
   app.get('/api/console/readiness', async (request, response) => {
     try {
-      response.json(await buildSystemReadiness(consoleCtx(request)));
+      const locale = requestLocale(request);
+      const payload = await buildSystemReadiness(consoleCtx(request));
+      response.json({ ...localizeConsolePayload(payload, locale), locale });
     } catch (error) {
       response.status(400).json({ error: errorMessage(error) });
     }
@@ -1615,12 +1620,19 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
     try {
       const ctx = consoleCtx(request);
       const plugins = listConsolePlugins(ctx);
-      response.json({
-        schemaVersion: 1,
-        generatedAt: new Date().toISOString(),
-        summary: buildPluginSummary(plugins),
-        plugins,
-      });
+      const locale = requestLocale(request);
+      response.json(
+        localizeConsolePayload(
+          {
+            schemaVersion: 1,
+            generatedAt: new Date().toISOString(),
+            locale,
+            summary: buildPluginSummary(plugins),
+            plugins,
+          },
+          locale,
+        ),
+      );
     } catch (error) {
       response.status(400).json({ error: errorMessage(error) });
     }
@@ -1633,7 +1645,8 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         response.status(404).json({ error: `PLUGIN_NOT_FOUND: ${request.params.pluginId}` });
         return;
       }
-      response.json({ schemaVersion: 1, plugin });
+      const locale = requestLocale(request);
+      response.json(localizeConsolePayload({ schemaVersion: 1, locale, plugin }, locale));
     } catch (error) {
       response.status(400).json({ error: errorMessage(error) });
     }
