@@ -178,43 +178,46 @@ extension BotComposerPanel {
       }
 
       if !profiles.isEmpty {
-        ScrollView(.vertical, showsIndicators: true) {
-          VStack(alignment: .leading, spacing: 2) {
-            ForEach(profiles) { profile in
-              let isDefault = defaultProviderId == profile.providerId
-              let selectedDefaultModel =
-                model.selectedProvider == profile.providerId
-                && (oneOffModelOverride == nil || oneOffModelOverride == profile.model)
-              routingMenuItem(
-                title: profile.label,
-                isSelected: selectedDefaultModel,
-                isDefault: isDefault,
-                muted: !profile.endpointReady
-              ) {
-                oneOffModelOverride = nil
-                model.selectThreadProvider(profile.providerId)
-                showRoutingPopover = false
-              }
-              let extraModels = profile.availableModels.filter { $0 != profile.model }
-              if !extraModels.isEmpty && model.selectedProvider == profile.providerId {
-                ForEach(extraModels, id: \.self) { modelId in
-                  let isModelSelected =
-                    model.selectedProvider == profile.providerId && oneOffModelOverride == modelId
-                  routingMenuItem(
-                    title: "  · \(modelId)",
-                    isSelected: isModelSelected,
-                    muted: !profile.endpointReady
-                  ) {
-                    model.selectThreadProvider(profile.providerId)
-                    oneOffModelOverride = modelId
-                    showRoutingPopover = false
+        VStack(alignment: .leading, spacing: 2) {
+          ForEach(profiles) { profile in
+            let isDefault = defaultProviderId == profile.providerId
+            let selectedDefaultModel =
+              model.selectedProvider == profile.providerId
+              && (oneOffModelOverride == nil || oneOffModelOverride == profile.model)
+            routingMenuItem(
+              title: profile.label,
+              isSelected: selectedDefaultModel,
+              isDefault: isDefault,
+              muted: !profile.endpointReady
+            ) {
+              oneOffModelOverride = nil
+              model.selectThreadProvider(profile.providerId)
+              showRoutingPopover = false
+            }
+            let extraModels = profile.availableModels.filter { $0 != profile.model }
+            if !extraModels.isEmpty && model.selectedProvider == profile.providerId {
+              ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 2) {
+                  ForEach(extraModels, id: \.self) { modelId in
+                    let isModelSelected =
+                      model.selectedProvider == profile.providerId && oneOffModelOverride == modelId
+                    routingMenuItem(
+                      title: "· \(modelId)",
+                      isSelected: isModelSelected,
+                      muted: !profile.endpointReady
+                    ) {
+                      model.selectThreadProvider(profile.providerId)
+                      oneOffModelOverride = modelId
+                      showRoutingPopover = false
+                    }
                   }
                 }
               }
+              .frame(height: min(CGFloat(extraModels.count) * 28, 220))
+              .padding(.leading, 10)
             }
           }
         }
-        .frame(maxHeight: 240)
       }
 
       if let activeApiProfile = model.localApiSettings?.profile(providerId: model.selectedProvider),
