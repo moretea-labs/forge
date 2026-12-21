@@ -46,9 +46,9 @@ TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/Forge-native-preview.XXXXXX")"
 TMP="$TMP_ROOT/Forge.app"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
-swift test --package-path apps/desktop-native
-swift build -c release --package-path apps/desktop-native
-cargo build --locked --release --manifest-path apps/desktop-native/bridge/Cargo.toml
+swift test -j "${FORGE_BUILD_JOBS:-4}" --package-path apps/desktop-native
+swift build -c release -j "${FORGE_BUILD_JOBS:-4}" -Xswiftc -num-threads -Xswiftc "${FORGE_BUILD_JOBS:-4}" --package-path apps/desktop-native
+cargo build --locked --release -j "${FORGE_BUILD_JOBS:-4}" --manifest-path apps/desktop-native/bridge/Cargo.toml
 
 mkdir -p "$TMP/Contents/MacOS" "$TMP/Contents/Resources"
 
