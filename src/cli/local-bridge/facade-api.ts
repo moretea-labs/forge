@@ -717,7 +717,10 @@ function buildAutomationReadinessSection(ctx: ConsoleFacadeContext): SystemReadi
   return {
     id: 'automation',
     title: '自治调度',
+    titleKey: 'readiness.section.automation.title',
     statusLabel: liveLabel,
+    statusKey: shadowSchedules.length > 0 ? 'readiness.automation.liveAndShadow' : 'readiness.automation.liveOnly',
+    detailParams: { liveCount: liveSchedules.length, shadowCount: shadowSchedules.length, activeLiveOccurrences },
     tone: 'green',
     detail: `只有 live schedule 在触发条件满足时才会排队 bounded execution。${shadowSchedules.length > 0 ? ' shadow schedule 仍然只做记录。' : ''} ${liveDetail}`,
   };
