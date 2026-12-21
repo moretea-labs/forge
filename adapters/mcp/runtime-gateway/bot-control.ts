@@ -35,6 +35,10 @@ import {
 } from '../../../src/runtime/bots';
 import { result } from './result-adapter';
 import { tryAutoBroadcastBotOutcome, type AutoBroadcastStatus } from './bot-broadcast';
+import {
+  syncBotClosedRequirementsToAuthority,
+  type BotRequirementClosureReceipt,
+} from './bot-requirement-closure';
 
 const MAX_BOUND_MCP_SESSIONS = 512;
 const mcpSessionBotRuns = new Map<string, Map<string, string>>();
@@ -414,6 +418,18 @@ export function executeBotControlAction(
       nextPhaseId: optionalString(input, 'next_phase_id'),
       now: optionalDate(input.now),
     });
+    const latestTurn = checkpointed.run.turns[checkpointed.run.turns.length - 1];
+    let requirementClosureStatus: BotRequirementClosureReceipt[] | undefined;
+    if (closedRequirementIds && closedRequirementIds.length > 0) {
+      requirementClosureStatus = syncBotClosedRequirementsToAuthority(controllerHome, {
+        requirementIds: closedRequirementIds,
+        botId: checkpointed.run.botId,
+        runId,
+        summary,
+        evidenceRefs: latestTurn?.evidenceRefs,
+        recordedAt: latestTurn?.recordedAt,
+      });
+    }
     const hasAuditFindings = Boolean(
       artifacts?.discoveredIssues?.trim() ||
         artifacts?.auditScope?.trim() ||
@@ -421,7 +437,6 @@ export function executeBotControlAction(
     );
     let broadcastStatus: AutoBroadcastStatus = { status: 'skipped', reason: 'NO_AUDIT_OR_CLOSURE_PAYLOAD' };
     if (hasAuditFindings) {
-      const latestTurn = checkpointed.run.turns[checkpointed.run.turns.length - 1];
       const parts = [summary];
       if (artifacts?.discoveredIssues?.trim()) parts.push(`发现: ${artifacts.discoveredIssues.trim()}`);
       if (artifacts?.auditScope?.trim()) parts.push(`范围: ${artifacts.auditScope.trim()}`);
@@ -441,7 +456,11 @@ export function executeBotControlAction(
         requirementId: selectedRequirementId ?? checkpointed.run.activeRequirementId ?? undefined,
       });
     }
-    return result({ ...checkpointed, broadcastStatus });
+    return result({
+      ...checkpointed,
+      broadcastStatus,
+      ...(requirementClosureStatus ? { requirementClosureStatus } : {}),
+    });
   }
 
   if (action === 'session_shift') {

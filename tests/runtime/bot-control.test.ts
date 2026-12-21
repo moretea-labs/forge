@@ -15,6 +15,7 @@ import {
 import { botProfilesPath } from '../../src/runtime/bots';
 import { callCoreCapabilityAdapter } from '../../adapters/mcp/runtime-gateway/core-capability-adapter';
 import { enforceBotWriteGuard, evaluateBotWriteGuard } from '../../src/runtime/bots';
+import { createRequirement, readRequirement } from '../../src/runtime/control-plane/persistence/requirement-store';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -1127,5 +1128,97 @@ describe('bot.control opt-in capability', () => {
     };
     const targetArtifacts = targetRun.phaseArtifacts?.[targetRun.activePhaseId ?? ''] ?? {};
     expect(targetArtifacts.discoveredIssues).toBe('Issue B: orphan alarm on cancel error');
+  });
+
+  test('single closure authority: session_checkpoint closed_requirement_ids closes canonical requirement-store idempotently', async () => {
+    const h = tempHome();
+    createRequirement(
+      { controllerHome: h },
+      {
+        requirementId: 'REQ-SINGLE-CLOSE-1',
+        title: 'Single closure authority regression',
+        outcomeStatement: 'Bot checkpoint closure must transition canonical requirement to done',
+        status: 'active',
+      },
+    );
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'single-close-upsert',
+      arguments: {
+        bot_id: 'single-close-bot',
+        name: 'Single Close Bot',
+        cadence_policy: {
+          schemaVersion: 2,
+          phases: [{ id: 'implement', title: 'Implement', objective: 'Deliver and close', maxTurns: 4 }],
+        },
+      },
+    });
+
+    const opened = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'single-close-open',
+        arguments: { bot_id: 'single-close-bot', repo_id: 'repo_single_close', now: '2026-12-21T09:00:00.000Z' },
+      }),
+    );
+    const runId = (opened.run as { runId: string }).runId;
+
+    const cp1 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'single-close-cp-1',
+        arguments: {
+          run_id: runId,
+          summary: 'Fixed root cause and verified with unit tests',
+          closed_requirement_ids: ['REQ-SINGLE-CLOSE-1', 'REQ-DOES-NOT-EXIST'],
+          evidence_refs: ['commit:deadbeef', 'test:bun-pass'],
+          now: '2026-12-21T09:05:00.000Z',
+        },
+      }),
+    );
+    const receipts1 = cp1.requirementClosureStatus as Array<{
+      requirementId: string;
+      status: string;
+      state?: string;
+      revision?: number;
+    }>;
+    expect(receipts1).toEqual([
+      { requirementId: 'REQ-SINGLE-CLOSE-1', status: 'closed', state: 'done', revision: 2 },
+      { requirementId: 'REQ-DOES-NOT-EXIST', status: 'not_found' },
+    ]);
+
+    const stored = readRequirement({ controllerHome: h }, 'REQ-SINGLE-CLOSE-1');
+    expect(stored?.value.state).toBe('done');
+    expect(stored?.value.revision).toBe(2);
+    expect(stored?.value.remainingWork).toEqual([]);
+    expect(stored?.value.acceptedEvidenceRefs).toEqual(['commit:deadbeef', 'test:bun-pass']);
+
+    // Idempotent replay: closing the same requirement again reports already_closed without error or revision bump
+    const cp2 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'single-close-cp-2',
+        arguments: {
+          run_id: runId,
+          summary: 'Replay closure checkpoint',
+          closed_requirement_ids: ['REQ-SINGLE-CLOSE-1'],
+          now: '2026-12-21T09:10:00.000Z',
+        },
+      }),
+    );
+    const receipts2 = cp2.requirementClosureStatus as Array<{
+      requirementId: string;
+      status: string;
+      state?: string;
+      revision?: number;
+    }>;
+    expect(receipts2).toEqual([
+      { requirementId: 'REQ-SINGLE-CLOSE-1', status: 'already_closed', state: 'done', revision: 2 },
+    ]);
   });
 });
