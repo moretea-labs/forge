@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LABEL="com.moretea.forge.sync-main"
+LABEL="${FORGE_SYNC_MAIN_LABEL:-com.moretea.forge.sync-main}"
 AGENT_DIR="$HOME/Library/LaunchAgents"
 PLIST="$AGENT_DIR/$LABEL.plist"
 LOG_DIR="$HOME/Library/Logs"

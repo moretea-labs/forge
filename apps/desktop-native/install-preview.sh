@@ -85,11 +85,11 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key>
   <array>
-    <string>zh-Hans</string>
     <string>en</string>
+    <string>zh-Hans</string>
   </array>
   <key>CFBundleDisplayName</key><string>Forge</string>
   <key>CFBundleExecutable</key><string>Forge</string>
@@ -102,14 +102,16 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>0.1.104</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，不会自动发送。</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，发送前可编辑。</string>
-  <key>NSAppleEventsUsageDescription</key><string>用于受控执行 macOS 桌面应用观察与自动化操作。</string>
+  <key>NSMicrophoneUsageDescription</key><string>Used to transcribe voice input into a Forge Agent message draft without sending automatically.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Used to transcribe voice input into a Forge Agent message draft that you can edit before sending.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Used to observe and automate macOS desktop applications under explicit Forge authorization.</string>
 </dict>
 </plist>
 PLIST
 
-# Embed provenance before signing so it is covered by the bundle signature.
+# Embed bundle identifier override and provenance before signing so they are covered by the bundle signature.
+BUNDLE_ID="${FORGE_DESKTOP_BUNDLE_ID:-com.moretea.forge.desktop}"
+plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$TMP/Contents/Info.plist"
 plutil -insert ForgeSourceRevision -string "$SOURCE_REVISION" "$TMP/Contents/Info.plist"
 EMBEDDED_SOURCE_REVISION="$(plutil -extract ForgeSourceRevision raw "$TMP/Contents/Info.plist")"
 if [ "$EMBEDDED_SOURCE_REVISION" != "$SOURCE_REVISION" ]; then
