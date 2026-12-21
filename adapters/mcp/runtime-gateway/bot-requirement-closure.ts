@@ -58,15 +58,17 @@ export function syncBotClosedRequirementsToAuthority(
         0,
         1200,
       );
-      const acceptedEvidenceRefs = Array.from(
+      const combinedEvidence = Array.from(
         new Set([...(existing.value.acceptedEvidenceRefs ?? []), ...mergedEvidence]),
       );
+      const acceptedEvidenceRefs =
+        combinedEvidence.length > 0 ? combinedEvidence : [`bot-checkpoint:${input.botId}:${input.runId}`];
       const revised = reviseRequirementSemantic({ controllerHome }, requirementId, {
         expectedRevision: existing.value.revision,
         status: 'done',
         progressSummary,
         remainingWork: [],
-        ...(acceptedEvidenceRefs.length > 0 ? { acceptedEvidenceRefs } : {}),
+        acceptedEvidenceRefs,
       });
       receipts.push({
         requirementId,
