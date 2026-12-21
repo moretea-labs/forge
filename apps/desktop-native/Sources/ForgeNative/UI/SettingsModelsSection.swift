@@ -322,8 +322,11 @@ struct SettingsModelsSection: View {
                 .disabled(testingProviderId != nil)
               }
 
-              if !isCodexSelected {
-                Button(L10n.t("settings.models.useModel")) {
+              let isCodexDefault = settingsStore.localApiSettings?.defaultProvider == "codex_chatgpt"
+              if isCodexDefault {
+                ForgeMetaBadge(text: L10n.t("settings.models.defaultBadge"), tone: .accent)
+              } else {
+                Button(L10n.t("settings.models.setAsDefault")) {
                   Task {
                     let ok = await model.selectDefaultProvider("codex_chatgpt")
                     if !ok, let err = model.error { modelStatusNotice = (err, true) }
@@ -340,13 +343,14 @@ struct SettingsModelsSection: View {
           ForgeListContainer {
             ForEach(Array(profiles.enumerated()), id: \.element.id) { idx, profile in
               let isSelected = selectedProviderId == profile.providerId
+              let isDefault = settingsStore.localApiSettings?.defaultProvider == profile.providerId
               ForgeListRow(
-                showDivider: idx < profiles.count - 1, selected: isSelected, verticalPadding: 10
+                showDivider: idx < profiles.count - 1, selected: isSelected || isDefault, verticalPadding: 10
               ) {
                 HStack(spacing: 10) {
                   VStack(alignment: .leading, spacing: 2) {
                     Text(profile.label)
-                      .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                      .font(.system(size: 12.5, weight: (isSelected || isDefault) ? .semibold : .medium))
                       .foregroundStyle(theme.ink.primary.color)
                     Text(profile.model)
                       .font(.system(size: 10.5, design: .monospaced))
@@ -361,8 +365,10 @@ struct SettingsModelsSection: View {
                     tone: profile.endpointReady ? .positive : .neutral,
                     showDot: true
                   )
-                  if !isSelected {
-                    Button(L10n.t("settings.models.useModel")) {
+                  if isDefault {
+                    ForgeMetaBadge(text: L10n.t("settings.models.defaultBadge"), tone: .accent)
+                  } else if profile.endpointReady {
+                    Button(L10n.t("settings.models.setAsDefault")) {
                       Task {
                         let ok = await model.selectDefaultProvider(profile.providerId)
                         if !ok, let err = model.error { modelStatusNotice = (err, true) }

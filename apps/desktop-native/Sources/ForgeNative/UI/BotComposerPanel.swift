@@ -305,43 +305,42 @@ struct BotComposerPanel: View {
           }
         }
 
-        if clientMode == .agent || !model.hasConfiguredModelProvider || showRoutingPopover {
-          Button {
-            showProjectPopover = false
-            withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-              showRoutingPopover.toggle()
-            }
-          } label: {
-            HStack(alignment: .center, spacing: 4) {
-              Text(clientMode == .bot ? compactRoutingTitle : activeRoutingTitle)
-                .font(.system(size: 12, weight: .medium))
-                .lineLimit(1)
-                .truncationMode(.tail)
-              ForgeIcon(.chevronDown, size: ForgeRhythm.chevronSize)
-            }
-            .foregroundStyle(
-              (routingTriggerHover || showRoutingPopover)
-                ? theme.ink.primary.color
-                : (clientMode == .bot ? theme.ink.tertiary.color : theme.ink.secondary.color)
-            )
-            .padding(.horizontal, 9)
-            .frame(height: 26)
-            .background(
-              (routingTriggerHover || showRoutingPopover)
-                ? theme.surfaces.controlSecondary.color
-                : (clientMode == .bot
-                  ? theme.surfaces.controlSecondary.color.opacity(0.45) : .clear),
-              in: Capsule()
-            )
-            .contentShape(Capsule())
+        Button {
+          showProjectPopover = false
+          withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+            showRoutingPopover.toggle()
           }
-          .buttonStyle(.plain)
-          .onHover { routingTriggerHover = $0 }
-          .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: routingTriggerHover)
-          .help(L10n.t("botComposer.routingPermissionsModeTooltip"))
-          .popover(isPresented: $showRoutingPopover, arrowEdge: .top) {
-            routingPopoverCard
+        } label: {
+          HStack(alignment: .center, spacing: 4) {
+            Text(clientMode == .bot ? compactRoutingTitle : activeRoutingTitle)
+              .font(.system(size: 12, weight: .medium))
+              .lineLimit(1)
+              .truncationMode(.tail)
+            ForgeIcon(.chevronDown, size: ForgeRhythm.chevronSize)
           }
+          .foregroundStyle(
+            (routingTriggerHover || showRoutingPopover)
+              ? theme.ink.primary.color
+              : (clientMode == .bot ? theme.ink.tertiary.color : theme.ink.secondary.color)
+          )
+          .padding(.horizontal, 9)
+          .frame(height: 26)
+          .background(
+            (routingTriggerHover || showRoutingPopover)
+              ? theme.surfaces.controlSecondary.color
+              : (clientMode == .bot
+                ? theme.surfaces.controlSecondary.color.opacity(0.45) : .clear),
+            in: Capsule()
+          )
+          .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { routingTriggerHover = $0 }
+        .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: routingTriggerHover)
+        .help(L10n.t("botComposer.routingPermissionsModeTooltip"))
+        .accessibilityIdentifier("bot.composer.modelSwitcher")
+        .popover(isPresented: $showRoutingPopover, arrowEdge: .top) {
+          routingPopoverCard
         }
 
         Spacer()

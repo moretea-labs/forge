@@ -998,6 +998,8 @@
 "botComponentSuggestion.createNow" = "立即创建";
 "botComposerRouting.preferred" = "偏好 · %@";
 "botComposerRouting.globalPolicy" = "全局路由策略…";
+"botComposerRouting.setCurrentAsDefault" = "将当前模型设为默认";
+"botComposerRouting.defaultTag" = "默认";
 "botComposerRouting.close" = "关闭";
 "botComposerRouting.oneTime" = "单次 · %@";
 "botComposerRouting.permissionFullAccess" = "权限：完全访问";
@@ -1750,6 +1752,8 @@
 "settings.models.routingPolicy" = "智能选模";
 "settings.models.selectGlobalPreferred" = "选择全局首选模型";
 "settings.models.useModel" = "选用";
+"settings.models.defaultBadge" = "默认";
+"settings.models.setAsDefault" = "设为默认";
 "settings.models.speed" = "速度";
 "settings.models.locked" = "锁定";
 "settings.models.degradedFallbackModel" = "备用模型";

@@ -998,6 +998,8 @@
 "botComponentSuggestion.createNow" = "Create Now";
 "botComposerRouting.preferred" = "Preferred · %@";
 "botComposerRouting.globalPolicy" = "Global Routing Policy…";
+"botComposerRouting.setCurrentAsDefault" = "Set Current Model as Default";
+"botComposerRouting.defaultTag" = "Default";
 "botComposerRouting.close" = "Close";
 "botComposerRouting.oneTime" = "One-Time · %@";
 "botComposerRouting.permissionFullAccess" = "Permission: Full Access";
@@ -1750,6 +1752,8 @@
 "settings.models.routingPolicy" = "Smart Model Selection";
 "settings.models.selectGlobalPreferred" = "Select Global Preferred Model";
 "settings.models.useModel" = "Use";
+"settings.models.defaultBadge" = "Default";
+"settings.models.setAsDefault" = "Set Default";
 "settings.models.speed" = "Speed";
 "settings.models.locked" = "Locked";
 "settings.models.degradedFallbackModel" = "Backup Model";

@@ -18,6 +18,9 @@ extension BotComposerPanel {
       }
       return override
     }
+    if let activeProfile = model.localApiSettings?.profile(providerId: model.selectedProvider) {
+      return activeProfile.label
+    }
     switch routingStore.policy.selectionMode {
     case .auto:
       return "Auto"
@@ -50,6 +53,9 @@ extension BotComposerPanel {
         return L10n.t("botComposerRouting.oneTime", "\(profile.label)")
       }
       return L10n.t("botComposerRouting.oneTime", "\(override)")
+    }
+    if let activeProfile = model.localApiSettings?.profile(providerId: model.selectedProvider) {
+      return activeProfile.label
     }
     switch routingStore.policy.selectionMode {
     case .auto:
@@ -120,8 +126,14 @@ extension BotComposerPanel {
   }
 
   var routingPopoverCard: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      let isAutoSelected = oneOffModelOverride == nil && model.selectedProvider != "codex_chatgpt"
+    let defaultProviderId = model.localApiSettings?.defaultProvider
+    let profiles = model.localApiSettings?.profiles ?? []
+    let hasExplicitProfileSelected =
+      profiles.contains(where: { $0.providerId == model.selectedProvider })
+    return VStack(alignment: .leading, spacing: 2) {
+      let isAutoSelected =
+        oneOffModelOverride == nil && model.selectedProvider != "codex_chatgpt"
+        && !hasExplicitProfileSelected
       routingMenuItem(
         title: "Auto · \(routingStore.policy.optimizeFor.label)",
         isSelected: isAutoSelected
@@ -136,10 +148,12 @@ extension BotComposerPanel {
       }
 
       let codexModels = model.codexChatgptStatus?.models ?? []
+      let codexIsDefault = defaultProviderId == "codex_chatgpt"
       if codexModels.isEmpty {
         routingMenuItem(
           title: "ChatGPT · Codex",
-          isSelected: model.selectedProvider == "codex_chatgpt"
+          isSelected: model.selectedProvider == "codex_chatgpt",
+          isDefault: codexIsDefault
         ) {
           oneOffModelOverride = nil
           model.selectThreadProvider("codex_chatgpt")
@@ -153,7 +167,8 @@ extension BotComposerPanel {
               || (oneOffModelOverride == nil && codexModel.isDefault))
           routingMenuItem(
             title: "Codex · \(codexModel.displayName)",
-            isSelected: selected
+            isSelected: selected,
+            isDefault: codexIsDefault && codexModel.isDefault
           ) {
             model.selectThreadProvider("codex_chatgpt")
             oneOffModelOverride = codexModel.id
@@ -162,15 +177,40 @@ extension BotComposerPanel {
         }
       }
 
-      if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {
+      if !profiles.isEmpty {
         ForEach(profiles) { profile in
           let selected =
-            oneOffModelOverride == profile.model && model.selectedProvider == profile.providerId
-          routingMenuItem(title: profile.label, isSelected: selected) {
+            model.selectedProvider == profile.providerId
+            && (oneOffModelOverride == nil || oneOffModelOverride == profile.model)
+          let isDefault = defaultProviderId == profile.providerId
+          routingMenuItem(
+            title: profile.label,
+            isSelected: selected,
+            isDefault: isDefault,
+            muted: !profile.endpointReady
+          ) {
+            oneOffModelOverride = nil
             model.selectThreadProvider(profile.providerId)
-            oneOffModelOverride = profile.model
             showRoutingPopover = false
           }
+        }
+      }
+
+      if model.matchesProvider(model.selectedProvider),
+        model.selectedProvider != defaultProviderId
+      {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(height: 0.5)
+          .padding(.vertical, 4)
+
+        routingMenuItem(
+          title: L10n.t("botComposerRouting.setCurrentAsDefault"),
+          isSelected: false
+        ) {
+          let target = model.selectedProvider
+          showRoutingPopover = false
+          Task { _ = await model.selectDefaultProvider(target) }
         }
       }
 
@@ -207,18 +247,19 @@ extension BotComposerPanel {
 
     }
     .padding(6)
-    .frame(width: 240)
+    .frame(width: 260)
     .forgeGlassOverlay(cornerRadius: 14, material: .popover)
   }
 
   private func routingMenuItem(
     title: String,
     isSelected: Bool,
+    isDefault: Bool = false,
     muted: Bool = false,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      HStack(spacing: 8) {
+      HStack(spacing: 6) {
         Text(title)
           .font(.system(size: 12, weight: isSelected ? .medium : .regular))
           .foregroundStyle(
@@ -228,6 +269,14 @@ extension BotComposerPanel {
           )
           .lineLimit(1)
         Spacer()
+        if isDefault {
+          Text(L10n.t("botComposerRouting.defaultTag"))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(theme.semantic.accent.color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(theme.semantic.accentSoft.color, in: Capsule())
+        }
         if isSelected {
           Text(L10n.t("common.current"))
             .font(.system(size: 10.5))

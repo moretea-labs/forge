@@ -17,6 +17,13 @@ enum ApiProviderConfigHelpers {
 
   static let quickPresets: [ApiProviderQuickPreset] = [
     ApiProviderQuickPreset(
+      id: "wokey",
+      label: "Wokey",
+      endpoint: "https://api.wokey.ai/v1",
+      model: "deepseek-v4.1-flash",
+      apiProtocol: "openai"
+    ),
+    ApiProviderQuickPreset(
       id: "deepseek",
       label: "DeepSeek",
       endpoint: "https://api.deepseek.com/v1",
