@@ -2568,3 +2568,18 @@
 "task.runtime.policyCheckpointsPlaceholder" = "可选 Plan ID，逗号分隔";
 "task.runtime.applyPolicyAndStart" = "应用策略并启动";
 "task.runtime.applyPolicyReauthorize" = "更新策略并授权";
+
+"projectAutopilot.buttonLabel" = "Autopilot";
+"projectAutopilot.buttonEnabled" = "Autopilot 已启用";
+"projectAutopilot.tooltip" = "配置「%@」的项目级 Autopilot 默认策略";
+"projectAutopilot.title" = "%@ · 自动推进";
+"projectAutopilot.description" = "启用后，本项目下未单独覆盖的需求在启动时将自动继承此默认模型与预算策略。";
+"projectAutopilot.minPriority" = "优先级";
+"projectAutopilot.priorityAll" = "全部";
+"projectAutopilot.priorityHigh" = "高+";
+"projectAutopilot.priorityUrgent" = "紧急";
+"projectAutopilot.saveButton" = "保存策略";
+"projectAutopilot.savedNotice" = "项目默认策略已保存";
+"projectAutopilot.advanceNowButton" = "立即推进待办";
+"projectAutopilot.dispatching" = "推进中…";
+"projectAutopilot.advanceSummary" = "已启动 %d 个需求，跳过 %d 个";

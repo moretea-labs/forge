@@ -465,15 +465,17 @@ extension NativeWorkspace {
       error = L10n.t("workspace.autopilot.readbackUnconfirmed", "\(requirementId)")
       return false
     }
+    let effectiveOverride = policyOverride
+      ?? ProjectAutopilotPolicyStore.shared.effectiveOverride(for: selectedProjectId ?? repoId)
     let resolvedModel: String? = {
-      if let overrideModel = policyOverride?.model?.trimmingCharacters(in: .whitespacesAndNewlines),
+      if let overrideModel = effectiveOverride?.model?.trimmingCharacters(in: .whitespacesAndNewlines),
         !overrideModel.isEmpty
       {
         return overrideModel
       }
       return current.model
     }()
-    let resolvedCheckpoints = policyOverride?.checkpointPlanIds ?? current.checkpointPlanIds
+    let resolvedCheckpoints = effectiveOverride?.checkpointPlanIds ?? current.checkpointPlanIds
 
     if operation == "authorize_with_policy" {
       return await controlAutopilot(
@@ -496,11 +498,11 @@ extension NativeWorkspace {
         confirmAuthorization: true,
         expectedRequirementRevision: current.requirementRevision,
         model: resolvedModel,
-        maxTotalTokens: policyOverride?.maxTotalTokens
+        maxTotalTokens: effectiveOverride?.maxTotalTokens
           ?? (isLongRun ? AutopilotStatusDetail.LongRunPreset.maxTotalTokens : nil),
-        maxTurns: policyOverride?.maxTurns
+        maxTurns: effectiveOverride?.maxTurns
           ?? (isLongRun ? AutopilotStatusDetail.LongRunPreset.maxTurns : nil),
-        maxToolCalls: policyOverride?.maxToolCalls
+        maxToolCalls: effectiveOverride?.maxToolCalls
           ?? (isLongRun ? AutopilotStatusDetail.LongRunPreset.maxToolCalls : nil),
         checkpointPlanIds: resolvedCheckpoints
       )

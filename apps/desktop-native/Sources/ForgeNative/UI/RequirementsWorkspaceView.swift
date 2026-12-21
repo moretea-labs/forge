@@ -115,7 +115,41 @@ struct RequirementsWorkspaceView: View {
       metaBadge: !firstLoad ? (.neutral, "\(totalCount)") : nil,
       showHeaderDivider: true,
       leadingExtra: {
-        scopePickerMenu
+        HStack(spacing: 8) {
+          scopePickerMenu
+          if case .project(let projectId, let repoId, let label) = scope {
+            let openItems = snapshot.allScopeItems.filter {
+              $0.status != .delivered && $0.status != .cancelled
+            }
+            ProjectAutopilotPopover(
+              projectId: projectId,
+              repoId: repoId,
+              projectLabel: label,
+              availableModels: {
+                var seen = Set<String>()
+                var ordered: [String] = []
+                for profile in model.localApiSettings?.profiles ?? [] {
+                  for candidate in [profile.model] + profile.availableModels {
+                    let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                      ordered.append(trimmed)
+                    }
+                  }
+                }
+                return ordered
+              }(),
+              openRequirementItems: openItems,
+              autopilotStatuses: model.planningAutopilotStatuses,
+              onAdvanceRequirement: { reqId, override in
+                await model.executeAutopilotAction(
+                  requirementId: reqId,
+                  operation: "authorize_and_start",
+                  policyOverride: override
+                )
+              }
+            )
+          }
+        }
       },
       trailing: {
         HStack(spacing: 8) {

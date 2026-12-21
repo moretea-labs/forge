@@ -2568,3 +2568,18 @@
 "task.runtime.policyCheckpointsPlaceholder" = "Optional Plan IDs, comma-separated";
 "task.runtime.applyPolicyAndStart" = "Apply Policy & Start";
 "task.runtime.applyPolicyReauthorize" = "Update Policy & Authorize";
+
+"projectAutopilot.buttonLabel" = "Autopilot";
+"projectAutopilot.buttonEnabled" = "Autopilot On";
+"projectAutopilot.tooltip" = "Configure project-level Autopilot default policy for %@";
+"projectAutopilot.title" = "%@ · Autopilot";
+"projectAutopilot.description" = "When enabled, requirements in this project without an explicit override inherit this default model and budget.";
+"projectAutopilot.minPriority" = "Priority";
+"projectAutopilot.priorityAll" = "All";
+"projectAutopilot.priorityHigh" = "High+";
+"projectAutopilot.priorityUrgent" = "Urgent";
+"projectAutopilot.saveButton" = "Save Policy";
+"projectAutopilot.savedNotice" = "Project default policy saved";
+"projectAutopilot.advanceNowButton" = "Advance Open Tasks";
+"projectAutopilot.dispatching" = "Advancing…";
+"projectAutopilot.advanceSummary" = "Started %d, skipped %d";
