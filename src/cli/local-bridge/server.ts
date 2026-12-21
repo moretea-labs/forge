@@ -1823,11 +1823,19 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
   app.post('/api/console/inbox/:handoffId/approve', async (request, response) => {
     try {
       const result = await approveConsoleHandoff(consoleCtx(request), String(request.params.handoffId ?? ''), 'user');
-      response.status(200).json({
-        ...result,
-        phase: 'succeeded',
-        statusLabel: '已记录决定',
-      });
+      const locale = requestLocale(request);
+      response.status(200).json(
+        localizeConsolePayload(
+          {
+            ...result,
+            phase: 'succeeded',
+            statusLabel: '已记录决定',
+            statusLabelKey: 'console.api.status.decisionRecorded',
+            locale,
+          },
+          locale,
+        ),
+      );
     } catch (error) {
       response.status(400).json({ error: errorMessage(error) });
     }
@@ -1887,22 +1895,45 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         approvalConfirmed: body.approvalConfirmed === true,
         destructive: body.destructive === true,
       });
-      response.status(result.status === 'approval_required' || result.status === 'blocked' ? 409 : 200).json({
-        ...result,
-        phase:
-          result.status === 'ok' ? 'succeeded' : result.status === 'approval_required' ? 'needs_attention' : 'failed',
-        statusLabel:
-          result.status === 'ok' ? '已完成' : result.status === 'approval_required' ? '需要确认' : '需要处理',
-        terminal: true,
-      });
+      const locale = requestLocale(request);
+      response.status(result.status === 'approval_required' || result.status === 'blocked' ? 409 : 200).json(
+        localizeConsolePayload(
+          {
+            ...result,
+            phase:
+              result.status === 'ok' ? 'succeeded' : result.status === 'approval_required' ? 'needs_attention' : 'failed',
+            statusLabel:
+              result.status === 'ok' ? '已完成' : result.status === 'approval_required' ? '需要确认' : '需要处理',
+            statusLabelKey:
+              result.status === 'ok'
+                ? 'console.api.status.completed'
+                : result.status === 'approval_required'
+                  ? 'console.api.status.needsConfirmation'
+                  : 'console.api.status.needsAction',
+            terminal: true,
+            locale,
+          },
+          locale,
+        ),
+      );
     } catch (error) {
-      response.status(400).json({
-        error: errorMessage(error),
-        errorClass: 'unknown_failure',
-        summary: errorMessage(error) || '操作失败，但未提供详细错误。',
-        phase: 'failed',
-        statusLabel: '失败',
-      });
+      const locale = requestLocale(request);
+      const errMsg = errorMessage(error);
+      response.status(400).json(
+        localizeConsolePayload(
+          {
+            error: errMsg,
+            errorClass: 'unknown_failure',
+            summary: errMsg || '操作失败，但未提供详细错误。',
+            summaryKey: errMsg ? undefined : 'console.api.error.noDetails',
+            phase: 'failed',
+            statusLabel: '失败',
+            statusLabelKey: 'console.api.status.failed',
+            locale,
+          },
+          locale,
+        ),
+      );
     }
   });
 
@@ -1916,14 +1947,22 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         (key) => !['operations', 'purpose', 'allowedPaths'].includes(key),
       );
       if (unsupportedFields.length > 0) {
-        response.status(400).json({
-          error: 'unsupported console edit fields: ' + unsupportedFields.join(', '),
-          errorClass: 'invalid_request',
-          summary: 'Only operations, purpose, and allowedPaths are accepted.',
-          phase: 'failed',
-          statusLabel: '失败',
-          terminal: true,
-        });
+        const locale = requestLocale(request);
+        response.status(400).json(
+          localizeConsolePayload(
+            {
+              error: 'unsupported console edit fields: ' + unsupportedFields.join(', '),
+              errorClass: 'invalid_request',
+              summary: 'Only operations, purpose, and allowedPaths are accepted.',
+              phase: 'failed',
+              statusLabel: '失败',
+              statusLabelKey: 'console.api.status.failed',
+              terminal: true,
+              locale,
+            },
+            locale,
+          ),
+        );
         return;
       }
       const applied = applyConsoleSafePatch(consoleCtx(request), {
@@ -1933,14 +1972,24 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
       });
       response.status(applied.phase === 'failed' ? 409 : 200).json(applied);
     } catch (error) {
-      response.status(400).json({
-        error: errorMessage(error),
-        errorClass: 'unknown_failure',
-        summary: errorMessage(error) || '同步修改失败。',
-        phase: 'failed',
-        statusLabel: '失败',
-        terminal: true,
-      });
+      const locale = requestLocale(request);
+      const errMsg = errorMessage(error);
+      response.status(400).json(
+        localizeConsolePayload(
+          {
+            error: errMsg,
+            errorClass: 'unknown_failure',
+            summary: errMsg || '同步修改失败。',
+            summaryKey: errMsg ? undefined : 'console.api.error.syncFailed',
+            phase: 'failed',
+            statusLabel: '失败',
+            statusLabelKey: 'console.api.status.failed',
+            terminal: true,
+            locale,
+          },
+          locale,
+        ),
+      );
     }
   });
 
@@ -2031,18 +2080,36 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         if (checkout.canonicalRoot) localSnapshotCache.delete(checkout.canonicalRoot);
       }
       const remaining = userFacingRepositories(repoRoot, controllerHome);
-      response.json({
-        repository,
-        repositories: remaining,
-        summary: `已删除仓库注册：${repository.displayName || repository.repoId}`,
-      });
+      const locale = requestLocale(request);
+      const repoLabel = repository.displayName || repository.repoId;
+      response.json(
+        localizeConsolePayload(
+          {
+            repository,
+            repositories: remaining,
+            summary: `已删除仓库注册：${repoLabel}`,
+            summaryKey: 'console.api.repo.removed',
+            summaryParams: { name: repoLabel },
+            locale,
+          },
+          locale,
+        ),
+      );
     } catch (error) {
       const message = errorMessage(error);
       if (error instanceof RepositorySelfProtectedError) {
-        response.status(400).json({
-          error: message,
-          errorMessage: '不能删除当前进程所在仓库的注册（自我保护）',
-        });
+        const locale = requestLocale(request);
+        response.status(400).json(
+          localizeConsolePayload(
+            {
+              error: message,
+              errorMessage: '不能删除当前进程所在仓库的注册（自我保护）',
+              errorMessageKey: 'console.api.repo.selfProtected',
+              locale,
+            },
+            locale,
+          ),
+        );
         return;
       }
       response.status(400).json({ error: message });

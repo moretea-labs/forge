@@ -244,6 +244,15 @@ const EN_MESSAGES: Record<string, string> = {
   'console.experience.chip.connector.unhealthy': '连接异常',
   'console.experience.chip.connector.pending': '连接待验证',
   'console.experience.chip.safety.enabled': '安全防护已启用',
+  'console.api.status.decisionRecorded': '已记录决定',
+  'console.api.status.completed': '已完成',
+  'console.api.status.needsConfirmation': '需要确认',
+  'console.api.status.needsAction': '需要处理',
+  'console.api.status.failed': '失败',
+  'console.api.error.noDetails': '操作失败，但未提供详细错误。',
+  'console.api.error.syncFailed': '同步修改失败。',
+  'console.api.repo.removed': '已删除仓库注册：{name}',
+  'console.api.repo.selfProtected': '不能删除当前进程所在仓库的注册（自我保护）',
 };
 
 const ZH_HANS_MESSAGES: Record<string, string> = {
@@ -479,6 +488,15 @@ const ZH_HANS_MESSAGES: Record<string, string> = {
   'console.experience.chip.connector.unhealthy': 'Connection issue',
   'console.experience.chip.connector.pending': 'Connection unverified',
   'console.experience.chip.safety.enabled': 'Safety guards enabled',
+  'console.api.status.decisionRecorded': 'Decision recorded',
+  'console.api.status.completed': 'Completed',
+  'console.api.status.needsConfirmation': 'Confirmation required',
+  'console.api.status.needsAction': 'Needs attention',
+  'console.api.status.failed': 'Failed',
+  'console.api.error.noDetails': 'Operation failed without detailed error message.',
+  'console.api.error.syncFailed': 'Failed to apply edit.',
+  'console.api.repo.removed': 'Removed repository registration: {name}',
+  'console.api.repo.selfProtected': 'Cannot remove the repository hosting the active process (self-protection).',
 };
 
 export const CONSOLE_I18N_MESSAGES: Record<ConsoleLocale, Record<string, string>> = {
