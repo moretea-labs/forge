@@ -2588,3 +2588,4 @@
 
 "botAssistantRow.acknowledgeAndContinue" = "确认工作区并继续";
 "botAssistantRow.acknowledgeContinuationPrompt" = "我已确认上一轮失效进程可忽略。请先检查当前 git status / 工作区状态作为最新基线，然后继续原任务。";
+"botAssistantRow.detachedProcessHint" = "上一轮进程句柄已随重启或超时失效；点击确认后将清除旧句柄，并基于当前工作区继续。";

@@ -2588,3 +2588,4 @@
 
 "botAssistantRow.acknowledgeAndContinue" = "Acknowledge & Continue";
 "botAssistantRow.acknowledgeContinuationPrompt" = "I have acknowledged the detached prior process handle. Inspect the current git status as the fresh baseline, then continue the task.";
+"botAssistantRow.detachedProcessHint" = "The prior process handle expired after restart; acknowledging clears it and resumes from the live workspace.";
