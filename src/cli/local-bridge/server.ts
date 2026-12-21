@@ -581,6 +581,7 @@ function userFacingRepositories(repoRoot: string, controllerHome = resolveContro
         path: displayPath(checkout?.canonicalRoot ?? record.canonicalRoot),
         status,
         statusLabel: status === 'ready' ? '就绪' : status === 'available' ? '可用' : '已停用',
+        statusKey: `console.repository.status.${status}`,
         current,
         defaultBranch: record.defaultBranch,
         remote: record.remoteUrl,
@@ -661,10 +662,14 @@ function userFacingPluginStatus(plugin: LocalControllerSnapshot['assistantPlugin
             : status === 'disabled'
               ? '已禁用'
               : '需配置',
+    statusKey: `console.plugin.status.${status}`,
     enabled: plugin.enabled !== false,
     actionCount: plugin.actions.length,
     description: `${plugin.actions.length} 个可用动作`,
+    descriptionKey: 'console.plugin.actionCount',
+    descriptionParams: { count: plugin.actions.length },
     nextStep,
+    nextStepKey: `console.plugin.nextStep.${status}`,
     health: plugin.health,
     lifecycle: plugin.lifecycle,
   };

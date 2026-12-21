@@ -107,6 +107,7 @@ export interface ConsoleErrorViewModel {
   explanationKey?: string;
   detailText?: string;
   nextActions: string[];
+  nextActionKeys?: string[];
 }
 
 export interface ConnectorFreshnessViewModel {

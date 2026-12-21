@@ -200,6 +200,7 @@ export function describeConsoleError(errorClass: UserFacingErrorClass, detail?: 
     explanationKey: `console.error.${normalizedClass}.explanation`,
     ...(detailText ? { detailText } : {}),
     nextActions: copy.nextActions,
+    nextActionKeys: copy.nextActions.map((_, index) => `console.error.${normalizedClass}.nextAction.${index}`),
   };
 }
 
