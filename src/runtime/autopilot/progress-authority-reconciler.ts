@@ -2,8 +2,8 @@
  * Per-Project Progress Authority & Delivery Checklist Reconciler (#723 items 7 & 8).
  *
  * Resolves each project's authoritative progress source before deriving delivery context:
- * - Avela-style projects: Forge Requirement/Plan + project Markdown release/regression ledger
- * - Leafspan-style projects: GitHub Issues (#36/#37/#44) + acceptance matrix
+ * - Ledger-backed projects: Forge Requirement/Plan + project Markdown release/regression ledger
+ * - Issue-tracked projects: GitHub Issues (#36/#37/#44) + acceptance matrix
  * - Default projects: Forge Requirement/Plan only
  *
  * Reconciles Markdown checklists and GitHub Issue trees into a single deterministic

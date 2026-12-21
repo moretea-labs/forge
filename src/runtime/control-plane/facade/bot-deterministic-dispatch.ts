@@ -225,7 +225,7 @@ function hydrateTargetWithRunSummary(
 /**
  * Deterministic Bot command resolver (#743 items 1 & 6, #723 item 8).
  * - Resolves projects and their per-project progress authority from natural language
- *   even when no project is pre-selected (e.g. "Continue Leafspan").
+ *   even when no project is pre-selected (e.g. "Continue my-app").
  * - Short-circuits status, result, notification, control, and already-running/blocked/completed
  *   delivery paths with zero model calls and explicit token/tool overhead telemetry.
  * - Routes model delegation only when actionable new work must be executed.

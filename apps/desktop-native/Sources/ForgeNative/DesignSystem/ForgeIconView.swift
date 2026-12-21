@@ -2,8 +2,8 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// Optical icon-to-text sizing and alignment contract calibrated on Leafspan's HorizontalRhythm
-/// (icon ~1.04x label size, fixed optical icon box, rounded Lucide 24x24 stroke geometry).
+/// Optical icon-to-text sizing and alignment contract (HorizontalRhythm:
+/// icon ~1.04x label size, fixed optical icon box, rounded Lucide 24x24 stroke geometry).
 enum ForgeRhythm {
   static let navIconSize: CGFloat = 13.5
   static let navIconBox: CGFloat = 16.0

@@ -3,6 +3,15 @@ import { spawnSync } from "node:child_process";
 export const AGENTMAIL_WATCH_KEYCHAIN_HANDOFF_SERVICE =
   "com.moretea.agentmail.forge-watch-device.handoff";
 
+export function resolveAgentMailWatchKeychainHandoffService(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return (
+    env.FORGE_AGENTMAIL_KEYCHAIN_HANDOFF_SERVICE?.trim() ||
+    AGENTMAIL_WATCH_KEYCHAIN_HANDOFF_SERVICE
+  );
+}
+
 interface HandoffOptions {
   keychainCommand?: string;
   platform?: string;
@@ -24,7 +33,7 @@ function runKeychain(
 ): KeychainResult {
   const result = spawnSync(
     keychainCommand,
-    ["-e", KEYCHAIN_SCRIPT, operation, deviceId, AGENTMAIL_WATCH_KEYCHAIN_HANDOFF_SERVICE],
+    ["-e", KEYCHAIN_SCRIPT, operation, deviceId, resolveAgentMailWatchKeychainHandoffService()],
     {
       input: token,
       encoding: "utf8",
