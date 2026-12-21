@@ -206,7 +206,7 @@ function parseConfig(value: unknown): IosWorkflowConfig {
               selector: optionalString(physicalRaw.selector, 'preview.physicalDevice.selector'),
             }
           : undefined,
-        cleanupPolicy: (cleanupPolicy as IosWorkflowCleanupPolicy | undefined) ?? 'keep',
+        cleanupPolicy: (cleanupPolicy as IosWorkflowCleanupPolicy | undefined) ?? 'shutdown_on_success',
         launchWaitMs: launchWaitMs as number | undefined,
         screenshotLabel: optionalString(previewRaw.screenshotLabel, 'preview.screenshotLabel'),
       }

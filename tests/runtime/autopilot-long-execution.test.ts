@@ -20,7 +20,6 @@ function createFixture() {
       title: 'Long execution autopilot test',
       outcomeStatement: 'Verify reasoning_content preservation, transient retries, and long-run budgets.',
       acceptanceCriteria: ['Preserves reasoning_content', 'Retries transient 429/503', 'Supports long budgets'],
-      state: 'open',
       status: 'planned',
     },
   );

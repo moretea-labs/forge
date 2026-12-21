@@ -214,7 +214,7 @@ export function recordBotOutcomeTelemetry(
       const rolled = applyRollbackInStore(existing, { botId, nowIso });
       store.profiles[botId] = rolled.bot;
       return {
-        result: { bot: rolled.bot, autoRolledBackFromRevision: rolled.restoredFromRevision },
+        result: { bot: rolled.bot, autoRolledBackFromRevision: rolled.restoredFromRevision as number | null },
         changed: true,
       };
     }

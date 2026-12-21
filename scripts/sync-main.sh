@@ -152,6 +152,7 @@ git remote get-url "$REMOTE" >/dev/null 2>&1 || fail "remote '$REMOTE' is not co
 LOCK_DIR="$(git rev-parse --git-path forge-sync-main.lock)"
 LEGACY_STATUS_PENDING_PATH="$(git rev-parse --git-path forge-main-gate-status-pending)"
 STATUS_FILE="$(git rev-parse --git-path forge-sync-main-status.json)"
+LOCAL_FAILED_CHECK_FILE="$(git rev-parse --git-path forge-sync-main-failed-check-sha)"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   LOCK_PID="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
   if [[ "$LOCK_PID" =~ ^[0-9]+$ ]] && kill -0 "$LOCK_PID" 2>/dev/null; then
@@ -834,8 +835,15 @@ while true; do
     if run_required_main_gate_workflow "$VALIDATED_HEAD" attach_only; then
       echo "[sync-main] exact required-app Main gate already exists; skipping duplicate local committed Gate for $VALIDATED_HEAD"
     else
+      if [[ "$RETRY_FAILED_CHECK" -eq 0 && -f "$LOCAL_FAILED_CHECK_FILE" && "$(cat "$LOCAL_FAILED_CHECK_FILE" 2>/dev/null || true)" == "$VALIDATED_HEAD" ]]; then
+        fail "previously failed local check for $VALIDATED_HEAD; skipping repeated CPU-heavy run until a new commit or --retry-failed-check"
+      fi
       echo "[sync-main] validating already-committed changes before publication: $CHECK_COMMAND (base=$CHECK_BASE_REF)"
-      TEST_BASE_REF="$CHECK_BASE_REF" FORGE_CHECK_SOURCE_QUALITY_MODE=committed FORGE_CHECK_CANDIDATE_SHA="$VALIDATED_HEAD" bash -lc "$CHECK_COMMAND"
+      if ! TEST_BASE_REF="$CHECK_BASE_REF" FORGE_CHECK_SOURCE_QUALITY_MODE=committed FORGE_CHECK_CANDIDATE_SHA="$VALIDATED_HEAD" bash -lc "$CHECK_COMMAND"; then
+        printf '%s\n' "$VALIDATED_HEAD" >"$LOCAL_FAILED_CHECK_FILE"
+        exit 1
+      fi
+      rm -f "$LOCAL_FAILED_CHECK_FILE"
       [[ "$(git rev-parse HEAD)" == "$VALIDATED_HEAD" ]] || fail "HEAD changed during validation; keep successor commits and retry"
     fi
   fi

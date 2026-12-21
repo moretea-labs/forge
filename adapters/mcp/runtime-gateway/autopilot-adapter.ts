@@ -146,9 +146,6 @@ export async function callAutopilotAdapter(
               : 'AUTOPILOT_API_PROFILE_REQUIRED',
           );
         }
-        if (provider.blocker === 'managed_credential_transport_unsupported') {
-          throw new Error('AUTOPILOT_MANAGED_CREDENTIAL_TRANSPORT_UNSUPPORTED');
-        }
         const expectedRequirementRevision = args.expected_requirement_revision;
         if (
           typeof expectedRequirementRevision !== 'number' ||

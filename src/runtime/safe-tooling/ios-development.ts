@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readdirSync, statSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'fs';
 import { basename, dirname, join, relative, resolve, sep } from 'path';
+import { fileURLToPath } from 'url';
 import { spawnSync } from 'child_process';
 import { runBoundedChild } from '../shared/bounded-child-supervisor';
 import { runtimeAuthorityFreeEnvironment } from '../shared/process-environment';
@@ -61,6 +62,7 @@ function xcodeResourceArgs(): string[] {
     '-jobs',
     String(hostBuildParallelism()),
     'OTHER_SWIFT_FLAGS=$(inherited) -j 1',
+    'COMPILER_INDEX_STORE_ENABLE=NO',
     'COMPILATION_CACHE_ENABLE_CACHING=NO',
   ];
 }
@@ -742,6 +744,55 @@ export async function iosAppBuild(
     configuration,
     destinationPlatform,
   });
+
+  // Cloud-first GitHub Actions offload for clean, pushed iOS Simulator repos.
+  // Automatically falls back to local resource-capped xcodebuild if gh is unavailable,
+  // repo has local changes/unpushed commits, or cloud quota/runner is exhausted.
+  const cloudScriptPath = resolve(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))), 'scripts', 'ios-cloud-build-with-fallback.sh');
+  const cloudOffloadEnabled =
+    destinationPlatform === 'ios_simulator' &&
+    !hooks.runCommand &&
+    process.env.FORGE_IOS_CLOUD_FIRST !== '0' &&
+    !input.provisioning?.allowUpdates &&
+    existsSync(cloudScriptPath) &&
+    ['yaozhunshi', 'touxi-riji-App-mvp2', 'PulseMetronomeApp'].includes(basename(repository.canonicalRoot));
+
+  if (cloudOffloadEnabled) {
+    const cloudResult = await runBoundedChild('bash', [cloudScriptPath, repository.canonicalRoot], {
+      cwd: repository.canonicalRoot,
+      env: sanitizedIosToolEnvironment(),
+      timeoutMs: input.timeoutMs ?? 15 * 60_000,
+      maxOutputBytes: 4 * 1024 * 1024,
+      forwardSignals: true,
+    });
+    const combinedOutput = `${cloudResult.stdout}\n${cloudResult.stderr}`;
+    const cloudAppMatch = combinedOutput.match(/\[ios-build\] Cloud \.app ready: (.+?) \(/);
+    const localFallbackMatch = combinedOutput.match(/\[ios-build\] Local \.app ready: (.+)$/m);
+    const resolvedApp = cloudAppMatch?.[1]?.trim() ?? localFallbackMatch?.[1]?.trim();
+    if (cloudResult.status === 0 && !cloudResult.failureCode && resolvedApp) {
+      const relApp = relative(repository.canonicalRoot, resolvedApp);
+      const isCloud = Boolean(cloudAppMatch?.[1]);
+      return {
+        ready: true,
+        ok: true,
+        scheme,
+        configuration,
+        destination,
+        derivedDataPath: isCloud ? '.forge/ios/cloud-artifacts' : `.forge/ios/DerivedData/fallback-${scheme}`,
+        derivedDataReused: !isCloud,
+        appPath: relApp,
+        binaryModifiedAt: undefined,
+        builtApps: [relApp],
+        newBuiltApps: [relApp],
+        command: ['bash', cloudScriptPath, repository.canonicalRoot],
+        stdout: boundedText(cloudResult.stdout),
+        stderr: boundedText(cloudResult.stderr),
+        error: undefined,
+      };
+    }
+    // Fall through cleanly to local resource-capped xcodebuild on quota/auth/dirty/timeout
+  }
+
   const derivedDataReused = existsSync(derivedDataPath);
   mkdirSync(derivedDataPath, { recursive: true });
   const priorBuiltApps = derivedDataReused ? findBuiltApps(repository, derivedDataPath) : [];
@@ -1067,15 +1118,17 @@ function assertBoundedAppPath(repository: RepositoryRecord, appPath: string, art
       : resolve(repository.canonicalRoot, appPath);
   if (!resolved.endsWith('.app')) throw new Error('IOS_APP_PATH_INVALID: app_path must end with .app');
   const derivedDataRoot = resolve(repository.canonicalRoot, '.forge', 'ios', 'DerivedData');
+  const cloudArtifactRoot = resolve(repository.canonicalRoot, '.forge', 'ios', 'cloud-artifacts');
   const controllerArtifactRoot = artifactRoot ? resolve(artifactRoot) : undefined;
   if (
     !pathIsWithin(derivedDataRoot, resolved) &&
+    !pathIsWithin(cloudArtifactRoot, resolved) &&
     !(controllerArtifactRoot && pathIsWithin(controllerArtifactRoot, resolved))
   ) {
     throw new Error(
       controllerArtifactRoot
-        ? 'IOS_APP_PATH_NOT_BOUNDED: app_path must be under .forge/ios/DerivedData or the Controller iOS artifact root'
-        : 'IOS_APP_PATH_NOT_BOUNDED: app_path must be under .forge/ios/DerivedData',
+        ? 'IOS_APP_PATH_NOT_BOUNDED: app_path must be under .forge/ios/DerivedData, .forge/ios/cloud-artifacts, or the Controller iOS artifact root'
+        : 'IOS_APP_PATH_NOT_BOUNDED: app_path must be under .forge/ios/DerivedData or .forge/ios/cloud-artifacts',
     );
   }
   return resolved;
@@ -1318,7 +1371,7 @@ export async function iosSmokeReview(repository: RepositoryRecord, input: IosSmo
   const commands: string[][] = [];
   let blockedStage: IosSmokeStageId | undefined;
   let overallStatus: 'passed' | 'failed' = 'passed';
-  const cleanupPolicy = input.cleanupPolicy ?? 'keep';
+  const cleanupPolicy = input.cleanupPolicy ?? 'shutdown_on_success';
   let simulatorOwnership: 'reused' | 'started_by_work' | undefined;
   let simulatorCleanup: ReturnType<typeof iosSimulatorShutdown> | undefined;
 

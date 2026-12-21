@@ -1,6 +1,6 @@
 {
   "name": "@moretea-labs/forge",
-  "version": "1.10.42",
+  "version": "1.10.47",
   "description": "Local-first, model-agnostic MCP execution runtime for AI assistants with permission-scoped computer, code, browser, and recoverable workflow capabilities.",
   "license": "MIT",
   "author": "Moretea Labs contributors",
@@ -85,7 +85,7 @@
   },
   "scripts": {
     "check:design": "npx -y @google/design.md@0.4.0 lint DESIGN.md",
-    "check:desktop-client": "cargo check --manifest-path apps/desktop-native/bridge/Cargo.toml && swift build --package-path apps/desktop-native",
+    "check:desktop-client": "cargo check --manifest-path apps/desktop-native/bridge/Cargo.toml && swift build -j 4 --package-path apps/desktop-native",
     "benchmark:controller-hotpath": "bun scripts/benchmark-controller-hotpath.ts",
     "benchmark:computer-hotpath": "bun scripts/benchmark-computer-hotpath.ts",
     "benchmark:thin-harness-mcp-e2e": "bun scripts/benchmark-thin-harness-mcp-e2e.ts --json",
