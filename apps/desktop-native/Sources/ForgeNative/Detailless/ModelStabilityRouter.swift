@@ -61,17 +61,21 @@ final class ModelStabilityRouter: ObservableObject {
     healthByProvider[providerId] = state
   }
 
+  nonisolated static func isBillingOrAuthError(_ message: String) -> Bool {
+    let lower = message.lowercased()
+    return lower.contains("401") || lower.contains("402") || lower.contains("403")
+      || lower.contains("unauthorized") || lower.contains("invalid api key")
+      || lower.contains("api_key_missing") || lower.contains("payment required")
+      || lower.contains("insufficient balance") || lower.contains("insufficient_quota")
+      || lower.contains("quota exceeded")
+  }
+
   nonisolated static func isRecoverableError(_ message: String) -> Bool {
     let lower = message.lowercased()
     if lower.contains("cancelled") || lower.contains("canceled") {
       return false
     }
-    if lower.contains("401") || lower.contains("402") || lower.contains("403")
-      || lower.contains("unauthorized") || lower.contains("invalid api key")
-      || lower.contains("api_key_missing") || lower.contains("payment required")
-      || lower.contains("insufficient balance") || lower.contains("insufficient_quota")
-      || lower.contains("quota exceeded")
-    {
+    if isBillingOrAuthError(message) {
       return false
     }
     let recoverableTokens = [

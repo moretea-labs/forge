@@ -75,12 +75,16 @@ extension BotComposerPanel {
 
   private enum ComposerErrorAction {
     case clearPendingLock
+    case openModelSettings
     case switchModel
   }
 
   private func composerErrorAction(for message: String) -> ComposerErrorAction? {
     if message == L10n.t("workspace.execution.originalUnconfirmed") {
       return .clearPendingLock
+    }
+    if ModelStabilityRouter.isBillingOrAuthError(message) {
+      return .openModelSettings
     }
     if message.contains(L10n.t("botComposerRouting.quota"))
       || message.localizedCaseInsensitiveContains("provider")
@@ -103,6 +107,11 @@ extension BotComposerPanel {
       case .clearPendingLock:
         Button(L10n.t("botComposerRouting.clearPendingLock")) {
           model.clearStalePendingClientTurn()
+        }
+        .buttonStyle(.forgeGhost)
+      case .openModelSettings:
+        Button(L10n.t("task.runtime.openModelSettings")) {
+          ForgeWindowRouter.shared.openSettings(SettingsTab.models)
         }
         .buttonStyle(.forgeGhost)
       case .switchModel:

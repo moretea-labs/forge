@@ -1,0 +1,101 @@
+import XCTest
+@testable import ForgeNative
+
+final class ProjectAutopilotPolicyStoreTests: XCTestCase {
+  private var suiteName: String!
+  private var defaults: UserDefaults!
+
+  override func setUp() {
+    super.setUp()
+    suiteName = "forge.tests.projectAutopilotPolicy.\(UUID().uuidString)"
+    defaults = UserDefaults(suiteName: suiteName)!
+  }
+
+  override func tearDown() {
+    defaults.removePersistentDomain(forName: suiteName)
+    defaults = nil
+    suiteName = nil
+    super.tearDown()
+  }
+
+  func testClampedBoundsAndBlankModelNormalization() {
+    let raw = ProjectAutopilotPolicy(
+      enabled: true,
+      defaultModel: "   ",
+      maxTurns: 999,
+      maxToolCalls: 0,
+      maxTotalTokens: 5_000_000,
+      minPriority: "unknown"
+    )
+    let clamped = raw.clamped
+    XCTAssertNil(clamped.defaultModel)
+    XCTAssertEqual(clamped.maxTurns, 120)
+    XCTAssertEqual(clamped.maxToolCalls, 1)
+    XCTAssertEqual(clamped.maxTotalTokens, 2_000_000)
+    XCTAssertEqual(clamped.minPriority, "all")
+  }
+
+  func testPriorityFilterMatchesExpectedLevels() {
+    var policy = ProjectAutopilotPolicy(minPriority: "all")
+    XCTAssertTrue(policy.matchesPriority(nil))
+    XCTAssertTrue(policy.matchesPriority("low"))
+    XCTAssertTrue(policy.matchesPriority("normal"))
+    XCTAssertTrue(policy.matchesPriority("high"))
+    XCTAssertTrue(policy.matchesPriority("urgent"))
+
+    policy.minPriority = "high"
+    XCTAssertFalse(policy.matchesPriority("normal"))
+    XCTAssertTrue(policy.matchesPriority("high"))
+    XCTAssertTrue(policy.matchesPriority("URGENT"))
+
+    policy.minPriority = "urgent"
+    XCTAssertFalse(policy.matchesPriority("high"))
+    XCTAssertTrue(policy.matchesPriority("urgent"))
+  }
+
+  @MainActor
+  func testPersistenceEffectiveOverrideAndRemoval() {
+    let store = ProjectAutopilotPolicyStore(userDefaults: defaults)
+    let projectId = "proj-autopilot-test"
+    XCTAssertNil(store.effectiveOverride(for: projectId))
+
+    let disabledPolicy = ProjectAutopilotPolicy(
+      enabled: false,
+      defaultModel: "deepseek-v4.1-flash",
+      maxTurns: 20,
+      maxToolCalls: 48,
+      maxTotalTokens: 120_000,
+      minPriority: "high"
+    )
+    store.save(disabledPolicy, for: projectId, userDefaults: defaults)
+    XCTAssertNil(store.effectiveOverride(for: projectId))
+    XCTAssertEqual(store.policy(for: projectId)?.defaultModel, "deepseek-v4.1-flash")
+
+    var enabledPolicy = disabledPolicy
+    enabledPolicy.enabled = true
+    store.save(enabledPolicy, for: projectId, userDefaults: defaults)
+
+    let reloaded = ProjectAutopilotPolicyStore(userDefaults: defaults)
+    let override = reloaded.effectiveOverride(for: projectId)
+    XCTAssertNotNil(override)
+    XCTAssertEqual(override?.model, "deepseek-v4.1-flash")
+    XCTAssertEqual(override?.maxTurns, 20)
+    XCTAssertEqual(override?.maxToolCalls, 48)
+    XCTAssertEqual(override?.maxTotalTokens, 120_000)
+    XCTAssertEqual(override?.checkpointPlanIds, [])
+
+    reloaded.remove(for: projectId, userDefaults: defaults)
+    XCTAssertNil(ProjectAutopilotPolicyStore(userDefaults: defaults).policy(for: projectId))
+  }
+
+  func testBillingOrAuthErrorClassifierMatches402AndQuotaTokens() {
+    XCTAssertTrue(ModelStabilityRouter.isBillingOrAuthError("FORGE_DESKTOP_API_HTTP_402"))
+    XCTAssertTrue(ModelStabilityRouter.isBillingOrAuthError("Payment Required"))
+    XCTAssertTrue(ModelStabilityRouter.isBillingOrAuthError("insufficient balance on account"))
+    XCTAssertTrue(ModelStabilityRouter.isBillingOrAuthError("insufficient_quota"))
+    XCTAssertTrue(ModelStabilityRouter.isBillingOrAuthError("quota exceeded"))
+    XCTAssertFalse(ModelStabilityRouter.isBillingOrAuthError("429 rate limit exceeded"))
+    XCTAssertFalse(ModelStabilityRouter.isRecoverableError("FORGE_DESKTOP_API_HTTP_402"))
+    XCTAssertTrue(ModelStabilityRouter.isRecoverableError("429 rate limit exceeded"))
+  }
+}
