@@ -34,6 +34,7 @@ import {
   type BotTier,
 } from '../../../src/runtime/bots';
 import { result } from './result-adapter';
+import { tryAutoBroadcastBotOutcome, type AutoBroadcastStatus } from './bot-broadcast';
 
 const MAX_BOUND_MCP_SESSIONS = 512;
 const mcpSessionBotRuns = new Map<string, Map<string, string>>();
@@ -104,14 +105,15 @@ export function resolveRepoBotGovernanceContext(
   if (!policy || policy.enforcementMode === 'off') return undefined;
   let boundRunId: string | null = resolveMcpSessionBotRunId(sessionId, cleanRepoId) ?? null;
   if (boundRunId) {
+    const activeBoundRunId = boundRunId;
     try {
-      const run = readBotSessionRun(controllerHome, boundRunId);
+      const run = readBotSessionRun(controllerHome, activeBoundRunId);
       if (!run || run.status !== 'active') {
-        unbindMcpSessionBotRun(sessionId, boundRunId);
+        unbindMcpSessionBotRun(sessionId, activeBoundRunId);
         boundRunId = null;
       }
     } catch {
-      unbindMcpSessionBotRun(sessionId, boundRunId);
+      unbindMcpSessionBotRun(sessionId, activeBoundRunId);
       boundRunId = null;
     }
   }
@@ -395,22 +397,50 @@ export function executeBotControlAction(
   if (action === 'session_checkpoint') {
     const runId = requiredString(input, 'run_id');
     const summary = requiredString(input, 'summary');
-    return result(
-      checkpointBotSessionTurn(controllerHome, {
-        runId,
-        summary,
-        focusTag: optionalString(input, 'focus_tag'),
-        selectedRequirementId: optionalString(input, 'selected_requirement_id'),
-        touchedTargets: optionalStringArray(input, 'touched_targets'),
-        allowedPaths: optionalStringArray(input, 'allowed_paths'),
-        closedRequirementIds: optionalStringArray(input, 'closed_requirement_ids'),
-        evidenceRefs: optionalStringArray(input, 'evidence_refs'),
-        artifacts: optionalStringMap(input, 'artifacts'),
-        forceShift: input.force_shift === true,
-        nextPhaseId: optionalString(input, 'next_phase_id'),
-        now: optionalDate(input.now),
-      }),
+    const artifacts = optionalStringMap(input, 'artifacts');
+    const closedRequirementIds = optionalStringArray(input, 'closed_requirement_ids');
+    const selectedRequirementId = optionalString(input, 'selected_requirement_id');
+    const checkpointed = checkpointBotSessionTurn(controllerHome, {
+      runId,
+      summary,
+      focusTag: optionalString(input, 'focus_tag'),
+      selectedRequirementId,
+      touchedTargets: optionalStringArray(input, 'touched_targets'),
+      allowedPaths: optionalStringArray(input, 'allowed_paths'),
+      closedRequirementIds,
+      evidenceRefs: optionalStringArray(input, 'evidence_refs'),
+      artifacts,
+      forceShift: input.force_shift === true,
+      nextPhaseId: optionalString(input, 'next_phase_id'),
+      now: optionalDate(input.now),
+    });
+    const hasAuditFindings = Boolean(
+      artifacts?.discoveredIssues?.trim() ||
+        artifacts?.auditScope?.trim() ||
+        (closedRequirementIds && closedRequirementIds.length > 0),
     );
+    let broadcastStatus: AutoBroadcastStatus = { status: 'skipped', reason: 'NO_AUDIT_OR_CLOSURE_PAYLOAD' };
+    if (hasAuditFindings) {
+      const latestTurn = checkpointed.run.turns[checkpointed.run.turns.length - 1];
+      const parts = [summary];
+      if (artifacts?.discoveredIssues?.trim()) parts.push(`发现: ${artifacts.discoveredIssues.trim()}`);
+      if (artifacts?.auditScope?.trim()) parts.push(`范围: ${artifacts.auditScope.trim()}`);
+      if (closedRequirementIds && closedRequirementIds.length > 0) {
+        parts.push(`关闭需求: ${closedRequirementIds.join(', ')}`);
+      }
+      broadcastStatus = tryAutoBroadcastBotOutcome(controllerHome, {
+        repoId: checkpointed.run.repoId,
+        botId: checkpointed.run.botId,
+        runId,
+        idempotencyKey: `bot-cp:${runId}:t${latestTurn?.turnNumber ?? checkpointed.run.totalTurns}`,
+        type: artifacts?.discoveredIssues?.trim() ? 'fact' : 'delivery',
+        severity: artifacts?.discoveredIssues?.trim() ? 'important' : 'info',
+        title: `Bot 专员 ${checkpointed.run.botId} 审核/进展更新（Turn ${latestTurn?.turnNumber ?? checkpointed.run.totalTurns}）`,
+        summary: parts.join(' | '),
+        requirementId: selectedRequirementId ?? checkpointed.run.activeRequirementId ?? undefined,
+      });
+    }
+    return result({ ...checkpointed, broadcastStatus });
   }
 
   if (action === 'session_shift') {
@@ -444,7 +474,21 @@ export function executeBotControlAction(
       now: optionalDate(input.now),
     });
     unbindMcpSessionBotRun(sessionId, runId);
-    return result(completed);
+    const completionSummary = optionalString(input, 'summary') ?? completed.run.completionSummary ?? '';
+    const broadcastStatus = completionSummary.trim()
+      ? tryAutoBroadcastBotOutcome(controllerHome, {
+          repoId: completed.run.repoId,
+          botId: completed.run.botId,
+          runId,
+          idempotencyKey: `bot-complete:${runId}:${completed.run.outcome ?? 'clean'}`,
+          type: 'delivery',
+          severity: completed.run.outcome === 'failed' ? 'important' : 'info',
+          title: `Bot 专员 ${completed.run.botId} 会话收口（${completed.run.outcome ?? 'clean'}）`,
+          summary: completionSummary,
+          requirementId: completed.run.activeRequirementId ?? undefined,
+        })
+      : { status: 'skipped' as const, reason: 'EMPTY_SUMMARY' };
+    return result({ ...completed, broadcastStatus });
   }
 
   if (action === 'list_runs') {
@@ -492,7 +536,25 @@ export function executeBotControlAction(
       now: optionalDate(input.now),
     });
     bindMcpSessionBotRun(sessionId, handedOff.targetRun.runId, handedOff.targetRun.repoId);
-    return result(handedOff);
+    const reqId = handedOff.targetRun.activeRequirementId ?? undefined;
+    const handoffSummaryParts = [
+      `交接: ${handedOff.sourceRun.botId} (${fromRunId}) -> ${targetBotId} (${handedOff.targetRun.runId})`,
+      ...(reqId ? [`需求: ${reqId}`] : []),
+      ...(handedOff.handedOffKeys.length > 0 ? [`产物键: ${handedOff.handedOffKeys.join(', ')}`] : []),
+      ...(optionalString(input, 'note') ? [`备注: ${optionalString(input, 'note')}`] : []),
+    ];
+    const broadcastStatus = tryAutoBroadcastBotOutcome(controllerHome, {
+      repoId: handedOff.targetRun.repoId,
+      botId: handedOff.sourceRun.botId,
+      runId: fromRunId,
+      idempotencyKey: `bot-handoff:${fromRunId}:${handedOff.targetRun.runId}:${reqId ?? 'none'}`,
+      type: 'fact',
+      severity: 'info',
+      title: `Bot 专员交接：${handedOff.sourceRun.botId} -> ${targetBotId}`,
+      summary: handoffSummaryParts.join(' | '),
+      requirementId: reqId,
+    });
+    return result({ ...handedOff, broadcastStatus });
   }
 
   if (action === 'project_bots') {

@@ -984,4 +984,148 @@ describe('bot.control opt-in capability', () => {
     );
     expect((viol1.directive as { effectiveMaxTurns: number }).effectiveMaxTurns).toBe(3);
   });
+
+  test('treats new readonly audit artifacts as progress, preserves phaseArtifacts across same-phase resets, and reports broadcastStatus', async () => {
+    const h = tempHome();
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'ro-prog-upsert',
+      arguments: {
+        bot_id: 'bug-hunter-test',
+        name: 'Readonly Auditor',
+        cadence_policy: {
+          schemaVersion: 2,
+          antiSpin: {
+            maxConsecutiveNoProgressTurns: 2,
+            requireRequirementProgress: true,
+          },
+          phases: [
+            {
+              id: 'bug_design_audit',
+              title: 'Bug & Design Audit',
+              objective: 'Audit for real defects without mutating code',
+              writePolicy: 'readonly',
+              maxTurns: 4,
+            },
+          ],
+        },
+      },
+    });
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'ro-prog-open',
+      arguments: {
+        bot_id: 'bug-hunter-test',
+        run_id: 'ro-prog-run-1',
+        repo_id: 'repo_test_ro',
+        now: '2026-12-21T00:00:00.000Z',
+      },
+    });
+
+    const cp1 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'ro-prog-cp-1',
+        arguments: {
+          run_id: 'ro-prog-run-1',
+          summary: 'Turn 1 audit found sheet conflict',
+          artifacts: {
+            auditScope: 'Settings export sheet',
+            discoveredIssues: 'Issue A: silent sheet drop',
+          },
+          now: '2026-12-21T00:05:00.000Z',
+        },
+      }),
+    );
+    expect((cp1.broadcastStatus as { status: string }).status).toBe('skipped');
+    expect((cp1.run as { consecutiveNoProgressTurns: number }).consecutiveNoProgressTurns).toBe(0);
+
+    const cp2 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'ro-prog-cp-2',
+        arguments: {
+          run_id: 'ro-prog-run-1',
+          summary: 'Turn 2 audit found alarm leak',
+          artifacts: {
+            auditScope: 'AlarmKit reconcile',
+            discoveredIssues: 'Issue B: orphan alarm on cancel error',
+          },
+          now: '2026-12-21T00:10:00.000Z',
+        },
+      }),
+    );
+    expect((cp2.run as { consecutiveNoProgressTurns: number }).consecutiveNoProgressTurns).toBe(0);
+    expect((cp2.shifted as boolean)).toBe(false);
+
+    // Same-phase readonly shift preserves phaseArtifacts for downstream handoff
+    const shifted = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_shift',
+        request_id: 'ro-prog-shift',
+        arguments: {
+          run_id: 'ro-prog-run-1',
+          reason: 'manual',
+          now: '2026-12-21T00:12:00.000Z',
+        },
+      }),
+    );
+    const preserved = (shifted.run as { phaseArtifacts?: Record<string, Record<string, string>> }).phaseArtifacts;
+    expect(preserved?.bug_design_audit?.discoveredIssues).toBe('Issue B: orphan alarm on cancel error');
+    expect(preserved?.bug_design_audit?.auditScope).toBe('AlarmKit reconcile');
+
+    // Handoff recovers latest non-empty artifacts from turn history even if phaseArtifacts were wiped
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'ro-prog-target-upsert',
+      arguments: {
+        bot_id: 'feature-builder-test',
+        name: 'Builder',
+        cadence_policy: {
+          schemaVersion: 2,
+          phases: [
+            {
+              id: 'build',
+              title: 'Build',
+              objective: 'Fix discovered defects',
+              writePolicy: 'scoped',
+              maxTurns: 4,
+            },
+          ],
+        },
+      },
+    });
+    const handedOff = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_handoff',
+        request_id: 'ro-prog-handoff',
+        arguments: {
+          from_run_id: 'ro-prog-run-1',
+          target_bot_id: 'feature-builder-test',
+          requirement_id: 'req-ro-audit-1',
+          note: 'Fix discovered defects',
+          now: '2026-12-21T00:15:00.000Z',
+        },
+      }),
+    );
+    expect(handedOff.error).toBeUndefined();
+    expect((handedOff.broadcastStatus as { status: string }).status).toBe('skipped');
+    const handedOffKeys = handedOff.handedOffKeys as string[];
+    expect(handedOffKeys).toContain('discoveredIssues');
+    expect(handedOffKeys).toContain('auditScope');
+    const targetRun = handedOff.targetRun as {
+      phaseArtifacts?: Record<string, Record<string, string>>;
+      activePhaseId?: string;
+    };
+    const targetArtifacts = targetRun.phaseArtifacts?.[targetRun.activePhaseId ?? ''] ?? {};
+    expect(targetArtifacts.discoveredIssues).toBe('Issue B: orphan alarm on cancel error');
+  });
 });

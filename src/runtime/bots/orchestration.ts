@@ -315,6 +315,17 @@ export function handoffBotSession(
       if (typeof v === 'string' && v.trim()) mergedSourceArtifacts[k] = v.trim();
     }
   }
+  // Fallback for runs whose phaseArtifacts were cleared by earlier cycle resets:
+  // iterate newest-to-oldest to recover the latest non-empty value per key.
+  for (let i = sourceRun.turns.length - 1; i >= 0; i -= 1) {
+    const turn = sourceRun.turns[i];
+    if (!turn?.artifacts || typeof turn.artifacts !== 'object') continue;
+    for (const [k, v] of Object.entries(turn.artifacts)) {
+      if (typeof v === 'string' && v.trim() && !(k in mergedSourceArtifacts)) {
+        mergedSourceArtifacts[k] = v.trim();
+      }
+    }
+  }
   const mergedArtifacts = { ...mergedSourceArtifacts, ...normalizeArtifacts(input.artifacts) };
 
   const opened = openBotSession(controllerHome, {

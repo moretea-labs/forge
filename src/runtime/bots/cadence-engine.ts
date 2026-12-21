@@ -25,6 +25,7 @@ import {
   resolveEffectivePhaseBudget,
 } from './adaptive-budget';
 import { assertRequirementExclusive } from './write-guard';
+import { hasNewReadonlyAuditArtifact, shouldPreservePhaseArtifactsOnReset } from './readonly-progress';
 import type {
   BotCadencePhase,
   BotCadencePolicy,
@@ -439,11 +440,7 @@ function applyPhaseTransition(
   }
   run.activePhaseId = nextPhase.id;
   run.blockedReason = null;
-  if (nextIndex === 0) {
-    run.activeRequirementId = null;
-    run.allowedPaths = [];
-    run.phaseArtifacts = {};
-  }
+  if (nextIndex === 0) { run.activeRequirementId = null; run.allowedPaths = []; if (!shouldPreservePhaseArtifactsOnReset(previousPhaseId, nextPhase.id, prevWritePolicy)) run.phaseArtifacts = {}; }
   const entryAdaptive = computePhaseEntryAdaptiveBonus(nextPhase, run.allowedPaths, run.cycleStats);
   run.adaptiveBonusTurns = entryAdaptive.bonusTurns;
   run.adaptiveBonusMinutes = entryAdaptive.bonusMinutes;
@@ -638,7 +635,7 @@ export function checkpointBotSessionTurn(
   run.phaseTurns += 1;
 
   const requireProgress = bot.cadencePolicy?.antiSpin?.requireRequirementProgress ?? true;
-  const madeRequirementProgress = closedRequirementIds.length > 0 || verifiedEvidenceRefs.length > 0;
+  const madeRequirementProgress = closedRequirementIds.length > 0 || verifiedEvidenceRefs.length > 0 || hasNewReadonlyAuditArtifact(currentPhase?.writePolicy, newArtifacts, run.turns[run.turns.length - 1]);
   run.consecutiveNoProgressTurns = madeRequirementProgress ? 0 : (run.consecutiveNoProgressTurns ?? 0) + 1;
 
   if (effectiveTargets.length > 0 && hasTargetOverlap(run.lastTargets, effectiveTargets)) {
