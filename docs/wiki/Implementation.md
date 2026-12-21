@@ -152,7 +152,7 @@ src/runtime/scheduler/
 src/runtime/execution/workers/
 ```
 
-The retired Work/WorkHandle/WorkContract lifecycle is not a compatibility API or historical task store. GitHub Issues and GitHub Projects own mutable development progress; `rh_project` exposes Project/Requirement/Plan semantic context without creating a second progress ledger. Requirement and Project detail may include bounded semantic revision and Autopilot Run summaries, while Process, WorkflowRun, Scheduler, Git, permissions, and external-effect receipts own their native execution facts. The scheduler controls global capacity and repository actors enforce repository-local safety. Isolated workers or worktrees are mechanisms selected for a real execution/Git boundary, not default task containers and never a replacement progress authority.
+The retired Work/WorkHandle/WorkContract lifecycle is not a compatibility API or historical task store. Forge-native Requirements own mutable development progress; `rh_project` exposes Project/Requirement/Plan semantic context as the single progress authority. Requirement and Project detail may include bounded semantic revision and Autopilot Run summaries, while Process, WorkflowRun, Scheduler, Git, permissions, and external-effect receipts own their native execution facts. The scheduler controls global capacity and repository actors enforce repository-local safety. Isolated workers or worktrees are mechanisms selected for a real execution/Git boundary, not default task containers and never a replacement progress authority.
 
 ## 10. Canonical Runtime root
 

@@ -29,7 +29,7 @@ Forge keeps lifecycle governance **local-first**, **bounded**, and **provider/tr
 | Generated cache & browser artifacts | Checkout cache grace `6h`, iOS/Xcode cache `1h`, browser uploads `24h`, screenshots `7d`; scan `1,000`, removals `8` (browser `16`) | `graceMs`, `maxEntries`, `maxRemovals` per maintenance pass | Active caches and release evidence remain protected; unknown occupancy skips deletion |
 | Quarantine retention | `30 days`, max `200` entries, max `256 MiB` | Bounded retention options per pass | Only explicitly quarantined paths are eligible; never deletes unowned user files |
 | Control-plane SQLite (`control-plane-sqlite-maintenance-v2`) | Passive WAL checkpoint (`PASSIVE`), audit prune chunks `500` rows, offline vacuum threshold `64 MiB` or `20%` reclaimable | `allowVacuum: false` (live default), `minimumReclaimableBytes`, `minimumReclaimableRatio`, `compactControlPlaneDatabaseOffline` | No live exclusive `VACUUM`; backup (`VACUUM INTO`) and restore verify `integrity: 'ok'` and reset reusable readers |
-| Progress authority & Issue sync | Compact `current_contract_only` reads; explicit `includeComments: true` opt-in; evidence-only comments | Opt-in comment readback; per-project authority (e.g. GitHub Issue/Project vs Forge Requirement/Plan + Markdown) | Remote body writes require CAS precondition (`expectedUpdatedAt` / `expectedBodySha256`) and post-write readback |
+| Progress authority & Issue sync | Compact `current_contract_only` reads; explicit `includeComments: true` opt-in; evidence-only comments | Opt-in comment readback; per-project authority (e.g. Forge-native Requirements (sole authority)) | Remote body writes require CAS precondition (`expectedUpdatedAt` / `expectedBodySha256`) and post-write readback |
 
 ## Canonical owner mapping
 
@@ -49,6 +49,6 @@ Cross-cutting operational governance delegates to existing canonical substrate o
 
 ## Detailed runbooks
 
-Operational incidents, recovery evidence, and unresolved defects are tracked on the relevant GitHub Issue/Project. This page keeps only stable operator-facing behavior.
+Operational incidents, recovery evidence, and unresolved defects are tracked on the relevant Forge-native Requirement. This page keeps only stable operator-facing behavior.
 - [Troubleshooting](Troubleshooting)
 - [Release process](Releases-and-Upgrades)

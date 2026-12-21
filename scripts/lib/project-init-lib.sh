@@ -90,7 +90,7 @@ PI_TEMPLATE_PLAN=$(cat <<'EOF_TEMPLATE_PLAN'
 > **Status**: Draft
 > **Created**: {{TIMESTAMP}}
 > **Slug**: {{SLUG}}
-> **Requirement**: GitHub Issue/Project
+> **Requirement**: Forge-native Requirement
 > **Research Notes**: `tasks/notes/`
 > **Task Contract**: `tasks/contracts/{{ARTIFACT_STEM}}.contract.md`
 > **Task Review**: `tasks/reviews/{{ARTIFACT_STEM}}.review.md`
@@ -349,7 +349,7 @@ PI_TEMPLATE_IMPLEMENTATION_NOTES=$(cat <<'EOF_TEMPLATE_IMPLEMENTATION_NOTES'
 ## Promotion Candidates
 
 - Promote to `tasks/lessons.md` only after a repeated correction or failure pattern.
-- Promote durable product or architecture conclusions into the tracked GitHub Issue/Project with evidence.
+- Promote durable product or architecture conclusions into Forge-native Requirements or Knowledge with evidence.
 - Promote to harness asset files only after verification across more than one task or fixture.
 EOF_TEMPLATE_IMPLEMENTATION_NOTES
 )
@@ -1567,12 +1567,12 @@ This is the root routing contract for Claude Code and Codex.
 ## Root Workflow Contract
 
 - Keep sibling `CLAUDE.md` and `AGENTS.md` files aligned. Claude Code consumes `CLAUDE.md`; Codex consumes `AGENTS.md`.
-- Treat current source, tests, `tasks/todos.md`, and `tasks/lessons.md` as repository-authored facts in their domains; Forge source requirements, decisions, progress, and acceptance live in GitHub Issue/Project.
+- Treat current source, tests, `tasks/todos.md`, and `tasks/lessons.md` as repository-authored facts in their domains; Forge source requirements, decisions, progress, and acceptance live in Forge-native Requirements.
 - Runtime-owned verification/evidence, session/lease, plugin state, and generated projections live in Forge Controller Home, not repo-local lifecycle files.
 - `.ai/context/context-map.json` and `.ai/context/capabilities.json`, when present, are declarative context metadata only; they are not execution authority.
 - Do not infer local `CLAUDE.md` or `AGENTS.md` files from broad physical layouts such as `apps/*`, `packages/*`, or `services/*`.
 - Put capability-specific ownership, entrypoints, and verification commands in explicitly selected functional-block contracts.
-- Keep root context concise; route durable product/architecture decisions and acceptance evidence into the tracked GitHub Issue/Project.
+- Keep root context concise; route durable product/architecture decisions and acceptance evidence into Forge-native Requirements or Knowledge.
 - Treat `_ref/` as ignored external reference material and `_ops/` as ignored local operations residue.
 - Use Controller Home for mutable workflow state instead of recreating repo-local task/workstream/session projections.
 - For architecture migrations, use one bounded Delivery Transaction: batch discovery -> architecture/root-cause decision -> freeze scope -> coherent implementation -> whole-diff review -> focused validation wave -> canonical gates -> one delivery/cleanup.

@@ -33,4 +33,4 @@ A previous release must have exact path, release ID, artifact identity, manifest
 
 Detailed guides:
 
-For unresolved product defects or incident-specific evidence, use the relevant GitHub Issue so diagnosis and acceptance stay with the tracked requirement instead of a second runbook tree.
+For unresolved product defects or incident-specific evidence, use the relevant Forge-native Requirement so diagnosis and acceptance stay with the tracked requirement instead of a second runbook tree.

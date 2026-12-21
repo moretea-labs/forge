@@ -42,7 +42,7 @@ Plugin capability completeness is deliberately separate from the core Runtime ba
 
 ## What belongs where
 
-The Pages site explains stable user concepts and operator decisions. Exact behavior is defined by current source and tests; product requirements, architecture decisions, progress, and acceptance evidence are maintained in GitHub Issues/Project instead of a second internal documentation tree.
+The Pages site explains stable user concepts and operator decisions. Exact behavior is defined by current source and tests; product requirements, progress, and acceptance evidence are maintained in Forge-native Requirements instead of a second internal documentation tree.
 
 ## Project links
 

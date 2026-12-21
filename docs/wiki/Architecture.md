@@ -75,4 +75,4 @@ One Canonical Runtime owns the active local execution authority and one whole-re
 
 ## Authority
 
-Current source, public Kernel/domain APIs, static architecture checks, and focused tests define executable behavior. Product requirements, architecture decisions, progress, and acceptance evidence live in GitHub Issues/Project. Git history is the archive; this public page is explanatory, not a second engineering authority.
+Current source, public Kernel/domain APIs, static architecture checks, and focused tests define executable behavior. Product requirements, progress, and acceptance evidence live in Forge-native Requirements. Git history is the archive; this public page is explanatory, not a second engineering authority.

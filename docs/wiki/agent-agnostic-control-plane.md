@@ -14,7 +14,7 @@ Observed 2026-12-06: current source and the connected installed Runtime both exp
 | ---------------- | --------------------------------------------------------------------------------------------------------- |
 | Client/Agent     | user goal, product judgement, code and review                                                             |
 | Gateway          | authenticated transport, stable contract, discovery and target routing                                    |
-| Semantic context | Project/Requirement/Plan optional context; GitHub Issue/Project sole development progress ledger          |
+| Semantic context | Project/Requirement/Plan optional context; Forge-native Requirements sole development progress authority          |
 | Execution        | native Process/Job, Scheduler/Workflow, resource claims, Git CAS and external-effect reconciliation       |
 | Infrastructure   | Mac current execution target; other nodes only by explicit routing decision; plugins, devices and storage |
 | Evidence         | Git, actual check results, native execution receipts; derived views, no new authority                     |
