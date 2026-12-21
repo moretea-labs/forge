@@ -1008,6 +1008,8 @@
 "botComposerRouting.lockUnavailable" = "Lock Unavailable";
 "botComposerRouting.fallback" = "Backup · %@";
 "botComposerRouting.quota" = "Quota";
+"botComposerRouting.searchModelsPlaceholder" = "Filter models…";
+"botComposerRouting.noMatchingModels" = "No matching models";
 "botComposer.cannotSend" = "Cannot Send";
 "botComposer.stop" = "Stop";
 "botComposer.stopGenerating" = "Stop Generating";

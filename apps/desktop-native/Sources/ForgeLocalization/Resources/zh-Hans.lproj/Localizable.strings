@@ -1008,6 +1008,8 @@
 "botComposerRouting.lockUnavailable" = "锁定不可用";
 "botComposerRouting.fallback" = "备用 · %@";
 "botComposerRouting.quota" = "额度";
+"botComposerRouting.searchModelsPlaceholder" = "搜索模型…";
+"botComposerRouting.noMatchingModels" = "没有匹配的模型";
 "botComposer.cannotSend" = "不可发送";
 "botComposer.stop" = "停止";
 "botComposer.stopGenerating" = "停止生成";

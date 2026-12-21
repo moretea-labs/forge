@@ -196,25 +196,70 @@ extension BotComposerPanel {
             }
             let extraModels = profile.availableModels.filter { $0 != profile.model }
             if !extraModels.isEmpty && model.selectedProvider == profile.providerId {
-              ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 2) {
-                  ForEach(extraModels, id: \.self) { modelId in
-                    let isModelSelected =
-                      model.selectedProvider == profile.providerId && oneOffModelOverride == modelId
-                    routingMenuItem(
-                      title: "· \(modelId)",
-                      isSelected: isModelSelected,
-                      muted: !profile.endpointReady
-                    ) {
-                      model.selectThreadProvider(profile.providerId)
-                      oneOffModelOverride = modelId
-                      showRoutingPopover = false
+              let query = routingModelSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+              let filteredModels =
+                query.isEmpty
+                ? extraModels
+                : extraModels.filter { $0.localizedCaseInsensitiveContains(query) }
+              if extraModels.count > 8 {
+                HStack(spacing: 5) {
+                  ForgeIcon(systemName: "magnifyingglass", size: 10.5)
+                    .foregroundStyle(theme.ink.tertiary.color)
+                  TextField(
+                    L10n.t("botComposerRouting.searchModelsPlaceholder"),
+                    text: $routingModelSearchQuery
+                  )
+                  .textFieldStyle(.plain)
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(theme.ink.primary.color)
+                  if !routingModelSearchQuery.isEmpty {
+                    Button {
+                      routingModelSearchQuery = ""
+                    } label: {
+                      ForgeIcon(.x, size: 10)
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                    .buttonStyle(.plain)
+                  }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                  theme.surfaces.controlSecondary.color.opacity(0.45),
+                  in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .padding(.vertical, 2)
+              }
+              if filteredModels.isEmpty {
+                Text(L10n.t("botComposerRouting.noMatchingModels"))
+                  .font(.system(size: 11))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                  .padding(.horizontal, 19)
+                  .padding(.vertical, 6)
+              } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                  VStack(alignment: .leading, spacing: 2) {
+                    ForEach(filteredModels, id: \.self) { modelId in
+                      let isModelSelected =
+                        model.selectedProvider == profile.providerId && oneOffModelOverride == modelId
+                      routingMenuItem(
+                        title: "· \(modelId)",
+                        isSelected: isModelSelected,
+                        muted: !profile.endpointReady
+                      ) {
+                        model.selectThreadProvider(profile.providerId)
+                        oneOffModelOverride = modelId
+                        routingModelSearchQuery = ""
+                        showRoutingPopover = false
+                      }
                     }
                   }
                 }
+                .frame(height: min(CGFloat(filteredModels.count) * 28, 220))
+                .padding(.leading, 10)
               }
-              .frame(height: min(CGFloat(extraModels.count) * 28, 220))
-              .padding(.leading, 10)
             }
           }
         }

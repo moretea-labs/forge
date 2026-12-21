@@ -38,6 +38,7 @@ struct BotComposerPanel: View {
   }
 
   @State var oneOffModelOverride: String?
+  @State var routingModelSearchQuery = ""
   @State private var routingTriggerHover = false
   @State private var isDropTargeted = false
   @State var highlightedSlashIndex = 0
@@ -102,6 +103,9 @@ struct BotComposerPanel: View {
       }
       composerBar(builtInSpecs: builtInSpecs, customCommands: customCommands)
         .onChange(of: model.selectedThreadId) { _ in oneOffModelOverride = nil }
+        .onChange(of: showRoutingPopover) { isShown in
+          if !isShown { routingModelSearchQuery = "" }
+        }
         .onChange(of: composerState.text) { _ in
           highlightedSlashIndex = 0
           slashPopupDismissed = false
