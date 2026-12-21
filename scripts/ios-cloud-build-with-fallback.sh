@@ -31,7 +31,7 @@ REPO_NAME="$(basename "$REPO_PATH")"
 BRANCH="$(git -C "$REPO_PATH" branch --show-current 2>/dev/null || echo "")"
 SHA="$(git -C "$REPO_PATH" rev-parse HEAD 2>/dev/null || echo "")"
 
-# Project profiles aligned with existing GitHub Actions workflows
+# Load optional per-repo config from .forge/ios-cloud.json (falls back to CLI flags)
 WORKFLOW=""
 PROJECT=""
 SCHEME=""
@@ -39,31 +39,31 @@ CONFIG="Debug"
 ARTIFACT=""
 PASS_TARGET_REF=1
 
-case "$REPO_NAME" in
-  yaozhunshi)
-    WORKFLOW="forge-remote-ios.yml"
-    PROJECT="ios/YaoZhunShi.xcodeproj"
-    SCHEME="YaoZhunShi"
-    ARTIFACT="avela-ios27-simulator"
-    ;;
-  touxi-riji-App-mvp2)
-    WORKFLOW="forge-remote-ios.yml"
-    PROJECT="apps/ios/TouxiRijiMVP2/TouxiRijiMVP2.xcodeproj"
-    SCHEME="TouxiRijiMVP2"
-    ARTIFACT="shenbaobao-ios27-simulator"
-    ;;
-  PulseMetronomeApp)
-    WORKFLOW="ios-metronome.yml"
-    PROJECT="PulseMetronome.xcodeproj"
-    SCHEME="PulseMetronome"
-    ARTIFACT="tempo-ios27-simulator-debug"
-    PASS_TARGET_REF=0
-    ;;
-  *)
-    echo "[ios-build] Unsupported repo profile: $REPO_NAME (expected yaozhunshi, touxi-riji-App-mvp2, or PulseMetronomeApp)" >&2
-    exit 1
-    ;;
-esac
+CLOUD_CONFIG_FILE="$REPO_PATH/.forge/ios-cloud.json"
+if [[ -f "$CLOUD_CONFIG_FILE" ]]; then
+  eval "$(python3 - "$CLOUD_CONFIG_FILE" <<'PY'
+import json, shlex, sys
+data = json.load(open(sys.argv[1], encoding='utf-8'))
+for env_key, json_key in [
+    ('WORKFLOW', 'workflow'),
+    ('PROJECT', 'project'),
+    ('SCHEME', 'scheme'),
+    ('CONFIG', 'configuration'),
+    ('ARTIFACT', 'artifact'),
+]:
+    val = data.get(json_key)
+    if isinstance(val, str) and val.strip():
+        print(f"{env_key}={shlex.quote(val.strip())}")
+if data.get('passTargetRef') is False:
+    print("PASS_TARGET_REF=0")
+PY
+)"
+fi
+
+if [[ -z "$WORKFLOW" || -z "$PROJECT" || -z "$SCHEME" || -z "$ARTIFACT" ]]; then
+  echo "[ios-build] Missing cloud build profile for $REPO_NAME. Configure $CLOUD_CONFIG_FILE with workflow, project, scheme, and artifact." >&2
+  exit 1
+fi
 
 CLOUD_DIR="$REPO_PATH/.forge/ios/cloud-artifacts"
 LOCAL_DD="$REPO_PATH/.forge/ios/DerivedData/fallback-${SCHEME}"

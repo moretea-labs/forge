@@ -70,7 +70,7 @@ final class ForgeClientSettingsRpcController {
     var routingDict: [String: Any] = [
       "selectionMode": routing.selectionMode.rawValue,
       "optimizeFor": routing.optimizeFor.rawValue,
-      "selectedProvider": workspace?.selectedProvider ?? "codex_chatgpt",
+      "selectedProvider": workspace?.selectedProvider ?? NSNull(),
     ]
     if let preferred = routing.preferredModelId { routingDict["preferredModelId"] = preferred }
     if let fallback = routing.fallbackModelId { routingDict["fallbackModelId"] = fallback }

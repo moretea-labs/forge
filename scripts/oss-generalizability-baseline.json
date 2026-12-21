@@ -2,9 +2,6 @@
   "schemaVersion": 1,
   "description": "Shrink-only baseline for open-source generalizability checks. Do NOT add new files or raise counts; lower or remove entries as legacy hardcoding is cleaned up.",
   "rules": {
-    "codex-chatgpt-default-fallback": {
-      "apps/desktop-native/Sources/ForgeNative/ForgeClientSettingsRpcController.swift": 1
-    },
     "rust-hardcoded-cjk": {
       "apps/desktop-native/bridge/src/codex_turn.rs": 2,
       "apps/desktop-native/bridge/src/local_api_turn.rs": 6,
