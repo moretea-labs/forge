@@ -253,6 +253,19 @@ const EN_MESSAGES: Record<string, string> = {
   'console.api.error.syncFailed': '同步修改失败。',
   'console.api.repo.removed': '已删除仓库注册：{name}',
   'console.api.repo.selfProtected': '不能删除当前进程所在仓库的注册（自我保护）',
+  'mobile.monitor.state.healthy': '系统正常',
+  'mobile.monitor.state.degraded': '系统降级',
+  'mobile.monitor.state.attention': '需要处理',
+  'mobile.monitor.state.offline': '连接离线',
+  'mobile.monitor.attention.orphaned': '执行器失联',
+  'mobile.monitor.attention.stale': '任务心跳过期',
+  'mobile.monitor.attention.humanAttention': '需要人工处理',
+  'mobile.monitor.detail.activeJobs': '{activeJobs} 个任务正在活动',
+  'mobile.monitor.detail.idle': '当前没有活动任务',
+  'mobile.monitor.detail.projectionRefreshing': 'Projection 数据正在刷新',
+  'mobile.monitor.detail.degraded': '部分组件处于降级状态',
+  'mobile.monitor.detail.attentionCount': '{attentionCount} 项需要检查',
+  'mobile.monitor.detail.offline': 'Controller {daemonStatus}',
 };
 
 const ZH_HANS_MESSAGES: Record<string, string> = {
@@ -497,6 +510,19 @@ const ZH_HANS_MESSAGES: Record<string, string> = {
   'console.api.error.syncFailed': 'Failed to apply edit.',
   'console.api.repo.removed': 'Removed repository registration: {name}',
   'console.api.repo.selfProtected': 'Cannot remove the repository hosting the active process (self-protection).',
+  'mobile.monitor.state.healthy': 'Healthy',
+  'mobile.monitor.state.degraded': 'Degraded',
+  'mobile.monitor.state.attention': 'Needs attention',
+  'mobile.monitor.state.offline': 'Offline',
+  'mobile.monitor.attention.orphaned': 'Executor disconnected',
+  'mobile.monitor.attention.stale': 'Task heartbeat expired',
+  'mobile.monitor.attention.humanAttention': 'Human attention required',
+  'mobile.monitor.detail.activeJobs': '{activeJobs} active job(s)',
+  'mobile.monitor.detail.idle': 'No active jobs',
+  'mobile.monitor.detail.projectionRefreshing': 'Projection data refreshing',
+  'mobile.monitor.detail.degraded': 'Some components are degraded',
+  'mobile.monitor.detail.attentionCount': '{attentionCount} item(s) need inspection',
+  'mobile.monitor.detail.offline': 'Controller {daemonStatus}',
 };
 
 export const CONSOLE_I18N_MESSAGES: Record<ConsoleLocale, Record<string, string>> = {

@@ -1053,16 +1053,26 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         throw new Error('MOBILE_INTENT_SCOPE_DENIED: monitor:read is required');
       }
       response.setHeader('Cache-Control', 'no-store');
-      response.json({
-        ...buildMobileMonitorSnapshot({
-          controllerHome,
-          repoId: selected.repoId,
-          repoRoot: selected.canonicalRoot,
-          repositoryName: selected.displayName,
-        }),
-        device: verified.principal.device,
-        signatureVerified: verified.signatureVerified,
+      const locale = resolveConsoleLocaleFromRequest({
+        queryLang: request.query.lang,
+        acceptLanguage: request.headers['accept-language'],
       });
+      response.json(
+        localizeConsolePayload(
+          {
+            ...buildMobileMonitorSnapshot({
+              controllerHome,
+              repoId: selected.repoId,
+              repoRoot: selected.canonicalRoot,
+              repositoryName: selected.displayName,
+            }),
+            locale,
+            device: verified.principal.device,
+            signatureVerified: verified.signatureVerified,
+          },
+          locale,
+        ),
+      );
     } catch (error) {
       sendMobileIntentFailure(response, error);
     }
