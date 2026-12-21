@@ -20,8 +20,9 @@ struct TaskDetailPaneView: View {
   var topologySnapshot: ActivityTopologySnapshot? = nil
   var autopilotStatus: AutopilotStatusDetail? = nil
   var autopilotOutcomeUnknown: Bool = false
+  var availableAutopilotModels: [String] = []
   var loadRuntimeObservation: (() async throws -> GlobalTaskRuntimeObservation)? = nil
-  var onControlAutopilot: ((String) async -> Void)? = nil
+  var onControlAutopilot: ((String, NativeWorkspace.AutopilotPolicyOverride?) async -> Void)? = nil
   var onSelectBranch: ((String) -> Void)? = nil
   let onEditGoal: () -> Void
   let onPauseOrResume: () -> Void
@@ -95,9 +96,10 @@ struct TaskDetailPaneView: View {
               topologySnapshot: topologySnapshot,
               autopilotStatus: autopilotStatus,
               autopilotOutcomeUnknown: autopilotOutcomeUnknown,
+              availableModels: availableAutopilotModels,
               isBusy: loading,
               loadObservation: loadRuntimeObservation,
-              onControlAutopilot: { op in await onControlAutopilot?(op) },
+              onControlAutopilot: { op, policy in await onControlAutopilot?(op, policy) },
               onSelectBranch: { branchId in onSelectBranch?(branchId) }
             )
           }

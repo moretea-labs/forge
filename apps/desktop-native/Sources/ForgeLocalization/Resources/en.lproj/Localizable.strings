@@ -2554,3 +2554,17 @@
 "settings.models.fetchModelsFailed" = "Failed to fetch models: %@";
 "settings.models.chooseFetchedModel" = "Choose a fetched model";
 "settings.models.modelsCountBadge" = "%lld models";
+
+"task.runtime.openModelSettings" = "Model Settings";
+"task.runtime.policyConfigTitle" = "Configure Autopilot Policy";
+"task.runtime.policyDefaultModel" = "Default Model";
+"task.runtime.policyBudget" = "Budget";
+"task.runtime.policyPresetStandard" = "Standard";
+"task.runtime.policyPresetLongRun" = "Long Run";
+"task.runtime.policyPresetCustom" = "Custom";
+"task.runtime.policyTurns" = "Turns";
+"task.runtime.policyToolCalls" = "Tools";
+"task.runtime.policyCheckpoints" = "Checkpoints";
+"task.runtime.policyCheckpointsPlaceholder" = "Optional Plan IDs, comma-separated";
+"task.runtime.applyPolicyAndStart" = "Apply Policy & Start";
+"task.runtime.applyPolicyReauthorize" = "Update Policy & Authorize";

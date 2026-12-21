@@ -2554,3 +2554,17 @@
 "settings.models.fetchModelsFailed" = "拉取模型失败：%@";
 "settings.models.chooseFetchedModel" = "选择已拉取的模型";
 "settings.models.modelsCountBadge" = "%lld 个模型";
+
+"task.runtime.openModelSettings" = "前往模型设置";
+"task.runtime.policyConfigTitle" = "配置 Autopilot 策略";
+"task.runtime.policyDefaultModel" = "默认模型";
+"task.runtime.policyBudget" = "预算";
+"task.runtime.policyPresetStandard" = "标准";
+"task.runtime.policyPresetLongRun" = "长跑";
+"task.runtime.policyPresetCustom" = "自定义";
+"task.runtime.policyTurns" = "轮次";
+"task.runtime.policyToolCalls" = "工具";
+"task.runtime.policyCheckpoints" = "检查点";
+"task.runtime.policyCheckpointsPlaceholder" = "可选 Plan ID，逗号分隔";
+"task.runtime.applyPolicyAndStart" = "应用策略并启动";
+"task.runtime.applyPolicyReauthorize" = "更新策略并授权";

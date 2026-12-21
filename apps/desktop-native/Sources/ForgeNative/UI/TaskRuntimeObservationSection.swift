@@ -7,12 +7,27 @@ struct TaskRuntimeObservationSection: View {
   let topologySnapshot: ActivityTopologySnapshot
   let autopilotStatus: AutopilotStatusDetail?
   let autopilotOutcomeUnknown: Bool
+  var availableModels: [String] = []
   let isBusy: Bool
   let loadObservation: () async throws -> GlobalTaskRuntimeObservation
-  let onControlAutopilot: (String) async -> Void
+  let onControlAutopilot: (String, NativeWorkspace.AutopilotPolicyOverride?) async -> Void
   let onSelectBranch: (String) -> Void
 
+  private enum BudgetPreset: String, CaseIterable {
+    case standard
+    case longRun
+    case custom
+  }
+
   @State private var expanded = false
+  @State private var showPolicyEditor = false
+  @State private var draftModel = ""
+  @State private var budgetPreset: BudgetPreset = .standard
+  @State private var draftMaxTurns = "12"
+  @State private var draftMaxToolCalls = "32"
+  @State private var draftMaxTotalTokens = "50000"
+  @State private var draftCheckpoints = ""
+  @State private var policyInitializedForReqId: String?
   @State private var observation: GlobalTaskRuntimeObservation?
   @State private var observationError: String?
   @State private var loading = false
@@ -56,6 +71,32 @@ struct TaskRuntimeObservationSection: View {
 
       if expanded {
         VStack(alignment: .leading, spacing: 12) {
+          if let ap = observation?.status ?? autopilotStatus {
+            if !ap.providerReady {
+              HStack(alignment: .center, spacing: 8) {
+                ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 12)
+                  .foregroundStyle(theme.semantic.decision.color)
+                Text(providerBlockerText(ap.providerBlocker))
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(theme.ink.primary.color)
+                  .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button(L10n.t("task.runtime.openModelSettings")) {
+                  ForgeWindowRouter.shared.openSettings(SettingsTab.models)
+                }
+                .buttonStyle(.forgeSecondary(size: .sm))
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 8)
+              .background(
+                theme.semantic.decision.color.opacity(0.10),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+              )
+            }
+
+            autopilotPolicyEditorSection(for: ap)
+          }
+
           if !topologySnapshot.branches.isEmpty {
             ActivityExecutionTopologyView(
               snapshot: topologySnapshot,
@@ -207,7 +248,7 @@ struct TaskRuntimeObservationSection: View {
         if ap.needsBudgetRenewal {
           Button(L10n.t("task.runtime.renewAndResume")) {
             Task {
-              await onControlAutopilot("renew_budget")
+              await onControlAutopilot("renew_budget", nil)
               refreshRevision += 1
             }
           }
@@ -216,7 +257,7 @@ struct TaskRuntimeObservationSection: View {
         } else {
           Button(L10n.t("task.runtime.authorizeAndStart")) {
             Task {
-              await onControlAutopilot("authorize_and_start")
+              await onControlAutopilot("authorize_and_start", showPolicyEditor ? currentPolicyOverride() : nil)
               refreshRevision += 1
             }
           }
@@ -224,7 +265,7 @@ struct TaskRuntimeObservationSection: View {
           .disabled(isBusy || loading)
           Button(L10n.t("task.runtime.longRunAutopilot")) {
             Task {
-              await onControlAutopilot("authorize_and_start_long")
+              await onControlAutopilot("authorize_and_start_long", nil)
               refreshRevision += 1
             }
           }
@@ -234,7 +275,7 @@ struct TaskRuntimeObservationSection: View {
       case "start":
         Button(L10n.t("task.runtime.startAutopilot")) {
           Task {
-            await onControlAutopilot("start")
+            await onControlAutopilot("start", nil)
             refreshRevision += 1
           }
         }
@@ -243,7 +284,7 @@ struct TaskRuntimeObservationSection: View {
       case "pause":
         Button(L10n.t("task.runtime.pauseAutopilot")) {
           Task {
-            await onControlAutopilot("pause")
+            await onControlAutopilot("pause", nil)
             refreshRevision += 1
           }
         }
@@ -251,7 +292,7 @@ struct TaskRuntimeObservationSection: View {
         .disabled(isBusy || loading)
         Button(L10n.t("task.runtime.stopAutopilot")) {
           Task {
-            await onControlAutopilot("revoke")
+            await onControlAutopilot("revoke", nil)
             refreshRevision += 1
           }
         }
@@ -260,7 +301,7 @@ struct TaskRuntimeObservationSection: View {
       case "resume":
         Button(L10n.t("task.runtime.resumeAutopilot")) {
           Task {
-            await onControlAutopilot("resume")
+            await onControlAutopilot("resume", nil)
             refreshRevision += 1
           }
         }
@@ -268,7 +309,7 @@ struct TaskRuntimeObservationSection: View {
         .disabled(isBusy || loading)
         Button(L10n.t("task.runtime.stopAutopilot")) {
           Task {
-            await onControlAutopilot("revoke")
+            await onControlAutopilot("revoke", nil)
             refreshRevision += 1
           }
         }
@@ -277,7 +318,7 @@ struct TaskRuntimeObservationSection: View {
       case "accept_checkpoint":
         Button(L10n.t("task.runtime.acceptCheckpoint")) {
           Task {
-            await onControlAutopilot("accept_checkpoint")
+            await onControlAutopilot("accept_checkpoint", nil)
             refreshRevision += 1
           }
         }
@@ -287,6 +328,239 @@ struct TaskRuntimeObservationSection: View {
         EmptyView()
       }
     }
+  }
+
+  private func providerBlockerText(_ blocker: String?) -> String {
+    switch blocker {
+    case "codex_transport_unsupported":
+      return L10n.t("botInlineCard.autopilot.codexBlockerNotice")
+    case "managed_credential_transport_unsupported":
+      return L10n.t("botInlineCard.autopilot.managedCredBlockerNotice")
+    default:
+      return L10n.t("runtime.observation.modelServiceNotReady")
+    }
+  }
+
+  private func syncPolicyDraft(from ap: AutopilotStatusDetail) {
+    guard policyInitializedForReqId != item.requirementId else { return }
+    policyInitializedForReqId = item.requirementId
+    draftModel = ap.model ?? ""
+    if let turns = ap.maxTurns, let tokens = ap.maxTotalTokens {
+      if turns == AutopilotStatusDetail.LongRunPreset.maxTurns
+        && tokens == AutopilotStatusDetail.LongRunPreset.maxTotalTokens
+      {
+        budgetPreset = .longRun
+      } else if turns == 12 && tokens == 50_000 {
+        budgetPreset = .standard
+      } else {
+        budgetPreset = .custom
+      }
+      draftMaxTurns = "\(turns)"
+      draftMaxTotalTokens = "\(tokens)"
+    } else {
+      budgetPreset = .standard
+      draftMaxTurns = "12"
+      draftMaxTotalTokens = "50000"
+    }
+    draftMaxToolCalls = "\(ap.maxToolCalls ?? 32)"
+    draftCheckpoints = ap.checkpointPlanIds.joined(separator: ", ")
+  }
+
+  private func currentPolicyOverride() -> NativeWorkspace.AutopilotPolicyOverride {
+    let trimmedModel = draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
+    let checkpoints = draftCheckpoints
+      .split(separator: ",")
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    let (turns, toolCalls, tokens): (Int?, Int?, Int?) = {
+      switch budgetPreset {
+      case .standard:
+        return (12, 32, 50_000)
+      case .longRun:
+        return (
+          AutopilotStatusDetail.LongRunPreset.maxTurns,
+          AutopilotStatusDetail.LongRunPreset.maxToolCalls,
+          AutopilotStatusDetail.LongRunPreset.maxTotalTokens
+        )
+      case .custom:
+        let t = Int(draftMaxTurns.trimmingCharacters(in: .whitespacesAndNewlines)).map { min(120, max(1, $0)) }
+        let c = Int(draftMaxToolCalls.trimmingCharacters(in: .whitespacesAndNewlines)).map { min(320, max(1, $0)) }
+        let k = Int(draftMaxTotalTokens.trimmingCharacters(in: .whitespacesAndNewlines)).map { min(2_000_000, max(1_000, $0)) }
+        return (t, c, k)
+      }
+    }()
+    return NativeWorkspace.AutopilotPolicyOverride(
+      model: trimmedModel.isEmpty ? nil : trimmedModel,
+      maxTotalTokens: tokens,
+      maxTurns: turns,
+      maxToolCalls: toolCalls,
+      checkpointPlanIds: checkpoints
+    )
+  }
+
+  @ViewBuilder
+  private func autopilotPolicyEditorSection(for ap: AutopilotStatusDetail) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        syncPolicyDraft(from: ap)
+        withAnimation(.easeOut(duration: 0.14)) { showPolicyEditor.toggle() }
+      } label: {
+        HStack(spacing: 6) {
+          ForgeIcon(showPolicyEditor ? .chevronDown : .chevronRight, size: 11)
+            .foregroundStyle(theme.ink.tertiary.color)
+          Text(L10n.t("task.runtime.policyConfigTitle"))
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+          Spacer()
+          if let model = ap.model, !model.isEmpty {
+            Text(model)
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+          }
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      if showPolicyEditor {
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 8) {
+            Text(L10n.t("analytics.dimension.model"))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 54, alignment: .leading)
+            if availableModels.isEmpty {
+              TextField(L10n.t("task.runtime.policyDefaultModel"), text: $draftModel)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                  theme.surfaces.controlSecondary.color.opacity(0.45),
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .font(.system(size: 11, design: .monospaced))
+            } else {
+              ForgeFlatMenuTrigger(
+                systemName: "cpu",
+                helpText: L10n.t("analytics.dimension.model"),
+                title: draftModel.isEmpty ? L10n.t("task.runtime.policyDefaultModel") : draftModel
+              ) {
+                Button(L10n.t("task.runtime.policyDefaultModel")) { draftModel = "" }
+                Divider()
+                ForEach(availableModels, id: \.self) { modelId in
+                  Button(modelId) { draftModel = modelId }
+                }
+              }
+            }
+          }
+
+          HStack(spacing: 8) {
+            Text(L10n.t("task.runtime.policyBudget"))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 54, alignment: .leading)
+            ForgeSegmentedControl(
+              options: BudgetPreset.allCases,
+              selection: $budgetPreset,
+              title: { preset in
+                switch preset {
+                case .standard: return L10n.t("task.runtime.policyPresetStandard")
+                case .longRun: return L10n.t("task.runtime.policyPresetLongRun")
+                case .custom: return L10n.t("task.runtime.policyPresetCustom")
+                }
+              }
+            )
+          }
+
+          if budgetPreset == .custom {
+            HStack(spacing: 8) {
+              Text(L10n.t("task.runtime.policyTurns"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+              TextField("12", text: $draftMaxTurns)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                  theme.surfaces.controlSecondary.color.opacity(0.45),
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .frame(width: 52)
+              Text(L10n.t("task.runtime.policyToolCalls"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+              TextField("32", text: $draftMaxToolCalls)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                  theme.surfaces.controlSecondary.color.opacity(0.45),
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .frame(width: 52)
+              Text("Tokens")
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+              TextField("50000", text: $draftMaxTotalTokens)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                  theme.surfaces.controlSecondary.color.opacity(0.45),
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .frame(width: 78)
+            }
+          }
+
+          HStack(spacing: 8) {
+            Text(L10n.t("task.runtime.policyCheckpoints"))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 54, alignment: .leading)
+            TextField(L10n.t("task.runtime.policyCheckpointsPlaceholder"), text: $draftCheckpoints)
+              .textFieldStyle(.plain)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                  theme.surfaces.controlSecondary.color.opacity(0.45),
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+              .font(.system(size: 11, design: .monospaced))
+          }
+
+          HStack {
+            Spacer()
+            Button(
+              ap.runtimeActive || ap.runStatus == "paused"
+                ? L10n.t("task.runtime.applyPolicyReauthorize")
+                : L10n.t("task.runtime.applyPolicyAndStart")
+            ) {
+              let policy = currentPolicyOverride()
+              let op = (ap.runtimeActive || ap.runStatus == "paused")
+                ? "authorize_with_policy"
+                : "authorize_and_start"
+              Task {
+                await onControlAutopilot(op, policy)
+                refreshRevision += 1
+              }
+            }
+            .buttonStyle(.forgePrimary(size: .sm))
+            .disabled(isBusy || loading || !ap.providerReady)
+          }
+        }
+        .padding(10)
+        .background(
+          theme.surfaces.canvasRecessed.color,
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+      }
+    }
+    .onAppear { syncPolicyDraft(from: ap) }
   }
 
   private var livePollingActive: Bool {

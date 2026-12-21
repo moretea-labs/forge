@@ -436,11 +436,28 @@ struct RequirementsWorkspaceView: View {
       topologySnapshot: model.cachedActivityTopology(for: activity),
       autopilotStatus: model.planningAutopilotStatuses[activity.requirementId],
       autopilotOutcomeUnknown: model.autopilotOutcomeUnknown(for: activity.requirementId),
+      availableAutopilotModels: {
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for profile in model.localApiSettings?.profiles ?? [] {
+          for candidate in [profile.model] + profile.availableModels {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+              ordered.append(trimmed)
+            }
+          }
+        }
+        return ordered
+      }(),
       loadRuntimeObservation: {
         try await model.readGlobalTaskRuntimeObservation(activity.requirementId)
       },
-      onControlAutopilot: { op in
-        _ = await model.executeAutopilotAction(requirementId: activity.requirementId, operation: op)
+      onControlAutopilot: { op, policyOverride in
+        _ = await model.executeAutopilotAction(
+          requirementId: activity.requirementId,
+          operation: op,
+          policyOverride: policyOverride
+        )
       },
       onSelectBranch: { branchId in
         selectedTaskId = branchId

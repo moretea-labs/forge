@@ -66,9 +66,11 @@ final class ModelStabilityRouter: ObservableObject {
     if lower.contains("cancelled") || lower.contains("canceled") {
       return false
     }
-    if lower.contains("401") || lower.contains("403")
+    if lower.contains("401") || lower.contains("402") || lower.contains("403")
       || lower.contains("unauthorized") || lower.contains("invalid api key")
-      || lower.contains("api_key_missing")
+      || lower.contains("api_key_missing") || lower.contains("payment required")
+      || lower.contains("insufficient balance") || lower.contains("insufficient_quota")
+      || lower.contains("quota exceeded")
     {
       return false
     }

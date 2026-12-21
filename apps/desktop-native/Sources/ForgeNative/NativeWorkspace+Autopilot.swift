@@ -424,10 +424,22 @@ extension NativeWorkspace {
     }
   }
 
+  struct AutopilotPolicyOverride: Equatable {
+    var model: String?
+    var maxTotalTokens: Int?
+    var maxTurns: Int?
+    var maxToolCalls: Int?
+    var checkpointPlanIds: [String] = []
+  }
+
   /// Unified closed-loop Autopilot action dispatcher used by Tasks & Detail views.
   /// Automatically fetches status readback if absent, handles 1-click `authorize_and_start`,
   /// and passes checkpoint metadata when accepting checkpoints.
-  func executeAutopilotAction(requirementId: String, operation: String) async -> Bool {
+  func executeAutopilotAction(
+    requirementId: String,
+    operation: String,
+    policyOverride: AutopilotPolicyOverride? = nil
+  ) async -> Bool {
     guard let repoId, let checkoutId else {
       error = repoId == nil
         ? L10n.t("workspace.autopilot.selectProjectFirst")
@@ -453,6 +465,29 @@ extension NativeWorkspace {
       error = L10n.t("workspace.autopilot.readbackUnconfirmed", "\(requirementId)")
       return false
     }
+    let resolvedModel: String? = {
+      if let overrideModel = policyOverride?.model?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !overrideModel.isEmpty
+      {
+        return overrideModel
+      }
+      return current.model
+    }()
+    let resolvedCheckpoints = policyOverride?.checkpointPlanIds ?? current.checkpointPlanIds
+
+    if operation == "authorize_with_policy" {
+      return await controlAutopilot(
+        requirementId: requirementId,
+        operation: "authorize",
+        confirmAuthorization: true,
+        expectedRequirementRevision: current.requirementRevision,
+        model: resolvedModel,
+        maxTotalTokens: policyOverride?.maxTotalTokens,
+        maxTurns: policyOverride?.maxTurns,
+        maxToolCalls: policyOverride?.maxToolCalls,
+        checkpointPlanIds: resolvedCheckpoints
+      )
+    }
     if operation == "authorize_and_start" || operation == "authorize_and_start_long" {
       let isLongRun = operation == "authorize_and_start_long"
       let authorized = await controlAutopilot(
@@ -460,16 +495,20 @@ extension NativeWorkspace {
         operation: "authorize",
         confirmAuthorization: true,
         expectedRequirementRevision: current.requirementRevision,
-        model: current.model,
-        maxTotalTokens: isLongRun ? AutopilotStatusDetail.LongRunPreset.maxTotalTokens : nil,
-        maxTurns: isLongRun ? AutopilotStatusDetail.LongRunPreset.maxTurns : nil,
-        maxToolCalls: isLongRun ? AutopilotStatusDetail.LongRunPreset.maxToolCalls : nil
+        model: resolvedModel,
+        maxTotalTokens: policyOverride?.maxTotalTokens
+          ?? (isLongRun ? AutopilotStatusDetail.LongRunPreset.maxTotalTokens : nil),
+        maxTurns: policyOverride?.maxTurns
+          ?? (isLongRun ? AutopilotStatusDetail.LongRunPreset.maxTurns : nil),
+        maxToolCalls: policyOverride?.maxToolCalls
+          ?? (isLongRun ? AutopilotStatusDetail.LongRunPreset.maxToolCalls : nil),
+        checkpointPlanIds: resolvedCheckpoints
       )
       guard authorized else { return false }
       return await controlAutopilot(
         requirementId: requirementId,
         operation: "start",
-        model: planningAutopilotStatuses[requirementId]?.model ?? current.model
+        model: resolvedModel ?? planningAutopilotStatuses[requirementId]?.model
       )
     }
     if operation == "renew_budget" {
@@ -479,16 +518,17 @@ extension NativeWorkspace {
         operation: "authorize",
         confirmAuthorization: true,
         expectedRequirementRevision: current.requirementRevision,
-        model: current.model,
-        maxTotalTokens: budget.maxTotalTokens,
-        maxTurns: budget.maxTurns,
-        maxToolCalls: budget.maxToolCalls
+        model: resolvedModel,
+        maxTotalTokens: policyOverride?.maxTotalTokens ?? budget.maxTotalTokens,
+        maxTurns: policyOverride?.maxTurns ?? budget.maxTurns,
+        maxToolCalls: policyOverride?.maxToolCalls ?? budget.maxToolCalls,
+        checkpointPlanIds: resolvedCheckpoints
       )
       guard authorized else { return false }
       return await controlAutopilot(
         requirementId: requirementId,
         operation: "resume",
-        model: planningAutopilotStatuses[requirementId]?.model ?? current.model
+        model: resolvedModel ?? planningAutopilotStatuses[requirementId]?.model
       )
     }
     if operation == "accept_checkpoint" {
