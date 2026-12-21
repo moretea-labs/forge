@@ -214,9 +214,17 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
     };
     // Pure response presentation contract. Choice buttons only prepare a user
     // reply; no model-emitted action grants permissions or runs code.
-    let system_instruction = format!(
-        "{system_instruction} When a user task produces a reusable structured result (such as checklists, schedules, renewals, comparisons, metrics, status digests, or structured records): you MUST call forge_ext_catalog first to inspect already-installed components and reuse a compatible installed componentId (matching its expected payload fields) if one exists; ONLY when no compatible installed componentId exists in forge_ext_catalog may you emit a fenced ~~~forge-component JSON block with a concrete snake_case componentId (not \"declarative_json\") and a structured domain data \"payload\" object (without raw SDUI keys like \"blocks\"/\"sections\"/\"nodes\"/\"children\"/\"type\"/\"kind\"), alongside a concise readable Markdown summary and one brief sentence explaining what the proposed private display component will show. Never auto-install or call forge_ext_save_component before the user explicitly confirms; after confirmation, save a declarative_json template bound to that componentId's payload fields. For one-off ad-hoc rich cards, you may emit ~~~forge-component with componentId \"declarative_json\" and payload containing title, subtitle, badge, tone, and blocks (kpi_row|key_value|list|table|progress|callout|actions|text|divider). If a user decision is required, you may add a fenced ~~~forge-options JSON block with keys prompt and options; each option has label and value (2-8 entries). These buttons only fill the user's draft, they do not execute tools or approve effects. Do not fabricate private reasoning content."
-    );
+    let ui_fences_enabled = std::env::var("FORGE_DESKTOP_ENABLE_UI_FENCES")
+        .ok()
+        .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+        .unwrap_or(true);
+    let system_instruction = if ui_fences_enabled {
+        format!(
+            "{system_instruction} When a user task produces a reusable structured result (such as checklists, schedules, renewals, comparisons, metrics, status digests, or structured records): you MUST call forge_ext_catalog first to inspect already-installed components and reuse a compatible installed componentId (matching its expected payload fields) if one exists; ONLY when no compatible installed componentId exists in forge_ext_catalog may you emit a fenced ~~~forge-component JSON block with a concrete snake_case componentId (not \"declarative_json\") and a structured domain data \"payload\" object (without raw SDUI keys like \"blocks\"/\"sections\"/\"nodes\"/\"children\"/\"type\"/\"kind\"), alongside a concise readable Markdown summary and one brief sentence explaining what the proposed private display component will show. Never auto-install or call forge_ext_save_component before the user explicitly confirms; after confirmation, save a declarative_json template bound to that componentId's payload fields. For one-off ad-hoc rich cards, you may emit ~~~forge-component with componentId \"declarative_json\" and payload containing title, subtitle, badge, tone, and blocks (kpi_row|key_value|list|table|progress|callout|actions|text|divider). If a user decision is required, you may add a fenced ~~~forge-options JSON block with keys prompt and options; each option has label and value (2-8 entries). These buttons only fill the user's draft, they do not execute tools or approve effects. Do not fabricate private reasoning content."
+        )
+    } else {
+        format!("{system_instruction} Do not fabricate private reasoning content.")
+    };
     compact_local_api_history(&mut history);
     if is_codex_chatgpt {
         return run_codex_chatgpt_turn_with_model(
@@ -365,7 +373,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                     if validation_prompt_sent {
                         return Ok(with_local_turn_receipts(
                             attach_bot_requirement_admission(
-                                local_api_budget_pause("missing successful verification receipt after edits", total_calls, &tool_events),
+                                local_api_budget_pause("missing_verification_receipt", total_calls, &tool_events),
                                 latest_requirement_id.as_deref(),
                                 latest_requirement_admission.as_ref(),
                             ),
@@ -428,7 +436,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                     if validation_prompt_sent {
                         return Ok(with_local_turn_receipts(
                             attach_bot_requirement_admission(
-                                local_api_budget_pause("missing successful verification receipt after edits", total_calls, &tool_events),
+                                local_api_budget_pause("missing_verification_receipt", total_calls, &tool_events),
                                 latest_requirement_id.as_deref(),
                                 latest_requirement_admission.as_ref(),
                             ),
@@ -479,7 +487,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
         if total_calls + requests.len() > LOCAL_API_TOOL_CALL_BUDGET {
             return Ok(with_local_turn_receipts(
                 attach_bot_requirement_admission(
-                    local_api_budget_pause("tool call budget limit", total_calls, &tool_events),
+                    local_api_budget_pause("tool_call_budget_limit", total_calls, &tool_events),
                     latest_requirement_id.as_deref(),
                     latest_requirement_admission.as_ref(),
                 ),
@@ -649,8 +657,8 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
     }
     Ok(with_local_turn_receipts(attach_bot_requirement_admission(
         local_api_budget_pause(
-            if patch_needs_verification { "model round limit with unverified edits" }
-            else { "model interaction round limit" }, total_calls, &tool_events
+            if patch_needs_verification { "model_round_limit_unverified_edits" }
+            else { "model_round_limit" }, total_calls, &tool_events
         ),
         latest_requirement_id.as_deref(),
         latest_requirement_admission.as_ref(),
