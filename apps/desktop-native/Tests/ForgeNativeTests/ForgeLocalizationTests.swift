@@ -284,4 +284,34 @@ final class ForgeLocalizationTests: XCTestCase {
     XCTAssertEqual(enLimit.message, "ChatGPT Codex usage limit reached: quota")
     XCTAssertFalse(enLimit.effectReviewRequired)
   }
+
+  @MainActor
+  func testBridgeErrorLocalizerHandlesHttpStatusesAndCategoryPrefixes() {
+    let store = ForgeLanguageStore.shared
+    let original = store.language
+    defer { store.language = original }
+
+    store.language = .zhHans
+    XCTAssertEqual(
+      ForgeBridgeErrorLocalizer.localize("FORGE_DESKTOP_API_HTTP_503"),
+      "API 请求失败（HTTP 503）。"
+    )
+    XCTAssertEqual(
+      ForgeBridgeErrorLocalizer.localize("FORGE_DESKTOP_API_MODELS_HTTP_401"),
+      "获取模型列表失败（HTTP 401）。"
+    )
+    XCTAssertTrue(
+      NativeWorkspace.agentTurnFailure("FORGE_DESKTOP_API_ENDPOINT_UNSAFE").message.contains("API 接口地址无效或已被拦截")
+    )
+
+    store.language = .en
+    XCTAssertEqual(
+      ForgeBridgeErrorLocalizer.localize("FORGE_DESKTOP_API_HTTP_503"),
+      "API request failed with HTTP 503."
+    )
+    XCTAssertTrue(
+      NativeWorkspace.agentTurnFailure("FORGE_DESKTOP_LOCAL_VAULT_LOCKED").message.contains("Local secure vault operation failed")
+    )
+    XCTAssertNil(ForgeBridgeErrorLocalizer.localize("plain non-bridge error"))
+  }
 }

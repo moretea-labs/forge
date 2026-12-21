@@ -367,6 +367,9 @@ extension NativeWorkspace {
         let detail = String(raw.dropFirst(turnFailedPrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         return (L10n.t("workspace.turn.codexTurnFailed", detail), true)
       }
+      if let localized = ForgeBridgeErrorLocalizer.localize(raw) {
+        return (localized, true)
+      }
       return (raw, true)
     }
   }

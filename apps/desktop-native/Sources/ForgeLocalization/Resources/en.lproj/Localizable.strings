@@ -2622,3 +2622,20 @@
 "workspace.turn.pause.receiptReadOnly" = "read-only";
 "workspace.turn.codexUsageLimitExceeded" = "ChatGPT Codex usage limit reached: %@";
 "workspace.turn.codexTurnFailed" = "ChatGPT Codex request failed: %@";
+
+/* Bridge Error Localizer */
+"bridge.error.apiHttpStatus" = "API request failed with HTTP %@.";
+"bridge.error.apiModelsHttpStatus" = "Failed to fetch model list (HTTP %@).";
+"bridge.error.category.apiModels" = "Model configuration or list fetch failed (%@).";
+"bridge.error.category.apiEndpoint" = "API endpoint URL is invalid or blocked (%@).";
+"bridge.error.category.apiStream" = "Model response stream interrupted (%@).";
+"bridge.error.category.apiProfile" = "API profile configuration is invalid (%@).";
+"bridge.error.category.apiTool" = "API tool invocation failed (%@).";
+"bridge.error.category.localVault" = "Local secure vault operation failed (%@).";
+"bridge.error.category.credentials" = "Credential lookup or authorization failed (%@).";
+"bridge.error.category.gitCommit" = "Git commit operation failed (%@).";
+"bridge.error.category.localSettings" = "Local settings update failed (%@).";
+"bridge.error.category.botTask" = "Bot task execution failed (%@).";
+"bridge.error.category.requirementCreate" = "Requirement creation validation failed (%@).";
+"bridge.error.category.workflowPolicies" = "Workflow policy check failed (%@).";
+"bridge.error.category.agent" = "Agent argument or execution validation failed (%@).";

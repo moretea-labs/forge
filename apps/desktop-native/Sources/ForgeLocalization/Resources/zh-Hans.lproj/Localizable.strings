@@ -2622,3 +2622,20 @@
 "workspace.turn.pause.receiptReadOnly" = "只读调用";
 "workspace.turn.codexUsageLimitExceeded" = "ChatGPT Codex 额度已达上限：%@";
 "workspace.turn.codexTurnFailed" = "ChatGPT Codex 请求失败：%@";
+
+/* Bridge Error Localizer */
+"bridge.error.apiHttpStatus" = "API 请求失败（HTTP %@）。";
+"bridge.error.apiModelsHttpStatus" = "获取模型列表失败（HTTP %@）。";
+"bridge.error.category.apiModels" = "模型配置或列表获取失败（%@）。";
+"bridge.error.category.apiEndpoint" = "API 接口地址无效或已被拦截（%@）。";
+"bridge.error.category.apiStream" = "模型流式响应中断（%@）。";
+"bridge.error.category.apiProfile" = "API 配置文件无效（%@）。";
+"bridge.error.category.apiTool" = "API 工具调用失败（%@）。";
+"bridge.error.category.localVault" = "本地安全保险库操作失败（%@）。";
+"bridge.error.category.credentials" = "凭据读取或授权失败（%@）。";
+"bridge.error.category.gitCommit" = "Git 提交操作失败（%@）。";
+"bridge.error.category.localSettings" = "本地设置更新失败（%@）。";
+"bridge.error.category.botTask" = "Bot 任务执行失败（%@）。";
+"bridge.error.category.requirementCreate" = "需求创建校验失败（%@）。";
+"bridge.error.category.workflowPolicies" = "工作流策略校验失败（%@）。";
+"bridge.error.category.agent" = "Agent 参数或执行校验失败（%@）。";
