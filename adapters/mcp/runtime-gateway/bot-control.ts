@@ -437,6 +437,7 @@ export function executeBotControlAction(
         severity: artifacts?.discoveredIssues?.trim() ? 'important' : 'info',
         title: `Bot 专员 ${checkpointed.run.botId} 审核/进展更新（Turn ${latestTurn?.turnNumber ?? checkpointed.run.totalTurns}）`,
         summary: parts.join(' | '),
+        observedAt: latestTurn?.recordedAt,
         requirementId: selectedRequirementId ?? checkpointed.run.activeRequirementId ?? undefined,
       });
     }
@@ -485,6 +486,7 @@ export function executeBotControlAction(
           severity: completed.run.outcome === 'failed' ? 'important' : 'info',
           title: `Bot 专员 ${completed.run.botId} 会话收口（${completed.run.outcome ?? 'clean'}）`,
           summary: completionSummary,
+          observedAt: completed.run.completedAt,
           requirementId: completed.run.activeRequirementId ?? undefined,
         })
       : { status: 'skipped' as const, reason: 'EMPTY_SUMMARY' };
@@ -552,6 +554,7 @@ export function executeBotControlAction(
       severity: 'info',
       title: `Bot 专员交接：${handedOff.sourceRun.botId} -> ${targetBotId}`,
       summary: handoffSummaryParts.join(' | '),
+      observedAt: handedOff.targetRun.updatedAt,
       requirementId: reqId,
     });
     return result({ ...handedOff, broadcastStatus });

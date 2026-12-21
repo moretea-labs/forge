@@ -20,6 +20,7 @@ export function tryAutoBroadcastBotOutcome(
     severity: 'info' | 'important';
     title: string;
     summary: string;
+    observedAt?: string;
     requirementId?: string;
   },
 ): AutoBroadcastStatus {
@@ -44,6 +45,7 @@ export function tryAutoBroadcastBotOutcome(
       severity: input.severity,
       title: input.title,
       summary,
+      ...(input.observedAt ? { observedAt: input.observedAt } : {}),
       author: { kind: 'agent', id: input.botId },
       provenance: {
         source: 'bot.control',

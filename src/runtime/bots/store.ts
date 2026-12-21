@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type {
   BotAntiSpinPolicy,
@@ -328,6 +328,59 @@ export function writeProfilesStore(controllerHome: string, store: BotProfilesSto
   writeJsonAtomic(botProfilesPath(controllerHome), store);
 }
 
+const PROFILES_LOCK_TIMEOUT_MS = 5_000;
+const PROFILES_LOCK_STALE_MS = 10_000;
+const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+/**
+ * Serializes cross-process read-modify-write mutations on profiles.json
+ * so concurrent telemetry/evolution/GC updates cannot silently drop each other.
+ */
+export function mutateProfilesStore<T>(
+  controllerHome: string,
+  mutator: (store: BotProfilesStoreFile) => { result: T; changed: boolean },
+): T {
+  const filePath = botProfilesPath(controllerHome);
+  mkdirSync(dirname(filePath), { recursive: true });
+  const lockPath = `${filePath}.lock`;
+  const deadline = Date.now() + PROFILES_LOCK_TIMEOUT_MS;
+  let fd: number | null = null;
+  while (fd === null) {
+    try {
+      fd = openSync(lockPath, 'wx');
+      writeFileSync(fd, `${process.pid}:${Date.now()}\n`, 'utf8');
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== 'EEXIST') throw err;
+      try {
+        if (Date.now() - statSync(lockPath).mtimeMs > PROFILES_LOCK_STALE_MS) {
+          rmSync(lockPath, { force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error('BOT_PROFILES_STORE_LOCK_TIMEOUT');
+      }
+      Atomics.wait(LOCK_SLEEP_BUF, 0, 0, 10);
+    }
+  }
+  try {
+    const store = readProfilesStore(controllerHome);
+    const { result, changed } = mutator(store);
+    if (changed) {
+      writeProfilesStore(controllerHome, store);
+    }
+    return result;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {}
+    rmSync(lockPath, { force: true });
+  }
+}
+
 /**
  * Pure capability store: returns empty list when no user-configured bots exist.
  * Never injects default guidance or built-in workflows.
@@ -364,79 +417,80 @@ export function upsertBotProfile(
   const botId = assertValidBotId(input.botId);
   const name = input.name.trim();
   if (!name) throw new Error('BOT_NAME_REQUIRED');
-  const store = readProfilesStore(controllerHome);
-  const existing = store.profiles[botId];
-  if (input.expectedRevision !== undefined && (existing?.revision ?? 0) !== input.expectedRevision) {
-    throw new Error(`BOT_REVISION_CONFLICT: expected ${input.expectedRevision}, actual ${existing?.revision ?? 0}`);
-  }
-  const nowIso = now.toISOString();
-
-  const tier = normalizeTier(input.tier ?? existing?.tier);
-  const parentBotIdRaw = input.parentBotId?.trim() ?? existing?.parentBotId;
-  let parentBotId: string | undefined;
-  if (tier === 'specialist') {
-    if (!parentBotIdRaw) throw new Error(`BOT_SPECIALIST_PARENT_REQUIRED: ${botId}`);
-    parentBotId = assertValidBotId(parentBotIdRaw);
-    const parent = store.profiles[parentBotId];
-    if (!parent) throw new Error(`BOT_PARENT_NOT_FOUND: ${parentBotId}`);
-    if (parent.tier !== 'assistant') throw new Error(`BOT_PARENT_MUST_BE_ASSISTANT: ${parentBotId}`);
-  } else if (parentBotIdRaw) {
-    throw new Error(`BOT_ASSISTANT_CANNOT_HAVE_PARENT: ${botId}`);
-  }
-
-  const lifecycle = normalizeLifecycle(input.lifecycle ?? existing?.lifecycle, tier);
-  const ttlHours = positiveInt(input.ttlHours ?? existing?.ttlHours, 'ttl_hours', 24 * 365);
   const cadencePolicy = normalizeCadencePolicy(input.cadencePolicy);
   const roleSummary = input.roleSummary?.trim() || undefined;
   const systemInstructions = input.systemInstructions?.trim() || undefined;
   const defaultRepoId = input.defaultRepoId?.trim() || undefined;
   const workflowId = input.workflowId?.trim() || undefined;
   const boundWorkspaceIds = normalizeStringArray(input.boundWorkspaceIds, 32);
-  const prevEvolution = existing?.evolution ?? emptyEvolutionState(false);
-  const policy = normalizeEvolutionPolicy(input.evolutionPolicy, prevEvolution.policy);
-  const evolution: BotEvolutionState = {
-    ...prevEvolution,
-    failuresSinceEvolution: prevEvolution.failuresSinceEvolution ?? 0,
-    locked: input.locked !== undefined ? input.locked : prevEvolution.locked,
-    ...(policy ? { policy } : {}),
-    snapshots: Array.isArray(prevEvolution.snapshots) ? prevEvolution.snapshots : [],
-  };
 
-  const profile: BotExecutionProfile = {
-    schemaVersion: BOT_SCHEMA_VERSION,
-    botId,
-    name,
-    tier,
-    ...(parentBotId ? { parentBotId } : {}),
-    lifecycle,
-    ...(ttlHours !== undefined ? { ttlHours } : {}),
-    ...(roleSummary ? { roleSummary } : {}),
-    ...(systemInstructions ? { systemInstructions } : {}),
-    ...(defaultRepoId ? { defaultRepoId } : {}),
-    ...(boundWorkspaceIds ? { boundWorkspaceIds } : {}),
-    ...(workflowId ? { workflowId } : {}),
-    ...(cadencePolicy ? { cadencePolicy } : {}),
-    evolution,
-    ...(input.metadata && typeof input.metadata === 'object' ? { metadata: input.metadata } : {}),
-    revision: (existing?.revision ?? 0) + 1,
-    createdAt: existing?.createdAt ?? nowIso,
-    updatedAt: nowIso,
-  };
+  return mutateProfilesStore(controllerHome, (store) => {
+    const existing = store.profiles[botId];
+    if (input.expectedRevision !== undefined && (existing?.revision ?? 0) !== input.expectedRevision) {
+      throw new Error(`BOT_REVISION_CONFLICT: expected ${input.expectedRevision}, actual ${existing?.revision ?? 0}`);
+    }
+    const nowIso = now.toISOString();
 
-  store.profiles[botId] = profile;
-  store.updatedAt = nowIso;
-  writeProfilesStore(controllerHome, store);
-  return profile;
+    const tier = normalizeTier(input.tier ?? existing?.tier);
+    const parentBotIdRaw = input.parentBotId?.trim() ?? existing?.parentBotId;
+    let parentBotId: string | undefined;
+    if (tier === 'specialist') {
+      if (!parentBotIdRaw) throw new Error(`BOT_SPECIALIST_PARENT_REQUIRED: ${botId}`);
+      parentBotId = assertValidBotId(parentBotIdRaw);
+      const parent = store.profiles[parentBotId];
+      if (!parent) throw new Error(`BOT_PARENT_NOT_FOUND: ${parentBotId}`);
+      if (parent.tier !== 'assistant') throw new Error(`BOT_PARENT_MUST_BE_ASSISTANT: ${parentBotId}`);
+    } else if (parentBotIdRaw) {
+      throw new Error(`BOT_ASSISTANT_CANNOT_HAVE_PARENT: ${botId}`);
+    }
+
+    const lifecycle = normalizeLifecycle(input.lifecycle ?? existing?.lifecycle, tier);
+    const ttlHours = positiveInt(input.ttlHours ?? existing?.ttlHours, 'ttl_hours', 24 * 365);
+    const prevEvolution = existing?.evolution ?? emptyEvolutionState(false);
+    const policy = normalizeEvolutionPolicy(input.evolutionPolicy, prevEvolution.policy);
+    const evolution: BotEvolutionState = {
+      ...prevEvolution,
+      failuresSinceEvolution: prevEvolution.failuresSinceEvolution ?? 0,
+      locked: input.locked !== undefined ? input.locked : prevEvolution.locked,
+      ...(policy ? { policy } : {}),
+      snapshots: Array.isArray(prevEvolution.snapshots) ? prevEvolution.snapshots : [],
+    };
+
+    const profile: BotExecutionProfile = {
+      schemaVersion: BOT_SCHEMA_VERSION,
+      botId,
+      name,
+      tier,
+      ...(parentBotId ? { parentBotId } : {}),
+      lifecycle,
+      ...(ttlHours !== undefined ? { ttlHours } : {}),
+      ...(roleSummary ? { roleSummary } : {}),
+      ...(systemInstructions ? { systemInstructions } : {}),
+      ...(defaultRepoId ? { defaultRepoId } : {}),
+      ...(boundWorkspaceIds ? { boundWorkspaceIds } : {}),
+      ...(workflowId ? { workflowId } : {}),
+      ...(cadencePolicy ? { cadencePolicy } : {}),
+      evolution,
+      ...(input.metadata && typeof input.metadata === 'object' ? { metadata: input.metadata } : {}),
+      revision: (existing?.revision ?? 0) + 1,
+      createdAt: existing?.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    };
+
+    store.profiles[botId] = profile;
+    store.updatedAt = nowIso;
+    return { result: profile, changed: true };
+  });
 }
 
 export function deleteBotProfile(controllerHome: string, botId: string, now: Date = new Date()): boolean {
   const id = assertValidBotId(botId);
-  const store = readProfilesStore(controllerHome);
-  if (!Object.hasOwn(store.profiles, id)) return false;
-  delete store.profiles[id];
-  store.updatedAt = now.toISOString();
-  writeProfilesStore(controllerHome, store);
-  return true;
+  return mutateProfilesStore(controllerHome, (store) => {
+    if (!Object.hasOwn(store.profiles, id)) return { result: false, changed: false };
+    delete store.profiles[id];
+    store.updatedAt = now.toISOString();
+    return { result: true, changed: true };
+  });
 }
 
 export function setBotGovernance(
@@ -455,50 +509,50 @@ export function setBotGovernance(
   },
 ): BotExecutionProfile {
   const botId = assertValidBotId(input.botId);
-  const store = readProfilesStore(controllerHome);
-  const existing = store.profiles[botId];
-  if (!existing) throw new Error(`BOT_PROFILE_NOT_FOUND: ${botId}`);
-  if (input.expectedRevision !== undefined && existing.revision !== input.expectedRevision) {
-    throw new Error(`BOT_REVISION_CONFLICT: expected ${input.expectedRevision}, actual ${existing.revision}`);
-  }
-  const nowIso = (input.now ?? new Date()).toISOString();
-  const nextName = input.name !== undefined ? input.name.trim() : existing.name;
-  if (!nextName) throw new Error('BOT_NAME_REQUIRED');
-  const nextLifecycle =
-    input.lifecycle !== undefined ? normalizeLifecycle(input.lifecycle, existing.tier) : existing.lifecycle;
-  const nextTtlHours =
-    input.ttlHours !== undefined ? positiveInt(input.ttlHours, 'ttl_hours', 24 * 365) : existing.ttlHours;
-  const nextRoleSummary =
-    input.roleSummary !== undefined ? input.roleSummary.trim() || undefined : existing.roleSummary;
-  const nextSystemInstructions =
-    input.systemInstructions !== undefined
-      ? input.systemInstructions.trim() || undefined
-      : existing.systemInstructions;
-  const nextPolicy = normalizeEvolutionPolicy(input.evolutionPolicy, existing.evolution.policy);
+  return mutateProfilesStore(controllerHome, (store) => {
+    const existing = store.profiles[botId];
+    if (!existing) throw new Error(`BOT_PROFILE_NOT_FOUND: ${botId}`);
+    if (input.expectedRevision !== undefined && existing.revision !== input.expectedRevision) {
+      throw new Error(`BOT_REVISION_CONFLICT: expected ${input.expectedRevision}, actual ${existing.revision}`);
+    }
+    const nowIso = (input.now ?? new Date()).toISOString();
+    const nextName = input.name !== undefined ? input.name.trim() : existing.name;
+    if (!nextName) throw new Error('BOT_NAME_REQUIRED');
+    const nextLifecycle =
+      input.lifecycle !== undefined ? normalizeLifecycle(input.lifecycle, existing.tier) : existing.lifecycle;
+    const nextTtlHours =
+      input.ttlHours !== undefined ? positiveInt(input.ttlHours, 'ttl_hours', 24 * 365) : existing.ttlHours;
+    const nextRoleSummary =
+      input.roleSummary !== undefined ? input.roleSummary.trim() || undefined : existing.roleSummary;
+    const nextSystemInstructions =
+      input.systemInstructions !== undefined
+        ? input.systemInstructions.trim() || undefined
+        : existing.systemInstructions;
+    const nextPolicy = normalizeEvolutionPolicy(input.evolutionPolicy, existing.evolution.policy);
 
-  const updated: BotExecutionProfile = {
-    ...existing,
-    name: nextName,
-    lifecycle: nextLifecycle,
-    ...(nextTtlHours !== undefined ? { ttlHours: nextTtlHours } : {}),
-    ...(nextRoleSummary ? { roleSummary: nextRoleSummary } : {}),
-    ...(nextSystemInstructions ? { systemInstructions: nextSystemInstructions } : {}),
-    evolution: {
-      ...existing.evolution,
-      failuresSinceEvolution: existing.evolution.failuresSinceEvolution ?? 0,
-      locked: input.locked !== undefined ? input.locked : existing.evolution.locked,
-      ...(nextPolicy ? { policy: nextPolicy } : {}),
-    },
-    revision: existing.revision + 1,
-    updatedAt: nowIso,
-  };
-  if (!nextRoleSummary) delete updated.roleSummary;
-  if (!nextSystemInstructions) delete updated.systemInstructions;
+    const updated: BotExecutionProfile = {
+      ...existing,
+      name: nextName,
+      lifecycle: nextLifecycle,
+      ...(nextTtlHours !== undefined ? { ttlHours: nextTtlHours } : {}),
+      ...(nextRoleSummary ? { roleSummary: nextRoleSummary } : {}),
+      ...(nextSystemInstructions ? { systemInstructions: nextSystemInstructions } : {}),
+      evolution: {
+        ...existing.evolution,
+        failuresSinceEvolution: existing.evolution.failuresSinceEvolution ?? 0,
+        locked: input.locked !== undefined ? input.locked : existing.evolution.locked,
+        ...(nextPolicy ? { policy: nextPolicy } : {}),
+      },
+      revision: existing.revision + 1,
+      updatedAt: nowIso,
+    };
+    if (!nextRoleSummary) delete updated.roleSummary;
+    if (!nextSystemInstructions) delete updated.systemInstructions;
 
-  store.profiles[botId] = updated;
-  store.updatedAt = nowIso;
-  writeProfilesStore(controllerHome, store);
-  return updated;
+    store.profiles[botId] = updated;
+    store.updatedAt = nowIso;
+    return { result: updated, changed: true };
+  });
 }
 
 const ENFORCEMENT_MODES = new Set<BotEnforcementMode>(['off', 'advisory', 'strict']);
@@ -552,35 +606,33 @@ export function setBotRepoPolicy(
   if (!ENFORCEMENT_MODES.has(input.enforcementMode)) {
     throw new Error(`BOT_REPO_POLICY_ENFORCEMENT_MODE_INVALID: ${String(input.enforcementMode)}`);
   }
-  const store = readProfilesStore(controllerHome);
-  const existing = store.repoPolicies?.[cleanRepoId];
-  let nextDefaultBotId: string | undefined = existing?.defaultBotId;
-  if (input.defaultBotId === null || input.defaultBotId === '') {
-    nextDefaultBotId = undefined;
-  } else if (typeof input.defaultBotId === 'string') {
-    const cleanBotId = assertValidBotId(input.defaultBotId);
-    if (!store.profiles[cleanBotId]) {
-      throw new Error(`BOT_PROFILE_NOT_FOUND: ${cleanBotId}`);
+  return mutateProfilesStore(controllerHome, (store) => {
+    const existing = store.repoPolicies?.[cleanRepoId];
+    let nextDefaultBotId: string | undefined = existing?.defaultBotId;
+    if (input.defaultBotId === null || input.defaultBotId === '') {
+      nextDefaultBotId = undefined;
+    } else if (typeof input.defaultBotId === 'string') {
+      const cleanBotId = assertValidBotId(input.defaultBotId);
+      if (!store.profiles[cleanBotId]) {
+        throw new Error(`BOT_PROFILE_NOT_FOUND: ${cleanBotId}`);
+      }
+      nextDefaultBotId = cleanBotId;
     }
-    nextDefaultBotId = cleanBotId;
-  }
-  const nowIso = (input.now ?? new Date()).toISOString();
-  const updated: BotRepoPolicy = {
-    repoId: cleanRepoId,
-    enforcementMode: input.enforcementMode,
-    ...(nextDefaultBotId ? { defaultBotId: nextDefaultBotId } : {}),
-    updatedAt: nowIso,
-  };
-  store.repoPolicies = {
-    ...(store.repoPolicies ?? {}),
-    [cleanRepoId]: updated,
-  };
-  store.updatedAt = nowIso;
-  writeProfilesStore(controllerHome, store);
-  return updated;
+    const nowIso = (input.now ?? new Date()).toISOString();
+    const updated: BotRepoPolicy = {
+      repoId: cleanRepoId,
+      enforcementMode: input.enforcementMode,
+      ...(nextDefaultBotId ? { defaultBotId: nextDefaultBotId } : {}),
+      updatedAt: nowIso,
+    };
+    store.repoPolicies = {
+      ...(store.repoPolicies ?? {}),
+      [cleanRepoId]: updated,
+    };
+    store.updatedAt = nowIso;
+    return { result: updated, changed: true };
+  });
 }
-
-
 
 function normalizeParsedRun(parsed: Partial<BotSessionRun>): BotSessionRun {
   return {
