@@ -5,13 +5,18 @@ import type { RepositorySchedule, ScheduleOccurrence } from '../../../packages/k
 
 export type ConsoleAutomationMode = 'browser_watch' | 'browser_keepalive' | 'schedule';
 
+export type ConsoleI18nParams = Record<string, string | number | boolean>;
+
 export interface ConsoleAutomationHistoryView {
   id: string;
   at: string;
   result: string;
+  resultKey?: string;
   tone: 'green' | 'amber' | 'red' | 'blue' | 'gray';
   reason?: string;
+  reasonKey?: string;
   trigger?: string;
+  triggerKey?: string;
 }
 
 export interface ConsoleAutomationView {
@@ -21,26 +26,35 @@ export interface ConsoleAutomationView {
   repositoryName: string;
   name: string;
   summary?: string;
+  summaryKey?: string;
   status: 'enabled' | 'paused' | 'attention' | 'completed' | 'disabled';
   schedule: string;
+  scheduleKey?: string;
+  scheduleParams?: ConsoleI18nParams;
   timezone?: string;
   delivery?: string;
   mode: ConsoleAutomationMode;
   modeLabel: string;
+  modeLabelKey?: string;
   live?: boolean;
   targetLabel?: string;
   observationStatus?: RepositorySchedule['lastObservationStatus'];
   observationAt?: string;
   failureCount?: number;
   policySummary?: string;
+  policySummaryKey?: string;
+  policySummaryParams?: ConsoleI18nParams;
   agentModel?: string;
   reasoningLevel?: string;
   tabPolicy?: string;
   lastRunAt?: string;
   lastResult?: string;
+  lastResultKey?: string;
   nextRunHint?: string;
   pausedReason?: string;
+  pausedReasonKey?: string;
   attentionMessage?: string;
+  attentionMessageKey?: string;
   history: ConsoleAutomationHistoryView[];
   actions: Array<'run' | 'pause' | 'resume'>;
 }
@@ -122,14 +136,106 @@ function displayOccurrenceReason(reason?: string): string | undefined {
   return value;
 }
 
+export function resolveAutomationTriggerI18n(schedule: RepositorySchedule): { key: string; params?: ConsoleI18nParams } {
+  const trigger = schedule.trigger;
+  switch (trigger.type) {
+    case 'interval':
+      return { key: 'console.automation.trigger.interval', params: { minutes: trigger.everyMinutes ?? '?' } };
+    case 'cron': {
+      const value = trigger.cronExpression?.trim() ?? '';
+      const daily = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/.exec(value);
+      if (daily && Number(daily[1]) <= 59 && Number(daily[2]) <= 23) {
+        return { key: 'console.automation.trigger.cronDaily', params: { hour: Number(daily[2]), minute: Number(daily[1]) } };
+      }
+      const hourly = /^(\d{1,2})\s+\*\s+\*\s+\*\s+\*$/.exec(value);
+      if (hourly && Number(hourly[1]) <= 59) {
+        return Number(hourly[1]) === 0
+          ? { key: 'console.automation.trigger.cronHourlyTop' }
+          : { key: 'console.automation.trigger.cronHourlyMinute', params: { minute: Number(hourly[1]) } };
+      }
+      const everyMinutes = /^\*\/(\d{1,2})\s+\*\s+\*\s+\*\s+\*$/.exec(value);
+      if (everyMinutes && Number(everyMinutes[1]) > 0) {
+        return { key: 'console.automation.trigger.interval', params: { minutes: Number(everyMinutes[1]) } };
+      }
+      return { key: 'console.automation.trigger.cronCustom' };
+    }
+    case 'calendar':
+      return trigger.calendarAt
+        ? { key: 'console.automation.trigger.calendarAt', params: { at: trigger.calendarAt } }
+        : { key: 'console.automation.trigger.calendar' };
+    case 'condition':
+      return { key: 'console.automation.trigger.condition', params: { kind: trigger.condition?.kind ?? 'condition' } };
+    case 'repository-event':
+      return { key: 'console.automation.trigger.repositoryEvent', params: { eventName: trigger.eventName ?? 'repository event' } };
+    case 'dependency-checkpoint':
+      return { key: 'console.automation.trigger.dependencyCheckpoint' };
+    case 'manual':
+      return { key: 'console.automation.trigger.manual' };
+  }
+}
+
+export function resolveOccurrenceResultKey(occurrence?: ScheduleOccurrence): string | undefined {
+  if (!occurrence) return undefined;
+  if (occurrence.decision === 'nothing_to_do') return 'console.automation.result.unchanged';
+  if (occurrence.decision === 'would_execute') return 'console.automation.result.dryRun';
+  if (occurrence.decision === 'stopped') return 'console.automation.result.stopped';
+  if (occurrence.status === 'failed') return 'console.automation.result.failed';
+  if (occurrence.status === 'succeeded') return 'console.automation.result.succeeded';
+  if (occurrence.status === 'running' || occurrence.status === 'queued' || occurrence.status === 'created') return 'console.automation.result.running';
+  if (occurrence.status === 'skipped') return 'console.automation.result.skipped';
+  return undefined;
+}
+
+function occurrenceReasonKey(reason?: string): string | undefined {
+  const value = reason?.trim();
+  if (!value) return undefined;
+  if (value === 'Browser session keepalive refreshed successfully.') return 'console.automation.reason.keepaliveOk';
+  if (value === 'Browser watcher baseline recorded; no Controller wake was emitted.') return 'console.automation.reason.watcherBaseline';
+  if (value === 'Browser watcher observation is unchanged; no Controller wake was emitted.') return 'console.automation.reason.watcherUnchanged';
+  if (value.startsWith('Browser watcher requires authentication:')) return 'console.automation.reason.authRequired';
+  return undefined;
+}
+
+function observationResultKey(schedule: RepositorySchedule, fallback?: ScheduleOccurrence): string | undefined {
+  switch (schedule.lastObservationStatus) {
+    case 'baseline': return 'console.automation.observation.baseline';
+    case 'unchanged': return 'console.automation.observation.unchanged';
+    case 'changed': return 'console.automation.observation.changed';
+    case 'keepalive': return 'console.automation.observation.keepalive';
+    case 'auth_required': return 'console.automation.observation.authRequired';
+    default: return resolveOccurrenceResultKey(fallback);
+  }
+}
+
+function pauseReasonKey(schedule: RepositorySchedule): string | undefined {
+  if (/is terminal \(completed\)/i.test(schedule.pausedReason ?? '')) return 'console.automation.pause.terminalCompleted';
+  if (schedule.lastObservationStatus === 'auth_required') return 'console.automation.pause.authRequired';
+  if (schedule.consecutiveFailures >= schedule.policy.maxFailures || /maximum consecutive failures/i.test(schedule.pausedReason ?? '')) return 'console.automation.pause.maxFailures';
+  if (/canary completed/i.test(schedule.pausedReason ?? '')) return 'console.automation.pause.canaryCompleted';
+  return undefined;
+}
+
+function attentionMessageKey(schedule: RepositorySchedule): string | undefined {
+  if (schedule.lastObservationStatus === 'auth_required') return 'console.automation.attention.authRequired';
+  if (schedule.consecutiveFailures >= schedule.policy.maxFailures) return 'console.automation.attention.maxFailures';
+  return undefined;
+}
+
 function occurrenceHistory(occurrences: ScheduleOccurrence[]): ConsoleAutomationHistoryView[] {
   return occurrences.slice(0, 8).map((occurrence) => ({
     id: occurrence.occurrenceId,
     at: occurrence.updatedAt,
     result: occurrenceResult(occurrence) ?? '已记录',
+    resultKey: resolveOccurrenceResultKey(occurrence) ?? 'console.automation.result.recorded',
     tone: occurrenceTone(occurrence),
     reason: displayOccurrenceReason(occurrence.reason),
+    reasonKey: occurrenceReasonKey(occurrence.reason),
     trigger: occurrence.triggerContext?.source === 'manual' ? '手动' : occurrence.triggerContext?.source === 'timer' ? '定时' : occurrence.triggerContext?.source,
+    triggerKey: occurrence.triggerContext?.source === 'manual'
+      ? 'console.automation.historyTrigger.manual'
+      : occurrence.triggerContext?.source === 'timer'
+        ? 'console.automation.historyTrigger.timer'
+        : undefined,
   }));
 }
 
@@ -217,6 +323,7 @@ export function listConsoleAutomations(controllerHome: string, repositories: Rep
       const occurrences = listOccurrences(controllerHome, repository.repoId, schedule.scheduleId, 8);
       const last = occurrences[0];
       const mode = scheduleMode(schedule);
+      const triggerI18n = resolveAutomationTriggerI18n(schedule);
       items.push({
         id: schedule.scheduleId,
         source: 'schedule',
@@ -224,23 +331,37 @@ export function listConsoleAutomations(controllerHome: string, repositories: Rep
         repositoryName: repository.displayName,
         name: schedule.name,
         summary: scheduleSummary(mode),
+        summaryKey: `console.automation.summary.${mode}`,
         status: scheduleStatus(schedule),
         schedule: triggerLabel(schedule),
+        scheduleKey: triggerI18n.key,
+        ...(triggerI18n.params ? { scheduleParams: triggerI18n.params } : {}),
         timezone: schedule.trigger.timezone,
         delivery: scheduleDelivery(schedule, mode),
         mode,
         modeLabel: modeLabel(mode),
+        modeLabelKey: `console.automation.mode.${mode}`,
         live: !schedule.policy.shadowMode,
         targetLabel: scheduleTarget(schedule, mode),
         observationStatus: schedule.lastObservationStatus,
         observationAt: schedule.lastObservationAt,
         failureCount: schedule.consecutiveFailures,
         policySummary: policySummary(schedule),
+        policySummaryKey: 'console.automation.policySummary',
+        policySummaryParams: {
+          consecutiveFailures: schedule.consecutiveFailures,
+          maxFailures: schedule.policy.maxFailures,
+          cooldownMinutes: schedule.policy.cooldownMinutes,
+          dailyBudgetMinutes: schedule.policy.dailyBudgetMinutes,
+        },
         lastRunAt: last?.updatedAt ?? schedule.lastTriggeredAt,
         lastResult: observationResult(schedule, last),
+        lastResultKey: observationResultKey(schedule, last),
         nextRunHint: nextScheduleHint(schedule),
         pausedReason: displayPauseReason(schedule),
+        pausedReasonKey: pauseReasonKey(schedule),
         attentionMessage: attentionMessage(schedule),
+        attentionMessageKey: attentionMessageKey(schedule),
         history: occurrenceHistory(occurrences),
         actions: scheduleStatus(schedule) === 'completed' ? [] : schedule.enabled ? ['run', 'pause'] : ['resume'],
       });

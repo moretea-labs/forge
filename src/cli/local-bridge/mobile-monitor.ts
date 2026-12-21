@@ -61,6 +61,7 @@ export interface MobileMonitorAttention {
   id: string;
   severity: 'warning' | 'critical';
   title: string;
+  titleKey?: string;
   detail?: string;
   occurredAt?: string;
 }
@@ -69,6 +70,9 @@ export interface MobileMonitorEvent {
   id: string;
   tone: 'success' | 'warning' | 'error' | 'info';
   title: string;
+  titleKey?: string;
+  titleParams?: Record<string, string | number | boolean>;
+  statusKey?: string;
   occurredAt: string;
 }
 
@@ -136,6 +140,12 @@ export function buildMobileMonitorSnapshot(input: {
     id: item.jobId,
     severity: item.status === 'orphaned' || item.status === 'human_attention_required' ? 'critical' : 'warning',
     title: item.status === 'orphaned' ? '执行器失联' : item.status === 'stale' ? '任务心跳过期' : '需要人工处理',
+    titleKey:
+      item.status === 'orphaned'
+        ? 'mobile.monitor.attention.orphaned'
+        : item.status === 'stale'
+          ? 'mobile.monitor.attention.stale'
+          : 'mobile.monitor.attention.humanAttention',
     detail: boundedMessage(item.message),
     occurredAt: activeJobs.find((job) => job.jobId === item.jobId)?.updatedAt,
   }));
@@ -216,6 +226,12 @@ export function buildMobileMonitorSnapshot(input: {
         id: job.jobId,
         tone: eventTone(job.status),
         title: statusTitle(job),
+        titleKey: 'mobile.monitor.event.status',
+        titleParams: {
+          operation: operationLabel(job),
+          status: job.status,
+        },
+        statusKey: `mobile.monitor.jobStatus.${job.status}`,
         occurredAt: job.finishedAt ?? job.updatedAt,
       })),
     host: {
