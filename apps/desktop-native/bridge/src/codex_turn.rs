@@ -906,8 +906,8 @@ pub(crate) async fn run_codex_chatgpt_turn_with_model<H: LocalApiHost + Sync>(
                         .map(str::to_string)
                         .or_else(|| last_codex_error.as_ref().and_then(|(i, _)| i.clone()));
                     let detail = match (turn_err_info.as_deref(), turn_err_msg.as_deref()) {
-                        (Some("usageLimitExceeded"), Some(m)) => format!("ChatGPT Codex 额度已达上限：{m}"),
-                        (_, Some(m)) => format!("ChatGPT Codex 请求失败：{m}"),
+                        (Some("usageLimitExceeded"), Some(m)) => format!("FORGE_DESKTOP_CODEX_USAGE_LIMIT_EXCEEDED: {m}"),
+                        (_, Some(m)) => format!("FORGE_DESKTOP_CODEX_TURN_FAILED: {m}"),
                         _ => format!("FORGE_DESKTOP_CODEX_TURN_FAILED:{status}"),
                     };
                     return Err(contextualize_api_turn_error(

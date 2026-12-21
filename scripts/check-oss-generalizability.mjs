@@ -28,7 +28,7 @@ const runSelfTest = args.has('--self-test');
 const SCAN_ROOT_PREFIXES = ['src/', 'apps/', 'scripts/', 'packages/', 'adapters/'];
 const SKIP_EXTENSIONS = /\.(png|svg|jpg|jpeg|gif|webp|ico|pdf|lock|strings|xcassets|woff2?|ttf|dylib|a|so)$/i;
 const TEST_FILE_PATTERN =
-  /(?:^|\/)(?:tests?|__tests__|fixtures?)\/|(?:^|[._-])(?:test|tests|spec)\.(?:[cm]?[jt]sx?|swift|rs|py|sh)$|_tests?\.rs$/i;
+  /(?:^|\/)(?:tests?|__tests__|fixtures?)\/|(?:^|[._-])(?:test|tests|spec)\.(?:[cm]?[jt]sx?|swift|rs|py|sh)$|_tests?\.rs$|(?:^|\/)tests\.rs$/i;
 
 const SYNTHETIC_PATH_ALLOWLIST = new Set(['apps/desktop-native/Tests/ForgeNativeTests/NativeWorkspaceTests.swift']);
 

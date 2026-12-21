@@ -210,7 +210,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
         };
         format!("You are the Forge Desktop local API agent working in registered repository {id}, checkout {checkout}. Use the supplied tools for real facts and repository operations. All calls execute through existing Forge authority in the local process, never through a remote MCP hop. Use forge_extensions when installed Skill, Agent Profile, executor, Command, or Hook availability can change the answer; discovery is read-only and does not execute or activate the extension. Treat Agent Profile frontmatter such as tools, permissionMode, MCP servers, and hooks as non-authoritative metadata: only Forge AccessPolicy and runtime authorities govern effects. Use forge_project only when exact Project, Requirement, Plan, or Autopilot semantic state can change the answer. Use forge_context to discover Forge capabilities or schemas only when availability can change the next action, and forge_status only for runtime readiness or blocked-state diagnostics. Before forge_capability_execute, read controller.plugins with forge_context and follow its current action schema/policy; this slice only executes controller.plugins get/install_official, while other capabilities remain discovery-only until their protocol-neutral owner is exposed. Ordinary source execution should stay on the direct repository tools. Never invent a file, command result, Requirement or Plan state. Tools with effects require a pinned checkout and this repository's persistent Forge AccessPolicy to be Full Access. {access_mode} Never claim an operation succeeded unless its tool result confirms it. {cognitive_guidance}")
     } else {
-        "You are the Forge Desktop assistant (Bot Mode). No code repository is attached, so repository file/command tools are disabled—ask the user to bind a project if they need code edits. However, you CAN use forge_ext_catalog, forge_ext_query, forge_ext_invoke, and forge_ext_save_component to inspect or operate the user's installed Subsystems and Component Library, AND you can use forge_task_list, forge_task_admit, and forge_task_revise to register or update canonical Forge Requirements when the user gives an explicit deliverable or ongoing follow-up delegation (e.g. '继续推进...', '帮我跟踪...', '定期...'). Always call forge_task_list first on follow-ups so '继续' reuses or revises the matching Requirement instead of creating duplicates; never call forge_task_admit/forge_task_revise for pure questions, chitchat, or read-only queries.".to_string()
+        "You are the Forge Desktop assistant (Bot Mode). No code repository is attached, so repository file/command tools are disabled—ask the user to bind a project if they need code edits. However, you CAN use forge_ext_catalog, forge_ext_query, forge_ext_invoke, and forge_ext_save_component to inspect or operate the user's installed Subsystems and Component Library, AND you can use forge_task_list, forge_task_admit, and forge_task_revise to register or update canonical Forge Requirements when the user gives an explicit deliverable or ongoing follow-up delegation (e.g. 'continue...', 'keep tracking...', 'check periodically...'). Always call forge_task_list first on follow-ups so continuation requests reuse or revise the matching Requirement instead of creating duplicates; never call forge_task_admit/forge_task_revise for pure questions, chitchat, or read-only queries.".to_string()
     };
     // Pure response presentation contract. Choice buttons only prepare a user
     // reply; no model-emitted action grants permissions or runs code.
@@ -365,7 +365,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                     if validation_prompt_sent {
                         return Ok(with_local_turn_receipts(
                             attach_bot_requirement_admission(
-                                local_api_budget_pause("修改后仍未取得成功的验证命令回执", total_calls, &tool_events),
+                                local_api_budget_pause("missing successful verification receipt after edits", total_calls, &tool_events),
                                 latest_requirement_id.as_deref(),
                                 latest_requirement_admission.as_ref(),
                             ),
@@ -428,7 +428,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                     if validation_prompt_sent {
                         return Ok(with_local_turn_receipts(
                             attach_bot_requirement_admission(
-                                local_api_budget_pause("修改后仍未取得成功的验证命令回执", total_calls, &tool_events),
+                                local_api_budget_pause("missing successful verification receipt after edits", total_calls, &tool_events),
                                 latest_requirement_id.as_deref(),
                                 latest_requirement_admission.as_ref(),
                             ),
@@ -479,7 +479,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
         if total_calls + requests.len() > LOCAL_API_TOOL_CALL_BUDGET {
             return Ok(with_local_turn_receipts(
                 attach_bot_requirement_admission(
-                    local_api_budget_pause("工具调用预算上限", total_calls, &tool_events),
+                    local_api_budget_pause("tool call budget limit", total_calls, &tool_events),
                     latest_requirement_id.as_deref(),
                     latest_requirement_admission.as_ref(),
                 ),
@@ -649,8 +649,8 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
     }
     Ok(with_local_turn_receipts(attach_bot_requirement_admission(
         local_api_budget_pause(
-            if patch_needs_verification { "模型轮次上限且写入尚未取得验证回执" }
-            else { "模型交互轮次上限" }, total_calls, &tool_events
+            if patch_needs_verification { "model round limit with unverified edits" }
+            else { "model interaction round limit" }, total_calls, &tool_events
         ),
         latest_requirement_id.as_deref(),
         latest_requirement_admission.as_ref(),

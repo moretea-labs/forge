@@ -1,13 +1,5 @@
 {
   "schemaVersion": 1,
   "description": "Shrink-only baseline for open-source generalizability checks. Do NOT add new files or raise counts; lower or remove entries as legacy hardcoding is cleaned up.",
-  "rules": {
-    "rust-hardcoded-cjk": {
-      "apps/desktop-native/bridge/src/codex_turn.rs": 2,
-      "apps/desktop-native/bridge/src/local_api_turn.rs": 6,
-      "apps/desktop-native/bridge/src/local_tool_harness.rs": 5,
-      "apps/desktop-native/bridge/src/native_bridge/tests.rs": 1,
-      "apps/desktop-native/bridge/src/security_scan.rs": 18
-    }
-  }
+  "rules": {}
 }

@@ -97,8 +97,8 @@ pub(crate) fn check_suspicious_command_rules(
         push_finding(
             "remote-shell-pipe",
             "high",
-            "远程下载并直接通过管道执行",
-            "检测到 curl/wget 输出通过管道直接交给 Shell 或脚本解释器执行。",
+            "Remote download piped directly to shell",
+            "Detected curl/wget output piped directly into a shell or script interpreter.",
         );
     }
 
@@ -109,8 +109,8 @@ pub(crate) fn check_suspicious_command_rules(
         push_finding(
             "base64-exec",
             "high",
-            "Base64 解码后直接执行",
-            "检测到 base64 解码结果直接传入 Shell 或解释器执行，存在混淆命令风险。",
+            "Base64-decoded payload executed directly",
+            "Detected base64-decoded output piped directly into a shell or interpreter (possible obfuscation).",
         );
     }
 
@@ -122,8 +122,8 @@ pub(crate) fn check_suspicious_command_rules(
         push_finding(
             "persistence-launch-agent",
             "high",
-            "系统持久化启动项修改",
-            "检测到 launchctl / LaunchAgents / LaunchDaemons / crontab 调用。",
+            "Persistent startup item modification",
+            "Detected launchctl, LaunchAgents, LaunchDaemons, or crontab invocation.",
         );
     }
 
@@ -134,8 +134,8 @@ pub(crate) fn check_suspicious_command_rules(
         push_finding(
             "network-shell",
             "high",
-            "可疑网络反弹或管道 Shell",
-            "检测到 /dev/tcp/、mkfifo 或带 -e 参数的 nc/ncat 调用。",
+            "Suspicious reverse or piped network shell",
+            "Detected /dev/tcp/, mkfifo, or nc/ncat with -e flag.",
         );
     }
 
@@ -143,8 +143,8 @@ pub(crate) fn check_suspicious_command_rules(
         push_finding(
             "apple-script-exec",
             "medium",
-            "AppleScript 自动执行",
-            "检测到 osascript 调用，可在后台操作桌面应用或系统设置。",
+            "AppleScript automation execution",
+            "Detected osascript invocation, which can control desktop apps or system settings in the background.",
         );
     }
 
@@ -160,8 +160,8 @@ pub(crate) fn check_suspicious_command_rules(
         push_finding(
             "inline-shell-exec",
             "medium",
-            "内联脚本或 Shell 字符串执行",
-            "检测到 sh/bash/zsh -c、python -c、node/bun -e 或 eval 内联命令执行。",
+            "Inline script or shell string execution",
+            "Detected inline execution via sh/bash/zsh -c, python -c, node/bun -e, or eval.",
         );
     }
 }
@@ -263,8 +263,8 @@ pub(crate) fn run_local_security_scan_with_roots(
                 "severity": "medium",
                 "sourceId": source_id,
                 "filePath": path_str,
-                "title": "配置文件体积超过安全扫描上限",
-                "detail": "配置文件超过 512 KB，未能完成完整静态审计。",
+                "title": "Config file exceeds security scan size limit",
+                "detail": "Config file exceeds 512 KB and could not be fully audited statically.",
                 "snippet": format!("size={} bytes", meta.len()),
                 "reviewed": false
             }));
@@ -288,8 +288,8 @@ pub(crate) fn run_local_security_scan_with_roots(
                     "severity": "medium",
                     "sourceId": source_id,
                     "filePath": path_str,
-                    "title": "配置文件 JSON 语法无效",
-                    "detail": "文件无法解析为标准 JSON，可能存在损坏或非标准注入。",
+                    "title": "Invalid JSON syntax in config file",
+                    "detail": "File could not be parsed as standard JSON and may be corrupted or contain non-standard injection.",
                     "snippet": text.chars().take(120).collect::<String>(),
                     "reviewed": false
                 }));
@@ -320,8 +320,8 @@ pub(crate) fn run_local_security_scan_with_roots(
                             "severity": "high",
                             "sourceId": source_id,
                             "filePath": path_str,
-                            "title": "VS Code 打开目录自动执行任务",
-                            "detail": "检测到 runOptions.runOn = folderOpen，打开仓库时可能自动执行命令。",
+                            "title": "VS Code folder-open auto-run task",
+                            "detail": "Detected runOptions.runOn = folderOpen, which may run commands automatically when opening the repository.",
                             "snippet": format!("task={label}"),
                             "reviewed": false
                         }));

@@ -239,13 +239,13 @@ pub(crate) fn local_api_budget_pause(reason: &str, total_calls: usize, events: &
     let recent = events.iter().rev().take(4).rev().map(|event| {
         let name = event.get("name").and_then(Value::as_str).unwrap_or("tool");
         let outcome = if event.get("ok").and_then(Value::as_bool) == Some(true) {
-            "成功回执"
-        } else { "失败回执" };
-        let id = event.get("requestId").and_then(Value::as_str).unwrap_or("只读调用");
+            "ok"
+        } else { "failed" };
+        let id = event.get("requestId").and_then(Value::as_str).unwrap_or("read-only");
         format!("- {name}: {outcome} · {id}")
     }).collect::<Vec<_>>().join("\n");
     json!({
-        "output": format!("本轮达到{reason}，任务尚未确认完成。已收到 {total_calls} 次工具调用回执。\n{recent}\n可点击「继续执行」：先重新读取 Git 状态和必要源码，不盲目重放此前的写操作。"),
+        "output": format!("Turn paused after reaching {reason}; task completion is not confirmed yet. Received {total_calls} tool receipts.\n{recent}\nSelect Resume Execution to inspect current Git status and required source files before deciding—do not blindly replay earlier write operations."),
         "incomplete": true,
         "toolActivityCount": total_calls,
         "toolEvents": events,
@@ -339,7 +339,7 @@ pub(crate) fn local_api_tool_output(name: &str, receipt: &Value) -> String {
 
 pub(crate) fn local_api_process_pause(process_id: &str, total_calls: usize, events: &[Value]) -> Value {
     json!({
-        "output": format!("Forge 命令已受理，但尚未确认终态：可能仍在执行，也可能已经结束而查询未成功。Process ID: {process_id}。不要重复执行该命令；先用 process_status 检查同一 Process。不要仅因观察中断就取消，只有用户明确要求停止或继续执行存在具体安全风险时才使用 process_cancel。"),
+        "output": format!("Forge command was accepted, but its terminal state is not confirmed yet: it may still be running, or it may have finished while status observation failed. Process ID: {process_id}. Do not replay this command; inspect the same Process with process_status first. Do not cancel solely because observation was interrupted—use process_cancel only if the user explicitly asks to stop or continuing poses a concrete safety risk."),
         "incomplete":true,
         "toolActivityCount":total_calls,
         "toolEvents":events

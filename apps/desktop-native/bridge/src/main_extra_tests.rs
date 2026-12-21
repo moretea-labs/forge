@@ -217,11 +217,11 @@ fn local_api_access_mode_instruction_matches_repository_policy() {
 #[test]
 fn local_api_budget_pause_is_explicit_and_keeps_effect_receipt() {
     let events = [json!({"name":"apply_patch","ok":true,"requestId":"effect-123"})];
-    let value = local_api_budget_pause("工具调用预算上限", 40, &events);
+    let value = local_api_budget_pause("tool call budget limit", 40, &events);
     assert_eq!(value["incomplete"], true);
     assert_eq!(value["toolActivityCount"], 40);
     assert_eq!(value["toolEvents"][0]["requestId"], "effect-123");
-    assert!(value["output"].as_str().unwrap().contains("尚未确认完成"));
+    assert!(value["output"].as_str().unwrap().contains("not confirmed"));
 }
 
 #[test]
