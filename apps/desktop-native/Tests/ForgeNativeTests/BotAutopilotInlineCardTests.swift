@@ -183,4 +183,44 @@ final class BotAutopilotInlineCardTests: XCTestCase {
     let ids = NativeWorkspace.prioritizedPlanningRequirementIds(records: [done, open, archived])
     XCTAssertEqual(ids, ["req_z_open", "req_a_done", "req_b_arch"])
   }
+
+  func testAutopilotStatusDetailParsesRecentToolsAndBudgetRenewal() {
+    let payload: [String: Any] = [
+      "providerReady": true,
+      "runtimeActive": false,
+      "requirementRevision": 2,
+      "approvedRevision": 2,
+      "grant": ["grantId": "grant_1"],
+      "policy": [
+        "model": "deepseek-reasoner",
+        "maxTurns": 12,
+        "maxToolCalls": 32,
+        "maxTotalTokens": 50_000,
+      ],
+      "run": [
+        "runId": "autopilot_1",
+        "status": "paused",
+        "stopReason": "max_turns_reached",
+        "recentToolNames": ["read_repository_file", "repository_safe_patch_apply", "execute_command"],
+        "usage": [
+          "promptTokens": 12000,
+          "completionTokens": 4000,
+          "totalTokens": 16000,
+          "turns": 12,
+          "toolCalls": 18,
+        ],
+      ],
+    ]
+    let detail = NativeWorkspace.autopilotStatusDetail(payload)
+    XCTAssertNotNil(detail)
+    XCTAssertEqual(detail?.latestToolName, "execute_command")
+    XCTAssertEqual(detail?.recentToolNames.count, 3)
+    XCTAssertEqual(detail?.budgetProgressText, "12/12T · 18/32C")
+    XCTAssertEqual(detail?.needsBudgetRenewal, true)
+    XCTAssertEqual(detail?.nextExecutionOperation(), "authorize")
+    let renewed = detail!.renewedBudget
+    XCTAssertGreaterThanOrEqual(renewed.maxTurns, 24)
+    XCTAssertGreaterThanOrEqual(renewed.maxToolCalls, 64)
+    XCTAssertGreaterThanOrEqual(renewed.maxTotalTokens, 200_000)
+  }
 }

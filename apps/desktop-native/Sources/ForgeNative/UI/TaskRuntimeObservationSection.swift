@@ -124,6 +124,10 @@ struct TaskRuntimeObservationSection: View {
                 detailLine(L10n.t("task.runtime.pendingVerification"), opId)
               }
               if let modelName = autopilot?.model { detailLine(L10n.t("analytics.dimension.model"), modelName) }
+              if let progress = autopilot?.budgetProgressText { detailLine(L10n.t("task.runtime.budgetUsage"), progress) }
+              if let tools = autopilot?.recentToolNames, !tools.isEmpty {
+                detailLine(L10n.t("task.runtime.recentTools"), tools.suffix(5).joined(separator: " → "))
+              }
               if let status = autopilot?.runStatus { detailLine(L10n.t("task.runtime.records"), status) }
               if let reason = autopilot?.stopReason, !reason.isEmpty {
                 detailLine(L10n.t("task.runtime.reason"), reason)
@@ -170,6 +174,16 @@ struct TaskRuntimeObservationSection: View {
         observationError = error.localizedDescription
       }
     }
+    .task(id: livePollingActive) {
+      guard livePollingActive else { return }
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        guard !Task.isCancelled else { break }
+        if let fetched = try? await loadObservation(), !Task.isCancelled {
+          observation = fetched
+        }
+      }
+    }
   }
 
   @ViewBuilder
@@ -190,14 +204,33 @@ struct TaskRuntimeObservationSection: View {
     if let nextOp = ap.nextExecutionOperation(outcomeUnknown: autopilotOutcomeUnknown) {
       switch nextOp {
       case "authorize":
-        Button(L10n.t("task.runtime.authorizeAndStart")) {
-          Task {
-            await onControlAutopilot("authorize_and_start")
-            refreshRevision += 1
+        if ap.needsBudgetRenewal {
+          Button(L10n.t("task.runtime.renewAndResume")) {
+            Task {
+              await onControlAutopilot("renew_budget")
+              refreshRevision += 1
+            }
           }
+          .buttonStyle(.forgePrimary(size: .sm))
+          .disabled(isBusy || loading)
+        } else {
+          Button(L10n.t("task.runtime.authorizeAndStart")) {
+            Task {
+              await onControlAutopilot("authorize_and_start")
+              refreshRevision += 1
+            }
+          }
+          .buttonStyle(.forgePrimary(size: .sm))
+          .disabled(isBusy || loading)
+          Button(L10n.t("task.runtime.longRunAutopilot")) {
+            Task {
+              await onControlAutopilot("authorize_and_start_long")
+              refreshRevision += 1
+            }
+          }
+          .buttonStyle(.forgeSecondary(size: .sm))
+          .disabled(isBusy || loading)
         }
-        .buttonStyle(.forgePrimary(size: .sm))
-        .disabled(isBusy || loading)
       case "start":
         Button(L10n.t("task.runtime.startAutopilot")) {
           Task {
@@ -254,6 +287,10 @@ struct TaskRuntimeObservationSection: View {
         EmptyView()
       }
     }
+  }
+
+  private var livePollingActive: Bool {
+    (observation?.status ?? autopilotStatus)?.runtimeActive == true
   }
 
   private func detailLine(_ label: String, _ value: String) -> some View {

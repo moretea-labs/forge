@@ -2518,3 +2518,8 @@
 "botChatEmpty.tooltipQuoteDecision" = "点击引用到输入框回复你的决定";
 
 "common.cancel" = "取消";
+"task.runtime.longRunAutopilot" = "长程执行";
+"task.runtime.renewAndResume" = "续期并继续";
+"task.runtime.recentTools" = "近期工具";
+"task.runtime.budgetUsage" = "执行预算";
+"botInlineCard.autopilot.longRunToggle" = "长程模式 (48 轮)";

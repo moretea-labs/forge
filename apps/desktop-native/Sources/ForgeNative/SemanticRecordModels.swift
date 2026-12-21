@@ -114,6 +114,39 @@ struct AutopilotStatusDetail {
   let maxToolCalls: Int?
   let checkpointPlanIds: [String]
   var providerBlocker: String? = nil
+  var recentToolNames: [String] = []
+
+  enum LongRunPreset {
+    static let maxTurns = 48
+    static let maxToolCalls = 128
+    static let maxTotalTokens = 500_000
+  }
+
+  var latestToolName: String? {
+    recentToolNames.reversed().first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+  }
+
+  var budgetProgressText: String? {
+    var parts: [String] = []
+    if let maxTurns, maxTurns > 0 {
+      parts.append("\(turns)/\(maxTurns)T")
+    } else if turns > 0 {
+      parts.append("\(turns)T")
+    }
+    if let maxToolCalls, maxToolCalls > 0 {
+      parts.append("\(toolCalls)/\(maxToolCalls)C")
+    } else if toolCalls > 0 {
+      parts.append("\(toolCalls)C")
+    }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+
+  var renewedBudget: (maxTurns: Int, maxToolCalls: Int, maxTotalTokens: Int) {
+    let nextTurns = min(120, max(maxTurns ?? 12, 24))
+    let nextToolCalls = min(320, max(maxToolCalls ?? 32, 64))
+    let nextTokens = min(2_000_000, max(maxTotalTokens ?? 50_000, 200_000))
+    return (nextTurns, nextToolCalls, nextTokens)
+  }
 
   var needsBudgetRenewal: Bool {
     runStatus == "paused"

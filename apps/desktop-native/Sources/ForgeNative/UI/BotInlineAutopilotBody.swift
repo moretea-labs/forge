@@ -6,6 +6,7 @@ struct BotInlineAutopilotBody: View {
 
   @State private var busyRequirementId: String?
   @State private var isRefreshing = false
+  @State private var longRunMode = false
   @State private var notice: String?
   @Environment(\.forgeTheme) private var theme
 
@@ -160,6 +161,15 @@ struct BotInlineAutopilotBody: View {
         .buttonStyle(.forgeSecondary)
         .disabled(isRefreshing || context.autopilotLoading || !context.hasActiveCheckout)
 
+        if context.hasActiveCheckout {
+          Toggle(L10n.t("botInlineCard.autopilot.longRunToggle"), isOn: $longRunMode)
+            .toggleStyle(.checkbox)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+
+        Spacer(minLength: 4)
+
         Button(L10n.t("botInlineCard.autopilot.openTasksPage")) {
           context.onOpenTasksPage()
         }
@@ -173,13 +183,21 @@ struct BotInlineAutopilotBody: View {
         isRefreshing = false
       }
     }
+    .task(id: hasActiveAutopilotRun) {
+      guard hasActiveAutopilotRun, context.hasActiveCheckout else { return }
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        guard !Task.isCancelled else { break }
+        await context.onRefreshAutopilot()
+      }
+    }
   }
 
   private func autopilotTaskRow(_ row: BotAutopilotTaskRow) -> some View {
     let status = row.autopilot
     let badge = statusBadge(for: status)
     let nextOp = status?.nextExecutionOperation()
-    let actionMeta = nextActionLabel(for: nextOp)
+    let actionMeta = nextActionLabel(for: nextOp, status: status)
     let isBusy = busyRequirementId == row.requirementId
 
     return HStack(spacing: 8) {
@@ -249,15 +267,24 @@ struct BotInlineAutopilotBody: View {
     return (L10n.t("task.runtime.autopilotInactive"), .neutral)
   }
 
+  private var hasActiveAutopilotRun: Bool {
+    context.autopilotTasks.contains { $0.autopilot?.runtimeActive == true }
+  }
+
   private func statusDetailLine(for status: AutopilotStatusDetail?, fallbackId: String) -> String? {
     guard let status else { return fallbackId }
-    if status.turns > 0 || status.toolCalls > 0 {
-      return L10n.t(
-        "settings.usage.turnsAndToolCallsSummary",
-        status.model ?? fallbackId,
-        "\(status.turns)",
-        "\(status.toolCalls)"
-      )
+    var segments: [String] = []
+    if let model = status.model, !model.isEmpty {
+      segments.append(model)
+    }
+    if let progress = status.budgetProgressText {
+      segments.append(progress)
+    }
+    if let tool = status.latestToolName {
+      segments.append(tool)
+    }
+    if !segments.isEmpty {
+      return segments.joined(separator: " · ")
     }
     if let summary = status.lastSummary, !summary.isEmpty {
       return summary
@@ -265,9 +292,18 @@ struct BotInlineAutopilotBody: View {
     return fallbackId
   }
 
-  private func nextActionLabel(for op: String?) -> (label: String, dispatchOp: String)? {
+  private func nextActionLabel(
+    for op: String?,
+    status: AutopilotStatusDetail?
+  ) -> (label: String, dispatchOp: String)? {
     switch op {
     case "authorize":
+      if status?.needsBudgetRenewal == true {
+        return (L10n.t("task.runtime.renewAndResume"), "renew_budget")
+      }
+      if longRunMode {
+        return (L10n.t("task.runtime.longRunAutopilot"), "authorize_and_start_long")
+      }
       return (L10n.t("task.runtime.authorizeAndStart"), "authorize_and_start")
     case "start":
       return (L10n.t("task.runtime.startAutopilot"), "start")

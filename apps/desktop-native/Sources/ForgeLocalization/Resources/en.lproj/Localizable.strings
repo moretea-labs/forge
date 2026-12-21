@@ -2518,3 +2518,8 @@
 "botChatEmpty.tooltipQuoteDecision" = "Click to quote in the composer and reply with your decision";
 
 "common.cancel" = "Cancel";
+"task.runtime.longRunAutopilot" = "Long Run";
+"task.runtime.renewAndResume" = "Renew & Resume";
+"task.runtime.recentTools" = "Recent Tools";
+"task.runtime.budgetUsage" = "Budget";
+"botInlineCard.autopilot.longRunToggle" = "Long Run (48 turns)";

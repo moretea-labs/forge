@@ -22,8 +22,12 @@ const ALLOWED_REPOSITORY_TOOLS = new Set([
 ]);
 const RISK_RANK = { readonly: 0, workspace_write: 1, remote_write: 2, destructive: 3 } as const;
 const TOOL_RESULT_MAX_CHARS = 6_000;
-const RECENT_ASSISTANT_ROUNDS = 2;
+const RECENT_ASSISTANT_ROUNDS = 6;
 const MAX_INSPECTION_STREAK = 6;
+const DEFAULT_REQUEST_TIMEOUT_MS = 180_000;
+const MAX_TRANSIENT_RETRIES = 2;
+const DEFAULT_RETRY_BASE_DELAY_MS = 1_000;
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 type ModelToolCall = {
   id: string;
@@ -33,6 +37,7 @@ type ModelToolCall = {
 type ModelMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content?: string | null;
+  reasoning_content?: string | null;
   tool_calls?: ModelToolCall[];
   tool_call_id?: string;
 };
@@ -58,6 +63,8 @@ export interface AutopilotRunnerDependencies {
   executeTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   toolDefinitions?: AutopilotToolDefinition[];
   validateAuthorization?: () => { ok: boolean; reason?: string };
+  requestTimeoutMs?: number;
+  retryBaseDelayMs?: number;
 }
 
 function toolManifest(dependencies: AutopilotRunnerDependencies) {
@@ -291,6 +298,32 @@ function normalizeResponsesResponse(value: unknown): ModelResponse {
   };
 }
 
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function retryDelayMs(response: Response | undefined, attempt: number, baseDelayMs: number): number {
+  const retryAfterHeader = response?.headers?.get('retry-after')?.trim();
+  if (retryAfterHeader) {
+    const seconds = Number(retryAfterHeader);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(15_000, Math.round(seconds * 1_000));
+    }
+  }
+  return Math.min(15_000, baseDelayMs * 2 ** attempt);
+}
+
 async function requestApi(
   run: AutopilotRun,
   messages: ModelMessage[],
@@ -300,48 +333,76 @@ async function requestApi(
   const apiKey = dependencies.apiKey ?? readAutopilotProviderApiKey(run.policy.endpoint);
   if (!apiKey?.trim()) throw new Error('AUTOPILOT_API_KEY_MISSING');
   const fetchImpl = dependencies.fetchImpl ?? fetch;
-  const requestController = new AbortController();
-  const forwardAbort = () => requestController.abort();
-  signal.addEventListener('abort', forwardAbort, { once: true });
-  const timeout = setTimeout(() => requestController.abort(), 90_000);
+  const timeoutMs = Math.max(500, dependencies.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+  const baseDelayMs = Math.max(0, dependencies.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS);
   const remaining = Math.max(1, run.policy.maxTotalTokens - budgetUsage(run).totalTokens);
-  try {
-    const endpoint = run.policy.endpoint.replace(/\/$/, '');
-    const responses = run.policy.protocol === 'responses';
-    const responseInput = responsesInput(messages);
-    const response = await fetchImpl(`${endpoint}/${responses ? 'responses' : 'chat/completions'}`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(
-        responses
-          ? {
-              model: run.policy.model,
-              ...responseInput,
-              tools: responsesToolManifest(dependencies),
-              tool_choice: 'auto',
-              max_output_tokens: Math.min(65_536, remaining),
-            }
-          : {
-              model: run.policy.model,
-              messages,
-              tools: toolManifest(dependencies),
-              tool_choice: 'auto',
-              temperature: 0.1,
-              max_tokens: Math.min(8_192, remaining),
-            },
-      ),
-      signal: requestController.signal,
-    });
-    if (!response.ok) {
-      const body = (await response.text()).slice(0, 500);
-      throw new Error(`AUTOPILOT_MODEL_HTTP_${response.status}: ${body}`);
+  const endpoint = run.policy.endpoint.replace(/\/$/, '');
+  const responses = run.policy.protocol === 'responses';
+  const responseInput = responsesInput(messages);
+  const requestBody = JSON.stringify(
+    responses
+      ? {
+          model: run.policy.model,
+          ...responseInput,
+          tools: responsesToolManifest(dependencies),
+          tool_choice: 'auto',
+          max_output_tokens: Math.min(65_536, remaining),
+        }
+      : {
+          model: run.policy.model,
+          messages,
+          tools: toolManifest(dependencies),
+          tool_choice: 'auto',
+          temperature: 0.1,
+          max_tokens: Math.min(65_536, remaining),
+        },
+  );
+
+  for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt += 1) {
+    const requestController = new AbortController();
+    const forwardAbort = () => requestController.abort();
+    signal.addEventListener('abort', forwardAbort, { once: true });
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      requestController.abort();
+    }, timeoutMs);
+    try {
+      const response = await fetchImpl(`${endpoint}/${responses ? 'responses' : 'chat/completions'}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: requestBody,
+        signal: requestController.signal,
+      });
+      if (!response.ok) {
+        const body = (await response.text()).slice(0, 500);
+        if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < MAX_TRANSIENT_RETRIES && !signal.aborted) {
+          await sleepWithAbort(retryDelayMs(response, attempt, baseDelayMs), signal);
+          if (signal.aborted) throw new Error('AUTOPILOT_ABORTED');
+          continue;
+        }
+        throw new Error(`AUTOPILOT_MODEL_HTTP_${response.status}: ${body}`);
+      }
+      const payload = await response.json();
+      return responses ? normalizeResponsesResponse(payload) : (payload as ModelResponse);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const isHttpNonRetryable = error instanceof Error && error.message.startsWith('AUTOPILOT_MODEL_HTTP_');
+      if (!isHttpNonRetryable && attempt < MAX_TRANSIENT_RETRIES) {
+        await sleepWithAbort(retryDelayMs(undefined, attempt, baseDelayMs), signal);
+        if (signal.aborted) throw error;
+        continue;
+      }
+      if (timedOut) {
+        throw new Error(`AUTOPILOT_MODEL_TIMEOUT: request exceeded ${timeoutMs}ms`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', forwardAbort);
     }
-    const payload = await response.json();
-    return responses ? normalizeResponsesResponse(payload) : (payload as ModelResponse);
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener('abort', forwardAbort);
   }
+  throw new Error('AUTOPILOT_MODEL_RETRY_EXHAUSTED');
 }
 
 async function requestInjectedModelRound(
@@ -443,20 +504,34 @@ function boundedToolResult(value: unknown): string {
   return text.length <= TOOL_RESULT_MAX_CHARS ? text : text.slice(0, TOOL_RESULT_MAX_CHARS - 100) + '...<truncated>';
 }
 
-function recentModelMessages(messages: ModelMessage[]): ModelMessage[] {
+function recentModelMessages(messages: ModelMessage[], run?: AutopilotRun): ModelMessage[] {
   if (messages.length <= 2) return messages;
   const assistantIndexes = messages
     .map((message, index) => (message.role === 'assistant' ? index : -1))
     .filter((index) => index >= 2);
   if (assistantIndexes.length <= RECENT_ASSISTANT_ROUNDS) return messages;
   const start = assistantIndexes[assistantIndexes.length - RECENT_ASSISTANT_ROUNDS];
+  const progressRecap = run
+    ? ' Progress recap: ' +
+      JSON.stringify({
+        turnsUsed: run.usage.turns,
+        maxTurns: run.policy.maxTurns,
+        toolCallsUsed: run.usage.toolCalls,
+        maxToolCalls: run.policy.maxToolCalls,
+        ...(run.currentPlanId ? { currentPlanId: run.currentPlanId } : {}),
+        ...(run.lastSummary ? { lastSummary: run.lastSummary.slice(0, 400) } : {}),
+        ...(run.recentToolNames?.length ? { recentTools: run.recentToolNames.slice(-8) } : {}),
+        ...(run.evidenceRefs.length ? { evidenceRefs: run.evidenceRefs.slice(-8) } : {}),
+      })
+    : '';
   return [
     messages[0],
     messages[1],
     {
       role: 'user',
       content:
-        'Earlier repository exploration was compacted to control context growth. Re-read any repository fact you still need; do not assume omitted tool output remains current.',
+        'Earlier repository exploration was compacted to control context growth. Re-read any repository fact you still need; do not assume omitted tool output remains current.' +
+        progressRecap,
     },
     ...messages.slice(start),
   ];
@@ -688,7 +763,7 @@ export async function runAutopilotLoop(
       return;
     }
 
-    const response = await requestModel(current, recentModelMessages(messages), signal, dependencies);
+    const response = await requestModel(current, recentModelMessages(messages, current), signal, dependencies);
     const assistant = response.choices?.[0]?.message;
     if (!assistant) throw new Error('AUTOPILOT_MODEL_RESPONSE_INVALID');
     const usage = usageOf(response);
@@ -712,7 +787,14 @@ export async function runAutopilotLoop(
       'autopilot_model_turn_recorded',
     );
     if (signal.aborted || !validateAutopilotRunBoundary(controllerHome, repoId, requirementId, dependencies)) return;
-    messages.push({ role: 'assistant', content: assistant.content ?? null, tool_calls: assistant.tool_calls });
+    messages.push({
+      role: 'assistant',
+      content: assistant.content ?? null,
+      ...(typeof assistant.reasoning_content === 'string'
+        ? { reasoning_content: assistant.reasoning_content }
+        : {}),
+      ...(assistant.tool_calls ? { tool_calls: assistant.tool_calls } : {}),
+    });
 
     const toolCalls = assistant.tool_calls ?? [];
     if (toolCalls.length === 0) {

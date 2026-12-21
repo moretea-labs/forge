@@ -97,7 +97,8 @@ extension NativeWorkspace {
       toolCalls: usage["toolCalls"] as? Int ?? 0,
       maxToolCalls: policy["maxToolCalls"] as? Int,
       checkpointPlanIds: policy["checkpointPlanIds"] as? [String] ?? [],
-      providerBlocker: data["providerBlocker"] as? String
+      providerBlocker: data["providerBlocker"] as? String,
+      recentToolNames: run?["recentToolNames"] as? [String] ?? []
     )
   }
 
@@ -452,18 +453,41 @@ extension NativeWorkspace {
       error = L10n.t("workspace.autopilot.readbackUnconfirmed", "\(requirementId)")
       return false
     }
-    if operation == "authorize_and_start" {
+    if operation == "authorize_and_start" || operation == "authorize_and_start_long" {
+      let isLongRun = operation == "authorize_and_start_long"
       let authorized = await controlAutopilot(
         requirementId: requirementId,
         operation: "authorize",
         confirmAuthorization: true,
         expectedRequirementRevision: current.requirementRevision,
-        model: current.model
+        model: current.model,
+        maxTotalTokens: isLongRun ? AutopilotStatusDetail.LongRunPreset.maxTotalTokens : nil,
+        maxTurns: isLongRun ? AutopilotStatusDetail.LongRunPreset.maxTurns : nil,
+        maxToolCalls: isLongRun ? AutopilotStatusDetail.LongRunPreset.maxToolCalls : nil
       )
       guard authorized else { return false }
       return await controlAutopilot(
         requirementId: requirementId,
         operation: "start",
+        model: planningAutopilotStatuses[requirementId]?.model ?? current.model
+      )
+    }
+    if operation == "renew_budget" {
+      let budget = current.renewedBudget
+      let authorized = await controlAutopilot(
+        requirementId: requirementId,
+        operation: "authorize",
+        confirmAuthorization: true,
+        expectedRequirementRevision: current.requirementRevision,
+        model: current.model,
+        maxTotalTokens: budget.maxTotalTokens,
+        maxTurns: budget.maxTurns,
+        maxToolCalls: budget.maxToolCalls
+      )
+      guard authorized else { return false }
+      return await controlAutopilot(
+        requirementId: requirementId,
+        operation: "resume",
         model: planningAutopilotStatuses[requirementId]?.model ?? current.model
       )
     }

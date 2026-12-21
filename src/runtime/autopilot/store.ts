@@ -22,9 +22,9 @@ export function defaultAutopilotPolicy(input: Partial<AutopilotPolicy> = {}): Au
     endpoint: input.endpoint?.trim() || 'https://api.example.invalid/v1',
     protocol: input.protocol === 'responses' ? 'responses' : 'chat_completions',
     model: input.model?.trim() || 'model',
-    maxTotalTokens: Math.max(1_000, Math.min(Math.trunc(input.maxTotalTokens ?? 50_000), 500_000)),
-    maxTurns: Math.max(1, Math.min(Math.trunc(input.maxTurns ?? 12), 48)),
-    maxToolCalls: Math.max(1, Math.min(Math.trunc(input.maxToolCalls ?? 32), 128)),
+    maxTotalTokens: Math.max(1_000, Math.min(Math.trunc(input.maxTotalTokens ?? 50_000), 2_000_000)),
+    maxTurns: Math.max(1, Math.min(Math.trunc(input.maxTurns ?? 12), 120)),
+    maxToolCalls: Math.max(1, Math.min(Math.trunc(input.maxToolCalls ?? 32), 320)),
     checkpointPlanIds: [...new Set((input.checkpointPlanIds ?? []).map((value) => value.trim()).filter(Boolean))].slice(0, 64),
   };
 }
