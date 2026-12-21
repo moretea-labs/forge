@@ -322,7 +322,10 @@ enum ForgeBridge {
     timeoutSeconds: TimeInterval = 5.0
   ) -> (exitCode: Int32, stdout: String) {
     let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    let launchctlPath = ProcessInfo.processInfo.environment["FORGE_LAUNCHCTL_PATH"]?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    proc.executableURL = URL(
+      fileURLWithPath: (launchctlPath?.isEmpty == false ? launchctlPath! : "/bin/launchctl"))
     proc.arguments = args
     let outPipe = Pipe()
     let errPipe = Pipe()

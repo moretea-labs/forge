@@ -328,10 +328,17 @@ actor ForgeBridgePersistentWorker {
   ) -> [String: String] {
     var env = base
     let home = env["HOME"] ?? NSHomeDirectory()
-    let extraDirs = [
+    let configuredExtra = (env["FORGE_EXTRA_PATH"] ?? "")
+      .split(separator: ":")
+      .map(String.init)
+    let extraDirs = configuredExtra + [
       "/opt/homebrew/bin",
       "/opt/homebrew/sbin",
       "/usr/local/bin",
+      "/usr/local/sbin",
+      "\(home)/.nix-profile/bin",
+      "\(home)/.asdf/shims",
+      "\(home)/.local/share/mise/shims",
       "\(home)/.volta/bin",
       "\(home)/.npm-global/bin",
       "\(home)/.local/bin",
