@@ -4,6 +4,7 @@ struct ProjectAutopilotPopover: View {
   let projectId: String
   let repoId: String?
   let projectLabel: String
+  var defaultRequirementPriority: String? = nil
   let availableModels: [String]
   let openRequirementItems: [RequirementDisplayItem]
   let autopilotStatuses: [String: AutopilotStatusDetail]
@@ -158,6 +159,11 @@ struct ProjectAutopilotPopover: View {
             }
           }
         )
+        if let fallback = defaultRequirementPriority?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !fallback.isEmpty
+        {
+          ForgeMetaBadge(text: fallback, tone: .neutral, showDot: false)
+        }
       }
 
       if let feedbackText, !feedbackText.isEmpty {
@@ -271,7 +277,8 @@ struct ProjectAutopilotPopover: View {
     for item in openRequirementItems {
       let reqId = item.record.recordId
       let status = autopilotStatuses[reqId]
-      if status?.runtimeActive == true || !policy.matchesPriority(item.record.priority) {
+      let effectivePriority = item.record.priority ?? defaultRequirementPriority
+      if status?.runtimeActive == true || !policy.matchesPriority(effectivePriority) {
         skipped += 1
         continue
       }

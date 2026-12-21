@@ -98,4 +98,14 @@ final class ProjectAutopilotPolicyStoreTests: XCTestCase {
     XCTAssertFalse(ModelStabilityRouter.isRecoverableError("FORGE_DESKTOP_API_HTTP_402"))
     XCTAssertTrue(ModelStabilityRouter.isRecoverableError("429 rate limit exceeded"))
   }
+
+  func testSemanticProjectDecodesOptionalDefaultRequirementPriority() throws {
+    let withPriority = #"{"projectId":"p1","displayName":"Forge","status":"active","revision":2,"defaultRequirementPriority":"high"}"#.data(using: .utf8)!
+    let decodedWith = try JSONDecoder().decode(ForgeSemanticProject.self, from: withPriority)
+    XCTAssertEqual(decodedWith.defaultRequirementPriority, "high")
+
+    let withoutPriority = #"{"projectId":"p2","displayName":"Leafspan","status":"active","revision":1}"#.data(using: .utf8)!
+    let decodedWithout = try JSONDecoder().decode(ForgeSemanticProject.self, from: withoutPriority)
+    XCTAssertNil(decodedWithout.defaultRequirementPriority)
+  }
 }

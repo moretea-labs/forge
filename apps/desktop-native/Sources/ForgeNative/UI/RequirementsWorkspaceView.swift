@@ -125,6 +125,7 @@ struct RequirementsWorkspaceView: View {
               projectId: projectId,
               repoId: repoId,
               projectLabel: label,
+              defaultRequirementPriority: model.semanticProjects.first(where: { $0.projectId == projectId })?.defaultRequirementPriority,
               availableModels: {
                 var seen = Set<String>()
                 var ordered: [String] = []

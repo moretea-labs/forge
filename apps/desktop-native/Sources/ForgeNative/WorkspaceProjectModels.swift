@@ -51,6 +51,7 @@ struct ForgeSemanticProject: Identifiable, Decodable, Equatable {
   let placements: [ForgeSemanticProjectPlacement]?
   let requirementCount: Int?
   var rootRequirementId: String? = nil
+  var defaultRequirementPriority: String? = nil
   var id: String { projectId }
   var repositoryIds: [String] { placements?.map(\.repositoryId) ?? [] }
 }
