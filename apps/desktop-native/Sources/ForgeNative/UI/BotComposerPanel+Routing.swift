@@ -50,9 +50,9 @@ extension BotComposerPanel {
     )
     if let override = oneOffModelOverride, !override.isEmpty {
       if let profile = profiles.first(where: { $0.model == override }) {
-        return L10n.t("botComposerRouting.oneTime", "\(profile.label)")
+        return profile.label
       }
-      return L10n.t("botComposerRouting.oneTime", "\(override)")
+      return override
     }
     if let activeProfile = model.localApiSettings?.profile(providerId: model.selectedProvider) {
       return activeProfile.label
@@ -268,13 +268,50 @@ extension BotComposerPanel {
       if let activeApiProfile = model.localApiSettings?.profile(providerId: model.selectedProvider),
         activeApiProfile.endpointReady
       {
-        routingMenuItem(
-          title: L10n.t("settings.models.fetchModels"),
-          isSelected: false,
-          muted: true
-        ) {
+        Button {
+          guard !fetchingRoutingModels else { return }
           let pid = activeApiProfile.providerId
-          Task { _ = try? await model.refreshApiProfileModels(providerId: pid) }
+          fetchingRoutingModels = true
+          routingFetchNotice = nil
+          Task {
+            do {
+              let fetched = try await model.refreshApiProfileModels(providerId: pid)
+              routingFetchNotice = fetched.isEmpty
+                ? L10n.t("settings.models.fetchModelsEmpty")
+                : L10n.t("settings.models.fetchModelsSuccess", fetched.count)
+            } catch {
+              routingFetchNotice = L10n.t("settings.models.fetchModelsFailed", error.localizedDescription)
+            }
+            fetchingRoutingModels = false
+          }
+        } label: {
+          HStack(spacing: 6) {
+            if fetchingRoutingModels {
+              ProgressView().controlSize(.mini)
+            }
+            Text(
+              fetchingRoutingModels
+                ? L10n.t("settings.models.fetchingModels")
+                : L10n.t("settings.models.fetchModels")
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.secondary.color)
+            Spacer()
+          }
+          .padding(.horizontal, 9)
+          .padding(.vertical, 6)
+          .forgeHoverFill(cornerRadius: 7)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(fetchingRoutingModels)
+        if let routingFetchNotice, !routingFetchNotice.isEmpty {
+          Text(routingFetchNotice)
+            .font(.system(size: 10.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .lineLimit(2)
+            .padding(.horizontal, 9)
+            .padding(.bottom, 2)
         }
       }
 

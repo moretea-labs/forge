@@ -2583,3 +2583,5 @@
 "projectAutopilot.advanceNowButton" = "立即推进待办";
 "projectAutopilot.dispatching" = "推进中…";
 "projectAutopilot.advanceSummary" = "已启动 %d 个需求，跳过 %d 个";
+
+"projectAutopilot.inheritedBadge" = "继承项目默认";

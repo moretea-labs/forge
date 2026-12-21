@@ -411,6 +411,11 @@ struct TaskRuntimeObservationSection: View {
           Text(L10n.t("task.runtime.policyConfigTitle"))
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
+          if let projPolicy = ProjectAutopilotPolicyStore.shared.policy(for: item.projectId),
+            projPolicy.enabled
+          {
+            ForgeMetaBadge(text: L10n.t("projectAutopilot.inheritedBadge"), tone: .accent)
+          }
           Spacer()
           if let model = ap.model, !model.isEmpty {
             Text(model)

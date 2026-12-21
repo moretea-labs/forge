@@ -2583,3 +2583,5 @@
 "projectAutopilot.advanceNowButton" = "Advance Open Tasks";
 "projectAutopilot.dispatching" = "Advancing…";
 "projectAutopilot.advanceSummary" = "Started %d, skipped %d";
+
+"projectAutopilot.inheritedBadge" = "Project Default";

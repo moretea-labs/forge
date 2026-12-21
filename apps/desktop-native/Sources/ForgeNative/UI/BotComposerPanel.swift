@@ -39,6 +39,8 @@ struct BotComposerPanel: View {
 
   @State var oneOffModelOverride: String?
   @State var routingModelSearchQuery = ""
+  @State var fetchingRoutingModels = false
+  @State var routingFetchNotice: String?
   @State private var routingTriggerHover = false
   @State private var isDropTargeted = false
   @State var highlightedSlashIndex = 0
@@ -104,7 +106,10 @@ struct BotComposerPanel: View {
       composerBar(builtInSpecs: builtInSpecs, customCommands: customCommands)
         .onChange(of: model.selectedThreadId) { _ in oneOffModelOverride = nil }
         .onChange(of: showRoutingPopover) { isShown in
-          if !isShown { routingModelSearchQuery = "" }
+          if !isShown {
+            routingModelSearchQuery = ""
+            routingFetchNotice = nil
+          }
         }
         .onChange(of: composerState.text) { _ in
           highlightedSlashIndex = 0
@@ -274,11 +279,9 @@ struct BotComposerPanel: View {
         guard !trimmed.isEmpty || !pendingImages.isEmpty else { return }
         let turnOverride = oneOffModelOverride
         if clientMode == .bot {
-          oneOffModelOverride = nil
           Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
         } else {
           guard !model.busy else { return }
-          oneOffModelOverride = nil
           Task { await model.send(modelOverride: turnOverride) }
         }
       }
@@ -382,7 +385,6 @@ struct BotComposerPanel: View {
         if !isStreaming || (clientMode == .bot && canSend) {
           Button {
             let turnOverride = oneOffModelOverride
-            oneOffModelOverride = nil
             if clientMode == .bot {
               Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
             } else {
