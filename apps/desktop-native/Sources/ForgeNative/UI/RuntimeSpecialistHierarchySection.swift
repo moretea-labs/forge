@@ -139,12 +139,7 @@ struct RuntimeSpecialistHierarchySection: View {
       case .create(let parentBotId):
         RuntimeSpecialistEditorSheet(
           mode: .create(parentBotId: parentBotId),
-          onSaveCreate: { draft in
-            Task {
-              let ok = await store.createSpecialistAsync(draft)
-              if ok { editorContext = nil }
-            }
-          },
+          onSaveCreate: { draft in createSpecialist(draft) },
           onSaveEdit: { _, _, _, _, _, _ in },
           onDelete: nil
         )
@@ -153,24 +148,16 @@ struct RuntimeSpecialistHierarchySection: View {
           mode: .edit(profile),
           onSaveCreate: { _ in },
           onSaveEdit: { botId, name, role, instructions, lifecycle, autoRollback in
-            Task {
-              let ok = await store.updateSpecialistAsync(
-                botId: botId,
-                name: name,
-                roleSummary: role,
-                systemInstructions: instructions,
-                lifecycle: lifecycle,
-                autoRollbackAfterFailures: autoRollback
-              )
-              if ok { editorContext = nil }
-            }
+            updateSpecialist(
+              botId: botId,
+              name: name,
+              roleSummary: role,
+              systemInstructions: instructions,
+              lifecycle: lifecycle,
+              autoRollbackAfterFailures: autoRollback
+            )
           },
-          onDelete: { botId in
-            Task {
-              let ok = await store.deleteSpecialistAsync(botId: botId)
-              if ok { editorContext = nil }
-            }
-          }
+          onDelete: { botId in deleteSpecialist(botId) }
         )
       }
     }
@@ -354,5 +341,39 @@ struct RuntimeSpecialistHierarchySection: View {
       }
     }
   }
-}
 
+  private func createSpecialist(_ draft: RuntimeSpecialistDraft) {
+    Task {
+      let ok = await store.createSpecialistAsync(draft)
+      if ok { editorContext = nil }
+    }
+  }
+
+  private func updateSpecialist(
+    botId: String,
+    name: String,
+    roleSummary: String,
+    systemInstructions: String,
+    lifecycle: RuntimeBotLifecycle,
+    autoRollbackAfterFailures: Int
+  ) {
+    Task {
+      let ok = await store.updateSpecialistAsync(
+        botId: botId,
+        name: name,
+        roleSummary: roleSummary,
+        systemInstructions: systemInstructions,
+        lifecycle: lifecycle,
+        autoRollbackAfterFailures: autoRollbackAfterFailures
+      )
+      if ok { editorContext = nil }
+    }
+  }
+
+  private func deleteSpecialist(_ botId: String) {
+    Task {
+      let ok = await store.deleteSpecialistAsync(botId: botId)
+      if ok { editorContext = nil }
+    }
+  }
+}

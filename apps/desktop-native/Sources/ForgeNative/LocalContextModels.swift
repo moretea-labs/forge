@@ -21,6 +21,12 @@ func resolveLocalContextFileURL(rootPath: String?, relativePath: String) -> URL?
   return candidate
 }
 
+struct CodexModelOption: Equatable, Identifiable {
+  let id: String
+  let displayName: String
+  let isDefault: Bool
+}
+
 struct CodexChatgptStatus: Equatable {
   let installed: Bool
   let signedIn: Bool
@@ -28,4 +34,6 @@ struct CodexChatgptStatus: Equatable {
   let email: String?
   let planType: String?
   let executable: String?
+  var models: [CodexModelOption] = []
+  var defaultModel: String? = nil
 }

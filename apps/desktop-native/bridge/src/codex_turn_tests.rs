@@ -56,6 +56,7 @@ for raw in sys.stdin:
     elif method == "model/list":
         send({{"id": req_id, "result": {{"data": [{{"id": "gpt-5-codex", "isDefault": True}}]}}}})
     elif method == "thread/start":
+        log("THREAD_MODEL:" + str(msg.get("params", {{}}).get("model")))
         send({{"id": req_id, "result": {{"thread": {{"id": "thr-test"}}}}}})
     elif method == "turn/start":
         send({{"id": req_id, "result": {{"turn": {{"id": "turn-test"}}}}}})
@@ -274,7 +275,7 @@ fn codex_turn_effectful_err_and_unknown_outcome_abort_with_reconciliation() {
             };
             let (_tx, mut cancel) = tokio::sync::watch::channel(false);
             let mut session = None;
-            let res = run_codex_chatgpt_turn(
+            let res = run_codex_chatgpt_turn_with_model(
                 &host,
                 &[json!({ "role": "user", "content": "Create issue" })],
                 "system",
@@ -286,10 +287,12 @@ fn codex_turn_effectful_err_and_unknown_outcome_abort_with_reconciliation() {
                 false,
                 true,
                 &mut cancel,
+                Some("chosen-model"),
             )
             .await
             .expect("recoverable TerminalFailure should continue turn");
             assert_eq!(res["output"], "Codex handled reply");
+            assert!(harness.read_log().contains("THREAD_MODEL:chosen-model"));
             assert!(host.progress.lock().unwrap().iter().any(|ev| ev["phase"] == "failed"));
             assert!(harness.read_log().contains("\"success\": false"));
             shutdown_warm_codex_app_server().await;

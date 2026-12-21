@@ -163,7 +163,8 @@ struct BotInlineAutopilotBody: View {
 
         if context.hasActiveCheckout {
           Toggle(L10n.t("botInlineCard.autopilot.longRunToggle"), isOn: $longRunMode)
-            .toggleStyle(.checkbox)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
             .font(.system(size: 11))
             .foregroundStyle(theme.ink.secondary.color)
         }

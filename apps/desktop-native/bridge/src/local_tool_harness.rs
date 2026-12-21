@@ -6,16 +6,93 @@ pub(crate) const LOCAL_API_TOOL_CALL_BUDGET: usize = 40;
 
 pub(crate) const LOCAL_API_HISTORY_MAX_BYTES: usize = 48_000;
 pub(crate) const LOCAL_API_TOOL_RESULT_MAX_CHARS: usize = 3_600;
+pub(crate) const LOCAL_API_OLD_TOOL_FOLD_BYTES: usize = 16_000;
+pub(crate) const LOCAL_API_OLD_TOOL_FOLD_CHARS: usize = 1_200;
 
 pub(crate) fn local_api_history_bytes(messages: &[Value]) -> usize {
     messages.iter().map(|item| item.to_string().len()).sum()
 }
 
+fn summarize_folded_tool_text(raw: &str) -> String {
+    if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(ok) = parsed.get("ok").and_then(Value::as_bool) {
+            parts.push(format!("ok={ok}"));
+        }
+        if let Some(status) = parsed.pointer("/result/status").and_then(Value::as_str) {
+            parts.push(format!("status={status}"));
+        }
+        if let Some(exit) = parsed.pointer("/result/exitCode").and_then(Value::as_i64) {
+            parts.push(format!("exitCode={exit}"));
+        }
+        if let Some(pid) = parsed.pointer("/result/processId").and_then(Value::as_str) {
+            parts.push(format!("processId={pid}"));
+        }
+        if let Some(path) = parsed.pointer("/result/path").and_then(Value::as_str) {
+            parts.push(format!("path={path}"));
+        }
+        let header = if parts.is_empty() {
+            "folded".to_string()
+        } else {
+            parts.join(" ")
+        };
+        let preview: String = raw.chars().take(180).collect();
+        return format!("[folded older tool result: {header}; original={} chars; preview={preview}...]", raw.chars().count());
+    }
+    let preview: String = raw.chars().take(200).collect();
+    format!("[folded older tool result: original={} chars; preview={preview}...]", raw.chars().count())
+}
+
+// Folds large tool outputs from rounds *prior* to the latest assistant turn
+// while keeping the active/latest round completely intact for accurate continuation.
+pub(crate) fn fold_older_tool_results(messages: &mut [Value]) -> bool {
+    let Some(last_assistant) = messages.iter().enumerate().rev()
+        .find(|(_, item)| item.get("role").and_then(Value::as_str) == Some("assistant"))
+        .map(|(idx, _)| idx)
+    else {
+        return false;
+    };
+    let mut folded = false;
+    for item in &mut messages[..last_assistant] {
+        let role = item.get("role").and_then(Value::as_str);
+        if role == Some("tool") {
+            if let Some(text) = item.get("content").and_then(Value::as_str) {
+                if text.chars().count() > LOCAL_API_OLD_TOOL_FOLD_CHARS
+                    && !text.starts_with("[folded older tool result:")
+                {
+                    item["content"] = Value::String(summarize_folded_tool_text(text));
+                    folded = true;
+                }
+            }
+        } else if role == Some("user") {
+            if let Some(parts) = item.get_mut("content").and_then(Value::as_array_mut) {
+                for part in parts {
+                    if part.get("type").and_then(Value::as_str) == Some("tool_result") {
+                        if let Some(text) = part.get("content").and_then(Value::as_str) {
+                            if text.chars().count() > LOCAL_API_OLD_TOOL_FOLD_CHARS
+                                && !text.starts_with("[folded older tool result:")
+                            {
+                                part["content"] = Value::String(summarize_folded_tool_text(text));
+                                folded = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    folded
+}
+
 // Same bounded-recent-context policy as Autopilot, within the existing native
 // model loop. This stores no new state and never treats model text as Git truth.
 pub(crate) fn compact_local_api_history(messages: &mut Vec<Value>) -> bool {
+    let mut folded_any = false;
+    if local_api_history_bytes(messages) > LOCAL_API_OLD_TOOL_FOLD_BYTES {
+        folded_any = fold_older_tool_results(messages);
+    }
     if messages.len() <= 18 && local_api_history_bytes(messages) <= LOCAL_API_HISTORY_MAX_BYTES {
-        return false;
+        return folded_any;
     }
     let assistants: Vec<usize> = messages.iter().enumerate()
         .filter(|(_, item)| item.get("role").and_then(Value::as_str) == Some("assistant"))

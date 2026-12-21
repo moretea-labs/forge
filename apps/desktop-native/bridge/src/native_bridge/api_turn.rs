@@ -1,6 +1,7 @@
 use super::{
-    local_api_terminal_progress, required, resolve_repository_effect_access, run_local_api_turn,
-    sequence_local_api_event, LocalApiHost,
+    enqueue_steer_message, local_api_terminal_progress, new_local_api_steer_queue, required,
+    resolve_repository_effect_access, run_local_api_turn_with_steer, sequence_local_api_event,
+    LocalApiHost,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -170,7 +171,10 @@ pub fn run_api_turn() -> i32 {
     };
 
     let (cancel_sender, mut cancel_receiver) = tokio::sync::watch::channel(false);
+    let steer_queue = new_local_api_steer_queue();
     let cancel_reader = cancel_sender.clone();
+    let steer_reader = std::sync::Arc::clone(&steer_queue);
+    let steer_conversation_id = request.conversation_id.clone();
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
         for line in stdin.lock().lines() {
@@ -180,9 +184,26 @@ pub fn run_api_turn() -> i32 {
             let Ok(value) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if value.get("action").and_then(Value::as_str) == Some("cancel") {
-                let _ = cancel_reader.send(true);
-                break;
+            match value.get("action").and_then(Value::as_str) {
+                Some("cancel") => {
+                    let _ = cancel_reader.send(true);
+                    break;
+                }
+                Some("steer") => {
+                    if let Some(content) = value.get("content").and_then(Value::as_str) {
+                        if let Ok(queued) = enqueue_steer_message(&steer_reader, content) {
+                            write_api_turn_event(json!({
+                                "type": "progress",
+                                "data": {
+                                    "conversationId": steer_conversation_id,
+                                    "kind": "steer_queued",
+                                    "queuedCount": queued,
+                                }
+                            }));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     });
@@ -200,7 +221,7 @@ pub fn run_api_turn() -> i32 {
             request.checkout_id.as_deref(),
         )
         .await?;
-        let turn_result = run_local_api_turn(
+        let turn_result = run_local_api_turn_with_steer(
             &host,
             request.messages,
             request.repo_id,
@@ -211,6 +232,7 @@ pub fn run_api_turn() -> i32 {
             repository_effect_access && request.allow_effects,
             request.allow_effects,
             &mut cancel_receiver,
+            Some(&steer_queue),
         )
         .await;
         crate::codex_turn::shutdown_warm_codex_app_server().await;

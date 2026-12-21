@@ -21,11 +21,19 @@ struct SettingsModelsSection: View {
   }
 
   @State private var testingProviderId: String?
-  @State private var modelStatusNotice: (text: String, isError: Bool)?
-  @State var managedKeyNotice: (text: String, isError: Bool)?
-  @State var newKeyEndpoint = ""
-  @State var newKeyLabel = ""
-  @State var showNewKeyForm = false
+  @State var modelStatusNotice: (text: String, isError: Bool)?
+  @State var showProviderEditor = false
+  @State var editingProfileId: String?
+  @State var editorLabel = ""
+  @State var editorEndpoint = ""
+  @State var editorModel = ""
+  @State var editorProtocol = "openai"
+  @State var editorApiKey = ""
+  @State var editorCredentialRef = ""
+  @State var editorAuthOptional = false
+  @State private var showAdvancedManagedKeys = false
+  @State var savingProvider = false
+  @State private var deletingProfileId: String?
 
   var body: some View {
     let profiles = settingsStore.localApiSettings?.profiles ?? []
@@ -201,9 +209,36 @@ struct SettingsModelsSection: View {
         .frame(height: 0.5)
 
       VStack(alignment: .leading, spacing: 10) {
-        Text(L10n.t("settings.models.providers"))
-          .font(.system(size: 13.5, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
+        HStack(spacing: 10) {
+          Text(L10n.t("settings.models.providers"))
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Spacer()
+          Button {
+            if showProviderEditor && editingProfileId == nil {
+              resetProviderEditor()
+            } else {
+              openNewProviderEditor()
+            }
+          } label: {
+            HStack(spacing: 5) {
+              ForgeIcon(
+                systemName: (showProviderEditor && editingProfileId == nil) ? "xmark" : "plus",
+                size: 10.5
+              )
+              Text(
+                (showProviderEditor && editingProfileId == nil)
+                  ? L10n.t("settings.models.cancelAddProvider")
+                  : L10n.t("settings.models.addProvider")
+              )
+            }
+          }
+          .buttonStyle(.forgeSecondary)
+        }
+
+        if showProviderEditor {
+          providerEditorCard
+        }
 
         ForgeListContainer {
           let isCodexSelected = selectedProviderId == "codex_chatgpt"
@@ -313,33 +348,19 @@ struct SettingsModelsSection: View {
                     Text(profile.label)
                       .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                       .foregroundStyle(theme.ink.primary.color)
-                    Text("\(profile.model) · \(profile.apiProtocol) · \(profile.endpoint)")
+                    Text(profile.model)
                       .font(.system(size: 10.5, design: .monospaced))
                       .foregroundStyle(theme.ink.tertiary.color)
                       .lineLimit(1)
                       .truncationMode(.middle)
                   }
+                  .help("\(profile.model) · \(profile.apiProtocol) · \(profile.endpoint)")
                   Spacer()
                   ForgeMetaBadge(
                     text: profile.endpointReady ? L10n.t("settings.models.available") : L10n.t("plugin.service.notReady"),
                     tone: profile.endpointReady ? .positive : .neutral,
                     showDot: true
                   )
-                  Button(testingProviderId == profile.providerId ? L10n.t("settings.models.testing") : L10n.t("settings.models.test")) {
-                    testingProviderId = profile.providerId
-                    Task {
-                      do {
-                        try await model.testSavedApiProfile(providerId: profile.providerId)
-                        modelStatusNotice = (L10n.t("settings.models.probePassed", "\(profile.label)"), false)
-                      } catch {
-                        modelStatusNotice = (L10n.t("settings.models.testFailed", "\(error.localizedDescription)"), true)
-                      }
-                      testingProviderId = nil
-                    }
-                  }
-                  .buttonStyle(.forgeGhost)
-                  .disabled(!profile.endpointReady || testingProviderId != nil)
-
                   if !isSelected {
                     Button(L10n.t("settings.models.useModel")) {
                       Task {
@@ -349,6 +370,58 @@ struct SettingsModelsSection: View {
                     }
                     .buttonStyle(.forgeSecondary)
                   }
+                  ForgeFlatMenuTrigger(
+                    systemName: "ellipsis",
+                    helpText: L10n.t("common.moreActions")
+                  ) {
+                    Button {
+                      testingProviderId = profile.providerId
+                      Task {
+                        do {
+                          try await model.testSavedApiProfile(providerId: profile.providerId)
+                          modelStatusNotice = (L10n.t("settings.models.probePassed", "\(profile.label)"), false)
+                        } catch {
+                          modelStatusNotice = (L10n.t("settings.models.testFailed", "\(error.localizedDescription)"), true)
+                        }
+                        testingProviderId = nil
+                      }
+                    } label: {
+                      Label(
+                        testingProviderId == profile.providerId ? L10n.t("settings.models.testing") : L10n.t("settings.models.test"),
+                        systemImage: "play"
+                      )
+                    }
+                    .disabled(!profile.endpointReady || testingProviderId != nil)
+
+                    Button {
+                      openEditProviderEditor(profile)
+                    } label: {
+                      Label(L10n.t("settings.models.editProvider"), systemImage: "pencil")
+                    }
+                    .disabled(savingProvider || deletingProfileId != nil)
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                      deletingProfileId = profile.id
+                      Task {
+                        let ok = await model.deleteApiProviderProfile(profileId: profile.id)
+                        if ok {
+                          if editingProfileId == profile.id { resetProviderEditor() }
+                          modelStatusNotice = (L10n.t("settings.models.providerDeleted", profile.label), false)
+                        } else if let err = model.error {
+                          modelStatusNotice = (err, true)
+                        }
+                        deletingProfileId = nil
+                      }
+                    } label: {
+                      Label(
+                        deletingProfileId == profile.id ? L10n.t("botActivityStrip.processing") : L10n.t("settings.models.deleteProvider"),
+                        systemImage: "trash"
+                      )
+                    }
+                    .disabled(savingProvider || deletingProfileId != nil)
+                  }
                 }
               }
             }
@@ -356,9 +429,39 @@ struct SettingsModelsSection: View {
         }
       }
 
-      managedApiKeysSection
+      VStack(alignment: .leading, spacing: 10) {
+        Button {
+          withAnimation(.easeInOut(duration: 0.18)) {
+            showAdvancedManagedKeys.toggle()
+          }
+        } label: {
+          HStack(spacing: 6) {
+            ForgeIcon(
+              showAdvancedManagedKeys ? .chevronDown : .chevronRight,
+              size: 10
+            )
+            .foregroundStyle(theme.ink.tertiary.color)
+            Text(L10n.t("settings.models.advancedManagedKeys"))
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+            Spacer()
+            if !settingsStore.managedApiCredentials.isEmpty {
+              Text(L10n.t("settings.models.managedKeysCount", settingsStore.managedApiCredentials.count))
+                .font(.system(size: 11))
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        if showAdvancedManagedKeys {
+          SettingsManagedApiKeysSection(model: model, settingsStore: settingsStore)
+        }
+      }
     }
   }
+
 
   private func displayModelLabel(_ raw: String) -> String {
     UsageAnalyticsEngine.displayProviderName(raw)

@@ -138,10 +138,41 @@ pub(crate) fn provider_tool_calls(protocol: &str, output: &Value) -> Result<Vec<
     Ok(requests)
 }
 
-// One transient cancel handle per active native API conversation. This is
-// execution control only: Forge remains the sole Process / repository owner.
+// One transient cancel + steer control handle per active native API conversation.
+// Execution control only: Forge remains the sole Process / repository owner.
+pub(crate) type LocalApiSteerQueue = std::sync::Arc<Mutex<std::collections::VecDeque<String>>>;
+
+pub(crate) const LOCAL_API_MAX_PENDING_STEERS: usize = 16;
+
+pub(crate) fn new_local_api_steer_queue() -> LocalApiSteerQueue {
+    std::sync::Arc::new(Mutex::new(std::collections::VecDeque::new()))
+}
+
+pub(crate) fn enqueue_steer_message(queue: &LocalApiSteerQueue, content: &str) -> Result<usize, String> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() || trimmed.len() > 20_000 {
+        return Err("FORGE_DESKTOP_API_STEER_INVALID".into());
+    }
+    let mut guard = queue.lock().map_err(|_| "FORGE_DESKTOP_API_TURN_REGISTRY_FAILED")?;
+    if guard.len() >= LOCAL_API_MAX_PENDING_STEERS {
+        return Err("FORGE_DESKTOP_API_STEER_QUEUE_FULL".into());
+    }
+    guard.push_back(trimmed.to_string());
+    Ok(guard.len())
+}
+
+pub(crate) fn drain_steer_messages(queue: &LocalApiSteerQueue) -> Vec<String> {
+    let Ok(mut guard) = queue.lock() else { return Vec::new(); };
+    guard.drain(..).collect()
+}
+
+pub(crate) struct ActiveLocalApiTurn {
+    pub(crate) cancel_sender: tokio::sync::watch::Sender<bool>,
+    pub(crate) steer_queue: LocalApiSteerQueue,
+}
+
 #[derive(Default)]
-pub(crate) struct LocalApiTurnRegistry(pub(crate) Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>);
+pub(crate) struct LocalApiTurnRegistry(pub(crate) Mutex<HashMap<String, ActiveLocalApiTurn>>);
 
 pub(crate) struct LocalApiTurnRegistration {
     pub(crate) app: tauri::AppHandle,
@@ -161,10 +192,30 @@ pub(crate) async fn cancel_local_api_conversation(
 ) -> Result<Value, String> {
     let registry = app.state::<LocalApiTurnRegistry>();
     let turns = registry.0.lock().map_err(|_| "FORGE_DESKTOP_API_TURN_REGISTRY_FAILED")?;
-    let sender = turns.get(&conversation_id)
+    let active = turns.get(&conversation_id)
         .ok_or("FORGE_DESKTOP_API_TURN_NOT_ACTIVE")?;
-    sender.send(true).map_err(|_| "FORGE_DESKTOP_API_TURN_NOT_ACTIVE")?;
+    active.cancel_sender.send(true).map_err(|_| "FORGE_DESKTOP_API_TURN_NOT_ACTIVE")?;
     Ok(json!({"requested":true,"conversationId":conversation_id}))
+}
+
+#[tauri::command]
+pub(crate) async fn steer_local_api_conversation(
+    app: tauri::AppHandle, conversation_id: String, content: String,
+) -> Result<Value, String> {
+    let queue = {
+        let registry = app.state::<LocalApiTurnRegistry>();
+        let turns = registry.0.lock().map_err(|_| "FORGE_DESKTOP_API_TURN_REGISTRY_FAILED")?;
+        turns.get(&conversation_id)
+            .map(|active| std::sync::Arc::clone(&active.steer_queue))
+            .ok_or("FORGE_DESKTOP_API_TURN_NOT_ACTIVE")?
+    };
+    let queued = enqueue_steer_message(&queue, &content)?;
+    let _ = app.emit("forge-agent-model-progress", json!({
+        "conversationId": conversation_id,
+        "kind": "steer_queued",
+        "queuedCount": queued,
+    }));
+    Ok(json!({"queued":true,"queuedCount":queued,"conversationId":conversation_id}))
 }
 
 pub(crate) fn build_local_api_request(

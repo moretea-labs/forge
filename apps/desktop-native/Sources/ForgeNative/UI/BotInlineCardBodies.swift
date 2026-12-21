@@ -363,24 +363,7 @@ struct BotInlineCredentialBody: View {
                   localFeedback = L10n.t("bot.vault.missingFieldsError")
                   return
                 }
-                savingEntry = true
-                localFeedback = nil
-                Task {
-                  if !isVaultUnlocked {
-                    await context.onUnlockLocalVault()
-                  }
-                  let ok = await context.onSaveLocalVaultEntry(
-                    origin, account, "password", secret, authorizeOnSave)
-                  savingEntry = false
-                  if ok {
-                    secretInput = ""
-                    showAddForm = false
-                    localFeedback = L10n.t("bot.vault.savedLocalFeedback", origin, account)
-                    context.onMarkResolved(L10n.t("bot.vault.savedResolvedSummary", origin, account))
-                  } else {
-                    localFeedback = context.localVaultError ?? L10n.t("bot.vault.saveFailedFallback")
-                  }
-                }
+                submitVaultEntry(origin: origin, account: account, secret: secret, isVaultUnlocked: isVaultUnlocked)
               }
               .buttonStyle(.forgePrimary(size: .sm))
               .disabled(savingEntry || context.localVaultLoading)
@@ -496,6 +479,26 @@ struct BotInlineCredentialBody: View {
       await context.onRefreshLocalVault()
     }
   }
+  private func submitVaultEntry(origin: String, account: String, secret: String, isVaultUnlocked: Bool) {
+    savingEntry = true
+    localFeedback = nil
+    Task {
+      if !isVaultUnlocked {
+        await context.onUnlockLocalVault()
+      }
+      let ok = await context.onSaveLocalVaultEntry(
+        origin, account, "password", secret, authorizeOnSave)
+      savingEntry = false
+      if ok {
+        secretInput = ""
+        showAddForm = false
+        localFeedback = L10n.t("bot.vault.savedLocalFeedback", origin, account)
+        context.onMarkResolved(L10n.t("bot.vault.savedResolvedSummary", origin, account))
+      } else {
+        localFeedback = context.localVaultError ?? L10n.t("bot.vault.saveFailedFallback")
+      }
+    }
+  }
 }
 
 struct BotInlineExtensionBody: View {
@@ -595,4 +598,5 @@ struct BotInlineUsageBody: View {
       in: RoundedRectangle(cornerRadius: 10, style: .continuous)
     )
   }
+
 }

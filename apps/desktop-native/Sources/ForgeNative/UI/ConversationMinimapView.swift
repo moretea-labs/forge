@@ -28,7 +28,7 @@ struct ConversationMinimapView: View {
   }
 
   var body: some View {
-    if nodes.count >= 2 {
+    if nodes.count >= 8 {
       let visible = displayNodes
       VStack(alignment: .leading, spacing: 3) {
         ForEach(visible) { node in

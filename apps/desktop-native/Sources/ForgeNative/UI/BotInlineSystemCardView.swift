@@ -40,7 +40,7 @@ struct BotInlineCardContext {
   let autopilotLoading: Bool
   let autopilotError: String?
   let onSelectModelRoute: (BotModelRouteOption) -> Void
-  let onSaveQuickProvider: (String, String, String, String, String?) async -> String?
+  let onSaveQuickProvider: (String, String, String, String, String?, String?) async -> String?
   let onCheckCodexStatus: () async -> Void
   let onLoginCodex: () async -> String?
   let onTestProvider: (String) async -> String?
@@ -332,35 +332,26 @@ extension NativeWorkspace {
           summary: L10n.t("botSystemCard.switchedToModel", "\(option.title)", "\(option.subtitle)")
         )
       },
-      onSaveQuickProvider: { label, endpoint, modelId, apiProtocol, credRef in
-        let existing = model.localApiSettings?.profiles ?? []
-        let slug = label.lowercased().replacingOccurrences(of: " ", with: "-")
-        let id = "quick-\(slug.isEmpty ? "api" : slug)-\(Int(Date().timeIntervalSince1970) % 10000)"
-        let newProfile = ApiProviderProfileDetail(
-          id: id,
-          providerId: "api:\(id)",
+      onSaveQuickProvider: { label, endpoint, modelId, apiProtocol, apiKey, credRef in
+        let result = await model.saveApiProviderProfile(
           label: label,
           endpoint: endpoint,
           model: modelId,
           apiProtocol: apiProtocol,
-          credentialRef: credRef,
-          hasKey: credRef != nil,
-          endpointReady: true
+          apiKey: apiKey,
+          existingCredentialRef: credRef,
+          setAsDefault: true
         )
-        let ok = await model.saveLocalApiSettings(
-          defaultProvider: newProfile.providerId,
-          profiles: existing + [newProfile]
-        )
-        if ok {
-          model.selectThreadProvider(newProfile.providerId)
+        if let saved = result.profile {
+          model.selectThreadProvider(saved.providerId)
           BotStreamStore.shared.markResolved(
             itemId: item.id,
             threadId: item.threadId,
-            summary: L10n.t("botSystemCard.configuredAndEnabled", "\(label)", "\(modelId)")
+            summary: L10n.t("botSystemCard.configuredAndEnabled", "\(saved.label)", "\(saved.model)")
           )
           return nil
         }
-        return model.error ?? L10n.t("botSystemCard.saveModelConfigFailed")
+        return result.error ?? L10n.t("botSystemCard.saveModelConfigFailed")
       },
       onCheckCodexStatus: {
         _ = await model.refreshCodexChatgptStatus()

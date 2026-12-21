@@ -3,6 +3,12 @@ import SwiftUI
 extension BotComposerPanel {
   var compactRoutingTitle: String {
     if model.selectedProvider == "codex_chatgpt" || oneOffModelOverride == "codex-chatgpt" {
+      if let override = oneOffModelOverride, !override.isEmpty, override != "codex-chatgpt" {
+        if let option = model.codexChatgptStatus?.models.first(where: { $0.id == override }) {
+          return option.displayName
+        }
+        return override
+      }
       return "Codex"
     }
     let profiles = model.localApiSettings?.profiles ?? []
@@ -27,6 +33,10 @@ extension BotComposerPanel {
 
   var activeRoutingTitle: String {
     if model.selectedProvider == "codex_chatgpt" || oneOffModelOverride == "codex-chatgpt" {
+      if let override = oneOffModelOverride, !override.isEmpty, override != "codex-chatgpt" {
+        let label = model.codexChatgptStatus?.models.first(where: { $0.id == override })?.displayName ?? override
+        return "Codex · \(label)"
+      }
       return "ChatGPT · Codex"
     }
     let profiles = model.localApiSettings?.profiles ?? []
@@ -57,6 +67,24 @@ extension BotComposerPanel {
     }
   }
 
+  private enum ComposerErrorAction {
+    case clearPendingLock
+    case switchModel
+  }
+
+  private func composerErrorAction(for message: String) -> ComposerErrorAction? {
+    if message == L10n.t("workspace.execution.originalUnconfirmed") {
+      return .clearPendingLock
+    }
+    if message.contains(L10n.t("botComposerRouting.quota"))
+      || message.localizedCaseInsensitiveContains("provider")
+      || message.contains("API")
+    {
+      return .switchModel
+    }
+    return nil
+  }
+
   func composerErrorBanner(_ message: String) -> some View {
     HStack(spacing: 8) {
       Text(message)
@@ -65,11 +93,19 @@ extension BotComposerPanel {
         .lineLimit(2)
         .textSelection(.enabled)
       Spacer()
-      if message.contains(L10n.t("botComposerRouting.quota")) || message.contains("Provider") || message.contains("API") {
+      switch composerErrorAction(for: message) {
+      case .clearPendingLock:
+        Button(L10n.t("botComposerRouting.clearPendingLock")) {
+          model.clearStalePendingClientTurn()
+        }
+        .buttonStyle(.forgeGhost)
+      case .switchModel:
         Button(L10n.t("bot.intent.switchModel.title")) {
           showRoutingPopover = true
         }
         .buttonStyle(.forgeGhost)
+      case nil:
+        EmptyView()
       }
       Button(L10n.t("botComposerRouting.close")) {
         if voiceDictation.error != nil {
@@ -99,13 +135,31 @@ extension BotComposerPanel {
         showRoutingPopover = false
       }
 
-      routingMenuItem(
-        title: "ChatGPT · Codex",
-        isSelected: model.selectedProvider == "codex_chatgpt"
-      ) {
-        oneOffModelOverride = nil
-        model.selectThreadProvider("codex_chatgpt")
-        showRoutingPopover = false
+      let codexModels = model.codexChatgptStatus?.models ?? []
+      if codexModels.isEmpty {
+        routingMenuItem(
+          title: "ChatGPT · Codex",
+          isSelected: model.selectedProvider == "codex_chatgpt"
+        ) {
+          oneOffModelOverride = nil
+          model.selectThreadProvider("codex_chatgpt")
+          showRoutingPopover = false
+        }
+      } else {
+        ForEach(codexModels) { codexModel in
+          let selected =
+            model.selectedProvider == "codex_chatgpt"
+            && (oneOffModelOverride == codexModel.id
+              || (oneOffModelOverride == nil && codexModel.isDefault))
+          routingMenuItem(
+            title: "Codex · \(codexModel.displayName)",
+            isSelected: selected
+          ) {
+            model.selectThreadProvider("codex_chatgpt")
+            oneOffModelOverride = codexModel.id
+            showRoutingPopover = false
+          }
+        }
       }
 
       if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {

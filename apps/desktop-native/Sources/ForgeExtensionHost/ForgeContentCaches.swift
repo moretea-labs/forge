@@ -105,12 +105,57 @@ public final class ForgeInlineMarkdownCache {
 
   private static let cjkFlankingRegex = try? NSRegularExpression(
     pattern: #"([：，。、；！？）】」》”’])\*\*(?=[^\s\*：，。、；！？）】」》”’])"#)
+  private static let paddedBoldRegex = try? NSRegularExpression(
+    pattern: #"\*\*[ \t]+([^\*\n]+?)[ \t]*\*\*|\*\*([^\*\n]+?)[ \t]+\*\*"#)
 
   public static func normalizeCJKFlanking(_ source: String) -> String {
-    guard source.contains("**"), let regex = Self.cjkFlankingRegex else { return source }
-    let nsRange = NSRange(source.startIndex..<source.endIndex, in: source)
+    guard source.contains("**") else { return source }
+    let trimmed = Self.trimBoldInnerSpacesOutsideCode(source)
+    guard let regex = Self.cjkFlankingRegex else { return trimmed }
+    let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
     return regex.stringByReplacingMatches(
-      in: source, options: [], range: nsRange, withTemplate: "$1** ")
+      in: trimmed, options: [], range: nsRange, withTemplate: "$1** ")
+  }
+
+  private static func trimBoldInnerSpacesOutsideCode(_ source: String) -> String {
+    guard let regex = Self.paddedBoldRegex else { return source }
+    var result = ""
+    var inCode = false
+    var segmentStart = source.startIndex
+    var index = source.startIndex
+    while index < source.endIndex {
+      if source[index] == "`" {
+        let segment = String(source[segmentStart..<index])
+        result += inCode ? segment : Self.trimBoldMatches(in: segment, regex: regex)
+        result.append("`")
+        inCode.toggle()
+        index = source.index(after: index)
+        segmentStart = index
+      } else {
+        index = source.index(after: index)
+      }
+    }
+    if segmentStart < source.endIndex {
+      let segment = String(source[segmentStart...])
+      result += inCode ? segment : Self.trimBoldMatches(in: segment, regex: regex)
+    }
+    return result
+  }
+
+  private static func trimBoldMatches(in segment: String, regex: NSRegularExpression) -> String {
+    guard segment.contains("**") else { return segment }
+    let ns = segment as NSString
+    let matches = regex.matches(in: segment, range: NSRange(location: 0, length: ns.length))
+    guard !matches.isEmpty else { return segment }
+    let mutable = NSMutableString(string: segment)
+    for match in matches.reversed() {
+      let captureRange = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
+      guard captureRange.location != NSNotFound else { continue }
+      let inner = ns.substring(with: captureRange).trimmingCharacters(in: .whitespaces)
+      guard !inner.isEmpty else { continue }
+      mutable.replaceCharacters(in: match.range, with: "**\(inner)**")
+    }
+    return mutable as String
   }
 
   public func attributedString(for source: String) -> AttributedString? {

@@ -155,13 +155,7 @@ struct KnowledgeWorkspaceDetailPane: View {
               ? L10n.t("extension.renderer.copiedCheckmark")
               : L10n.t("agentMessageRow.copy")
           ) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(detail.memory.canonicalText, forType: .string)
-            copiedMemoryId = detail.memory.id
-            Task {
-              try? await Task.sleep(for: .seconds(1.5))
-              if copiedMemoryId == detail.memory.id { copiedMemoryId = nil }
-            }
+            copyMemoryToPasteboard()
           }
           .buttonStyle(.forgeSecondary)
 
@@ -185,5 +179,16 @@ struct KnowledgeWorkspaceDetailPane: View {
       .padding(.vertical, 18)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func copyMemoryToPasteboard() {
+    let memoryId = detail.memory.id
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(detail.memory.canonicalText, forType: .string)
+    copiedMemoryId = memoryId
+    Task {
+      try? await Task.sleep(for: .seconds(1.5))
+      if copiedMemoryId == memoryId { copiedMemoryId = nil }
+    }
   }
 }

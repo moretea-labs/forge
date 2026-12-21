@@ -495,4 +495,17 @@ extension NativeWorkspace {
     return ordered
   }
 
+  func clearStalePendingClientTurn() {
+    guard let id = selectedThreadId,
+      !executionRegistry.isRunning(threadId: id),
+      let idx = threads.firstIndex(where: { $0.id == id }),
+      threads[idx].pendingClientTurn != nil
+    else { return }
+    threads[idx].pendingClientTurn = nil
+    threads[idx].updatedAt = Date()
+    dirtyThreadIds.insert(id)
+    error = nil
+    persist()
+  }
+
 }

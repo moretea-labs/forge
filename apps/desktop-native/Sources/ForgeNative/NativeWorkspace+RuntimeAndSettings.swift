@@ -242,6 +242,7 @@ extension NativeWorkspace {
       return ApiProviderProfileDetail(
         id: id, providerId: providerId, label: label, endpoint: endpoint, model: model,
         apiProtocol: apiProtocol, credentialRef: row["credentialRef"] as? String,
+        authOptional: row["authOptional"] as? Bool == true,
         hasKey: row["hasKey"] as? Bool == true,
         endpointReady: row["endpointReady"] as? Bool == true
       )
@@ -322,6 +323,7 @@ extension NativeWorkspace {
           "endpoint": profile.endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
           "model": profile.model.trimmingCharacters(in: .whitespacesAndNewlines),
           "apiProtocol": profile.apiProtocol,
+          "authOptional": profile.authOptional,
         ]
         if let credentialRef = profile.credentialRef, !credentialRef.isEmpty {
           row["credentialRef"] = credentialRef
@@ -359,6 +361,124 @@ extension NativeWorkspace {
     }
   }
 
+
+  func saveApiProviderProfile(
+    editingProfileId: String? = nil,
+    label: String,
+    endpoint: String,
+    model modelName: String,
+    apiProtocol: String,
+    apiKey: String? = nil,
+    existingCredentialRef: String? = nil,
+    authOptional: Bool = false,
+    setAsDefault: Bool = true
+  ) async -> (profile: ApiProviderProfileDetail?, error: String?) {
+    let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedEndpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedModel = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let canonicalProto = ApiProviderConfigHelpers.canonicalProtocol(apiProtocol)
+
+    guard !trimmedEndpoint.isEmpty, !trimmedModel.isEmpty else {
+      return (nil, L10n.t("botProviderSetup.missingEndpointOrModel"))
+    }
+    let resolvedLabel = trimmedLabel.isEmpty ? trimmedModel : trimmedLabel
+    let isLocalOrPrivate = ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(trimmedEndpoint)
+
+    var resolvedCredentialRef = existingCredentialRef?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if resolvedCredentialRef?.isEmpty == true { resolvedCredentialRef = nil }
+
+    if !trimmedKey.isEmpty {
+      guard
+        let createdRef = await createManagedApiCredential(
+          endpoint: trimmedEndpoint,
+          label: resolvedLabel,
+          secret: trimmedKey
+        )
+      else {
+        return (nil, self.error ?? L10n.t("settings.managedKeys.createFailed"))
+      }
+      resolvedCredentialRef = createdRef
+    } else if !isLocalOrPrivate, !authOptional, resolvedCredentialRef == nil, setAsDefault {
+      return (nil, L10n.t("workspace.runtime.remoteProfileKeyRequired"))
+    }
+
+    let existingProfiles = localApiSettings?.profiles ?? []
+    let existingIds = Set(existingProfiles.map(\.id))
+    let profileId: String
+    if let editingId = editingProfileId, existingIds.contains(editingId) {
+      profileId = editingId
+    } else {
+      profileId = ApiProviderConfigHelpers.sanitizedProfileId(
+        from: resolvedLabel,
+        existingIds: existingIds
+      )
+    }
+
+    let updatedProfile = ApiProviderProfileDetail(
+      id: profileId,
+      providerId: "api:\(profileId)",
+      label: resolvedLabel,
+      endpoint: trimmedEndpoint,
+      model: trimmedModel,
+      apiProtocol: canonicalProto,
+      credentialRef: resolvedCredentialRef,
+      authOptional: authOptional,
+      hasKey: resolvedCredentialRef != nil,
+      endpointReady: isLocalOrPrivate || authOptional || resolvedCredentialRef != nil
+    )
+
+    var nextProfiles = existingProfiles
+    if let existingIndex = nextProfiles.firstIndex(where: { $0.id == profileId }) {
+      nextProfiles[existingIndex] = updatedProfile
+    } else {
+      nextProfiles.append(updatedProfile)
+    }
+
+    let fallbackDefault =
+      localApiSettings?.defaultProvider
+      ?? (codexChatgptStatus?.signedIn == true ? "codex_chatgpt" : "api")
+    let targetDefault = setAsDefault ? updatedProfile.providerId : fallbackDefault
+
+    let ok = await saveLocalApiSettings(defaultProvider: targetDefault, profiles: nextProfiles)
+    if ok {
+      let saved = localApiSettings?.profiles.first(where: { $0.id == profileId }) ?? updatedProfile
+      return (saved, nil)
+    }
+    return (nil, self.error ?? L10n.t("botSystemCard.saveModelConfigFailed"))
+  }
+
+  func deleteApiProviderProfile(profileId: String) async -> Bool {
+    let existingProfiles = localApiSettings?.profiles ?? []
+    let deletedCredentialRef = existingProfiles
+      .first(where: { $0.id == profileId })?
+      .credentialRef?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let remaining = existingProfiles.filter { $0.id != profileId }
+    let currentDefault = localApiSettings?.defaultProvider ?? "api"
+    let nextDefault: String
+    if currentDefault == "api:\(profileId)" {
+      if codexChatgptStatus?.signedIn == true {
+        nextDefault = "codex_chatgpt"
+      } else if let readyFallback = remaining.first(where: { $0.endpointReady }) {
+        nextDefault = readyFallback.providerId
+      } else {
+        nextDefault = "api"
+      }
+    } else {
+      nextDefault = currentDefault
+    }
+    let ok = await saveLocalApiSettings(defaultProvider: nextDefault, profiles: remaining)
+    if ok,
+      let ref = deletedCredentialRef,
+      !ref.isEmpty,
+      !remaining.contains(where: { $0.credentialRef == ref })
+    {
+      _ = await deleteManagedApiCredential(ref)
+    }
+    return ok
+  }
+
   func reloadManagedApiCredentials() async throws {
     let value = try await ForgeBridge.request(
       "managed_api_credential_control", ["operation": "list"])
@@ -366,7 +486,11 @@ extension NativeWorkspace {
     managedApiCredentials = rows.compactMap(Self.managedCredentialDetail)
   }
 
-  func createManagedApiCredential(endpoint: String, label: String? = nil) async -> String? {
+  func createManagedApiCredential(
+    endpoint: String,
+    label: String? = nil,
+    secret: String? = nil
+  ) async -> String? {
     guard !settingsLoading else { return nil }
     invalidateWorkspaceRefreshRequests()
     settingsLoading = true
@@ -378,6 +502,9 @@ extension NativeWorkspace {
       ]
       if let label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         arguments["label"] = label.trimmingCharacters(in: .whitespacesAndNewlines)
+      }
+      if let secret, !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        arguments["secret"] = secret.trimmingCharacters(in: .whitespacesAndNewlines)
       }
       let created = try await ForgeBridge.request("managed_api_credential_control", arguments)
       guard let credentialRef = created["credentialRef"] as? String else {

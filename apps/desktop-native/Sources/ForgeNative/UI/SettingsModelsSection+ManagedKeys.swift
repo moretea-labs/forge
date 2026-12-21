@@ -1,7 +1,18 @@
 import SwiftUI
 
-extension SettingsModelsSection {
-  var managedApiKeysSection: some View {
+/// Managed API keys vault section extracted as a standalone view so its @State stays private.
+struct SettingsManagedApiKeysSection: View {
+  let model: NativeWorkspace
+  @ObservedObject var settingsStore: SettingsWorkspaceStore
+  @Environment(\.forgeTheme) private var theme
+
+  @State private var managedKeyNotice: (text: String, isError: Bool)?
+  @State private var newKeyEndpoint = ""
+  @State private var newKeyLabel = ""
+  @State private var newKeySecret = ""
+  @State private var showNewKeyForm = false
+
+  var body: some View {
       ForgeOpenSection(
         L10n.t("settings.managedKeys.title"),
         subtitle: L10n.t("settings.managedKeys.sectionSubtitle"),
@@ -18,7 +29,7 @@ extension SettingsModelsSection {
         if let notice = managedKeyNotice {
           HStack(spacing: 8) {
             ForgeIcon(
-              systemName: notice.isError ? "exclamationmark.triangle" : "checkmark.circle",
+              notice.isError ? .alertTriangle : .checkCircle,
               size: 11.5
             )
             .foregroundStyle(
@@ -39,11 +50,11 @@ extension SettingsModelsSection {
         }
 
         if showNewKeyForm {
-          VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+          VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
               TextField(L10n.t("settings.managedKeys.endpointPlaceholder"), text: $newKeyEndpoint)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.system(size: 12, design: .monospaced))
                 .padding(.horizontal, 10)
                 .frame(height: 30)
                 .background(
@@ -54,23 +65,37 @@ extension SettingsModelsSection {
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .padding(.horizontal, 10)
-                .frame(width: 180, height: 30)
+                .frame(width: 170, height: 30)
+                .background(
+                  theme.surfaces.input.color,
+                  in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+
+            HStack(spacing: 8) {
+              SecureField(L10n.t("settings.managedKeys.secretPlaceholder"), text: $newKeySecret)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, design: .monospaced))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
                 .background(
                   theme.surfaces.input.color,
                   in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
               Button(L10n.t("settings.managedKeys.createAndAuthorize")) {
                 let ep = newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                let secret = newKeySecret.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !ep.isEmpty else { return }
                 managedKeyNotice = nil
                 Task {
                   if let ref = await model.createManagedApiCredential(
                     endpoint: ep,
-                    label: newKeyLabel.isEmpty ? nil : newKeyLabel
+                    label: newKeyLabel.isEmpty ? nil : newKeyLabel,
+                    secret: secret.isEmpty ? nil : secret
                   ) {
                     managedKeyNotice = (L10n.t("settings.managedKeys.createdSuccess", "\(ref)"), false)
                     newKeyEndpoint = ""
                     newKeyLabel = ""
+                    newKeySecret = ""
                     showNewKeyForm = false
                   } else {
                     managedKeyNotice = (model.error ?? L10n.t("settings.managedKeys.createFailed"), true)

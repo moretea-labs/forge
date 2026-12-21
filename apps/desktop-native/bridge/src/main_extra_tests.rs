@@ -669,14 +669,17 @@ fn deleting_managed_credential_clears_all_profile_references_and_default_provide
 
 #[test]
 fn api_endpoint_readiness_requires_key_only_for_remote_endpoints() {
-    assert!(local_api_endpoint_ready("http://127.0.0.1:11434/v1", false));
-    assert!(local_api_endpoint_ready("http://[::1]:11434/v1", false));
-    assert!(local_api_endpoint_ready("https://api.example.com/v1", true));
+    assert!(local_api_endpoint_ready("http://127.0.0.1:11434/v1", false, false));
+    assert!(local_api_endpoint_ready("http://[::1]:11434/v1", false, false));
+    assert!(local_api_endpoint_ready("https://api.example.com/v1", true, false));
     assert!(!local_api_endpoint_ready(
         "https://api.example.com/v1",
+        false,
         false
     ));
-    assert!(!local_api_endpoint_ready("http://api.example.com/v1", true));
+    assert!(!local_api_endpoint_ready("http://api.example.com/v1", true, false));
+    assert!(local_api_endpoint_ready("http://192.168.1.10:11434/v1", false, false));
+    assert!(local_api_endpoint_ready("https://api.example.com/v1", false, true));
 }
 
 #[test]
@@ -790,4 +793,64 @@ fn restart_runtime_requires_and_transmits_the_exact_active_authority_fence() {
         recovery_mutation_arguments(&missing, "restart-runtime").unwrap_err(),
         "FORGE_DESKTOP_RECOVERY_ACTIVE_RELEASE_UNAVAILABLE"
     );
+}
+
+#[test]
+fn validate_provided_credential_secret_trims_and_rejects_invalid() {
+    assert_eq!(
+        validate_provided_credential_secret("  sk-test-12345  ").unwrap(),
+        "sk-test-12345"
+    );
+    assert!(validate_provided_credential_secret("   ").is_err());
+    assert!(validate_provided_credential_secret("sk-bad\nkey").is_err());
+    assert!(validate_provided_credential_secret(&"a".repeat(8193)).is_err());
+}
+
+
+#[test]
+fn steer_queue_enqueues_validates_and_drains_in_order() {
+    let queue = new_local_api_steer_queue();
+    assert!(enqueue_steer_message(&queue, "   ").is_err());
+    assert_eq!(enqueue_steer_message(&queue, "  Switch to read-only check  ").unwrap(), 1);
+    assert_eq!(enqueue_steer_message(&queue, "Focus on auth.rs").unwrap(), 2);
+    let drained = drain_steer_messages(&queue);
+    assert_eq!(drained, vec!["Switch to read-only check", "Focus on auth.rs"]);
+    assert!(drain_steer_messages(&queue).is_empty());
+}
+
+#[test]
+fn fold_older_tool_results_preserves_latest_round_and_folds_old_large_outputs() {
+    let big_old = serde_json::json!({
+        "ok": true,
+        "result": {
+            "status": "succeeded",
+            "exitCode": 0,
+            "path": "src/main.rs",
+            "stdout": "x".repeat(2500)
+        }
+    }).to_string();
+    let big_latest = serde_json::json!({
+        "ok": true,
+        "result": {
+            "status": "succeeded",
+            "stdout": "y".repeat(2500)
+        }
+    }).to_string();
+    let mut history = vec![
+        serde_json::json!({ "role": "user", "content": "Investigate" }),
+        serde_json::json!({ "role": "assistant", "content": "Checking" }),
+        serde_json::json!({ "role": "tool", "tool_call_id": "old-1", "content": big_old }),
+        serde_json::json!({ "role": "assistant", "content": "Now checking latest" }),
+        serde_json::json!({ "role": "tool", "tool_call_id": "new-1", "content": big_latest }),
+    ];
+    assert!(fold_older_tool_results(&mut history));
+    let old_text = history[2]["content"].as_str().unwrap();
+    assert!(old_text.starts_with("[folded older tool result:"));
+    assert!(old_text.contains("ok=true"));
+    assert!(old_text.contains("status=succeeded"));
+    assert!(old_text.contains("exitCode=0"));
+    assert!(old_text.contains("path=src/main.rs"));
+    let latest_text = history[4]["content"].as_str().unwrap();
+    assert!(!latest_text.starts_with("[folded older tool result:"));
+    assert_eq!(latest_text, big_latest);
 }

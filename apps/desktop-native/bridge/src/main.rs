@@ -370,6 +370,7 @@ fn main() -> std::process::ExitCode {
             local_api_config::managed_api_credential_control,
             local_api_turn::send_local_api_conversation,
             llm_stream::cancel_local_api_conversation,
+            llm_stream::steer_local_api_conversation,
             agent_extensions::read_connection_status,
             agent_extensions::configure_initial_connection,
             agent_extensions::repair_connection,

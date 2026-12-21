@@ -39,13 +39,35 @@ extension NativeWorkspace {
   }
 
   static func parseCodexChatgptStatus(_ raw: [String: Any]) -> CodexChatgptStatus {
-    CodexChatgptStatus(
+    let rawModels = raw["models"] as? [[String: Any]] ?? []
+    let models = rawModels.compactMap { entry -> CodexModelOption? in
+      guard let id = (entry["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !id.isEmpty
+      else { return nil }
+      let displayName = (entry["displayName"] as? String)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let isDefault = entry["isDefault"] as? Bool == true
+      return CodexModelOption(
+        id: id,
+        displayName: (displayName?.isEmpty == false ? displayName! : id),
+        isDefault: isDefault
+      )
+    }
+    return CodexChatgptStatus(
       installed: raw["installed"] as? Bool == true,
       signedIn: raw["signedIn"] as? Bool == true,
       accountType: raw["accountType"] as? String,
       email: raw["email"] as? String,
       planType: raw["planType"] as? String,
-      executable: raw["executable"] as? String
+      executable: raw["executable"] as? String,
+      models: models,
+      defaultModel: {
+        guard let value = (raw["defaultModel"] as? String)?
+          .trimmingCharacters(in: .whitespacesAndNewlines),
+          !value.isEmpty
+        else { return nil }
+        return value
+      }()
     )
   }
 

@@ -125,8 +125,7 @@ struct BotChatView: View {
                 waitingDecisionTasks: currentWaitingDecisionTasks,
                 onSelectStarter: { model.draft = $0 },
                 onSendStarter: { prompt in
-                  model.draft = prompt
-                  Task { await model.sendOrAppendInBot() }
+                  sendPromptInBot(prompt)
                 },
                 onQuoteDecisionCard: { card in
                   let req = card.primaryRequest
@@ -441,7 +440,7 @@ struct BotChatView: View {
                     scrollToStreamTail(proxy)
                   }
                   if !model.activePendingBotFollowUps.isEmpty {
-                    Task { await model.drainNextBotFollowUpIfReady() }
+                    drainFollowUpIfReady()
                   }
                 }
               }
@@ -500,8 +499,7 @@ struct BotChatView: View {
             manifest: extensionHost.componentsByID[entry.id],
             onAskBotRepair: { prompt in
               previewingComponent = nil
-              model.draft = prompt
-              Task { await model.sendOrAppendInBot() }
+              sendPromptInBot(prompt)
             }
           )
         }
@@ -564,5 +562,14 @@ struct BotChatView: View {
       onChooseContextFiles: onChooseContextFiles,
       onChooseImages: onChooseImages
     )
+  }
+
+  private func sendPromptInBot(_ prompt: String) {
+    model.draft = prompt
+    Task { await model.sendOrAppendInBot() }
+  }
+
+  private func drainFollowUpIfReady() {
+    Task { await model.drainNextBotFollowUpIfReady() }
   }
 }

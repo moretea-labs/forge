@@ -99,6 +99,8 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
                 "email": Value::Null,
                 "planType": Value::Null,
                 "executable": Value::Null,
+                "models": [],
+                "defaultModel": Value::Null,
             }));
         }
     };
@@ -131,6 +133,8 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
                 "email": Value::Null,
                 "planType": Value::Null,
                 "executable": codex_bin,
+                "models": [],
+                "defaultModel": Value::Null,
             }));
         }
     }
@@ -153,6 +157,8 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
                 "email": Value::Null,
                 "planType": Value::Null,
                 "executable": codex_bin,
+                "models": [],
+                "defaultModel": Value::Null,
             }));
         }
     };
@@ -203,6 +209,47 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
                 let email = account.get("email").and_then(Value::as_str).map(str::to_owned);
                 let plan_type = account.get("planType").and_then(Value::as_str).map(str::to_owned);
                 let signed_in = acct_type.as_deref() == Some("chatgpt");
+                let mut models_out: Vec<Value> = Vec::new();
+                let mut default_model: Option<String> = None;
+                if signed_in {
+                    if let Ok(list_req) = serde_json::to_string(&json!({
+                        "id": 3,
+                        "method": "model/list",
+                        "params": { "limit": 50 }
+                    })) {
+                        if stdin.write_all(format!("{list_req}\n").as_bytes()).await.is_ok()
+                            && stdin.flush().await.is_ok()
+                        {
+                            while let Ok(Some(ml_line)) = lines.next_line().await {
+                                if ml_line.trim().is_empty() { continue; }
+                                let Ok(ml_msg) = serde_json::from_str::<Value>(&ml_line) else { continue; };
+                                if ml_msg.get("id").and_then(Value::as_u64) == Some(3) && ml_msg.get("method").is_none() {
+                                    if let Some(items) = ml_msg.pointer("/result/data").and_then(Value::as_array) {
+                                        for item in items {
+                                            let Some(id) = item.get("id").or_else(|| item.get("model")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                                                continue;
+                                            };
+                                            let display_name = item.get("displayName").or_else(|| item.get("name")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(id);
+                                            let is_default = item.get("isDefault").and_then(Value::as_bool) == Some(true);
+                                            if is_default && default_model.is_none() {
+                                                default_model = Some(id.to_string());
+                                            }
+                                            models_out.push(json!({
+                                                "id": id,
+                                                "displayName": display_name,
+                                                "isDefault": is_default,
+                                            }));
+                                        }
+                                        if default_model.is_none() {
+                                            default_model = models_out.first().and_then(|m| m.get("id")).and_then(Value::as_str).map(str::to_string);
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
                 return Ok(json!({
                     "installed": true,
                     "signedIn": signed_in,
@@ -210,6 +257,8 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
                     "email": email,
                     "planType": plan_type,
                     "executable": codex_bin,
+                    "models": models_out,
+                    "defaultModel": default_model,
                 }));
             }
         }
@@ -231,6 +280,8 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
             "email": Value::Null,
             "planType": Value::Null,
             "executable": codex_bin,
+            "models": [],
+            "defaultModel": Value::Null,
         })),
         Ok(Err(err)) => Err(err),
         Err(_) => Err("FORGE_DESKTOP_CODEX_STATUS_TIMEOUT".to_string()),
@@ -289,7 +340,19 @@ pub(crate) async fn login_codex_chatgpt() -> Result<Value, String> {
     read_codex_chatgpt_status().await
 }
 
+#[cfg(test)]
 pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
+    host: &H, history: &[Value], system_instruction: &str, available_tools: &[Value],
+    local_tool_session: &mut Option<LocalToolSession>, repo_id: Option<String>,
+    checkout_id: Option<String>, conversation_id: String, repository_effect_access: bool,
+    allow_bot_effects: bool, cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Value, String> {
+    run_codex_chatgpt_turn_with_model(host, history, system_instruction, available_tools,
+        local_tool_session, repo_id, checkout_id, conversation_id, repository_effect_access,
+        allow_bot_effects, cancel_receiver, None).await
+}
+
+pub(crate) async fn run_codex_chatgpt_turn_with_model<H: LocalApiHost + Sync>(
     host: &H,
     history: &[Value],
     system_instruction: &str,
@@ -300,6 +363,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     conversation_id: String,
     repository_effect_access: bool, allow_bot_effects: bool,
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
+    requested_model: Option<&str>,
 ) -> Result<Value, String> {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -569,8 +633,11 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         "sandbox": "read-only",
         "developerInstructions": developer_instructions,
     });
-    if let Some(ref model_id) = default_model {
-        thread_params["model"] = Value::String(model_id.clone());
+    let selected_model = requested_model.map(str::trim)
+        .filter(|model| !model.is_empty() && *model != "codex-chatgpt")
+        .or(default_model.as_deref());
+    if let Some(model_id) = selected_model {
+        thread_params["model"] = Value::String(model_id.to_string());
     }
     if !dynamic_tools.is_empty() {
         thread_params["dynamicTools"] = Value::Array(dynamic_tools);

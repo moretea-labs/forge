@@ -213,8 +213,33 @@ struct ApiProviderProfileDetail: Identifiable, Equatable {
   let model: String
   let apiProtocol: String
   let credentialRef: String?
+  let authOptional: Bool
   let hasKey: Bool
   let endpointReady: Bool
+
+  init(
+    id: String,
+    providerId: String,
+    label: String,
+    endpoint: String,
+    model: String,
+    apiProtocol: String,
+    credentialRef: String? = nil,
+    authOptional: Bool = false,
+    hasKey: Bool,
+    endpointReady: Bool
+  ) {
+    self.id = id
+    self.providerId = providerId
+    self.label = label
+    self.endpoint = endpoint
+    self.model = model
+    self.apiProtocol = apiProtocol
+    self.credentialRef = credentialRef
+    self.authOptional = authOptional
+    self.hasKey = hasKey
+    self.endpointReady = endpointReady
+  }
 }
 
 struct LocalApiSettingsDetail {

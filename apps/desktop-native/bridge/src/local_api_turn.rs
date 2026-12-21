@@ -1,5 +1,6 @@
 use super::*;
 
+#[allow(dead_code)]
 pub(crate) async fn run_local_api_turn<H: LocalApiHost + Sync>(
     host: &H,
     messages: Vec<Value>,
@@ -12,10 +13,30 @@ pub(crate) async fn run_local_api_turn<H: LocalApiHost + Sync>(
     allow_bot_effects: bool,
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
-    run_local_api_turn_with_effects(
+    run_local_api_turn_with_effects_and_steer(
         host, local_api_config()?, messages, repo_id, checkout_id, conversation_id,
         provider_override, model_override, repository_effect_access, allow_bot_effects,
-        cancel_receiver,
+        cancel_receiver, None,
+    ).await
+}
+
+pub(crate) async fn run_local_api_turn_with_steer<H: LocalApiHost + Sync>(
+    host: &H,
+    messages: Vec<Value>,
+    repo_id: Option<String>,
+    checkout_id: Option<String>,
+    conversation_id: String,
+    provider_override: Option<String>,
+    model_override: Option<String>,
+    repository_effect_access: bool,
+    allow_bot_effects: bool,
+    cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
+    steer_queue: Option<&LocalApiSteerQueue>,
+) -> Result<Value, String> {
+    run_local_api_turn_with_effects_and_steer(
+        host, local_api_config()?, messages, repo_id, checkout_id, conversation_id,
+        provider_override, model_override, repository_effect_access, allow_bot_effects,
+        cancel_receiver, steer_queue,
     ).await
 }
 
@@ -32,13 +53,15 @@ pub(crate) async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
     repository_effect_access: bool,
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
-    run_local_api_turn_with_effects(
+    run_local_api_turn_with_effects_and_steer(
         host, config, messages, repo_id, checkout_id, conversation_id,
         provider_override, model_override, repository_effect_access, repository_effect_access,
-        cancel_receiver,
+        cancel_receiver, None,
     ).await
 }
 
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
     host: &H,
     config: Value,
@@ -51,6 +74,27 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
     repository_effect_access: bool,
     allow_bot_effects: bool,
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Value, String> {
+    run_local_api_turn_with_effects_and_steer(
+        host, config, messages, repo_id, checkout_id, conversation_id,
+        provider_override, model_override, repository_effect_access, allow_bot_effects,
+        cancel_receiver, None,
+    ).await
+}
+
+pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + Sync>(
+    host: &H,
+    config: Value,
+    messages: Vec<Value>,
+    repo_id: Option<String>,
+    checkout_id: Option<String>,
+    conversation_id: String,
+    provider_override: Option<String>,
+    model_override: Option<String>,
+    repository_effect_access: bool,
+    allow_bot_effects: bool,
+    cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
+    steer_queue: Option<&LocalApiSteerQueue>,
 ) -> Result<Value, String> {
     // The saved default only selects new conversations. Existing threads carry
     // a stable provider/profile identity so editing defaults cannot redirect them.
@@ -76,24 +120,27 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
         let protocol = profile.get("apiProtocol").and_then(Value::as_str).unwrap_or("openai");
         let endpoint_url = reqwest::Url::parse(&endpoint)
             .map_err(|_| "FORGE_DESKTOP_API_ENDPOINT_INVALID")?;
-        let local = matches!(
-            endpoint_url.host_str().unwrap_or(""),
-            "localhost" | "127.0.0.1" | "[::1]"
-        );
-        let key = if local {
-            None
-        } else {
-            let credential_ref = profile.get("credentialRef").and_then(Value::as_str)
-                .filter(|value| valid_managed_credential_ref(value))
-                .ok_or("FORGE_DESKTOP_CREDENTIAL_REF_REQUIRED")?;
+        let auth_optional = profile.get("authOptional").and_then(Value::as_bool).unwrap_or(false);
+        let local = is_local_or_private_host(endpoint_url.host_str().unwrap_or(""));
+        let key = if let Some(credential_ref) = profile
+            .get("credentialRef")
+            .and_then(Value::as_str)
+            .filter(|value| valid_managed_credential_ref(value))
+        {
             managed_credential_matches_endpoint(credential_ref, &endpoint)?;
             let authorization = credential_authorization_status(credential_ref, &endpoint).await?;
             if authorization.get("authorized").and_then(Value::as_bool) != Some(true) {
                 return Err("FORGE_DESKTOP_CREDENTIAL_USE_NOT_AUTHORIZED".into());
             }
             read_managed_api_credential_secret(credential_ref)?
+        } else if local || auth_optional {
+            None
+        } else {
+            return Err("FORGE_DESKTOP_CREDENTIAL_REF_REQUIRED".into());
         };
-        if key.is_none() && !local { return Err("FORGE_DESKTOP_API_KEY_MISSING".into()); }
+        if key.is_none() && !local && !auth_optional {
+            return Err("FORGE_DESKTOP_API_KEY_MISSING".into());
+        }
         let configured_model = profile.get("model").and_then(Value::as_str).unwrap_or("").to_string();
     let model = model_override.as_deref().unwrap_or(&configured_model).trim();
     if model.is_empty() || model.len() > 120 {
@@ -168,7 +215,7 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
     );
     compact_local_api_history(&mut history);
     if is_codex_chatgpt {
-        return run_codex_chatgpt_turn(
+        return run_codex_chatgpt_turn_with_model(
             host,
             &history,
             &system_instruction,
@@ -180,6 +227,7 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
             repository_effect_access,
             allow_bot_effects,
             cancel_receiver,
+            model_override.as_deref(),
         ).await;
     }
     let mut tool_events: Vec<Value> = Vec::new();
@@ -192,6 +240,23 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
     let mut provider_timings = LocalProviderTimingTotals::default();
     let mut token_totals = LocalTokenTotals::default();
     for round in 0..LOCAL_API_TOOL_ROUNDS {
+        if round > 0 {
+            if let Some(queue) = steer_queue {
+                let steers = drain_steer_messages(queue);
+                if !steers.is_empty() {
+                    let count = steers.len();
+                    for msg in steers {
+                        history.push(json!({ "role": "user", "content": msg }));
+                    }
+                    host.emit_model_progress(json!({
+                        "conversationId": conversation_id,
+                        "kind": "steer_applied",
+                        "count": count,
+                        "round": round + 1,
+                    }));
+                }
+            }
+        }
         compact_local_api_history(&mut history);
         if *cancel_receiver.borrow() {
             return Err(contextualize_api_turn_error(
@@ -309,6 +374,23 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                         "Source edits were applied, but no successful focused test/build/check receipt was recorded. Use run_command for an appropriate verification. git diff --check only checks whitespace and is not sufficient. If verification fails, inspect and repair; if no applicable check exists, state that validation is incomplete. Do not claim verified completion without a successful receipt."}));
                     continue;
                 }
+                if let Some(queue) = steer_queue {
+                    let steers = drain_steer_messages(queue);
+                    if !steers.is_empty() {
+                        let count = steers.len();
+                        history.push(json!({ "role": "assistant", "content": blocks }));
+                        for msg in steers {
+                            history.push(json!({ "role": "user", "content": msg }));
+                        }
+                        host.emit_model_progress(json!({
+                            "conversationId": conversation_id,
+                            "kind": "steer_applied",
+                            "count": count,
+                            "round": round + 1,
+                        }));
+                        continue;
+                    }
+                }
                 return Ok(with_local_turn_receipts(
                     attach_bot_requirement_admission(
                         json!({ "output": text, "toolActivityCount": total_calls, "toolEvents": tool_events }),
@@ -354,6 +436,23 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
                     history.push(json!({"role":"user","content":
                         "Source edits were applied, but no successful focused test/build/check receipt was recorded. Use run_command for an appropriate verification. git diff --check only checks whitespace and is not sufficient. If verification fails, inspect and repair; if no applicable check exists, state that validation is incomplete. Do not claim verified completion without a successful receipt."}));
                     continue;
+                }
+                if let Some(queue) = steer_queue {
+                    let steers = drain_steer_messages(queue);
+                    if !steers.is_empty() {
+                        let count = steers.len();
+                        history.push(message);
+                        for msg in steers {
+                            history.push(json!({ "role": "user", "content": msg }));
+                        }
+                        host.emit_model_progress(json!({
+                            "conversationId": conversation_id,
+                            "kind": "steer_applied",
+                            "count": count,
+                            "round": round + 1,
+                        }));
+                        continue;
+                    }
                 }
                 return Ok(with_local_turn_receipts(
                     attach_bot_requirement_admission(
@@ -565,13 +664,17 @@ pub(crate) async fn send_local_api_conversation(
     allow_effects: Option<bool>,
 ) -> Result<Value, String> {
     let (cancel_sender, mut cancel_receiver) = tokio::sync::watch::channel(false);
+    let steer_queue = new_local_api_steer_queue();
     {
         let registry = app.state::<LocalApiTurnRegistry>();
         let mut turns = registry.0.lock().map_err(|_| "FORGE_DESKTOP_API_TURN_REGISTRY_FAILED")?;
         if turns.contains_key(&conversation_id) {
             return Err("FORGE_DESKTOP_API_TURN_ALREADY_RUNNING".into());
         }
-        turns.insert(conversation_id.clone(), cancel_sender);
+        turns.insert(conversation_id.clone(), ActiveLocalApiTurn {
+            cancel_sender,
+            steer_queue: std::sync::Arc::clone(&steer_queue),
+        });
     }
     let _registration = LocalApiTurnRegistration {
         app:app.clone(), conversation_id:conversation_id.clone(),
@@ -585,9 +688,10 @@ pub(crate) async fn send_local_api_conversation(
         }
         let allow_bot_effects = allow_effects.unwrap_or(true);
         let repository_effect_access = resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref()).await?;
-        run_local_api_turn(
+        run_local_api_turn_with_steer(
             &host, messages, repo_id, checkout_id, conversation_id, Some(provider), None,
             repository_effect_access && allow_bot_effects, allow_bot_effects, &mut cancel_receiver,
+            Some(&steer_queue),
         ).await
     }.await;
     host.emit_model_progress(local_api_terminal_progress(&terminal_conversation_id, &result));

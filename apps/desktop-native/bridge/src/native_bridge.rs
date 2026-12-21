@@ -836,6 +836,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                     .map(str::to_owned),
                 args.get("label").and_then(Value::as_str).map(str::to_owned),
                 args.get("confirmAuthorization").and_then(Value::as_bool),
+                args.get("secret").and_then(Value::as_str).map(str::to_owned),
             )
             .await
         }

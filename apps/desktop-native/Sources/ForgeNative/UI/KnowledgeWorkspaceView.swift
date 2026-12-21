@@ -350,7 +350,7 @@ struct KnowledgeWorkspaceView: View {
             systemName: "arrow.clockwise",
             helpText: L10n.t("knowledgeWorkspace.refresh"),
             isLoading: knowledgeStore.loading
-          ) { Task { await runKnowledgeSearch() } }
+          ) { refreshKnowledge() }
         }
       },
       content: {
@@ -380,13 +380,7 @@ struct KnowledgeWorkspaceView: View {
             overview: knowledgeStore.overview,
             loading: knowledgeStore.overviewLoading,
             expanded: $knowledgeStore.overviewExpanded,
-            onRefresh: {
-              Task {
-                await knowledgeStore.loadMemoryOverview(
-                  repoId: model.repoId, checkoutId: model.checkoutId, forceRefresh: true
-                )
-              }
-            },
+            onRefresh: { refreshMemoryOverview() },
             onSelectSourceMemory: { memoryId in
               withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
                 selectedTag = nil
@@ -467,24 +461,7 @@ struct KnowledgeWorkspaceView: View {
                   markedStaleId: $markedStaleId,
                   onUseInBot: onUseInBot,
                   onReviseInBot: onReviseInBot,
-                  onMarkStale: { target in
-                    markingStaleId = target.memory.id
-                    knowledgeError = nil
-                    Task {
-                      let outcome = await knowledgeStore.markKnowledgeStale(
-                        target, repoId: model.repoId, checkoutId: model.checkoutId,
-                        refresh: { await runKnowledgeSearch() }
-                      )
-                      markingStaleId = nil
-                      if outcome.ok {
-                        markedStaleId = target.memory.id
-                        try? await Task.sleep(for: .seconds(2))
-                        if markedStaleId == target.memory.id { markedStaleId = nil }
-                      } else if let err = outcome.errorMessage, !err.isEmpty {
-                        knowledgeError = err
-                      }
-                    }
-                  }
+                  onMarkStale: { target in markMemoryStale(target) }
                 )
               }
             }
@@ -569,5 +546,36 @@ struct KnowledgeWorkspaceView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(32)
+  }
+
+  private func refreshKnowledge() {
+    Task { await runKnowledgeSearch() }
+  }
+
+  private func refreshMemoryOverview() {
+    Task {
+      await knowledgeStore.loadMemoryOverview(
+        repoId: model.repoId, checkoutId: model.checkoutId, forceRefresh: true
+      )
+    }
+  }
+
+  private func markMemoryStale(_ target: KnowledgeItemDetail) {
+    markingStaleId = target.memory.id
+    knowledgeError = nil
+    Task {
+      let outcome = await knowledgeStore.markKnowledgeStale(
+        target, repoId: model.repoId, checkoutId: model.checkoutId,
+        refresh: { await runKnowledgeSearch() }
+      )
+      markingStaleId = nil
+      if outcome.ok {
+        markedStaleId = target.memory.id
+        try? await Task.sleep(for: .seconds(2))
+        if markedStaleId == target.memory.id { markedStaleId = nil }
+      } else if let err = outcome.errorMessage, !err.isEmpty {
+        knowledgeError = err
+      }
+    }
   }
 }

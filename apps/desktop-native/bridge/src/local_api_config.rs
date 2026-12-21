@@ -69,6 +69,7 @@ pub(crate) fn normalize_api_profile(row: &Value) -> Result<Value, String> {
     }
     let credential_ref = row.get("credentialRef").and_then(Value::as_str)
         .map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+    let auth_optional = row.get("authOptional").and_then(Value::as_bool).unwrap_or(false);
     if let Some(ref credential_ref) = credential_ref {
         if !valid_managed_credential_ref(credential_ref) {
             return Err("FORGE_DESKTOP_CREDENTIAL_REF_INVALID".into());
@@ -82,6 +83,7 @@ pub(crate) fn normalize_api_profile(row: &Value) -> Result<Value, String> {
         "model": model,
         "apiProtocol": api_protocol,
         "credentialRef": credential_ref,
+        "authOptional": auth_optional,
     }))
 }
 
@@ -165,11 +167,43 @@ pub(crate) fn local_api_config() -> Result<Value, String> {
     normalize_local_api_config(value)
 }
 
+pub(crate) fn is_local_or_private_host(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    if matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1") || h.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<std::net::Ipv4Addr>() {
+        let octets = ip.octets();
+        return ip.is_loopback()
+            || ip.is_private()
+            || (octets[0] == 100 && (64..=127).contains(&octets[1]));
+    }
+    if let Ok(ip) = h.parse::<std::net::Ipv6Addr>() {
+        return ip.is_loopback();
+    }
+    false
+}
+
+pub(crate) fn is_local_or_private_endpoint(endpoint: &str) -> bool {
+    reqwest::Url::parse(endpoint.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(is_local_or_private_host))
+        .unwrap_or(false)
+}
+
+pub(crate) fn endpoint_origin_key(endpoint: &str) -> Option<String> {
+    let url = reqwest::Url::parse(endpoint.trim()).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    let scheme = url.scheme().to_ascii_lowercase();
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    Some(format!("{scheme}://{host}{port}"))
+}
+
 pub(crate) fn validated_local_api_endpoint(endpoint: &str) -> Result<String, String> {
     let url = reqwest::Url::parse(endpoint.trim()).map_err(|_| "FORGE_DESKTOP_API_ENDPOINT_INVALID")?;
     let host = url.host_str().ok_or("FORGE_DESKTOP_API_ENDPOINT_INVALID")?;
-    let loopback = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
-    if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+    let local_or_private = is_local_or_private_host(host);
+    if !(url.scheme() == "https" || (url.scheme() == "http" && local_or_private))
         || !url.username().is_empty() || url.password().is_some()
         || url.query().is_some() || url.fragment().is_some()
         || endpoint.len() > 500
@@ -340,14 +374,27 @@ pub(crate) fn managed_credential_metadata(row: &Value, has_secret: bool) -> Valu
     })
 }
 
-pub(crate) fn import_managed_api_credential(endpoint: String, label: Option<String>) -> Result<Value, String> {
+pub(crate) fn validate_provided_credential_secret(raw: &str) -> Result<String, String> {
+    let normalized = raw.trim().to_string();
+    if normalized.is_empty() || normalized.len() > 8192 || normalized.chars().any(|ch| ch.is_control()) {
+        return Err("FORGE_DESKTOP_CREDENTIAL_SECRET_INVALID".into());
+    }
+    Ok(normalized)
+}
+
+pub(crate) fn import_managed_api_credential(endpoint: String, label: Option<String>, direct_secret: Option<String>) -> Result<Value, String> {
     let endpoint = validated_local_api_endpoint(&endpoint)?;
     let label = label.unwrap_or_else(|| endpoint.clone()).trim().to_string();
     if label.is_empty() || label.len() > 120 { return Err("FORGE_DESKTOP_CREDENTIAL_LABEL_INVALID".into()); }
-    let secret = credential_from_clipboard()?;
+    let from_clipboard = direct_secret.as_deref().map(str::trim).unwrap_or("").is_empty();
+    let secret = if let Some(raw) = direct_secret.filter(|v| !v.trim().is_empty()) {
+        validate_provided_credential_secret(&raw)?
+    } else {
+        credential_from_clipboard()?
+    };
     let credential_ref = new_managed_credential_ref();
     let write_result = write_managed_api_credential_secret(&credential_ref, &secret);
-    let clear_result = clear_credential_clipboard();
+    let clear_result = if from_clipboard { clear_credential_clipboard() } else { Ok(()) };
     drop(secret);
     if let Err(error) = write_result { return Err(error); }
     if let Err(error) = clear_result {
@@ -371,15 +418,20 @@ pub(crate) fn import_managed_api_credential(endpoint: String, label: Option<Stri
     Ok(managed_credential_metadata(&row, true))
 }
 
-pub(crate) fn rotate_managed_api_credential(credential_ref: String) -> Result<Value, String> {
+pub(crate) fn rotate_managed_api_credential(credential_ref: String, direct_secret: Option<String>) -> Result<Value, String> {
     if !valid_managed_credential_ref(&credential_ref) { return Err("FORGE_DESKTOP_CREDENTIAL_REF_INVALID".into()); }
     let mut rows = load_managed_api_credential_registry()?;
     let index = rows.iter().position(|row| row.get("credentialRef").and_then(Value::as_str) == Some(credential_ref.as_str()))
         .ok_or("FORGE_DESKTOP_CREDENTIAL_NOT_FOUND")?;
     let previous = read_managed_api_credential_secret(&credential_ref)?;
-    let secret = credential_from_clipboard()?;
+    let from_clipboard = direct_secret.as_deref().map(str::trim).unwrap_or("").is_empty();
+    let secret = if let Some(raw) = direct_secret.filter(|v| !v.trim().is_empty()) {
+        validate_provided_credential_secret(&raw)?
+    } else {
+        credential_from_clipboard()?
+    };
     let write_result = write_managed_api_credential_secret(&credential_ref, &secret);
-    let clear_result = clear_credential_clipboard();
+    let clear_result = if from_clipboard { clear_credential_clipboard() } else { Ok(()) };
     drop(secret);
     if let Err(error) = write_result { return Err(error); }
     if let Err(error) = clear_result {
@@ -415,7 +467,11 @@ pub(crate) fn managed_credential_record(credential_ref: &str) -> Result<Value, S
 pub(crate) fn managed_credential_matches_endpoint(credential_ref: &str, endpoint: &str) -> Result<Value, String> {
     let row = managed_credential_record(credential_ref)?;
     let stored_endpoint = row.get("endpoint").and_then(Value::as_str).unwrap_or("");
-    if stored_endpoint != endpoint {
+    let same_origin = match (endpoint_origin_key(stored_endpoint), endpoint_origin_key(endpoint)) {
+        (Some(a), Some(b)) => a == b,
+        _ => stored_endpoint == endpoint,
+    };
+    if !same_origin {
         return Err("FORGE_DESKTOP_CREDENTIAL_ENDPOINT_MISMATCH".into());
     }
     Ok(row)
@@ -437,6 +493,7 @@ pub(crate) async fn managed_api_credential_control(
     endpoint: Option<String>,
     label: Option<String>,
     confirm_authorization: Option<bool>,
+    secret: Option<String>,
 ) -> Result<Value, String> {
     match operation.as_str() {
         "list" => {
@@ -478,10 +535,11 @@ pub(crate) async fn managed_api_credential_control(
         }
         "create" => {
             let endpoint = endpoint.ok_or("FORGE_DESKTOP_CREDENTIAL_ENDPOINT_REQUIRED")?;
-            import_managed_api_credential(endpoint, label)
+            import_managed_api_credential(endpoint, label, secret)
         }
         "rotate" => rotate_managed_api_credential(
-            credential_ref.ok_or("FORGE_DESKTOP_CREDENTIAL_REF_REQUIRED")?
+            credential_ref.ok_or("FORGE_DESKTOP_CREDENTIAL_REF_REQUIRED")?,
+            secret,
         ),
         "status" => {
             let credential_ref = credential_ref.ok_or("FORGE_DESKTOP_CREDENTIAL_REF_REQUIRED")?;
@@ -555,11 +613,9 @@ pub(crate) async fn managed_api_credential_control(
     }
 }
 
-pub(crate) fn local_api_endpoint_ready(endpoint: &str, has_key: bool) -> bool {
+pub(crate) fn local_api_endpoint_ready(endpoint: &str, has_key: bool, auth_optional: bool) -> bool {
     let Ok(validated) = validated_local_api_endpoint(endpoint) else { return false; };
-    let Ok(url) = reqwest::Url::parse(&validated) else { return false; };
-    let loopback = matches!(url.host_str().unwrap_or(""), "localhost" | "127.0.0.1" | "[::1]");
-    loopback || has_key
+    auth_optional || is_local_or_private_endpoint(&validated) || has_key
 }
 
 pub(crate) fn api_profile_secret_state(profile: &Value) -> Result<(bool, Value), String> {
@@ -597,7 +653,11 @@ pub(crate) fn api_profile_secret_state_with_registry(
             let row = managed_credential_row(rows, credential_ref)
                 .ok_or("FORGE_DESKTOP_CREDENTIAL_NOT_FOUND")?;
             let stored_endpoint = row.get("endpoint").and_then(Value::as_str).unwrap_or("");
-            if stored_endpoint != endpoint {
+            let same_origin = match (endpoint_origin_key(stored_endpoint), endpoint_origin_key(endpoint)) {
+                (Some(a), Some(b)) => a == b,
+                _ => stored_endpoint == endpoint,
+            };
+            if !same_origin {
                 return Err("FORGE_DESKTOP_CREDENTIAL_ENDPOINT_MISMATCH".into());
             }
         } else {
@@ -624,11 +684,15 @@ pub(crate) fn read_local_api_settings() -> Result<Value, String> {
     for profile in profiles {
         let (has_key, keychain_state) =
             api_profile_secret_state_with_registry(profile, registry.as_deref())?;
+        let auth_optional = profile.get("authOptional").and_then(Value::as_bool).unwrap_or(false);
         let mut row = profile.clone();
         row["hasKey"] = Value::Bool(has_key);
         row["keychainState"] = keychain_state;
+        row["authOptional"] = Value::Bool(auth_optional);
         row["endpointReady"] = Value::Bool(local_api_endpoint_ready(
-            profile.get("endpoint").and_then(Value::as_str).unwrap_or(""), has_key
+            profile.get("endpoint").and_then(Value::as_str).unwrap_or(""),
+            has_key,
+            auth_optional,
         ));
         row["providerId"] = Value::String(api_provider_id(
             profile.get("id").and_then(Value::as_str).unwrap_or("")
@@ -709,8 +773,11 @@ pub(crate) fn save_local_api_settings(
         let provider_id = api_provider_id(profile_id);
         let profile = api_profile_from_config(&normalized, &provider_id)?;
         let (has_key, _) = api_profile_secret_state(profile)?;
+        let auth_optional = profile.get("authOptional").and_then(Value::as_bool).unwrap_or(false);
         if !local_api_endpoint_ready(
-            profile.get("endpoint").and_then(Value::as_str).unwrap_or(""), has_key
+            profile.get("endpoint").and_then(Value::as_str).unwrap_or(""),
+            has_key,
+            auth_optional,
         ) {
             return Err("FORGE_DESKTOP_API_KEY_MISSING".into());
         }
