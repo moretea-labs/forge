@@ -157,11 +157,12 @@ export function buildProgram(): Command {
           console.log(formatInitHook(report, rawOpts.json === true));
           process.exit(report.status === 'blocked' ? 1 : 0);
         }
+        const packageName = process.env.FORGE_PACKAGE_NAME?.trim() || '@moretea-labs/forge';
         const installSpec = rawOpts.version
-          ? `@moretea-labs/forge@${rawOpts.version}`
+          ? `${packageName}@${rawOpts.version}`
           : rawOpts.channel
-            ? `@moretea-labs/forge@${rawOpts.channel}`
-            : '@moretea-labs/forge@latest';
+            ? `${packageName}@${rawOpts.channel}`
+            : `${packageName}@latest`;
         const result = runGlobalRuntimeSetup({
           target: rawOpts.target as InstallTargetSpec,
           installCli: rawOpts.cli !== false,

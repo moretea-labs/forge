@@ -20,7 +20,8 @@ import { createSetupBootstrapControlApi } from './bootstrap-control';
 import { compareVersions } from './version-compare';
 
 const TRUST_STATE_LINE = /^\[hooks\.state\."[^"]+\/\.codex\/hooks\.json:/;
-const PACKAGE_NAME = '@moretea-labs/forge';
+const DEFAULT_PACKAGE_NAME = '@moretea-labs/forge';
+const PACKAGE_NAME = process.env.FORGE_PACKAGE_NAME?.trim() || DEFAULT_PACKAGE_NAME;
 const UPDATE_CHECK_ENV = 'FORGE_CHECK_UPDATES';
 const LATEST_VERSION_ENV = 'FORGE_LATEST_VERSION';
 
@@ -286,7 +287,7 @@ function checkHookScriptDrift(cwd: string): DoctorCheckResult {
 
   const remediation =
     resolved.source === 'packaged'
-      ? 'bun add -g @moretea-labs/forge@latest'
+      ? `bun add -g ${PACKAGE_NAME}@latest`
       : `forge adopt --repo ${repoRoot}`;
   return {
     id,

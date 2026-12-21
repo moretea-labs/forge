@@ -30,12 +30,33 @@ export function getPublicOrigin(req: Request, configuredOrigin: string | undefin
   return `${proto}://${host}`;
 }
 
+const DEFAULT_ALLOWED_OAUTH_REDIRECT_ORIGINS = ['https://chatgpt.com', 'https://chat.openai.com'];
+
+export function getAllowedMcpOAuthRedirectOrigins(): string[] {
+  const configured = process.env.FORGE_MCP_OAUTH_ALLOWED_ORIGINS?.trim();
+  if (!configured) return DEFAULT_ALLOWED_OAUTH_REDIRECT_ORIGINS;
+  const parsed = configured
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .flatMap((entry) => {
+      try {
+        const url = new URL(entry);
+        return url.protocol === 'https:' ? [url.origin] : [];
+      } catch {
+        return [];
+      }
+    });
+  return parsed.length > 0 ? parsed : DEFAULT_ALLOWED_OAUTH_REDIRECT_ORIGINS;
+}
+
 export function isAllowedMcpOAuthRedirectUri(redirectUri: string): boolean {
   try {
     const url = new URL(redirectUri);
     if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return true;
+    const allowedOrigins = getAllowedMcpOAuthRedirectOrigins();
     return url.protocol === 'https:'
-      && (url.origin === 'https://chatgpt.com' || url.origin === 'https://chat.openai.com')
+      && allowedOrigins.includes(url.origin)
       && url.pathname.startsWith('/connector/oauth/');
   } catch (_error) {
     return false;
@@ -250,7 +271,7 @@ function oauthAuthorizationHandler(provider: ReturnType<typeof createMcpOAuthPro
     }
     if (!redirectUri && client.redirect_uris.length === 1) redirectUri = client.redirect_uris[0];
     if (!redirectUri || (!isAllowedMcpOAuthRedirectUri(redirectUri) && !isRegisteredExternalHttpsRedirectUri(redirectUri, client))) {
-      res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri must be localhost, a ChatGPT connector callback URL, or a registered HTTPS client redirect_uri' });
+      res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri must be localhost, an allowed connector callback origin, or a registered HTTPS client redirect_uri' });
       return;
     }
     if (!isRegisteredRedirectUri(redirectUri, client)) {
