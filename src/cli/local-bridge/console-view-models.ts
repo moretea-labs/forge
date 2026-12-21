@@ -150,8 +150,11 @@ export interface SystemReadinessViewModel {
   state: 'ready' | 'needs_setup' | 'blocked';
   stateKey?: string;
   label: string;
+  labelKey?: string;
   headline: string;
+  headlineKey?: string;
   description: string;
+  descriptionKey?: string;
   connectorLabel: string;
   connectorTone: PlainStatusTone;
   pendingHandoffCount: number;

@@ -650,14 +650,18 @@ export async function buildSystemReadiness(
   });
   return {
     state,
+    stateKey: `readiness.state.${state}`,
     label: state === 'ready' ? '就绪' : state === 'needs_setup' ? '需要设置' : '暂不可用',
+    labelKey: `readiness.label.${state}`,
     headline: state === 'ready' ? '系统可用' : state === 'needs_setup' ? '完成设置后即可开始' : '系统暂不可用',
+    headlineKey: `readiness.headline.${state}`,
     description:
       state === 'ready'
         ? '你可以输入自然语言任务，或先处理待决定事项。'
         : state === 'needs_setup'
           ? (bootstrap?.blockers[0]?.summary ?? '请先完成 Forge 实例设置，并选择或注册一个可用仓库。')
           : '请先查看系统状态并尝试诊断/修复。',
+    descriptionKey: `readiness.description.${state}`,
     connectorLabel: freshness.connectorLabel,
     connectorTone: freshness.connectorTone,
     connectorFreshness: mapConnectorFreshnessView(freshness),
@@ -680,7 +684,9 @@ function buildAutomationReadinessSection(ctx: ConsoleFacadeContext): SystemReadi
     return {
       id: 'automation',
       title: '自治调度',
+      titleKey: 'readiness.section.automation.title',
       statusLabel: '未配置',
+      statusKey: 'readiness.status.unconfigured',
       tone: 'gray',
       detail: '当前“就绪”只表示控制器可以接受任务；没有启用中的 live schedule 在后台自治执行。',
     };
@@ -690,7 +696,10 @@ function buildAutomationReadinessSection(ctx: ConsoleFacadeContext): SystemReadi
     return {
       id: 'automation',
       title: '自治调度',
+      titleKey: 'readiness.section.automation.title',
       statusLabel: `${shadowSchedules.length} 个影子计划`,
+      statusKey: 'readiness.automation.shadowOnly',
+      detailParams: { shadowCount: shadowSchedules.length, liveCount: 0 },
       tone: 'amber',
       detail:
         '已启用的 schedule 全部处于 shadow mode：它们只记录 would_execute / shadowed 结果，不会排队或启动 Execution Job。',
