@@ -668,7 +668,7 @@ function userFacingPluginStatus(plugin: LocalControllerSnapshot['assistantPlugin
     actionCount: plugin.actions.length,
     description: `${plugin.actions.length} 个可用动作`,
     descriptionKey: 'console.plugin.actionCount',
-    descriptionParams: { count: plugin.actions.length },
+    descriptionParams: { count: plugin.actions.length, provider: plugin.provider },
     nextStep,
     nextStepKey: `console.plugin.nextStep.${status}`,
     health: plugin.health,

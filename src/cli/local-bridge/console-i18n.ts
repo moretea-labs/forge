@@ -64,6 +64,7 @@ const EN_MESSAGES: Record<string, string> = {
   'console.repo.status.current': 'Current',
   'console.repo.status.available': 'Available',
   'console.repo.status.disabled': 'Disabled',
+  'console.repository.status.ready': 'Ready',
   'console.repository.status.current': 'Current',
   'console.repository.status.available': 'Available',
   'console.repository.status.disabled': 'Disabled',
@@ -253,6 +254,7 @@ const ZH_HANS_MESSAGES: Record<string, string> = {
   'console.repo.status.current': '当前',
   'console.repo.status.available': '可用',
   'console.repo.status.disabled': '已停用',
+  'console.repository.status.ready': '就绪',
   'console.repository.status.current': '当前',
   'console.repository.status.available': '可用',
   'console.repository.status.disabled': '已停用',
@@ -455,6 +457,10 @@ export function localizeConsolePayload<T>(payload: T, locale: ConsoleLocale): T 
         out[base] = tConsole(v, params, locale, out[base] as string);
       }
     }
+  }
+
+  if (typeof out.statusKey === 'string' && typeof out.statusLabel === 'string' && typeof out.statusLabelKey !== 'string') {
+    out.statusLabel = tConsole(out.statusKey, undefined, locale, out.statusLabel);
   }
 
   if (Array.isArray(out.nextActionKeys) && Array.isArray(out.nextActions)) {

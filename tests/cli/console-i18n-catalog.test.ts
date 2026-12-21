@@ -123,4 +123,25 @@ describe('console i18n catalog', () => {
     expect(en.plugin.description).toBe('1 actions · github');
     expect(en.nextActions).toEqual(['High-risk approval']);
   });
+
+  test('localizeConsolePayload maps statusKey to statusLabel and covers repository ready status', () => {
+    const repoCard = { status: 'ready', statusLabel: '就绪', statusKey: 'console.repository.status.ready' };
+    expect(localizeConsolePayload(repoCard, 'en').statusLabel).toBe('Ready');
+    expect(localizeConsolePayload(repoCard, 'zh-Hans').statusLabel).toBe('就绪');
+
+    const pluginCard = {
+      status: 'authorization_required',
+      statusLabel: '待授权',
+      statusKey: 'console.plugin.status.authorization_required',
+      description: '3 个可用动作',
+      descriptionKey: 'console.plugin.actionCount',
+      descriptionParams: { count: 3, provider: 'github' },
+    };
+    const enPlugin = localizeConsolePayload(pluginCard, 'en');
+    expect(enPlugin.statusLabel).toBe('Auth required');
+    expect(enPlugin.description).toBe('3 actions · github');
+    const zhPlugin = localizeConsolePayload(pluginCard, 'zh-Hans');
+    expect(zhPlugin.statusLabel).toBe('待授权');
+    expect(zhPlugin.description).toBe('3 个可用动作 · github');
+  });
 });
