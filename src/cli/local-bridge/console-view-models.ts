@@ -2,6 +2,12 @@
 
 export type PlainStatusTone = 'green' | 'amber' | 'red' | 'blue' | 'gray';
 
+/** Canonical backend-to-client i18n reference; clients localize via key+params and fall back to text labels. */
+export interface LocalizedTextRef {
+  key: string;
+  params?: Record<string, string | number | boolean>;
+}
+
 export interface SuggestedActionViewModel {
   id: string;
   label: string;
@@ -96,7 +102,10 @@ export interface ConsoleErrorViewModel {
     | 'not_found'
     | 'unknown_failure';
   title: string;
+  titleKey?: string;
   explanation: string;
+  explanationKey?: string;
+  detailText?: string;
   nextActions: string[];
 }
 
@@ -126,6 +135,7 @@ export interface ConnectorFreshnessViewModel {
 
 export interface SystemReadinessViewModel {
   state: 'ready' | 'needs_setup' | 'blocked';
+  stateKey?: string;
   label: string;
   headline: string;
   description: string;
@@ -137,9 +147,12 @@ export interface SystemReadinessViewModel {
   sections: Array<{
     id: string;
     title: string;
+    titleKey?: string;
     statusLabel: string;
+    statusKey?: string;
     tone: PlainStatusTone;
     detail: string;
+    detailParams?: Record<string, string | number | boolean>;
   }>;
   selfHealing?: {
     dryRun: boolean;

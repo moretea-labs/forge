@@ -57,6 +57,8 @@ struct LocalSecurityScannedFileItem: Identifiable, Equatable {
 struct LocalSecurityFindingItem: Identifiable, Equatable {
   let id: String
   let ruleId: String
+  let titleKey: String?
+  let detailKey: String?
   let severity: String
   let sourceId: String
   let filePath: String
@@ -64,6 +66,50 @@ struct LocalSecurityFindingItem: Identifiable, Equatable {
   let detail: String
   let snippet: String
   let reviewed: Bool
+
+  init(
+    id: String,
+    ruleId: String,
+    titleKey: String? = nil,
+    detailKey: String? = nil,
+    severity: String,
+    sourceId: String,
+    filePath: String,
+    title: String,
+    detail: String,
+    snippet: String,
+    reviewed: Bool
+  ) {
+    self.id = id
+    self.ruleId = ruleId
+    self.titleKey = titleKey
+    self.detailKey = detailKey
+    self.severity = severity
+    self.sourceId = sourceId
+    self.filePath = filePath
+    self.title = title
+    self.detail = detail
+    self.snippet = snippet
+    self.reviewed = reviewed
+  }
+
+  var localizedTitle: String {
+    localizedTitle(language: L10n.currentLanguage)
+  }
+
+  var localizedDetail: String {
+    localizedDetail(language: L10n.currentLanguage)
+  }
+
+  func localizedTitle(language: ForgeAppLanguage) -> String {
+    let key = titleKey ?? "securityScan.rule.\(ruleId).title"
+    return L10n.tIfExists(key, language: language) ?? title
+  }
+
+  func localizedDetail(language: ForgeAppLanguage) -> String {
+    let key = detailKey ?? "securityScan.rule.\(ruleId).detail"
+    return L10n.tIfExists(key, language: language) ?? detail
+  }
 }
 
 struct LocalSecurityScanReport: Equatable {
@@ -154,6 +200,8 @@ extension NativeWorkspace {
       return LocalSecurityFindingItem(
         id: "\(ruleId):\(filePath):\(idx)",
         ruleId: ruleId,
+        titleKey: row["titleKey"] as? String,
+        detailKey: row["detailKey"] as? String,
         severity: severity,
         sourceId: sourceId,
         filePath: filePath,

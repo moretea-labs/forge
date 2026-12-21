@@ -25,7 +25,7 @@ public enum ForgeAppLanguage: String, CaseIterable, Identifiable, Sendable {
     case .en:
       return "en"
     case .system:
-      let preferred = Locale.preferredLanguages.first?.lowercased() ?? "zh-hans"
+      let preferred = Locale.preferredLanguages.first?.lowercased() ?? "en"
       return preferred.hasPrefix("zh") ? "zh-Hans" : "en"
     }
   }
@@ -123,17 +123,24 @@ public enum L10n {
   }
 
   /// Looks up a localized string for `key` in an explicit language (useful for tests).
+  /// Falls back to English (`en`) when a key is missing in the requested locale.
   public static func t(_ key: String, language: ForgeAppLanguage) -> String {
+    tIfExists(key, language: language) ?? key
+  }
+
+  /// Looks up a localized string for `key` and returns `nil` when no matching entry exists
+  /// in either the requested language or the English (`en`) fallback bundle.
+  public static func tIfExists(_ key: String, language: ForgeAppLanguage = currentLanguage) -> String? {
     let code = language.resolvedBundleCode
     if let bundle = localizedBundle(for: code) {
       let value = bundle.localizedString(forKey: key, value: nil, table: "Localizable")
       if value != key { return value }
     }
-    if code != "zh-Hans", let fallback = localizedBundle(for: "zh-Hans") {
+    if code != "en", let fallback = localizedBundle(for: "en") {
       let value = fallback.localizedString(forKey: key, value: nil, table: "Localizable")
       if value != key { return value }
     }
-    return key
+    return nil
   }
 
   /// Looks up a localized format string for `key` in an explicit language and interpolates `args`.

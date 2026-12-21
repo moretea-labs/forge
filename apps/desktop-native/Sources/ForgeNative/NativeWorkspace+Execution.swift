@@ -274,7 +274,7 @@ extension NativeWorkspace {
       let executedModel = turnResult.executedModel
 
       guard let current = threads.firstIndex(where: { $0.id == id }) else { return }
-      let answer = response["output"] as? String ?? ""
+      let answer = Self.localizedTurnOutput(from: response)
       let toolActivityCount =
         response["toolActivityCount"] as? Int
         ?? session.streamState.liveActivity?.toolActivityCount

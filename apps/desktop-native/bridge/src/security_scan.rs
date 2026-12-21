@@ -81,6 +81,8 @@ pub(crate) fn check_suspicious_command_rules(
     let mut push_finding = |rule_id: &str, severity: &str, title: &str, detail: &str| {
         findings.push(json!({
             "ruleId": rule_id,
+            "titleKey": format!("securityScan.rule.{rule_id}.title"),
+            "detailKey": format!("securityScan.rule.{rule_id}.detail"),
             "severity": severity,
             "sourceId": source_id,
             "filePath": file_path,
@@ -260,6 +262,8 @@ pub(crate) fn run_local_security_scan_with_roots(
             }));
             findings.push(json!({
                 "ruleId": "invalid-json-config",
+                "titleKey": "securityScan.rule.config-size-limit.title",
+                "detailKey": "securityScan.rule.config-size-limit.detail",
                 "severity": "medium",
                 "sourceId": source_id,
                 "filePath": path_str,
@@ -285,6 +289,8 @@ pub(crate) fn run_local_security_scan_with_roots(
                 }));
                 findings.push(json!({
                     "ruleId": "invalid-json-config",
+                    "titleKey": "securityScan.rule.invalid-json-config.title",
+                    "detailKey": "securityScan.rule.invalid-json-config.detail",
                     "severity": "medium",
                     "sourceId": source_id,
                     "filePath": path_str,
@@ -317,6 +323,8 @@ pub(crate) fn run_local_security_scan_with_roots(
                             .unwrap_or("unnamed-task");
                         findings.push(json!({
                             "ruleId": "vscode-folder-open-task",
+                            "titleKey": "securityScan.rule.vscode-folder-open-task.title",
+                            "detailKey": "securityScan.rule.vscode-folder-open-task.detail",
                             "severity": "high",
                             "sourceId": source_id,
                             "filePath": path_str,

@@ -188,15 +188,17 @@ const ERROR_COPY: Record<UserFacingErrorClass, { title: string; explanation: str
 };
 
 export function describeConsoleError(errorClass: UserFacingErrorClass, detail?: string): ConsoleErrorViewModel {
-  const copy = ERROR_COPY[errorClass] ?? ERROR_COPY.unknown_failure;
-  const explanation =
-    detail && detail.trim() && detail.trim() !== 'undefined'
-      ? `${copy.explanation} ${detail.trim().slice(0, 180)}`
-      : copy.explanation;
+  const normalizedClass: UserFacingErrorClass = errorClass in ERROR_COPY ? errorClass : 'unknown_failure';
+  const copy = ERROR_COPY[normalizedClass];
+  const detailText = detail && detail.trim() && detail.trim() !== 'undefined' ? detail.trim().slice(0, 180) : undefined;
+  const explanation = detailText ? `${copy.explanation} ${detailText}` : copy.explanation;
   return {
     errorClass,
     title: copy.title,
+    titleKey: `console.error.${normalizedClass}.title`,
     explanation,
+    explanationKey: `console.error.${normalizedClass}.explanation`,
+    ...(detailText ? { detailText } : {}),
     nextActions: copy.nextActions,
   };
 }
@@ -514,7 +516,9 @@ export async function buildSystemReadiness(
     {
       id: 'bootstrap',
       title: 'Forge 设置',
+      titleKey: 'readiness.section.bootstrap.title',
       statusLabel: bootstrap?.status === 'ready' ? '就绪' : bootstrap?.status === 'blocked' ? '需要处理' : '未完成',
+      statusKey: bootstrap?.status === 'ready' ? 'readiness.status.ready' : bootstrap?.status === 'blocked' ? 'readiness.status.needsAttention' : 'readiness.status.incomplete',
       tone: bootstrap?.status === 'ready' ? 'green' : bootstrap ? 'amber' : 'amber',
       detail:
         bootstrap?.status === 'ready'
@@ -524,7 +528,9 @@ export async function buildSystemReadiness(
     {
       id: 'controller',
       title: '控制器',
+      titleKey: 'readiness.section.controller.title',
       statusLabel: runtime.ready ? '就绪' : runtime.running ? '启动中' : '未运行',
+      statusKey: runtime.ready ? 'readiness.status.ready' : runtime.running ? 'readiness.status.starting' : 'readiness.status.stopped',
       tone: runtime.ready ? 'green' : 'red',
       detail: runtime.ready
         ? 'Canonical Runtime 已通过完整就绪检查。'
@@ -540,7 +546,9 @@ export async function buildSystemReadiness(
     {
       id: 'bridge',
       title: '本地控制台',
+      titleKey: 'readiness.section.bridge.title',
       statusLabel: runtime.running ? '已连接' : '不可用',
+      statusKey: runtime.running ? 'readiness.status.connected' : 'readiness.status.unavailable',
       tone: runtime.running ? 'green' : 'red',
       detail: runtime.running
         ? '本地控制台正在读取同一 Canonical Runtime 状态。'
@@ -549,14 +557,19 @@ export async function buildSystemReadiness(
     {
       id: 'repository',
       title: '仓库',
+      titleKey: 'readiness.section.repository.title',
       statusLabel: ctx.repository.enabled === false ? '不可用' : '可用',
+      statusKey: ctx.repository.enabled === false ? 'readiness.status.unavailable' : 'readiness.status.available',
       tone: ctx.repository.enabled === false ? 'red' : 'green',
       detail: displayPath(ctx.repository.canonicalRoot),
     },
     {
       id: 'checks',
       title: '检查项',
+      titleKey: 'readiness.section.checks.title',
       statusLabel: checks.length ? `${checks.length} 个可用` : '未配置',
+      statusKey: checks.length ? 'readiness.status.checksAvailable' : 'readiness.status.unconfigured',
+      detailParams: { count: checks.length },
       tone: checks.length ? 'green' : 'amber',
       detail: checks.length ? '可运行注册检查验证结果。' : '尚未发现可用检查脚本。',
     },

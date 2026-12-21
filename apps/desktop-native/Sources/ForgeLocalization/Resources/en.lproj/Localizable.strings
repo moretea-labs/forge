@@ -2589,3 +2589,36 @@
 "botAssistantRow.acknowledgeAndContinue" = "Acknowledge & Continue";
 "botAssistantRow.acknowledgeContinuationPrompt" = "I have acknowledged the detached prior process handle. Inspect the current git status as the fresh baseline, then continue the task.";
 "botAssistantRow.detachedProcessHint" = "The prior process handle expired after restart; acknowledging clears it and resumes from the live workspace.";
+
+/* Local Security Scan Rules */
+"securityScan.rule.remote-shell-pipe.title" = "Remote download piped directly to shell";
+"securityScan.rule.remote-shell-pipe.detail" = "Detected curl/wget output piped directly into a shell or script interpreter.";
+"securityScan.rule.base64-exec.title" = "Base64-decoded payload executed directly";
+"securityScan.rule.base64-exec.detail" = "Detected base64-decoded output piped directly into a shell or interpreter (possible obfuscation).";
+"securityScan.rule.persistence-launch-agent.title" = "Persistent startup item modification";
+"securityScan.rule.persistence-launch-agent.detail" = "Detected launchctl, LaunchAgents, LaunchDaemons, or crontab invocation.";
+"securityScan.rule.network-shell.title" = "Suspicious reverse or piped network shell";
+"securityScan.rule.network-shell.detail" = "Detected /dev/tcp/, mkfifo, or nc/ncat with -e flag.";
+"securityScan.rule.apple-script-exec.title" = "AppleScript automation execution";
+"securityScan.rule.apple-script-exec.detail" = "Detected osascript invocation, which can control desktop apps or system settings in the background.";
+"securityScan.rule.inline-shell-exec.title" = "Inline script or shell string execution";
+"securityScan.rule.inline-shell-exec.detail" = "Detected inline execution via sh/bash/zsh -c, python -c, node/bun -e, or eval.";
+"securityScan.rule.config-size-limit.title" = "Config file exceeds security scan size limit";
+"securityScan.rule.config-size-limit.detail" = "Config file exceeds 512 KB and could not be fully audited statically.";
+"securityScan.rule.invalid-json-config.title" = "Invalid JSON syntax in config file";
+"securityScan.rule.invalid-json-config.detail" = "File could not be parsed as standard JSON and may be corrupted or contain non-standard injection.";
+"securityScan.rule.vscode-folder-open-task.title" = "VS Code folder-open auto-run task";
+"securityScan.rule.vscode-folder-open-task.detail" = "Detected runOptions.runOn = folderOpen, which may run commands automatically when opening the repository.";
+
+/* Turn Pause & Codex Errors */
+"workspace.turn.pause.budgetTemplate" = "Turn paused after reaching %@; task completion is not confirmed yet. Received %@ tool receipts.\n%@\nSelect Resume Execution to inspect current Git status and required source files before deciding—do not blindly replay earlier write operations.";
+"workspace.turn.pause.processTerminalUnconfirmed" = "Forge command was accepted, but its terminal state is not confirmed yet: it may still be running, or it may have finished while status observation failed. Process ID: %@. Do not replay this command; inspect the same Process with process_status first. Do not cancel solely because observation was interrupted—use process_cancel only if the user explicitly asks to stop or continuing poses a concrete safety risk.";
+"workspace.turn.pause.reason.tool_call_budget_limit" = "tool call budget limit";
+"workspace.turn.pause.reason.missing_verification_receipt" = "missing successful verification receipt after edits";
+"workspace.turn.pause.reason.model_round_limit_unverified_edits" = "model round limit with unverified edits";
+"workspace.turn.pause.reason.model_round_limit" = "model interaction round limit";
+"workspace.turn.pause.receiptOk" = "ok";
+"workspace.turn.pause.receiptFailed" = "failed";
+"workspace.turn.pause.receiptReadOnly" = "read-only";
+"workspace.turn.codexUsageLimitExceeded" = "ChatGPT Codex usage limit reached: %@";
+"workspace.turn.codexTurnFailed" = "ChatGPT Codex request failed: %@";

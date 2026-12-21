@@ -235,7 +235,18 @@ pub(crate) fn local_api_access_mode_instruction(allow_effects: bool) -> &'static
     }
 }
 
-pub(crate) fn local_api_budget_pause(reason: &str, total_calls: usize, events: &[Value]) -> Value {
+pub(crate) fn local_api_budget_pause_fallback_reason(reason_code: &str) -> &str {
+    match reason_code {
+        "tool_call_budget_limit" => "tool call budget limit",
+        "missing_verification_receipt" => "missing successful verification receipt after edits",
+        "model_round_limit_unverified_edits" => "model round limit with unverified edits",
+        "model_round_limit" => "model interaction round limit",
+        other => other,
+    }
+}
+
+pub(crate) fn local_api_budget_pause(reason_code: &str, total_calls: usize, events: &[Value]) -> Value {
+    let reason = local_api_budget_pause_fallback_reason(reason_code);
     let recent = events.iter().rev().take(4).rev().map(|event| {
         let name = event.get("name").and_then(Value::as_str).unwrap_or("tool");
         let outcome = if event.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -246,6 +257,10 @@ pub(crate) fn local_api_budget_pause(reason: &str, total_calls: usize, events: &
     }).collect::<Vec<_>>().join("\n");
     json!({
         "output": format!("Turn paused after reaching {reason}; task completion is not confirmed yet. Received {total_calls} tool receipts.\n{recent}\nSelect Resume Execution to inspect current Git status and required source files before deciding—do not blindly replay earlier write operations."),
+        "pauseCode": reason_code,
+        "pauseParams": {
+            "totalCalls": total_calls,
+        },
         "incomplete": true,
         "toolActivityCount": total_calls,
         "toolEvents": events,
@@ -340,6 +355,11 @@ pub(crate) fn local_api_tool_output(name: &str, receipt: &Value) -> String {
 pub(crate) fn local_api_process_pause(process_id: &str, total_calls: usize, events: &[Value]) -> Value {
     json!({
         "output": format!("Forge command was accepted, but its terminal state is not confirmed yet: it may still be running, or it may have finished while status observation failed. Process ID: {process_id}. Do not replay this command; inspect the same Process with process_status first. Do not cancel solely because observation was interrupted—use process_cancel only if the user explicitly asks to stop or continuing poses a concrete safety risk."),
+        "pauseCode": "process_terminal_unconfirmed",
+        "pauseParams": {
+            "processId": process_id,
+            "totalCalls": total_calls,
+        },
         "incomplete":true,
         "toolActivityCount":total_calls,
         "toolEvents":events

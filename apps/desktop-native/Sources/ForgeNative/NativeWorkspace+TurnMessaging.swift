@@ -357,8 +357,60 @@ extension NativeWorkspace {
     case "FORGE_DESKTOP_CODEX_DISCONNECTED":
       return (L10n.t("workspace.turn.codexServerDisconnected"), false)
     default:
+      let usagePrefix = "FORGE_DESKTOP_CODEX_USAGE_LIMIT_EXCEEDED:"
+      if raw.hasPrefix(usagePrefix) {
+        let detail = String(raw.dropFirst(usagePrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (L10n.t("workspace.turn.codexUsageLimitExceeded", detail), false)
+      }
+      let turnFailedPrefix = "FORGE_DESKTOP_CODEX_TURN_FAILED:"
+      if raw.hasPrefix(turnFailedPrefix) {
+        let detail = String(raw.dropFirst(turnFailedPrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (L10n.t("workspace.turn.codexTurnFailed", detail), true)
+      }
       return (raw, true)
     }
+  }
+
+  /// Renders a localized assistant turn message when the bridge returns a structured `pauseCode`
+  /// and `pauseParams`, falling back safely to the raw `output` string.
+  nonisolated static func localizedTurnOutput(
+    from response: [String: Any],
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    let fallback = response["output"] as? String ?? ""
+    guard let pauseCode = response["pauseCode"] as? String, !pauseCode.isEmpty else {
+      return fallback
+    }
+    let params = response["pauseParams"] as? [String: Any] ?? [:]
+    if pauseCode == "process_terminal_unconfirmed" {
+      let processId = (params["processId"] as? String) ?? "unknown"
+      return L10n.t("workspace.turn.pause.processTerminalUnconfirmed", language: language, processId)
+    }
+    let reasonKey = "workspace.turn.pause.reason.\(pauseCode)"
+    guard let localizedReason = L10n.tIfExists(reasonKey, language: language) else {
+      return fallback
+    }
+    let totalCalls =
+      (params["totalCalls"] as? NSNumber)?.intValue
+      ?? (response["toolActivityCount"] as? NSNumber)?.intValue
+      ?? 0
+    let okLabel = L10n.t("workspace.turn.pause.receiptOk", language: language)
+    let failedLabel = L10n.t("workspace.turn.pause.receiptFailed", language: language)
+    let readOnlyLabel = L10n.t("workspace.turn.pause.receiptReadOnly", language: language)
+    let rawEvents = (response["toolEvents"] as? [[String: Any]]) ?? []
+    let recentLines = rawEvents.suffix(4).map { event -> String in
+      let name = (event["name"] as? String) ?? "tool"
+      let outcome = (event["ok"] as? Bool) == true ? okLabel : failedLabel
+      let id = (event["requestId"] as? String) ?? readOnlyLabel
+      return "- \(name): \(outcome) · \(id)"
+    }.joined(separator: "\n")
+    return L10n.t(
+      "workspace.turn.pause.budgetTemplate",
+      language: language,
+      localizedReason,
+      "\(totalCalls)",
+      recentLines
+    )
   }
 
 }

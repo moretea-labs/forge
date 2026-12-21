@@ -180,4 +180,108 @@ final class ForgeLocalizationTests: XCTestCase {
     XCTAssertEqual(SettingsRuntimeSection.localizedCleanupKind("legacy_run"), "Legacy Run")
     XCTAssertEqual(L10n.t("artifacts.badge.live"), "Live")
   }
+
+  func testSecurityScanFindingLocalizesByKeyAndFallsBackForUnknownRule() {
+    let known = LocalSecurityFindingItem(
+      id: "apple-script-exec:/tmp/hooks.json:0",
+      ruleId: "apple-script-exec",
+      titleKey: "securityScan.rule.apple-script-exec.title",
+      detailKey: "securityScan.rule.apple-script-exec.detail",
+      severity: "medium",
+      sourceId: "repo-codex-hooks",
+      filePath: "/tmp/hooks.json",
+      title: "AppleScript automation execution",
+      detail: "Detected osascript invocation.",
+      snippet: "osascript -e 'beep'",
+      reviewed: false
+    )
+    XCTAssertEqual(known.localizedTitle(language: .zhHans), "AppleScript 自动执行")
+    XCTAssertEqual(known.localizedTitle(language: .en), "AppleScript automation execution")
+    XCTAssertTrue(known.localizedDetail(language: .zhHans).contains("osascript"))
+    XCTAssertTrue(known.localizedDetail(language: .en).contains("osascript"))
+
+    let sizeLimit = LocalSecurityFindingItem(
+      id: "invalid-json-config:/tmp/big.json:1",
+      ruleId: "invalid-json-config",
+      titleKey: "securityScan.rule.config-size-limit.title",
+      detailKey: "securityScan.rule.config-size-limit.detail",
+      severity: "medium",
+      sourceId: "repo-claude-settings",
+      filePath: "/tmp/big.json",
+      title: "Config file exceeds security scan size limit",
+      detail: "Config file exceeds 512 KB and could not be fully audited statically.",
+      snippet: "size=999999 bytes",
+      reviewed: false
+    )
+    XCTAssertEqual(sizeLimit.localizedTitle(language: .zhHans), "配置文件体积超过安全扫描上限")
+    XCTAssertEqual(sizeLimit.localizedTitle(language: .en), "Config file exceeds security scan size limit")
+
+    let unknown = LocalSecurityFindingItem(
+      id: "future-rule:/tmp/a:2",
+      ruleId: "future-rule",
+      severity: "low",
+      sourceId: "repo-codex-hooks",
+      filePath: "/tmp/a",
+      title: "Fallback English Title",
+      detail: "Fallback English Detail",
+      snippet: "",
+      reviewed: false
+    )
+    XCTAssertEqual(unknown.localizedTitle(language: .zhHans), "Fallback English Title")
+    XCTAssertEqual(unknown.localizedDetail(language: .en), "Fallback English Detail")
+    XCTAssertNil(L10n.tIfExists("nonexistent.localization.key.xyz", language: .zhHans))
+  }
+
+  func testLocalizedTurnOutputRendersPauseCodesInBothLanguages() {
+    let budgetResponse: [String: Any] = [
+      "output": "Fallback English output",
+      "pauseCode": "tool_call_budget_limit",
+      "pauseParams": ["totalCalls": 40],
+      "toolActivityCount": 40,
+      "toolEvents": [
+        ["name": "apply_patch", "ok": true, "requestId": "effect-123"]
+      ],
+    ]
+    let zhBudget = NativeWorkspace.localizedTurnOutput(from: budgetResponse, language: .zhHans)
+    XCTAssertTrue(zhBudget.contains("工具调用预算上限"))
+    XCTAssertTrue(zhBudget.contains("40"))
+    XCTAssertTrue(zhBudget.contains("成功回执"))
+
+    let enBudget = NativeWorkspace.localizedTurnOutput(from: budgetResponse, language: .en)
+    XCTAssertTrue(enBudget.contains("tool call budget limit"))
+    XCTAssertTrue(enBudget.contains("40"))
+    XCTAssertTrue(enBudget.contains("ok"))
+
+    let processResponse: [String: Any] = [
+      "output": "Fallback process pause",
+      "pauseCode": "process_terminal_unconfirmed",
+      "pauseParams": ["processId": "proc_xyz_99", "totalCalls": 2],
+    ]
+    let zhProc = NativeWorkspace.localizedTurnOutput(from: processResponse, language: .zhHans)
+    XCTAssertTrue(zhProc.contains("proc_xyz_99"))
+    XCTAssertTrue(zhProc.contains("尚未确认终态"))
+
+    let enProc = NativeWorkspace.localizedTurnOutput(from: processResponse, language: .en)
+    XCTAssertTrue(enProc.contains("proc_xyz_99"))
+    XCTAssertTrue(enProc.contains("terminal state is not confirmed yet"))
+  }
+
+  @MainActor
+  func testCodexErrorCodesLocalizeInBothLanguages() {
+    let store = ForgeLanguageStore.shared
+    let original = store.language
+    defer { store.language = original }
+
+    store.language = .zhHans
+    let zhLimit = NativeWorkspace.agentTurnFailure(
+      "FORGE_DESKTOP_CODEX_USAGE_LIMIT_EXCEEDED: quota", toolName: nil)
+    XCTAssertEqual(zhLimit.message, "ChatGPT Codex 额度已达上限：quota")
+    XCTAssertFalse(zhLimit.effectReviewRequired)
+
+    store.language = .en
+    let enLimit = NativeWorkspace.agentTurnFailure(
+      "FORGE_DESKTOP_CODEX_USAGE_LIMIT_EXCEEDED: quota", toolName: nil)
+    XCTAssertEqual(enLimit.message, "ChatGPT Codex usage limit reached: quota")
+    XCTAssertFalse(enLimit.effectReviewRequired)
+  }
 }

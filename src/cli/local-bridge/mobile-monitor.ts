@@ -13,7 +13,10 @@ export interface MobileMonitorSnapshot {
   revision: number;
   state: MobileMonitorState;
   statusLabel: string;
+  statusKey?: string;
   statusDetail: string;
+  statusDetailKey?: string;
+  statusDetailParams?: Record<string, string | number | boolean>;
   repository: { repoId: string; name: string };
   controller: {
     daemon: string;
@@ -159,7 +162,25 @@ export function buildMobileMonitorSnapshot(input: {
     revision: projection.revision,
     state,
     statusLabel,
+    statusKey: `mobile.monitor.state.${state}`,
     statusDetail,
+    statusDetailKey:
+      state === 'healthy'
+        ? activeJobs.length > 0
+          ? 'mobile.monitor.detail.activeJobs'
+          : 'mobile.monitor.detail.idle'
+        : state === 'degraded'
+          ? projectionSnapshot.stale
+            ? 'mobile.monitor.detail.projectionRefreshing'
+            : 'mobile.monitor.detail.degraded'
+          : state === 'attention'
+            ? 'mobile.monitor.detail.attentionCount'
+            : 'mobile.monitor.detail.offline',
+    statusDetailParams: {
+      activeJobs: activeJobs.length,
+      attentionCount: attention.length,
+      daemonStatus: daemon.status,
+    },
     repository: { repoId: input.repoId, name: input.repositoryName },
     controller: {
       daemon: daemon.status,

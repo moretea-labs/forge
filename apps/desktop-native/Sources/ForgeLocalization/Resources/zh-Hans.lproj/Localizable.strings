@@ -2589,3 +2589,36 @@
 "botAssistantRow.acknowledgeAndContinue" = "确认工作区并继续";
 "botAssistantRow.acknowledgeContinuationPrompt" = "我已确认上一轮失效进程可忽略。请先检查当前 git status / 工作区状态作为最新基线，然后继续原任务。";
 "botAssistantRow.detachedProcessHint" = "上一轮进程句柄已随重启或超时失效；点击确认后将清除旧句柄，并基于当前工作区继续。";
+
+/* Local Security Scan Rules */
+"securityScan.rule.remote-shell-pipe.title" = "远程下载并直接管道执行脚本";
+"securityScan.rule.remote-shell-pipe.detail" = "检测到 curl/wget 输出直接通过管道送入 Shell 或脚本解释器执行。";
+"securityScan.rule.base64-exec.title" = "Base64 解码后直接执行";
+"securityScan.rule.base64-exec.detail" = "检测到 base64 解码结果直接通过管道送入 Shell 或解释器执行（可能存在混淆）。";
+"securityScan.rule.persistence-launch-agent.title" = "修改持久化启动项";
+"securityScan.rule.persistence-launch-agent.detail" = "检测到 launchctl、LaunchAgents、LaunchDaemons 或 crontab 调用。";
+"securityScan.rule.network-shell.title" = "可疑反弹或管道网络 Shell";
+"securityScan.rule.network-shell.detail" = "检测到 /dev/tcp/、mkfifo 或带 -e 参数的 nc/ncat 调用。";
+"securityScan.rule.apple-script-exec.title" = "AppleScript 自动执行";
+"securityScan.rule.apple-script-exec.detail" = "检测到 osascript 调用，可在后台操作桌面应用或系统设置。";
+"securityScan.rule.inline-shell-exec.title" = "内联脚本或 Shell 字符串执行";
+"securityScan.rule.inline-shell-exec.detail" = "检测到 sh/bash/zsh -c、python -c、node/bun -e 或 eval 内联命令执行。";
+"securityScan.rule.config-size-limit.title" = "配置文件体积超过安全扫描上限";
+"securityScan.rule.config-size-limit.detail" = "配置文件超过 512 KB，未能完成完整静态审计。";
+"securityScan.rule.invalid-json-config.title" = "配置文件 JSON 语法无效";
+"securityScan.rule.invalid-json-config.detail" = "文件无法解析为标准 JSON，可能存在损坏或非标准注入。";
+"securityScan.rule.vscode-folder-open-task.title" = "VS Code 打开目录自动执行任务";
+"securityScan.rule.vscode-folder-open-task.detail" = "检测到 runOptions.runOn = folderOpen，打开仓库时可能自动执行命令。";
+
+/* Turn Pause & Codex Errors */
+"workspace.turn.pause.budgetTemplate" = "本轮达到%@，任务尚未确认完成。已收到 %@ 次工具调用回执。\n%@\n可点击「继续执行」：先重新读取 Git 状态和必要源码，不盲目重放此前的写操作。";
+"workspace.turn.pause.processTerminalUnconfirmed" = "Forge 命令已受理，但尚未确认终态：可能仍在执行，也可能已经结束而查询未成功。Process ID: %@。不要重复执行该命令；先用 process_status 检查同一 Process。不要仅因观察中断就取消，只有用户明确要求停止或继续执行存在具体安全风险时才使用 process_cancel。";
+"workspace.turn.pause.reason.tool_call_budget_limit" = "工具调用预算上限";
+"workspace.turn.pause.reason.missing_verification_receipt" = "修改后仍未取得成功的验证命令回执";
+"workspace.turn.pause.reason.model_round_limit_unverified_edits" = "模型轮次上限且修改尚未验证";
+"workspace.turn.pause.reason.model_round_limit" = "模型交互轮次上限";
+"workspace.turn.pause.receiptOk" = "成功回执";
+"workspace.turn.pause.receiptFailed" = "失败回执";
+"workspace.turn.pause.receiptReadOnly" = "只读调用";
+"workspace.turn.codexUsageLimitExceeded" = "ChatGPT Codex 额度已达上限：%@";
+"workspace.turn.codexTurnFailed" = "ChatGPT Codex 请求失败：%@";

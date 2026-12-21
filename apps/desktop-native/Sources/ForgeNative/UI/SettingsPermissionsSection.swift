@@ -151,7 +151,7 @@ struct SettingsPermissionsSection: View {
                       text: finding.severity.uppercased(),
                       tone: finding.severity.lowercased() == "high" ? .caution : .neutral
                     )
-                    Text(finding.title)
+                    Text(finding.localizedTitle)
                       .font(.system(size: 12.5, weight: .medium))
                       .foregroundStyle(theme.ink.primary.color)
                       .lineLimit(1)
@@ -161,7 +161,7 @@ struct SettingsPermissionsSection: View {
                       .foregroundStyle(theme.ink.tertiary.color)
                   }
                 } detail: {
-                  Text(finding.detail)
+                  Text(finding.localizedDetail)
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.ink.secondary.color)
                   Text(finding.filePath)
