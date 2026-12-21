@@ -48,11 +48,12 @@ function makeActionInput(
     actionId,
     args,
     requestId,
+    origin: { surface: 'mcp', actor: 'test', correlationId: requestId },
   };
 }
 
 afterEach(() => {
-  setMailTransportForTesting(null);
+  setMailTransportForTesting(undefined);
   clearMailCredentialTestOverrides();
   resetSessionInboxNoticeState();
   for (const dir of tempDirs.splice(0, tempDirs.length)) {

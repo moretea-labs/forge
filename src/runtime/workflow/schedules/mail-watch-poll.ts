@@ -135,6 +135,7 @@ export async function executeScheduledMailWatchPoll(input: {
     actionId: 'watch_poll',
     args: { account, mailbox },
     requestId: input.requestId,
+    origin: { surface: 'schedule', actor: 'mail_watch_poll', correlationId: input.requestId },
   })) as Record<string, unknown>;
   const inboxRequestIds = Array.isArray(result.inboxRequestIds)
     ? result.inboxRequestIds.filter((id): id is string => typeof id === 'string')

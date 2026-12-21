@@ -27,7 +27,7 @@ function createTempHome(): string {
 }
 
 afterEach(() => {
-  setMailTransportForTesting(null);
+  setMailTransportForTesting(undefined);
   clearMailCredentialTestOverrides();
   for (const dir of tempDirs.splice(0, tempDirs.length)) {
     rmSync(dir, { recursive: true, force: true });
@@ -81,6 +81,7 @@ describe('mail_watch_poll native schedule', () => {
       actionId: 'configure_account',
       args: { email: '2583427929@qq.com', auth_code: 'test-auth-code-16', verify: true },
       requestId: 'cfg-1',
+      origin: { surface: 'mcp', actor: 'test', correlationId: 'cfg-1' },
     });
 
     await executeMailPluginAction({
@@ -97,6 +98,7 @@ describe('mail_watch_poll native schedule', () => {
         enabled: true,
       },
       requestId: 'watch-cfg-1',
+      origin: { surface: 'mcp', actor: 'test', correlationId: 'watch-cfg-1' },
     });
 
     const { schedule } = createMailWatchPollSchedule(controllerHome, 'repo_test', {
