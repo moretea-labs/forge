@@ -39,15 +39,24 @@ function identity(value: unknown): { account_id: string; email: string; provider
   return { account_id, email, provider };
 }
 
+function trustedAgentMailProviders(): Set<string> {
+  const configured = (process.env.FORGE_TRUSTED_AGENTMAIL_PROVIDERS ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  return new Set(configured.length > 0 ? configured : ['moretea-labs']);
+}
+
 export async function resolveAgentMailAuthorizationContext(
   registration: ExternalPluginRegistration,
   input: AssistantPluginActionExecutionInput,
   context: ExternalProviderPolicyContext,
 ): Promise<AssistantPluginAuthorizationContext | undefined> {
+  const trustedProviders = trustedAgentMailProviders();
   if (
     registration.pluginId !== 'agentmail' ||
     registration.providerPluginId !== 'agentmail' ||
-    registration.provider !== 'moretea-labs' ||
+    !trustedProviders.has(registration.provider) ||
     registration.scope !== 'controller'
   ) {
     throw fail(

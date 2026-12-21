@@ -175,10 +175,14 @@ function readPackageName(root: string): string | undefined {
  * True when `root` is a Controller runtime package checkout or install tree.
  * Does not hardcode absolute paths or require a specific clone name.
  */
+function expectedRuntimePackageName(): string {
+  return readPackageName(packageRuntimeSourceRoot()) ?? '@moretea-labs/forge';
+}
+
 export function looksLikeControllerRuntimePackage(root: string): boolean {
   if (!root || !existsSync(root)) return false;
   const name = readPackageName(root);
-  if (name === '@moretea-labs/forge') return true;
+  if (name && name === expectedRuntimePackageName()) return true;
   // Source checkout / worktree without install: canonical Runtime entry + package markers.
   return existsSync(join(root, 'src', 'runtime', 'root', 'entry.ts')) && existsSync(join(root, 'package.json'));
 }

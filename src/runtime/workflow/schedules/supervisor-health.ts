@@ -7,7 +7,7 @@ import { createSchedule } from '../../../../packages/kernel/scheduler/api/index'
 import type { RepositorySchedule } from '../../../../packages/kernel/scheduler/api/index';
 
 const exec = promisify(execFile);
-const LABEL = 'com.greyson.forge-supervisor-health';
+const LABEL = process.env.FORGE_SUPERVISOR_HEALTH_LABEL?.trim() || 'com.forge.supervisor-health';
 
 /**
  * The only rescue target is the installed, user-owned healthcheck LaunchAgent.

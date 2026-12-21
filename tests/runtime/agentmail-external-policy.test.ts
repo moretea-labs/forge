@@ -139,4 +139,22 @@ describe('AgentMail external provider authorization', () => {
     ).rejects.toThrow('AGENTMAIL_PROVIDER_IDENTITY_MISMATCH');
     expect(resolveExternalProviderPolicy(registration({ pluginId: 'fixture_provider' }))).toBeUndefined();
   });
+
+  test('allows custom trusted providers configured via FORGE_TRUSTED_AGENTMAIL_PROVIDERS', async () => {
+    const previous = process.env.FORGE_TRUSTED_AGENTMAIL_PROVIDERS;
+    process.env.FORGE_TRUSTED_AGENTMAIL_PROVIDERS = 'community-fork, self-hosted';
+    try {
+      const custom = registration({ provider: 'community-fork' });
+      const policy = resolveExternalProviderPolicy(custom)!;
+      const result = await policy.resolveAuthorizationContext!(
+        custom,
+        input('list_accounts'),
+        context([{ id: A, email: 'one@example.com', provider: 'imap' }]).value,
+      );
+      expect(result?.target.kind).toBe('mail-account-set');
+    } finally {
+      if (previous === undefined) delete process.env.FORGE_TRUSTED_AGENTMAIL_PROVIDERS;
+      else process.env.FORGE_TRUSTED_AGENTMAIL_PROVIDERS = previous;
+    }
+  });
 });

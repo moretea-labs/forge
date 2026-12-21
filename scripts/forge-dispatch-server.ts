@@ -8,50 +8,6 @@ import {
 } from '../src/runtime/autopilot/executor-dispatch';
 import { startForgeDispatchServer } from '../adapters/mcp/transports/dispatch-http';
 
-interface ProjectPreset {
-  id: string;
-  name: string;
-  aliases: string[];
-}
-
-const KNOWN_PROJECT_PRESETS: Record<string, ProjectPreset> = {
-  leafspan: {
-    id: 'leafspan',
-    name: 'Leafspan',
-    aliases: ['leaf', 'ls', 'leafspan'],
-  },
-  肾宝保v2: {
-    id: 'shenbaobao-v2',
-    name: '肾宝保v2',
-    aliases: ['sbb', 'shenbaobao', 'yao', '肾宝保', '肾宝保v2', '药'],
-  },
-  'shenbaobao-v2': {
-    id: 'shenbaobao-v2',
-    name: '肾宝保v2',
-    aliases: ['sbb', 'shenbaobao', 'yao', '肾宝保', '肾宝保v2', '药'],
-  },
-  forge: {
-    id: 'forge',
-    name: 'Forge',
-    aliases: ['fg', 'fo', 'forge'],
-  },
-  节拍器: {
-    id: 'metronome',
-    name: '节拍器',
-    aliases: ['jpq', 'jiepaiqi', 'metronome', 'beat', '节拍器', '节拍'],
-  },
-  metronome: {
-    id: 'metronome',
-    name: '节拍器',
-    aliases: ['jpq', 'jiepaiqi', 'metronome', 'beat', '节拍器', '节拍'],
-  },
-  avela: {
-    id: 'avela',
-    name: 'Avela',
-    aliases: ['av', 'avela'],
-  },
-};
-
 function parseArg(args: string[], flag: string): string {
   const idx = args.indexOf(flag);
   return idx >= 0 && args[idx + 1] ? String(args[idx + 1]) : '';
@@ -83,14 +39,12 @@ function parseSeedProjects(args: string[]): DispatchProject[] {
   const out: DispatchProject[] = [];
   const names = parseCsv(raw);
   names.forEach((name, index) => {
-    const preset = KNOWN_PROJECT_PRESETS[name.toLowerCase()] ?? KNOWN_PROJECT_PRESETS[name];
-    const id = preset ? preset.id : normalizeProjectKey(name);
+    const id = normalizeProjectKey(name);
     if (!id || seen.has(id)) return;
     seen.add(id);
     out.push({
       id,
-      name: preset ? preset.name : name,
-      ...(preset ? { aliases: [...preset.aliases] } : {}),
+      name,
       connectorName: 'Forge MCP',
       status: 'ready' as const,
       priority: Math.max(1, 40 - index * 5),

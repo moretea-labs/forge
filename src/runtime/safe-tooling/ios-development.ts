@@ -749,13 +749,14 @@ export async function iosAppBuild(
   // Automatically falls back to local resource-capped xcodebuild if gh is unavailable,
   // repo has local changes/unpushed commits, or cloud quota/runner is exhausted.
   const cloudScriptPath = resolve(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))), 'scripts', 'ios-cloud-build-with-fallback.sh');
+  const cloudConfigPath = join(repository.canonicalRoot, '.forge', 'ios-cloud.json');
   const cloudOffloadEnabled =
     destinationPlatform === 'ios_simulator' &&
     !hooks.runCommand &&
     process.env.FORGE_IOS_CLOUD_FIRST !== '0' &&
     !input.provisioning?.allowUpdates &&
     existsSync(cloudScriptPath) &&
-    ['yaozhunshi', 'touxi-riji-App-mvp2', 'PulseMetronomeApp'].includes(basename(repository.canonicalRoot));
+    (process.env.FORGE_IOS_CLOUD_FIRST === '1' || existsSync(cloudConfigPath));
 
   if (cloudOffloadEnabled) {
     const cloudResult = await runBoundedChild('bash', [cloudScriptPath, repository.canonicalRoot], {
