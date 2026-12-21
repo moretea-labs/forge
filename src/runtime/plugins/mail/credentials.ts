@@ -1,5 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { writeMacKeychainGenericPassword } from '../../safe-tooling/mac-keychain-write';
+import {
+  readMacKeychainGenericPassword,
+  writeMacKeychainGenericPassword,
+} from '../../safe-tooling/mac-keychain-write';
 
 export const MAIL_KEYCHAIN_SERVICE = 'forge.mail.imap_smtp';
 
@@ -31,21 +33,7 @@ export function readMailKeychainSecret(account: string): string | undefined {
   if (inMemoryOverrides.has(normalized)) {
     return inMemoryOverrides.get(normalized);
   }
-  if (process.platform !== 'darwin') return undefined;
-  const result = spawnSync(
-    '/usr/bin/security',
-    ['find-generic-password', '-s', MAIL_KEYCHAIN_SERVICE, '-a', normalized, '-w'],
-    {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 5_000,
-    },
-  );
-  if (result.error || result.signal || result.status !== 0 || typeof result.stdout !== 'string') {
-    return undefined;
-  }
-  const secret = result.stdout.replace(/\r?\n$/, '');
-  return secret.length > 0 ? secret : undefined;
+  return readMacKeychainGenericPassword(MAIL_KEYCHAIN_SERVICE, normalized);
 }
 
 export function writeMailKeychainSecret(account: string, secret: string): void {
