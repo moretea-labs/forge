@@ -100,6 +100,34 @@ describe('bounded runtime process inventory', () => {
       expect(readFileSync(candidate, 'utf8')).toBe('retain while occupancy is unknown');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+
+  test.skipIf(process.platform === 'win32')('forces LC_ALL=C and LANG=C when invoking ps under comma-decimal locales', () => {
+    const root = mkdtempSync(join(tmpdir(), 'forge-process-scan-locale-'));
+    try {
+      const fakePs = `#!/bin/sh
+if [ "$LC_ALL" = "C" ] && [ "$LANG" = "C" ]; then
+  printf "  4242     1  4242 01:02 12.5  3.2 bun src/cli/index.ts mcp serve\n"
+else
+  printf "  4242     1  4242 01:02 12,5  3,2 bun src/cli/index.ts mcp serve\n"
+fi
+`;
+      writeFileSync(join(root, 'ps'), fakePs, { mode: 0o700 });
+      const script = `
+        import { collectRuntimeProcesses } from ${JSON.stringify(resolve(import.meta.dir, '../../src/runtime/diagnostics/performance.ts'))};
+        const samples = collectRuntimeProcesses([], { forceRefresh: true });
+        console.log(JSON.stringify(samples.map((s) => ({ pid: s.pid, cpu: s.cpu, mem: s.mem, kind: s.kind }))));
+      `;
+      const child = spawnSync(process.execPath, ['-e', script], {
+        env: { ...process.env, PATH: root, LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8' },
+        encoding: 'utf8',
+        timeout: 5_000,
+      });
+      expect(child.status).toBe(0);
+      expect(JSON.parse(child.stdout.trim())).toEqual([
+        { pid: 4242, cpu: 12.5, mem: 3.2, kind: 'mcp-server' },
+      ]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 });
 
 describe('structured process stdout capture', () => {

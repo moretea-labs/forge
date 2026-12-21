@@ -2,6 +2,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, lstatSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, join, resolve } from 'path';
+import { psLocaleEnv } from '../shared/process-identity';
 import { readStorageCapacity } from '../shared/storage-capacity';
 
 export interface RuntimeProcessSample {
@@ -180,7 +181,7 @@ function scanRuntimeProcessList(): RuntimeProcessBase[] {
   let output = '';
   try {
     output = execFileSync('ps', ['-axo', 'pid=,ppid=,pgid=,etime=,%cpu=,%mem=,command='], {
-      encoding: 'utf8', maxBuffer: 1024 * 1024, timeout: 2_000, killSignal: 'SIGKILL',
+      encoding: 'utf8', maxBuffer: 1024 * 1024, timeout: 2_000, killSignal: 'SIGKILL', env: psLocaleEnv(),
     });
   } catch (_error) {
     // Host pressure can stall ps itself. An unavailable inventory proves neither

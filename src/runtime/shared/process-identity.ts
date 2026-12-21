@@ -22,7 +22,7 @@ export interface ExpectedProcessIdentity {
   executableFingerprint: string;
 }
 
-function psLocaleEnv(): NodeJS.ProcessEnv {
+export function psLocaleEnv(): NodeJS.ProcessEnv {
   return { ...process.env, LC_ALL: 'C', LANG: 'C' };
 }
 
