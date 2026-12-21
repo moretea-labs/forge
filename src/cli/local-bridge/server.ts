@@ -536,15 +536,21 @@ type LocalControllerSnapshot = ReturnType<typeof buildLocalControllerSnapshot>;
 interface UserFacingAction {
   id: string;
   label: string;
+  labelKey?: string;
 }
 
 interface UserFacingAttentionItem {
   id: string;
   category: string;
   categoryLabel: string;
+  categoryLabelKey?: string;
   title: string;
+  titleKey?: string;
   reason: string;
+  reasonKey?: string;
+  reasonParams?: Record<string, string | number | boolean>;
   scope: string;
+  scopeKey?: string;
   icon: string;
   primaryAction: UserFacingAction;
   refs?: Record<string, string | undefined>;
@@ -560,8 +566,8 @@ function displayPath(value: string | undefined): string {
   return home && raw.startsWith(home) ? `~${raw.slice(home.length)}` : raw;
 }
 
-function action(id: string, label: string): UserFacingAction {
-  return { id, label };
+function action(id: string, label: string, labelKey?: string): UserFacingAction {
+  return labelKey ? { id, label, labelKey } : { id, label };
 }
 
 function userFacingRepositories(repoRoot: string, controllerHome = resolveControllerHome(), selectedRepoId?: string) {
@@ -687,29 +693,42 @@ function userFacingAttentionItems(snapshot: LocalControllerSnapshot): UserFacing
   const queues = snapshot.decisionQueues;
   for (const entry of queues.pendingApprovals.slice(0, 12)) {
     const value = entry as typeof entry & Record<string, unknown>;
+    const approvalStatus = String(value.status ?? 'pending');
     push({
       id: `approval:${String(value.id ?? value.title)}`,
       category: 'confirm_result',
       categoryLabel: '待授权',
+      categoryLabelKey: 'console.attention.category.approval',
       title: String(value.title ?? '操作等待授权'),
-      reason: `当前状态：${String(value.status ?? 'pending')}。`,
+      titleKey: value.title ? undefined : 'console.attention.title.approvalFallback',
+      reason: `当前状态：${approvalStatus}。`,
+      reasonKey: 'console.attention.reason.status',
+      reasonParams: { status: approvalStatus },
       scope: '当前仓库',
+      scopeKey: 'console.attention.scope.currentRepo',
       icon: '✓',
-      primaryAction: action('view_advanced', '查看详情'),
+      primaryAction: action('view_advanced', '查看详情', 'console.action.view_advanced'),
       refs: {},
     });
   }
   for (const entry of queues.needsAttention.slice(0, 12)) {
     const value = entry as typeof entry & Record<string, unknown>;
+    const failed = String(value.status) === 'failed';
+    const itemStatus = String(value.status ?? 'unknown');
     push({
       id: `attention:${String(value.id ?? value.title)}`,
-      category: String(value.status) === 'failed' ? 'fix_failed_run' : 'needs_inspection',
-      categoryLabel: String(value.status) === 'failed' ? '失败需要处理' : '需要检查',
+      category: failed ? 'fix_failed_run' : 'needs_inspection',
+      categoryLabel: failed ? '失败需要处理' : '需要检查',
+      categoryLabelKey: failed ? 'console.attention.category.failed' : 'console.attention.category.inspect',
       title: String(value.title ?? '执行需要处理'),
-      reason: `当前状态：${String(value.status ?? 'unknown')}。`,
+      titleKey: value.title ? undefined : 'console.attention.title.attentionFallback',
+      reason: `当前状态：${itemStatus}。`,
+      reasonKey: 'console.attention.reason.status',
+      reasonParams: { status: itemStatus },
       scope: '当前仓库',
-      icon: String(value.status) === 'failed' ? '!' : '?',
-      primaryAction: action('view_advanced', '查看诊断'),
+      scopeKey: 'console.attention.scope.currentRepo',
+      icon: failed ? '!' : '?',
+      primaryAction: action('view_advanced', '查看诊断', 'console.action.view_diagnostics'),
       refs: {},
     });
   }
@@ -721,11 +740,14 @@ function userFacingAttentionItems(snapshot: LocalControllerSnapshot): UserFacing
       id: `plugin:${plugin.id}`,
       category: 'connect_plugin',
       categoryLabel: '插件待授权',
+      categoryLabelKey: 'console.attention.category.plugin',
       title: `${plugin.name} ${plugin.statusLabel}`,
       reason: plugin.nextStep,
+      reasonKey: plugin.nextStepKey,
       scope: '能力中心',
+      scopeKey: 'console.attention.scope.capabilities',
       icon: '✣',
-      primaryAction: action('configure_plugins', '去配置'),
+      primaryAction: action('configure_plugins', '去配置', 'console.action.configure_plugins'),
       refs: { pluginId: plugin.id },
     });
   }
@@ -739,7 +761,9 @@ function userFacingRecentTasks(snapshot: LocalControllerSnapshot) {
     return {
       id: String(value.id ?? value.runId ?? value.taskId ?? value.title),
       title: String(value.title ?? '执行中的任务'),
+      titleKey: value.title ? undefined : 'console.recentTask.title.runningFallback',
       summary: '助手正在处理，请等待下一步结果。',
+      summaryKey: 'console.recentTask.summary.running',
       status: 'running',
       actor: 'G',
       updatedAt: item.updatedAt,
@@ -747,11 +771,14 @@ function userFacingRecentTasks(snapshot: LocalControllerSnapshot) {
   });
   const fromCompleted = queues.recentlyCompleted.map((item) => {
     const value = item as typeof item & Record<string, unknown>;
+    const cancelled = String(item.status) === 'cancelled';
     return {
       id: String(value.id ?? value.runId ?? value.taskId ?? value.title),
       title: String(value.title ?? '已完成任务'),
-      summary: String(item.status) === 'cancelled' ? '任务已取消。' : '任务已经完成，可在历史中查看凭证。',
-      status: String(item.status) === 'cancelled' ? 'attention' : 'completed',
+      titleKey: value.title ? undefined : 'console.recentTask.title.completedFallback',
+      summary: cancelled ? '任务已取消。' : '任务已经完成，可在历史中查看凭证。',
+      summaryKey: cancelled ? 'console.recentTask.summary.cancelled' : 'console.recentTask.summary.completed',
+      status: cancelled ? 'attention' : 'completed',
       actor: 'G',
       updatedAt: item.updatedAt,
     };
@@ -786,25 +813,34 @@ function buildUserControllerExperienceSnapshot(
   const recommendation = needsSetup
     ? {
         title: '先选择或注册一个仓库',
+        titleKey: 'console.recommendation.needsSetup.title',
         description: '仓库可用后才能执行任务。',
-        action: action('manage_repositories', '管理仓库'),
+        descriptionKey: 'console.recommendation.needsSetup.description',
+        action: action('manage_repositories', '管理仓库', 'console.action.manage_repositories'),
       }
     : attentionItems.length > 0
       ? {
           title: '先处理高优先级事项',
+          titleKey: 'console.recommendation.attention.title',
           description: `有 ${attentionItems.length} 项需要你处理，处理后助手即可继续推进。`,
-          action: action('handle_attention', '处理待办'),
+          descriptionKey: 'console.recommendation.attention.description',
+          descriptionParams: { count: attentionItems.length },
+          action: action('handle_attention', '处理待办', 'console.action.handle_attention'),
         }
       : readyPlugins.length < plugins.length
         ? {
             title: '补全插件能力',
+            titleKey: 'console.recommendation.plugins.title',
             description: '核心仓库能力可用，但部分助手能力还未连接。',
-            action: action('configure_plugins', '配置插件'),
+            descriptionKey: 'console.recommendation.plugins.description',
+            action: action('configure_plugins', '配置插件', 'console.action.configure_plugins'),
           }
         : {
             title: '创建一个新任务，让助手为你完成工作',
+            titleKey: 'console.recommendation.ready.title',
             description: '当前系统可用，你可以直接输入自然语言任务。',
-            action: action('start_task', '执行一个任务'),
+            descriptionKey: 'console.recommendation.ready.description',
+            action: action('start_task', '执行一个任务', 'console.action.start_task'),
           };
   return {
     schemaVersion: 1,
@@ -812,15 +848,33 @@ function buildUserControllerExperienceSnapshot(
     readiness: {
       state: readinessState,
       label: readinessState === 'ready' ? '系统就绪' : readinessState === 'needs_setup' ? '需要设置' : '系统阻塞',
+      labelKey: `console.experience.readiness.label.${readinessState}`,
       title:
         readinessState === 'ready' ? '系统可用' : readinessState === 'needs_setup' ? '需要完成设置' : '系统暂不可用',
+      titleKey: `console.experience.readiness.title.${readinessState}`,
       description: currentRepository
         ? `仓库 ${currentRepository.name} ${readinessState === 'ready' ? '已就绪，可接受任务与调度检查' : '需要处理后才能执行任务'}`
         : '请先添加一个本地仓库。',
+      descriptionKey: currentRepository
+        ? readinessState === 'ready'
+          ? 'console.experience.readiness.description.ready'
+          : 'console.experience.readiness.description.needsAction'
+        : 'console.experience.readiness.description.noRepo',
+      descriptionParams: currentRepository ? { repo: currentRepository.name } : undefined,
       chips: [
-        { label: snapshot.execution.defaultMode === 'direct-edit' ? '直接执行模式' : '执行模式已设置', tone: 'green' },
+        {
+          label: snapshot.execution.defaultMode === 'direct-edit' ? '直接执行模式' : '执行模式已设置',
+          labelKey:
+            snapshot.execution.defaultMode === 'direct-edit'
+              ? 'console.experience.chip.mode.direct'
+              : 'console.experience.chip.mode.configured',
+          tone: 'green',
+        },
         {
           label: snapshot.runtime.registered ? '环境就绪' : '仓库未注册',
+          labelKey: snapshot.runtime.registered
+            ? 'console.experience.chip.runtime.ready'
+            : 'console.experience.chip.runtime.unregistered',
           tone: snapshot.runtime.registered ? 'green' : 'amber',
         },
         {
@@ -830,9 +884,19 @@ function buildUserControllerExperienceSnapshot(
               : snapshot.connector.healthy === false
                 ? '连接异常'
                 : '连接待验证',
+          labelKey:
+            snapshot.connector.healthy === true
+              ? 'console.experience.chip.connector.healthy'
+              : snapshot.connector.healthy === false
+                ? 'console.experience.chip.connector.unhealthy'
+                : 'console.experience.chip.connector.pending',
           tone: snapshot.connector.healthy === true ? 'green' : 'amber',
         },
-        { label: '安全防护已启用', tone: 'green' },
+        {
+          label: '安全防护已启用',
+          labelKey: 'console.experience.chip.safety.enabled',
+          tone: 'green',
+        },
       ],
       primaryAction: recommendation.action,
     },
