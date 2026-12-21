@@ -132,14 +132,9 @@ struct BotInlineAutopilotBody: View {
       }
 
       if let notice, !notice.isEmpty {
-        Text(notice)
-          .font(.system(size: 11))
-          .foregroundStyle(theme.ink.secondary.color)
+        inlineMessageRow(notice, isError: false)
       } else if let err = context.autopilotError, !err.isEmpty {
-        Text(err)
-          .font(.system(size: 11))
-          .foregroundStyle(theme.semantic.decision.color)
-          .fixedSize(horizontal: false, vertical: true)
+        inlineMessageRow(err, isError: true)
       }
 
       HStack(spacing: 8) {
@@ -190,6 +185,24 @@ struct BotInlineAutopilotBody: View {
         try? await Task.sleep(nanoseconds: 4_000_000_000)
         guard !Task.isCancelled else { break }
         await context.onRefreshAutopilot()
+      }
+    }
+  }
+
+
+  @ViewBuilder
+  private func inlineMessageRow(_ message: String, isError: Bool) -> some View {
+    HStack(alignment: .center, spacing: 8) {
+      Text(message)
+        .font(.system(size: 11))
+        .foregroundStyle(isError ? theme.semantic.decision.color : theme.ink.secondary.color)
+        .fixedSize(horizontal: false, vertical: true)
+      if ModelStabilityRouter.isBillingOrAuthError(message) {
+        Spacer(minLength: 4)
+        Button(L10n.t("task.runtime.openModelSettings")) {
+          ForgeWindowRouter.shared.openSettings(SettingsTab.models)
+        }
+        .buttonStyle(.forgeGhost)
       }
     }
   }

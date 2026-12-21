@@ -484,9 +484,9 @@ extension NativeWorkspace {
         confirmAuthorization: true,
         expectedRequirementRevision: current.requirementRevision,
         model: resolvedModel,
-        maxTotalTokens: policyOverride?.maxTotalTokens,
-        maxTurns: policyOverride?.maxTurns,
-        maxToolCalls: policyOverride?.maxToolCalls,
+        maxTotalTokens: effectiveOverride?.maxTotalTokens,
+        maxTurns: effectiveOverride?.maxTurns,
+        maxToolCalls: effectiveOverride?.maxToolCalls,
         checkpointPlanIds: resolvedCheckpoints
       )
     }
