@@ -971,13 +971,9 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             let action = required_bounded(args, "action", 64)?;
             if !matches!(
                 action.as_str(),
-                "list"
-                    | "get"
-                    | "upsert"
-                    | "set_governance"
-                    | "delete"
-                    | "rollback_profile"
-                    | "gc_specialists"
+                "list" | "get" | "upsert" | "set_governance" | "delete"
+                    | "rollback_profile" | "gc_specialists"
+                    | "get_repo_policy" | "set_repo_policy" | "project_bots"
             ) {
                 return Err("FORGE_NATIVE_BRIDGE_BOT_CONTROL_ACTION_UNSUPPORTED".to_string());
             }

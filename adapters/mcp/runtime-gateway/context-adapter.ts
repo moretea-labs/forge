@@ -7,6 +7,7 @@ import {
 import { isIncidentalSemanticDependencyProbe } from '../../../src/runtime/context/semantic-navigation-contract';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { result, serializeResultPayload } from './result-adapter';
+import { resolveRepoBotGovernanceContext } from './bot-control';
 import { selected, selectedOptional } from './shared-adapter';
 import {
   PROJECT_SEMANTICS_CAPABILITY_ID,
@@ -1072,9 +1073,12 @@ export async function callContextAdapter(
     maxItems: 6,
     maxBytes: 3 * 1024,
   });
+  const botGovernance = resolveRepoBotGovernanceContext(ctx.controllerHome, repository.repoId, ctx.sessionId);
+  const summarizeProc = (p: (typeof activeProcesses)[number]) => ({ processId: p.processId, status: p.status, route: p.route, startedAt: p.startedAt, updatedAt: p.updatedAt });
   const summaryData = {
     operation,
     repoId: repository.repoId,
+    ...(botGovernance ? { botGovernance } : {}),
     repository: {
       repoId: repository.repoId,
       displayName: repository.displayName,
@@ -1096,20 +1100,8 @@ export async function callContextAdapter(
     toolArchitecture: {
       domainSchemaLoading: 'static_stable_surface',
     },
-    activeProcesses: activeProcesses.slice(0, 3).map((process) => ({
-      processId: process.processId,
-      status: process.status,
-      route: process.route,
-      startedAt: process.startedAt,
-      updatedAt: process.updatedAt,
-    })),
-    recentProcesses: relevantProcesses.slice(0, 5).map((process) => ({
-      processId: process.processId,
-      status: process.status,
-      route: process.route,
-      startedAt: process.startedAt,
-      updatedAt: process.updatedAt,
-    })),
+    activeProcesses: activeProcesses.slice(0, 3).map(summarizeProc),
+    recentProcesses: relevantProcesses.slice(0, 5).map(summarizeProc),
     activeAttention: attention,
     counts: {
       availableChecks: checks.length,
@@ -1200,6 +1192,7 @@ export async function callContextAdapter(
   const detailData = {
     operation,
     repoId: repository.repoId,
+    ...(botGovernance ? { botGovernance } : {}),
     repository: repositorySummary(repository),
     checks: checkSummaries,
     omittedCheckCount: Math.max(0, checks.length - checkSummaries.length),

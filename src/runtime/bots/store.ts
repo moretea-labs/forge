@@ -4,6 +4,7 @@ import type {
   BotAntiSpinPolicy,
   BotCadencePhase,
   BotCadencePolicy,
+  BotEnforcementMode,
   BotEvolutionPolicy,
   BotEvolutionSnapshot,
   BotEvolutionState,
@@ -14,6 +15,7 @@ import type {
   BotPhaseExitGate,
   BotPhaseWritePolicy,
   BotProfilesStoreFile,
+  BotRepoPolicy,
   BotSessionRun,
   BotTier,
   UpsertBotProfileInput,
@@ -316,6 +318,9 @@ export function readProfilesStore(controllerHome: string): BotProfilesStoreFile 
     schemaVersion: BOT_SCHEMA_VERSION,
     updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString(),
     profiles: parsed.profiles,
+    ...(parsed.repoPolicies && typeof parsed.repoPolicies === 'object' && !Array.isArray(parsed.repoPolicies)
+      ? { repoPolicies: parsed.repoPolicies }
+      : {}),
   };
 }
 
@@ -491,6 +496,85 @@ export function setBotGovernance(
   if (!nextSystemInstructions) delete updated.systemInstructions;
 
   store.profiles[botId] = updated;
+  store.updatedAt = nowIso;
+  writeProfilesStore(controllerHome, store);
+  return updated;
+}
+
+const ENFORCEMENT_MODES = new Set<BotEnforcementMode>(['off', 'advisory', 'strict']);
+
+export function getBotRepoPolicy(controllerHome: string, repoId: string): BotRepoPolicy | null {
+  const cleanRepoId = repoId.trim();
+  if (!cleanRepoId) return null;
+  const store = readProfilesStore(controllerHome);
+  const policy = store.repoPolicies?.[cleanRepoId];
+  if (!policy || !ENFORCEMENT_MODES.has(policy.enforcementMode)) return null;
+  return {
+    repoId: cleanRepoId,
+    enforcementMode: policy.enforcementMode,
+    ...(typeof policy.defaultBotId === 'string' && policy.defaultBotId.trim()
+      ? { defaultBotId: policy.defaultBotId.trim() }
+      : {}),
+    updatedAt: typeof policy.updatedAt === 'string' ? policy.updatedAt : store.updatedAt,
+  };
+}
+
+export function listBotRepoPolicies(controllerHome: string): BotRepoPolicy[] {
+  const store = readProfilesStore(controllerHome);
+  const raw = store.repoPolicies;
+  if (!raw || typeof raw !== 'object') return [];
+  const out: BotRepoPolicy[] = [];
+  for (const [repoId, policy] of Object.entries(raw)) {
+    if (!policy || !ENFORCEMENT_MODES.has(policy.enforcementMode)) continue;
+    out.push({
+      repoId,
+      enforcementMode: policy.enforcementMode,
+      ...(typeof policy.defaultBotId === 'string' && policy.defaultBotId.trim()
+        ? { defaultBotId: policy.defaultBotId.trim() }
+        : {}),
+      updatedAt: typeof policy.updatedAt === 'string' ? policy.updatedAt : store.updatedAt,
+    });
+  }
+  return out.sort((a, b) => a.repoId.localeCompare(b.repoId));
+}
+
+export function setBotRepoPolicy(
+  controllerHome: string,
+  input: {
+    repoId: string;
+    enforcementMode: BotEnforcementMode;
+    defaultBotId?: string | null;
+    now?: Date;
+  },
+): BotRepoPolicy {
+  const cleanRepoId = input.repoId.trim();
+  if (!cleanRepoId) throw new Error('BOT_REPO_POLICY_REPO_ID_REQUIRED');
+  if (!ENFORCEMENT_MODES.has(input.enforcementMode)) {
+    throw new Error(`BOT_REPO_POLICY_ENFORCEMENT_MODE_INVALID: ${String(input.enforcementMode)}`);
+  }
+  const store = readProfilesStore(controllerHome);
+  const existing = store.repoPolicies?.[cleanRepoId];
+  let nextDefaultBotId: string | undefined = existing?.defaultBotId;
+  if (input.defaultBotId === null || input.defaultBotId === '') {
+    nextDefaultBotId = undefined;
+  } else if (typeof input.defaultBotId === 'string') {
+    const cleanBotId = assertValidBotId(input.defaultBotId);
+    if (!store.profiles[cleanBotId]) {
+      throw new Error(`BOT_PROFILE_NOT_FOUND: ${cleanBotId}`);
+    }
+    nextDefaultBotId = cleanBotId;
+  }
+  const nowIso = (input.now ?? new Date()).toISOString();
+  const updated: BotRepoPolicy = {
+    repoId: cleanRepoId,
+    enforcementMode: input.enforcementMode,
+    ...(nextDefaultBotId ? { defaultBotId: nextDefaultBotId } : {}),
+    updatedAt: nowIso,
+  };
+  store.repoPolicies = {
+    ...(store.repoPolicies ?? {}),
+    [cleanRepoId]: updated,
+  };
   store.updatedAt = nowIso;
   writeProfilesStore(controllerHome, store);
   return updated;

@@ -1,6 +1,13 @@
 import { matchPathPattern } from './gate-telemetry';
-import { getBotProfile, listBotSessionRuns, readBotSessionRun, writeBotSessionRun } from './store';
-import type { BotPhaseWritePolicy } from './types';
+import {
+  getBotProfile,
+  getBotRepoPolicy,
+  listBotProfiles,
+  listBotSessionRuns,
+  readBotSessionRun,
+  writeBotSessionRun,
+} from './store';
+import type { BotEnforcementMode, BotPhaseWritePolicy } from './types';
 
 export interface BotWriteGuardInput {
   controllerHome: string;
@@ -15,6 +22,8 @@ export interface BotWriteGuardResult {
   allowed: boolean;
   phaseId?: string;
   writePolicy?: BotPhaseWritePolicy;
+  enforcementMode?: BotEnforcementMode;
+  suggestedBotIds?: string[];
   reasons: string[];
   warnings: string[];
   violatedPaths: string[];
@@ -102,8 +111,64 @@ export function assertRequirementExclusive(
  */
 export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardResult {
   const runId = typeof input.botRunId === 'string' ? input.botRunId.trim() : '';
+  const targetPaths = Array.isArray(input.targetPaths)
+    ? Array.from(new Set(input.targetPaths.map((p) => p.trim()).filter(Boolean)))
+    : [];
+
   if (!runId) {
-    return { allowed: true, reasons: [], warnings: [], violatedPaths: [] };
+    if (input.isMutating === false) {
+      return { allowed: true, reasons: [], warnings: [], violatedPaths: [] };
+    }
+    const cleanRepoId = typeof input.repoId === 'string' ? input.repoId.trim() : '';
+    if (!cleanRepoId) {
+      return { allowed: true, reasons: [], warnings: [], violatedPaths: [] };
+    }
+    const repoPolicy = getBotRepoPolicy(input.controllerHome, cleanRepoId);
+    if (!repoPolicy || repoPolicy.enforcementMode === 'off') {
+      return {
+        allowed: true,
+        enforcementMode: 'off',
+        reasons: [],
+        warnings: [],
+        violatedPaths: [],
+      };
+    }
+
+    const boundBots = listBotProfiles(input.controllerHome, { includeArchived: false })
+      .filter(
+        (bot) =>
+          bot.defaultRepoId === cleanRepoId || Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)),
+      )
+      .map((bot) => bot.botId);
+    const suggestedBotIds = Array.from(
+      new Set([...(repoPolicy.defaultBotId ? [repoPolicy.defaultBotId] : []), ...boundBots]),
+    );
+    const botHint =
+      suggestedBotIds.length > 0 ? ` Suggested bot_id(s): ${suggestedBotIds.join(', ')}.` : '';
+
+    if (repoPolicy.enforcementMode === 'strict') {
+      return {
+        allowed: false,
+        enforcementMode: 'strict',
+        suggestedBotIds,
+        reasons: [
+          `BOT_SESSION_REQUIRED: repo ${cleanRepoId} enforces specialist workflow governance (strict). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") first to bind this MCP session (or pass bot_run_id explicitly).${botHint}`,
+        ],
+        warnings: [],
+        violatedPaths: targetPaths,
+      };
+    }
+
+    return {
+      allowed: true,
+      enforcementMode: 'advisory',
+      suggestedBotIds,
+      reasons: [],
+      warnings: [
+        `BOT_SESSION_ADVISORY: repo ${cleanRepoId} recommends specialist workflow governance (advisory). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") to bind this MCP session.${botHint}`,
+      ],
+      violatedPaths: [],
+    };
   }
 
   const run = readBotSessionRun(input.controllerHome, runId);
@@ -159,9 +224,6 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
     };
   }
 
-  const targetPaths = Array.isArray(input.targetPaths)
-    ? Array.from(new Set(input.targetPaths.map((p) => p.trim()).filter(Boolean)))
-    : [];
   const reasons: string[] = [];
   const warnings: string[] = [];
   const violatedPaths: string[] = [];

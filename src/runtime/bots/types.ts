@@ -1,5 +1,14 @@
 export type BotPhaseWritePolicy = 'readonly' | 'scoped' | 'open';
 
+export type BotEnforcementMode = 'off' | 'advisory' | 'strict';
+
+export interface BotRepoPolicy {
+  repoId: string;
+  enforcementMode: BotEnforcementMode;
+  defaultBotId?: string;
+  updatedAt: string;
+}
+
 export type BotTier = 'assistant' | 'specialist';
 
 export type BotLifecycle = 'ephemeral' | 'reusable' | 'pinned' | 'archived';
@@ -118,6 +127,7 @@ export interface BotProfilesStoreFile {
   schemaVersion: 2;
   updatedAt: string;
   profiles: Record<string, BotExecutionProfile>;
+  repoPolicies?: Record<string, BotRepoPolicy>;
 }
 
 export type BotShiftReason =

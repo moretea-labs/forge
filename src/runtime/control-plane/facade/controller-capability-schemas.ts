@@ -485,6 +485,33 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             },
           },
         },
+        get_repo_policy: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['repo_id'],
+            properties: {
+              repo_id: { type: 'string', minLength: 1, maxLength: 128 },
+            },
+          },
+        },
+        set_repo_policy: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['repo_id', 'enforcement_mode'],
+            properties: {
+              repo_id: { type: 'string', minLength: 1, maxLength: 128 },
+              enforcement_mode: { type: 'string', enum: ['off', 'advisory', 'strict'] },
+              default_bot_id: { anyOf: [idField, { type: 'null' }] },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
       },
     };
   }

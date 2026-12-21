@@ -6,7 +6,7 @@ import { runtimeToolDefinitions } from './runtime-tool-definitions';
 import { executionToolDefinitions } from './execution-tools';
 import { processToolDefinitions } from './process-tools';
 import { executeGatewayRoutedOperation } from './gateway-execution-adapter';
-import { guardBotExecuteCommand } from './bot-control';
+import { attachBotGovernanceAdvisory, guardBotExecuteCommand } from './bot-control';
 import { result } from './result-adapter';
 import { classifyGatewayExecutionPath } from './routing-policy';
 import { attachSessionPendingInboxNotice } from './session-inbox-notice';
@@ -236,11 +236,17 @@ export async function routeDurableMcpCall(
     });
   }
 
-  const botBlocked = name === 'execute_command' ? guardBotExecuteCommand(ctx, args) : undefined;
-  if (botBlocked) return botBlocked;
+  const botGuard = name === 'execute_command' ? guardBotExecuteCommand(ctx, args) : undefined;
+  if (botGuard?.blocked) return botGuard.blocked;
 
   const execution = await executeGatewayRoutedOperation(ctx, name, args, classification);
-  if (execution) return attachSessionPendingInboxNotice(ctx, name, execution);
+  if (execution) {
+    return attachSessionPendingInboxNotice(
+      ctx,
+      name,
+      attachBotGovernanceAdvisory(execution, botGuard?.advisoryWarnings),
+    );
+  }
 
   // Durable classifications have already returned the explicit external-controller
   // handoff above. All remaining tools are direct, fast, or self-managed and must

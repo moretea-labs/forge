@@ -23,7 +23,11 @@ import { installControllerOfficialPlugin, readControllerPluginManagement } from 
 import { executeControllerExtensionsActionAsync } from './controller-extensions';
 import { executeControllerBackupAction } from './controller-backup';
 import { executeControllerCredentialsAction } from './controller-credentials';
-import { executeBotControlAction, guardBotDirectEditApply } from './bot-control';
+import {
+  attachBotGovernanceAdvisory,
+  executeBotControlAction,
+  guardBotDirectEditApply,
+} from './bot-control';
 import {
   getWorkflowCatalogEntry,
   listWorkflowCatalog,
@@ -193,7 +197,7 @@ export async function callCoreCapabilityAdapter(
       return executeControllerCredentialsAction(ctx, action, input);
     }
     if (capabilityId === 'bot.control') {
-      return executeBotControlAction(ctx.controllerHome, action, input);
+      return executeBotControlAction(ctx.controllerHome, action, input, ctx.sessionId);
     }
     if (capabilityId === 'event.automation') {
       if (action === 'list_rules') return result({ rules: listEventRules(ctx.controllerHome, eventLimit(input)) });
@@ -668,8 +672,8 @@ export async function callCoreCapabilityAdapter(
           true,
         );
       }
-      const botBlocked = action === 'apply' ? guardBotDirectEditApply(ctx, args, input) : undefined;
-      if (botBlocked) return botBlocked;
+      const botGuard = action === 'apply' ? guardBotDirectEditApply(ctx, args, input) : undefined;
+      if (botGuard?.blocked) return botGuard.blocked;
       const forwardedArgs = {
         ...input,
         ...(typeof args.repo_id === 'string' && args.repo_id.trim() ? { repo_id: args.repo_id.trim() } : {}),
@@ -681,25 +685,25 @@ export async function callCoreCapabilityAdapter(
           : {}),
       };
       if (action === 'apply' && requestsRepositorySafePatchValidation(forwardedArgs)) {
-        return executeRepositorySafePatchComposite(ctx, forwardedArgs);
+        const composite = await executeRepositorySafePatchComposite(ctx, forwardedArgs);
+        return attachBotGovernanceAdvisory(composite, botGuard?.advisoryWarnings);
       }
       const forwarded = await callRepositoryTool(ctx.controllerHome, toolName, forwardedArgs, {
         sessionId: ctx.sessionId,
         principalId: ctx.principalId,
         controllerInstanceId: ctx.controllerInstanceId,
       });
-      return (
-        forwarded ??
-        result(
-          {
-            error: {
-              code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
-              message: 'Repository direct-edit capability route is unavailable.',
+      return forwarded
+        ? attachBotGovernanceAdvisory(forwarded, botGuard?.advisoryWarnings)
+        : result(
+            {
+              error: {
+                code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+                message: 'Repository direct-edit capability route is unavailable.',
+              },
             },
-          },
-          true,
-        )
-      );
+            true,
+          );
     }
     if (capabilityId === 'repository.validation') {
       return result(

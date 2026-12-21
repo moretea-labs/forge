@@ -11,6 +11,7 @@ import {
   evolveBotProfile,
   gcBotSpecialists,
   getBotProfile,
+  getBotRepoPolicy,
   handoffBotSession,
   inspectProjectBots,
   listBotProfiles,
@@ -21,16 +22,119 @@ import {
   resolveBoundWorkflowSummary,
   rollbackBotProfile,
   setBotGovernance,
+  setBotRepoPolicy,
   shiftBotSessionPhase,
   spawnSpecialist,
   upsertBotProfile,
   type BotCadencePolicy,
+  type BotEnforcementMode,
   type BotEvolutionPolicy,
   type BotLifecycle,
   type BotShiftReason,
   type BotTier,
 } from '../../../src/runtime/bots';
 import { result } from './result-adapter';
+
+const MAX_BOUND_MCP_SESSIONS = 512;
+const mcpSessionBotRuns = new Map<string, Map<string, string>>();
+
+export function resetMcpSessionBotRunBindings(): void {
+  mcpSessionBotRuns.clear();
+}
+
+export function bindMcpSessionBotRun(sessionId: string | undefined, runId: string, repoId?: string): void {
+  const sid = sessionId?.trim();
+  const rid = runId.trim();
+  if (!sid || !rid) return;
+  let bindings = mcpSessionBotRuns.get(sid);
+  if (bindings) {
+    mcpSessionBotRuns.delete(sid);
+    mcpSessionBotRuns.set(sid, bindings);
+  } else {
+    if (mcpSessionBotRuns.size >= MAX_BOUND_MCP_SESSIONS) {
+      const oldest = mcpSessionBotRuns.keys().next().value;
+      if (oldest !== undefined) mcpSessionBotRuns.delete(oldest);
+    }
+    bindings = new Map<string, string>();
+    mcpSessionBotRuns.set(sid, bindings);
+  }
+  const key = repoId?.trim() || '*';
+  bindings.set(key, rid);
+}
+
+export function unbindMcpSessionBotRun(sessionId: string | undefined, runId: string): void {
+  const sid = sessionId?.trim();
+  const rid = runId.trim();
+  if (!sid || !rid) return;
+  const bindings = mcpSessionBotRuns.get(sid);
+  if (!bindings) return;
+  for (const [key, value] of bindings.entries()) {
+    if (value === rid) bindings.delete(key);
+  }
+  if (bindings.size === 0) mcpSessionBotRuns.delete(sid);
+}
+
+export function resolveMcpSessionBotRunId(sessionId: string | undefined, repoId?: string): string | undefined {
+  const sid = sessionId?.trim();
+  if (!sid) return undefined;
+  const bindings = mcpSessionBotRuns.get(sid);
+  if (!bindings || bindings.size === 0) return undefined;
+  const cleanRepo = repoId?.trim();
+  if (cleanRepo && bindings.has(cleanRepo)) return bindings.get(cleanRepo);
+  if (bindings.has('*')) return bindings.get('*');
+  return undefined;
+}
+
+export function resolveRepoBotGovernanceContext(
+  controllerHome: string,
+  repoId: string,
+  sessionId?: string,
+):
+  | {
+      enforcementMode: BotEnforcementMode;
+      defaultBotId?: string;
+      boundRunId: string | null;
+      suggestedBotIds: string[];
+      guidance: string;
+    }
+  | undefined {
+  const cleanRepoId = repoId.trim();
+  if (!cleanRepoId) return undefined;
+  const policy = getBotRepoPolicy(controllerHome, cleanRepoId);
+  if (!policy || policy.enforcementMode === 'off') return undefined;
+  let boundRunId: string | null = resolveMcpSessionBotRunId(sessionId, cleanRepoId) ?? null;
+  if (boundRunId) {
+    try {
+      const run = readBotSessionRun(controllerHome, boundRunId);
+      if (!run || run.status !== 'active') {
+        unbindMcpSessionBotRun(sessionId, boundRunId);
+        boundRunId = null;
+      }
+    } catch {
+      unbindMcpSessionBotRun(sessionId, boundRunId);
+      boundRunId = null;
+    }
+  }
+  const boundBots = listBotProfiles(controllerHome, { includeArchived: false })
+    .filter(
+      (bot) =>
+        bot.defaultRepoId === cleanRepoId || Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)),
+    )
+    .map((bot) => bot.botId);
+  const suggestedBotIds = Array.from(
+    new Set([...(policy.defaultBotId ? [policy.defaultBotId] : []), ...boundBots]),
+  );
+  return {
+    enforcementMode: policy.enforcementMode,
+    ...(policy.defaultBotId ? { defaultBotId: policy.defaultBotId } : {}),
+    boundRunId,
+    suggestedBotIds,
+    guidance:
+      policy.enforcementMode === 'strict'
+        ? `Repository ${cleanRepoId} enforces specialist workflow governance (strict). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") before mutating files or running write commands; this MCP session will auto-bind.`
+        : `Repository ${cleanRepoId} recommends specialist workflow governance (advisory). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") to bind this MCP session.`,
+  };
+}
 
 const SHIFT_REASONS = new Set<BotShiftReason>([
   'turn_budget_exhausted',
@@ -97,6 +201,7 @@ export function executeBotControlAction(
   controllerHome: string,
   action: string,
   input: Record<string, unknown>,
+  sessionId?: string,
 ): CallToolResult {
   if (action === 'list') {
     const rawTier = optionalString(input, 'tier');
@@ -266,20 +371,20 @@ export function executeBotControlAction(
 
   if (action === 'session_open') {
     const botId = requiredString(input, 'bot_id');
-    return result(
-      openBotSession(controllerHome, {
-        botId,
-        runId: optionalString(input, 'run_id'),
-        parentRunId: optionalString(input, 'parent_run_id'),
-        repoId: optionalString(input, 'repo_id'),
-        requirementId: optionalString(input, 'requirement_id'),
-        allowedPaths: optionalStringArray(input, 'allowed_paths'),
-        newRun: input.new_run === true,
-        forceTakeover: input.force_takeover === true,
-        staleAfterMinutes: optionalNumber(input, 'stale_after_minutes'),
-        now: optionalDate(input.now),
-      }),
-    );
+    const opened = openBotSession(controllerHome, {
+      botId,
+      runId: optionalString(input, 'run_id'),
+      parentRunId: optionalString(input, 'parent_run_id'),
+      repoId: optionalString(input, 'repo_id'),
+      requirementId: optionalString(input, 'requirement_id'),
+      allowedPaths: optionalStringArray(input, 'allowed_paths'),
+      newRun: input.new_run === true,
+      forceTakeover: input.force_takeover === true,
+      staleAfterMinutes: optionalNumber(input, 'stale_after_minutes'),
+      now: optionalDate(input.now),
+    });
+    bindMcpSessionBotRun(sessionId, opened.run.runId, opened.run.repoId);
+    return result(opened);
   }
 
   if (action === 'session_directive') {
@@ -332,14 +437,14 @@ export function executeBotControlAction(
       rawOutcome === 'clean' || rawOutcome === 'failed' || rawOutcome === 'cancelled'
         ? rawOutcome
         : undefined;
-    return result(
-      completeBotSessionRun(controllerHome, {
-        runId,
-        summary: optionalString(input, 'summary'),
-        outcome,
-        now: optionalDate(input.now),
-      }),
-    );
+    const completed = completeBotSessionRun(controllerHome, {
+      runId,
+      summary: optionalString(input, 'summary'),
+      outcome,
+      now: optionalDate(input.now),
+    });
+    unbindMcpSessionBotRun(sessionId, runId);
+    return result(completed);
   }
 
   if (action === 'list_runs') {
@@ -367,31 +472,55 @@ export function executeBotControlAction(
   if (action === 'delete_run') {
     const runId = requiredString(input, 'run_id');
     const deleted = deleteBotSessionRun(controllerHome, runId);
+    unbindMcpSessionBotRun(sessionId, runId);
     return result({ runId, deleted });
   }
 
   if (action === 'session_handoff') {
     const fromRunId = requiredString(input, 'from_run_id');
     const targetBotId = requiredString(input, 'target_bot_id');
-    return result(
-      handoffBotSession(controllerHome, {
-        fromRunId,
-        targetBotId,
-        targetRunId: optionalString(input, 'target_run_id'),
-        requirementId: optionalString(input, 'requirement_id'),
-        allowedPaths: optionalStringArray(input, 'allowed_paths'),
-        artifacts: optionalStringMap(input, 'artifacts'),
-        note: optionalString(input, 'note'),
-        forceTakeover: input.force_takeover === true,
-        staleAfterMinutes: optionalNumber(input, 'stale_after_minutes'),
-        now: optionalDate(input.now),
-      }),
-    );
+    const handedOff = handoffBotSession(controllerHome, {
+      fromRunId,
+      targetBotId,
+      targetRunId: optionalString(input, 'target_run_id'),
+      requirementId: optionalString(input, 'requirement_id'),
+      allowedPaths: optionalStringArray(input, 'allowed_paths'),
+      artifacts: optionalStringMap(input, 'artifacts'),
+      note: optionalString(input, 'note'),
+      forceTakeover: input.force_takeover === true,
+      staleAfterMinutes: optionalNumber(input, 'stale_after_minutes'),
+      now: optionalDate(input.now),
+    });
+    bindMcpSessionBotRun(sessionId, handedOff.targetRun.runId, handedOff.targetRun.repoId);
+    return result(handedOff);
   }
 
   if (action === 'project_bots') {
     const repoId = requiredString(input, 'repo_id');
     return result(inspectProjectBots(controllerHome, repoId, optionalDate(input.now)));
+  }
+
+  if (action === 'get_repo_policy') {
+    const repoId = requiredString(input, 'repo_id');
+    return result({ repoId, policy: getBotRepoPolicy(controllerHome, repoId) });
+  }
+
+  if (action === 'set_repo_policy') {
+    const repoId = requiredString(input, 'repo_id');
+    const enforcementMode = requiredString(input, 'enforcement_mode') as BotEnforcementMode;
+    const defaultBotId =
+      input.default_bot_id === null
+        ? null
+        : typeof input.default_bot_id === 'string'
+          ? input.default_bot_id
+          : undefined;
+    const policy = setBotRepoPolicy(controllerHome, {
+      repoId,
+      enforcementMode,
+      defaultBotId,
+      now: optionalDate(input.now),
+    });
+    return result({ policy });
   }
 
   return result(
@@ -405,13 +534,69 @@ export function executeBotControlAction(
   );
 }
 
+export interface BotGuardOutcome {
+  blocked?: CallToolResult;
+  advisoryWarnings?: string[];
+}
+
+function resolveEffectiveBotRunId(
+  ctx: MultiRepositoryMcpToolContext,
+  explicitRunId: string,
+  repoId?: string,
+): string | undefined {
+  if (explicitRunId) return explicitRunId;
+  const boundRunId = resolveMcpSessionBotRunId(ctx.sessionId, repoId);
+  if (!boundRunId) return undefined;
+  try {
+    const run = readBotSessionRun(ctx.controllerHome, boundRunId);
+    if (!run || run.status !== 'active') {
+      unbindMcpSessionBotRun(ctx.sessionId, boundRunId);
+      return undefined;
+    }
+    return boundRunId;
+  } catch {
+    unbindMcpSessionBotRun(ctx.sessionId, boundRunId);
+    return undefined;
+  }
+}
+
+export function attachBotGovernanceAdvisory(
+  execution: CallToolResult,
+  advisoryWarnings?: string[],
+): CallToolResult {
+  if (!advisoryWarnings || advisoryWarnings.length === 0 || execution.isError) return execution;
+  const structured = execution.structuredContent;
+  if (!structured || typeof structured !== 'object' || Array.isArray(structured)) return execution;
+  const patchedStructured: Record<string, unknown> = {
+    ...(structured as Record<string, unknown>),
+    botGovernanceAdvisory: {
+      nonBlocking: true,
+      warnings: advisoryWarnings,
+    },
+  };
+  const firstContent = execution.content[0];
+  const updatedContent =
+    firstContent && firstContent.type === 'text'
+      ? [{ ...firstContent, text: JSON.stringify(patchedStructured) }, ...execution.content.slice(1)]
+      : execution.content;
+  return {
+    ...execution,
+    content: updatedContent,
+    structuredContent: patchedStructured,
+  };
+}
+
 export function guardBotDirectEditApply(
   ctx: MultiRepositoryMcpToolContext,
   args: Record<string, unknown>,
   input: Record<string, unknown>,
-): CallToolResult | undefined {
-  const botRunId = typeof input.bot_run_id === 'string' ? input.bot_run_id.trim() : '';
-  if (!botRunId) return undefined;
+): BotGuardOutcome {
+  const repoId =
+    (typeof args.repo_id === 'string' && args.repo_id.trim()) ||
+    ctx.repoId?.trim() ||
+    undefined;
+  const explicitBotRunId = typeof input.bot_run_id === 'string' ? input.bot_run_id.trim() : '';
+  const botRunId = resolveEffectiveBotRunId(ctx, explicitBotRunId, repoId);
   const opPaths = Array.isArray(input.operations)
     ? input.operations
         .map((op) =>
@@ -424,42 +609,53 @@ export function guardBotDirectEditApply(
   const guard = evaluateBotWriteGuard({
     controllerHome: ctx.controllerHome,
     botRunId,
-    repoId: typeof args.repo_id === 'string' ? args.repo_id.trim() || undefined : undefined,
+    repoId,
     targetPaths: opPaths,
     isMutating: true,
     operation: 'direct_edit',
   });
   if (guard.allowed) {
-    if (opPaths.length > 0) {
+    if (botRunId && opPaths.length > 0) {
       recordBotMutationReceipt(ctx.controllerHome, {
         botRunId,
         targetPaths: opPaths,
         operation: 'direct_edit',
       });
     }
-    return undefined;
+    return guard.warnings.length > 0 ? { advisoryWarnings: guard.warnings } : {};
   }
-  return result(
-    {
-      error: {
-        code: 'BOT_WRITE_GUARD_BLOCKED',
-        message: `BOT_WRITE_GUARD_BLOCKED: ${guard.reasons.join(' | ')}`,
-        phaseId: guard.phaseId,
-        writePolicy: guard.writePolicy,
-        violatedPaths: guard.violatedPaths,
+  const code = !botRunId && guard.enforcementMode === 'strict' ? 'BOT_SESSION_REQUIRED' : 'BOT_WRITE_GUARD_BLOCKED';
+  return {
+    blocked: result(
+      {
+        error: {
+          code,
+          message: `${code}: ${guard.reasons.join(' | ')}`,
+          phaseId: guard.phaseId,
+          writePolicy: guard.writePolicy,
+          ...(guard.enforcementMode ? { enforcementMode: guard.enforcementMode } : {}),
+          ...(guard.suggestedBotIds && guard.suggestedBotIds.length > 0
+            ? { suggestedBotIds: guard.suggestedBotIds }
+            : {}),
+          violatedPaths: guard.violatedPaths,
+        },
       },
-    },
-    true,
-  );
+      true,
+    ),
+  };
 }
 
 export function guardBotExecuteCommand(
   ctx: MultiRepositoryMcpToolContext,
   args: Record<string, unknown>,
-): CallToolResult | undefined {
-  if (args.dry_run === true) return undefined;
-  const botRunId = typeof args.bot_run_id === 'string' ? args.bot_run_id.trim() : '';
-  if (!botRunId) return undefined;
+): BotGuardOutcome {
+  if (args.dry_run === true) return {};
+  const repoId =
+    (typeof args.repo_id === 'string' && args.repo_id.trim()) ||
+    ctx.repoId?.trim() ||
+    undefined;
+  const explicitBotRunId = typeof args.bot_run_id === 'string' ? args.bot_run_id.trim() : '';
+  const botRunId = resolveEffectiveBotRunId(ctx, explicitBotRunId, repoId);
   const mutationPaths = Array.isArray(args.mutation_paths)
     ? args.mutation_paths.map(String).map((p) => p.trim()).filter(Boolean)
     : [];
@@ -474,31 +670,38 @@ export function guardBotExecuteCommand(
   const guard = evaluateBotWriteGuard({
     controllerHome: ctx.controllerHome,
     botRunId,
-    repoId: typeof args.repo_id === 'string' ? args.repo_id.trim() || undefined : undefined,
+    repoId,
     targetPaths: mutationPaths,
     isMutating,
     operation: 'execute_command',
   });
   if (guard.allowed) {
-    if (isMutating && mutationPaths.length > 0) {
+    if (botRunId && isMutating && mutationPaths.length > 0) {
       recordBotMutationReceipt(ctx.controllerHome, {
         botRunId,
         targetPaths: mutationPaths,
         operation: 'execute_command',
       });
     }
-    return undefined;
+    return guard.warnings.length > 0 ? { advisoryWarnings: guard.warnings } : {};
   }
-  return result(
-    {
-      error: {
-        code: 'BOT_WRITE_GUARD_BLOCKED',
-        message: `BOT_WRITE_GUARD_BLOCKED: ${guard.reasons.join(' | ')}`,
-        phaseId: guard.phaseId,
-        writePolicy: guard.writePolicy,
-        violatedPaths: guard.violatedPaths,
+  const code = !botRunId && guard.enforcementMode === 'strict' ? 'BOT_SESSION_REQUIRED' : 'BOT_WRITE_GUARD_BLOCKED';
+  return {
+    blocked: result(
+      {
+        error: {
+          code,
+          message: `${code}: ${guard.reasons.join(' | ')}`,
+          phaseId: guard.phaseId,
+          writePolicy: guard.writePolicy,
+          ...(guard.enforcementMode ? { enforcementMode: guard.enforcementMode } : {}),
+          ...(guard.suggestedBotIds && guard.suggestedBotIds.length > 0
+            ? { suggestedBotIds: guard.suggestedBotIds }
+            : {}),
+          violatedPaths: guard.violatedPaths,
+        },
       },
-    },
-    true,
-  );
+      true,
+    ),
+  };
 }

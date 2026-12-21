@@ -1,6 +1,7 @@
 import {
   assertValidBotId,
   getBotProfile,
+  getBotRepoPolicy,
   listBotProfiles,
   listBotSessionRuns,
   readBotSessionRun,
@@ -13,6 +14,7 @@ import type {
   BotCadencePolicy,
   BotExecutionProfile,
   BotLifecycle,
+  BotRepoPolicy,
   BotSessionDirective,
   BotSessionRun,
   BotShiftReason,
@@ -200,6 +202,7 @@ export function inspectProjectBots(
   now: Date = new Date(),
 ): {
   repoId: string;
+  repoPolicy: BotRepoPolicy | null;
   bots: ProjectBotOverviewEntry[];
   activeRuns: ProjectActiveRunSummary[];
 } {
@@ -249,7 +252,8 @@ export function inspectProjectBots(
     activeRunIds: runsByBot.get(bot.botId) ?? [],
   }));
 
-  return { repoId: cleanRepoId, bots, activeRuns };
+  const repoPolicy = getBotRepoPolicy(controllerHome, cleanRepoId);
+  return { repoId: cleanRepoId, repoPolicy, bots, activeRuns };
 }
 
 export function handoffBotSession(
