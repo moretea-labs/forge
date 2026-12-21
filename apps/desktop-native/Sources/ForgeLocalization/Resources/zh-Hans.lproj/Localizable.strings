@@ -2585,3 +2585,6 @@
 "projectAutopilot.advanceSummary" = "已启动 %d 个需求，跳过 %d 个";
 
 "projectAutopilot.inheritedBadge" = "继承项目默认";
+
+"botAssistantRow.acknowledgeAndContinue" = "确认工作区并继续";
+"botAssistantRow.acknowledgeContinuationPrompt" = "我已确认上一轮失效进程可忽略。请先检查当前 git status / 工作区状态作为最新基线，然后继续原任务。";

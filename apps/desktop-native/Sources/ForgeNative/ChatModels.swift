@@ -39,6 +39,8 @@ struct ChatThread: Codable, Identifiable {
   var canonicalTaskBinding: Bool? = nil
   // Local recovery evidence, never a controller Run or permission grant.
   var pendingClientTurn: PendingClientTurn? = nil
+  // Process IDs explicitly acknowledged by the user as detached/lost after restart.
+  var dismissedProcessIds: [String]? = nil
   var readOnly: Bool? = nil
   var readOnlyRepoId: String? = nil
   var readOnlyCheckoutId: String? = nil

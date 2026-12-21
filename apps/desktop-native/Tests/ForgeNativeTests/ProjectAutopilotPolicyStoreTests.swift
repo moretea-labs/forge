@@ -108,4 +108,19 @@ final class ProjectAutopilotPolicyStoreTests: XCTestCase {
     let decodedWithout = try JSONDecoder().decode(ForgeSemanticProject.self, from: withoutPriority)
     XCTAssertNil(decodedWithout.defaultRequirementPriority)
   }
+
+  func testDismissedProcessIdsSuppressesReinjectionInApiTurnMessages() {
+    let staleMsg = ChatMessage(
+      role: "assistant",
+      text: "Unconfirmed result. Process ID: lightweight:11111111-2222-3333-4444-555555555555.",
+      incomplete: true
+    )
+    var thread = ChatThread(repoId: "repo-1", checkoutId: "chk-1", messages: [staleMsg])
+    let before = NativeWorkspace.apiTurnMessages(thread, prompt: "continue", contextPaths: [])
+    XCTAssertTrue(before.last?["content"]?.contains("lightweight:11111111-2222-3333-4444-555555555555") == true)
+
+    thread.dismissedProcessIds = ["lightweight:11111111-2222-3333-4444-555555555555"]
+    let after = NativeWorkspace.apiTurnMessages(thread, prompt: "continue", contextPaths: [])
+    XCTAssertFalse(after.last?["content"]?.contains("lightweight:11111111-2222-3333-4444-555555555555") == true)
+  }
 }

@@ -508,4 +508,42 @@ extension NativeWorkspace {
     persist()
   }
 
+  /// Acknowledge an unrecoverable/lost historical process handle so it stops
+  /// re-injecting into future turns and lets the user resume from live Git state.
+  func acknowledgeUnrecoverableProcess(in message: ChatMessage) {
+    guard let id = selectedThreadId,
+      !executionRegistry.isRunning(threadId: id),
+      let idx = threads.firstIndex(where: { $0.id == id })
+    else { return }
+    let eventIDs = (message.activityEvents ?? []).compactMap { event -> String? in
+      guard event.label == "run_command",
+        let detail = event.detail,
+        Self.isCanonicalProcessId(detail)
+      else { return nil }
+      return detail
+    }
+    let textIDs = message.text.components(separatedBy: "Process ID: ").dropFirst()
+      .compactMap { tail -> String? in
+        let candidate = String(
+          tail.prefix(while: {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == ":" || $0 == "-")
+          }))
+        return Self.isCanonicalProcessId(candidate) ? candidate : nil
+      }
+    var updated = Set(threads[idx].dismissedProcessIds ?? [])
+    updated.formUnion(eventIDs)
+    updated.formUnion(textIDs)
+    threads[idx].dismissedProcessIds = updated.isEmpty ? threads[idx].dismissedProcessIds : Array(updated).sorted()
+    threads[idx].pendingClientTurn = nil
+    if let msgIdx = threads[idx].messages.firstIndex(where: { $0.id == message.id }) {
+      threads[idx].messages[msgIdx].incomplete = false
+      threads[idx].messages[msgIdx].effectOutcomeUnknown = false
+    }
+    threads[idx].updatedAt = Date()
+    dirtyThreadIds.insert(id)
+    error = nil
+    draft = L10n.t("botAssistantRow.acknowledgeContinuationPrompt")
+    persist()
+  }
+
 }

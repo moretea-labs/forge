@@ -189,13 +189,24 @@ struct BotAssistantMessageRow: View {
 
         HStack(spacing: 8) {
           if let failoverNote { BotFailoverRouteNotice(note: failoverNote) }
-          if message.incomplete == true {
-            Button(message.effectOutcomeUnknown == true ? L10n.t("agentMessageRow.verifyExecution") : L10n.t("botAssistantRow.continueVerify")) {
-              _ = model.prepareInterruptedTurnReview(message)
+          if message.incomplete == true
+            || (isLastMessageInThread && message.text.contains("LOCAL_FORGE_PROCESS_NOT_MANAGED"))
+          {
+            if message.incomplete == true {
+              Button(message.effectOutcomeUnknown == true ? L10n.t("agentMessageRow.verifyExecution") : L10n.t("botAssistantRow.continueVerify")) {
+                _ = model.prepareInterruptedTurnReview(message)
+              }
+              .buttonStyle(.forgeSecondary)
+              .disabled(isBusy || !isLastMessageInThread)
             }
-            .buttonStyle(.forgeSecondary)
-            .disabled(isBusy || !isLastMessageInThread)
-            if message.effectOutcomeUnknown != true {
+            if message.effectOutcomeUnknown == true || message.text.contains("LOCAL_FORGE_PROCESS_NOT_MANAGED") {
+              Button(L10n.t("botAssistantRow.acknowledgeAndContinue")) {
+                model.acknowledgeUnrecoverableProcess(in: message)
+              }
+              .buttonStyle(.forgeSecondary)
+              .disabled(isBusy || !isLastMessageInThread)
+            }
+            if message.incomplete == true && message.effectOutcomeUnknown != true {
               Button(L10n.t("bot.intent.switchModel.title")) {
                 model.openInlineModelSwitcher(
                   afterMessageId: message.id,

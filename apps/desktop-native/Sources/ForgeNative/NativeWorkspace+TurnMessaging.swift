@@ -248,7 +248,8 @@ extension NativeWorkspace {
           else { return nil }
           return id
         }
-      let uniqueIDs = Array(Set(ids + textIDs)).sorted().prefix(3)
+      let dismissed = Set(thread.dismissedProcessIds ?? [])
+      let uniqueIDs = Array(Set(ids + textIDs).subtracting(dismissed)).sorted().prefix(3)
       if !uniqueIDs.isEmpty {
         content +=
           "\nPrior incomplete run_command Process IDs (not completion evidence): "
