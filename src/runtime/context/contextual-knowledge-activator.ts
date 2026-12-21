@@ -8,7 +8,28 @@ import {
   type FirstPartyDesignKnowledge,
   type FirstPartyKnowledgeId,
 } from './first-party-design-knowledge';
-import type { BoundedContextItem } from './intent-context-resolver';
+export interface ActivatedKnowledgeContextItem {
+  memoryId: string;
+  layer: 'knowledge';
+  scope: { kind: ScopeRef['kind']; id: string };
+  text: string;
+  score: number;
+  revision: number;
+  concepts: string[];
+  facets: string[];
+  provenance: {
+    sourceKind: 'knowledge';
+    sourceId: string;
+    recordedAt: string;
+    evidenceRefs: string[];
+  };
+  reasons: Array<{
+    signal: 'lexical';
+    score: number;
+    detail: string;
+  }>;
+  activationPath: string[];
+}
 
 export interface WorkingContextSignals {
   projectDisplayName?: string;
@@ -59,7 +80,7 @@ export interface ContextualKnowledgeActivationResult {
     workingFileCount: number;
     queryTokenCount: number;
   };
-  items: BoundedContextItem[];
+  items: ActivatedKnowledgeContextItem[];
   dedupedCount: number;
   packStatuses: Array<{ id: FirstPartyKnowledgeId; status: FirstPartyDesignKnowledge['status']; reason?: string }>;
 }
@@ -496,7 +517,7 @@ export function activateContextualFirstPartyKnowledge(input: {
 
   scored.sort((a, b) => b.score - a.score || a.unit.unitId.localeCompare(b.unit.unitId));
 
-  const items: BoundedContextItem[] = [];
+  const items: ActivatedKnowledgeContextItem[] = [];
   let bytes = 0;
   for (const entry of scored) {
     if (items.length >= maxItems) break;
