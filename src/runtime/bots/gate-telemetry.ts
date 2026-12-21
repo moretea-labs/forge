@@ -218,16 +218,26 @@ export function evaluatePhaseExitGate(input: {
   const missingArtifactKeys: string[] = [];
   const violatedPaths: string[] = [];
 
-  // Prefer objective per-run mutation receipts; only fall back to git mtimes when no peer active runs exist.
-  const readonlyMutated =
-    input.recordedMutationPaths && input.recordedMutationPaths.length > 0
-      ? input.recordedMutationPaths
-      : input.hasPeerActiveRuns
-        ? []
-        : input.newlyModifiedGitTargets;
-  if (input.phase.writePolicy === 'readonly' && readonlyMutated.length > 0) {
-    for (const p of readonlyMutated) violatedPaths.push(p);
-    reasons.push(`READONLY_PHASE_MUTATION: ${readonlyMutated.slice(0, 5).join(', ')}`);
+  // Hard-block readonly phase mutations ONLY on objective per-run mutation receipts.
+  // Ambient git mtime drift (e.g. build outputs like dist/** or non-bot concurrent sessions)
+  // is downgraded to a soft warning so unrelated workspace activity never deadlocks phase shifts.
+  const recordedReadonlyMutations =
+    input.recordedMutationPaths && input.recordedMutationPaths.length > 0 ? input.recordedMutationPaths : [];
+  if (input.phase.writePolicy === 'readonly' && recordedReadonlyMutations.length > 0) {
+    for (const p of recordedReadonlyMutations) violatedPaths.push(p);
+    reasons.push(`READONLY_PHASE_MUTATION: ${recordedReadonlyMutations.slice(0, 5).join(', ')}`);
+  } else if (
+    input.phase.writePolicy === 'readonly' &&
+    !input.hasPeerActiveRuns &&
+    input.newlyModifiedGitTargets.length > 0
+  ) {
+    const IGNORED_DERIVED_PREFIXES = ['dist/', 'build/', '.build/', 'DerivedData/', 'node_modules/'];
+    const ambientChanges = input.newlyModifiedGitTargets.filter(
+      (target) => !IGNORED_DERIVED_PREFIXES.some((prefix) => target.startsWith(prefix) || target.includes(`/${prefix}`)),
+    );
+    if (ambientChanges.length > 0) {
+      warnings.push(`READONLY_PHASE_GIT_ADVISORY: ${ambientChanges.slice(0, 5).join(', ')}`);
+    }
   }
 
   // Soft scope advisory for allowedPaths (never hard-blocks Agent Loop).
