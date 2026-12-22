@@ -146,7 +146,130 @@ def has_top_level_animation_binding(inner: str) -> bool:
     return bool(RE_ANIMATION_BOUND.match(inner[arg_start:]))
 
 
-def extract_animation_args(lines: list[str], start_idx: int, col: int) -> str | None:
+def strip_file_comments(lines: list[str], *, is_swift: bool = False) -> list[str]:
+    """Strip // and multi-line /* ... */ comments across lines, preserving line count.
+
+    When is_swift=True, tracks nested /* /* */ */ block comments as well as Swift
+    multiline (\"\"\"...\"\"\") and raw (#\"...\"#, ##\"...\"##, #\"\"\"...\"\"\"#) string literals.
+    """
+    stripped: list[str] = []
+    block_depth = 0
+    in_string = False
+    is_multiline_string = False
+    string_hashes = 0
+    escaped = False
+
+    for line in lines:
+        out: list[str] = []
+        i = 0
+        n = len(line)
+        while i < n:
+            ch = line[i]
+            nxt = line[i + 1] if i + 1 < n else ""
+            if block_depth > 0:
+                if is_swift and ch == "/" and nxt == "*":
+                    block_depth += 1
+                    i += 2
+                elif ch == "*" and nxt == "/":
+                    block_depth -= 1
+                    if block_depth == 0:
+                        out.append(" ")
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if in_string:
+                if escaped:
+                    out.append(ch)
+                    escaped = False
+                    i += 1
+                    continue
+                if ch == "\\":
+                    if string_hashes == 0:
+                        out.append(ch)
+                        escaped = True
+                        i += 1
+                        continue
+                    hash_marker = "#" * string_hashes
+                    if line.startswith(hash_marker, i + 1):
+                        out.append(line[i : i + 1 + string_hashes])
+                        escaped = True
+                        i += 1 + string_hashes
+                        continue
+                close_delim = ('"""' if is_multiline_string else '"') + ("#" * string_hashes)
+                if line.startswith(close_delim, i):
+                    out.append(close_delim)
+                    in_string = False
+                    is_multiline_string = False
+                    string_hashes = 0
+                    i += len(close_delim)
+                    continue
+                out.append(ch)
+                i += 1
+                continue
+            if is_swift and ch == "#":
+                j = i
+                while j < n and line[j] == "#":
+                    j += 1
+                hash_count = j - i
+                if line.startswith('"""', j):
+                    delim = line[i : j + 3]
+                    out.append(delim)
+                    in_string = True
+                    is_multiline_string = True
+                    string_hashes = hash_count
+                    i = j + 3
+                    continue
+                if j < n and line[j] == '"':
+                    delim = line[i : j + 1]
+                    out.append(delim)
+                    in_string = True
+                    is_multiline_string = False
+                    string_hashes = hash_count
+                    i = j + 1
+                    continue
+                out.append(line[i:j])
+                i = j
+                continue
+            if ch == '"':
+                if is_swift and line.startswith('"""', i):
+                    out.append('"""')
+                    in_string = True
+                    is_multiline_string = True
+                    string_hashes = 0
+                    i += 3
+                else:
+                    out.append(ch)
+                    in_string = True
+                    is_multiline_string = False
+                    string_hashes = 0
+                    i += 1
+                continue
+            if ch == "/" and nxt == "/":
+                break
+            if ch == "/" and nxt == "*":
+                block_depth = 1
+                i += 2
+                continue
+            out.append(ch)
+            i += 1
+
+        escaped = False
+        if in_string and not is_multiline_string:
+            in_string = False
+            string_hashes = 0
+        stripped.append("".join(out))
+
+    return stripped
+
+
+def extract_animation_args(
+    lines: list[str],
+    start_idx: int,
+    col: int,
+    *,
+    already_stripped: bool = False,
+) -> str | None:
     """Extract the full balanced argument list starting right after `.animation(`."""
     depth = 1
     in_string = False
@@ -154,7 +277,7 @@ def extract_animation_args(lines: list[str], start_idx: int, col: int) -> str | 
     parts: list[str] = []
 
     for i in range(start_idx, len(lines)):
-        segment = strip_comment(lines[i])
+        segment = lines[i] if already_stripped else strip_comment(lines[i])
         if i == start_idx:
             segment = segment[col:]
         for ch in segment:
@@ -188,6 +311,7 @@ def extract_animation_args(lines: list[str], start_idx: int, col: int) -> str | 
 def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
     rel = path.relative_to(ROOT).as_posix()
     lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    stripped_lines = strip_file_comments(lines, is_swift=True)
     findings: list[tuple[str, int, str]] = []
     in_body_depth = 0
     in_body = False
@@ -197,7 +321,7 @@ def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
         lineno = idx + 1
         if "perf-hygiene:ignore" in raw:
             continue
-        line = strip_comment(raw)
+        line = stripped_lines[idx]
         if not line.strip():
             continue
 
@@ -214,7 +338,7 @@ def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
             findings.append(("GIANT_WORKSPACE_OBSERVE", lineno, line.strip()[:100]))
 
         for m in RE_ANIMATION_OPEN.finditer(line):
-            inner = extract_animation_args(lines, idx, m.end())
+            inner = extract_animation_args(stripped_lines, idx, m.end(), already_stripped=True)
             if inner is None:
                 continue
             if inner.strip() and not has_top_level_animation_binding(inner):
@@ -224,7 +348,7 @@ def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
             findings.append(("FOREACH_INDICES_DYNAMIC", lineno, line.strip()[:100]))
 
         if in_body and RE_TASK_SPAWN.search(line):
-            recent = "\n".join(strip_comment(l) for l in lines[max(0, idx - 5) : idx + 1])
+            recent = "\n".join(stripped_lines[max(0, idx - 5) : idx + 1])
             if not RE_ACTION_CONTEXT.search(recent):
                 findings.append(("UNSTRUCTURED_TASK_IN_BODY", lineno, line.strip()[:100]))
 
@@ -239,12 +363,13 @@ def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
 
 def scan_ts_file(path: Path) -> list[tuple[str, int, str]]:
     lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    stripped_lines = strip_file_comments(lines, is_swift=False)
     findings: list[tuple[str, int, str]] = []
     for idx, raw in enumerate(lines):
         lineno = idx + 1
         if "perf-hygiene:ignore" in raw:
             continue
-        line = strip_comment(raw)
+        line = stripped_lines[idx]
         if not line.strip():
             continue
         if RE_TS_SYNC_SPAWN.search(line):
