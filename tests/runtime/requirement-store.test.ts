@@ -861,3 +861,79 @@ test('Requirement board and diagnostics preserve Plan-derived repository placeme
   expect(diagnostics.plans.map((plan) => plan.planId)).toEqual(['plan-placement']);
   expect(diagnostics).not.toHaveProperty('historicalWorkProjection');
 });
+
+test('multi-root project-less Requirement trees support explicit CAS reparenting and detach with descendant root propagation', () => {
+  const home = mkdtempSync(join('/tmp', 'forge-requirement-m3-'));
+  homes.push(home);
+  const options = { controllerHome: home, now: () => '2026-12-21T00:00:00.000Z' };
+
+  const rootA = createRequirement(options, {
+    requirementId: 'REQ-M3-ROOT-A',
+    isRoot: true,
+    title: 'Standalone root A',
+    outcomeStatement: 'First project-less root tree.',
+  });
+  const rootB = createRequirement(options, {
+    requirementId: 'REQ-M3-ROOT-B',
+    isRoot: true,
+    title: 'Standalone root B',
+    outcomeStatement: 'Second project-less root tree.',
+  });
+  expect(rootA.projectId).toBeUndefined();
+  expect(rootA.repoId).toBeUndefined();
+  expect(rootA.rootRequirementId).toBe(rootA.requirementId);
+  expect(rootB.rootRequirementId).toBe(rootB.requirementId);
+
+  const child = createRequirement(options, {
+    requirementId: 'REQ-M3-CHILD',
+    parentRequirementId: rootA.requirementId,
+    title: 'Child node',
+    outcomeStatement: 'Attached under root A.',
+  });
+  const grandchild = createRequirement(options, {
+    requirementId: 'REQ-M3-GRANDCHILD',
+    parentRequirementId: child.requirementId,
+    title: 'Grandchild node',
+    outcomeStatement: 'Inherits root from child.',
+  });
+  expect(child.rootRequirementId).toBe(rootA.requirementId);
+  expect(grandchild.rootRequirementId).toBe(rootA.requirementId);
+
+  // Without allowReparent: true, both moving and detaching are rejected.
+  expect(() =>
+    reviseRequirementSemantic(options, child.requirementId, {
+      expectedRevision: 1,
+      parentRequirementId: rootB.requirementId,
+    }),
+  ).toThrow('REQUIREMENT_PARENT_IMMUTABLE:REQ-M3-CHILD');
+  expect(() =>
+    reviseRequirementSemantic(options, child.requirementId, {
+      expectedRevision: 1,
+      isRoot: true,
+    }),
+  ).toThrow('REQUIREMENT_PARENT_IMMUTABLE:REQ-M3-CHILD');
+
+  // Explicit CAS reparenting under root B updates child and propagates to grandchild.
+  const reparented = reviseRequirementSemantic(options, child.requirementId, {
+    expectedRevision: 1,
+    parentRequirementId: rootB.requirementId,
+    allowReparent: true,
+  });
+  expect(reparented.parentRequirementId).toBe(rootB.requirementId);
+  expect(reparented.rootRequirementId).toBe(rootB.requirementId);
+  expect(reparented.semanticRevision).toBe(2);
+  expect(readRequirement(options, grandchild.requirementId)?.value.rootRequirementId).toBe(rootB.requirementId);
+  expect(readRequirement(options, grandchild.requirementId)?.value.parentRequirementId).toBe(child.requirementId);
+
+  // Detaching child to become its own root clears parentRequirementId and propagates to grandchild.
+  const detached = reviseRequirementSemantic(options, child.requirementId, {
+    expectedRevision: 2,
+    isRoot: true,
+    allowReparent: true,
+  });
+  expect(detached.parentRequirementId).toBeUndefined();
+  expect(detached.rootRequirementId).toBe(child.requirementId);
+  expect(detached.semanticRevision).toBe(3);
+  expect(readRequirement(options, grandchild.requirementId)?.value.rootRequirementId).toBe(child.requirementId);
+  expect(readRequirement(options, grandchild.requirementId)?.value.parentRequirementId).toBe(child.requirementId);
+});
