@@ -10,8 +10,7 @@ bun run check:type
 echo "[release-surface] focused tests"
 bun test --timeout 60000 \
   tests/cli/local-bridge.test.ts \
-  tests/install-scripts.test.ts \
-  tests/readme-dx.test.ts
+  tests/cli/install.test.ts
 
 echo "[release-surface] public export"
 bun run check:public-export
