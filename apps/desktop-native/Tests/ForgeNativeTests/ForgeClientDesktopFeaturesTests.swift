@@ -200,7 +200,7 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertEqual(suggestions.map(\.command), ["/model"])
 
     // BotStreamStore lifecycle: append -> resolve -> bypass
-    let store = BotStreamStore()
+    let store = BotStreamStore(storageURL: nil, loadFromDisk: false)
     let match = BotLocalIntentMatch(
       kind: .modelSwitcher, confidence: 0.92, matchedRule: "nl:切换模型", isExplicitSlashCommand: false)
     let item = store.appendLocalCard(

@@ -6,7 +6,7 @@ import XCTest
 final class ProductDesignUpgradeTests: XCTestCase {
   @MainActor
   func testInlineSystemCardLifecycleCollapsesOnResolveAndReopensSmoothly() {
-    let store = BotStreamStore()
+    let store = BotStreamStore(storageURL: nil, loadFromDisk: false)
     let match = BotLocalIntentMatch(
       kind: .modelSwitcher,
       confidence: 0.92,
@@ -66,7 +66,7 @@ final class ProductDesignUpgradeTests: XCTestCase {
 
   @MainActor
   func testInboxResolutionSyncsReceiptIntoOwningBotStream() {
-    let store = BotStreamStore()
+    let store = BotStreamStore(storageURL: nil, loadFromDisk: false)
     store.recordDecisionReceipt(
       requestId: "req-42",
       botId: "bot-work",
