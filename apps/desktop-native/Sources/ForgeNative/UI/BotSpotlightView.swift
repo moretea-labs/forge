@@ -15,16 +15,21 @@ struct BotSpotlightView: View {
   @State private var botSwitcherPresented = false
 
   let isPinned: Bool
+  let pinnedBotId: String?
+  let pinnedThreadId: String?
   let onTogglePin: () -> Void
   let onFocusChange: (Bool) -> Void
   let onClose: () -> Void
   let onExpandToMain: () -> Void
   let onLayoutHeightChange: (Bool) -> Void
+  @State private var pinnedDraft = ""
 
   init(
     workspace: NativeWorkspace,
     focusTrigger: PassthroughSubject<Void, Never> = PassthroughSubject(),
     isPinned: Bool = false,
+    pinnedBotId: String? = nil,
+    pinnedThreadId: String? = nil,
     onTogglePin: @escaping () -> Void = {},
     onFocusChange: @escaping (Bool) -> Void = { _ in },
     onClose: @escaping () -> Void,
@@ -36,6 +41,8 @@ struct BotSpotlightView: View {
     self._executionRegistry = ObservedObject(wrappedValue: workspace.executionRegistry)
     self._composerState = ObservedObject(wrappedValue: workspace.composerState)
     self.isPinned = isPinned
+    self.pinnedBotId = pinnedBotId
+    self.pinnedThreadId = pinnedThreadId
     self.onTogglePin = onTogglePin
     self.onFocusChange = onFocusChange
     self.onClose = onClose
@@ -43,24 +50,54 @@ struct BotSpotlightView: View {
     self.onLayoutHeightChange = onLayoutHeightChange
   }
 
+  private var effectiveBotId: String {
+    isPinned ? (pinnedBotId ?? workspace.selectedBotId) : workspace.selectedBotId
+  }
+
+  private var effectiveThreadId: String? {
+    isPinned ? (pinnedThreadId ?? workspace.selectedThreadId) : workspace.selectedThreadId
+  }
+
+  private var effectiveBot: ForgeBotProfile {
+    workspace.bots.first(where: { $0.id == effectiveBotId }) ?? workspace.activeBot
+  }
+
+  private var effectiveThread: ChatThread? {
+    guard let id = effectiveThreadId else { return nil }
+    return workspace.threads.first(where: { $0.id == id })
+  }
+
+  private var isEffectiveThreadBusy: Bool {
+    executionRegistry.isRunning(threadId: effectiveThreadId)
+  }
+
+  private var activeDraftText: String {
+    isPinned ? pinnedDraft : composerState.text
+  }
+
+  private var activeDraftBinding: Binding<String> {
+    isPinned ? $pinnedDraft : $composerState.text
+  }
+
   private var messages: [ChatMessage] {
-    workspace.thread?.messages ?? []
+    effectiveThread?.messages ?? []
   }
 
   private var inlineSystemItems: [BotInlineSystemItem] {
-    botStreamStore.items(for: workspace.selectedThreadId)
+    botStreamStore.items(for: effectiveThreadId)
   }
 
   private var pendingDecisionCards: [DetaillessInboxDedupeItem] {
-    workspace.cachedPendingDecisionCards(forBot: workspace.selectedBotId)
+    workspace.cachedPendingDecisionCards(forBot: effectiveBotId)
   }
 
   private var hasExpandedContent: Bool {
-    !messages.isEmpty || workspace.isActiveThreadBusy || !inlineSystemItems.isEmpty || !pendingDecisionCards.isEmpty
+    !messages.isEmpty || isEffectiveThreadBusy || !inlineSystemItems.isEmpty
+      || !pendingDecisionCards.isEmpty
   }
 
   private var canSend: Bool {
-    !composerState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !activeDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   var body: some View {
@@ -68,12 +105,12 @@ struct BotSpotlightView: View {
     VStack(spacing: 0) {
       HStack(spacing: 10) {
         ForgeBotMascotView(
-          isTyping: workspace.isActiveThreadBusy, overrideStyle: workspace.activeBotMascotStyle,
+          isTyping: isEffectiveThreadBusy, overrideStyle: effectiveBot.mascotStyle,
           scale: 0.30
         )
         .frame(width: 28, height: 28)
 
-        TextField(L10n.t("botSpotlight.inputPlaceholder"), text: $composerState.text)
+        TextField(L10n.t("botSpotlight.inputPlaceholder"), text: activeDraftBinding)
           .textFieldStyle(.plain)
           .font(.system(size: 14.5, weight: .regular))
           .foregroundStyle(theme.ink.primary.color)
@@ -82,7 +119,7 @@ struct BotSpotlightView: View {
             submitDraft()
           }
 
-        if workspace.isActiveThreadBusy {
+        if isEffectiveThreadBusy {
           Button {
             Task { await workspace.cancel() }
           } label: {
@@ -111,23 +148,28 @@ struct BotSpotlightView: View {
         }
         .buttonStyle(.plain)
         .disabled(!canSend)
-        .help(workspace.isActiveThreadBusy ? L10n.t("botSpotlight.appendMessage") : L10n.t("botSpotlight.sendEnter"))
+        .help(
+          isEffectiveThreadBusy
+            ? L10n.t("botSpotlight.appendMessage") : L10n.t("botSpotlight.sendEnter"))
 
         Button {
           onTogglePin()
         } label: {
-          ForgeIcon(systemName: isPinned ? "pin.fill" : "pin", size: ForgeRhythm.toolbarIconSize - 1)
-            .foregroundStyle(isPinned ? theme.semantic.accent.color : theme.ink.secondary.color)
-            .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
-            .background(
-              isPinned ? theme.semantic.accent.color.opacity(0.14) : Color.clear,
-              in: Circle()
-            )
-            .forgeHoverFill(cornerRadius: 14)
+          ForgeIcon(
+            systemName: isPinned ? "pin.fill" : "pin", size: ForgeRhythm.toolbarIconSize - 1
+          )
+          .foregroundStyle(isPinned ? theme.semantic.accent.color : theme.ink.secondary.color)
+          .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
+          .background(
+            isPinned ? theme.semantic.accent.color.opacity(0.14) : Color.clear,
+            in: Circle()
+          )
+          .forgeHoverFill(cornerRadius: 14)
         }
         .buttonStyle(.plain)
         .help(isPinned ? L10n.t("botSpotlight.unpinMini") : L10n.t("botSpotlight.pinMini"))
-        .accessibilityLabel(isPinned ? L10n.t("botSpotlight.unpinMini") : L10n.t("botSpotlight.pinMini"))
+        .accessibilityLabel(
+          isPinned ? L10n.t("botSpotlight.unpinMini") : L10n.t("botSpotlight.pinMini"))
 
         Button {
           onExpandToMain()
@@ -153,8 +195,13 @@ struct BotSpotlightView: View {
             let visibleMessages = Array(messages.suffix(8))
             let visibleIds = Set(visibleMessages.map(\.id))
             let currentInlineItems = inlineSystemItems
-            let anchoredByMsg = Dictionary(grouping: currentInlineItems.filter { $0.afterMessageId.map(visibleIds.contains) == true }, by: { $0.afterMessageId ?? "" })
-            let trailingCards = currentInlineItems.filter { $0.afterMessageId.map(visibleIds.contains) != true }
+            let anchoredByMsg = Dictionary(
+              grouping: currentInlineItems.filter {
+                $0.afterMessageId.map(visibleIds.contains) == true
+              }, by: { $0.afterMessageId ?? "" })
+            let trailingCards = currentInlineItems.filter {
+              $0.afterMessageId.map(visibleIds.contains) != true
+            }
             let currentPendingDecisions = pendingDecisionCards
             LazyVStack(alignment: .leading, spacing: 14) {
               ForEach(visibleMessages, id: \.id) { msg in
@@ -216,19 +263,19 @@ struct BotSpotlightView: View {
               if !currentPendingDecisions.isEmpty {
                 BotDecisionCardsSection(
                   model: workspace,
-                  botId: workspace.selectedBotId,
-                  botName: workspace.activeBot.name,
-                  botMascotStyle: workspace.activeBotMascotStyle,
+                  botId: effectiveBotId,
+                  botName: effectiveBot.name,
+                  botMascotStyle: effectiveBot.mascotStyle,
                   pendingDecisionCards: currentPendingDecisions,
                   isBotMode: true
                 )
                 .id("spotlight-decisions")
               }
 
-              if workspace.isActiveThreadBusy {
+              if isEffectiveThreadBusy {
                 BotSpotlightStreamingRow(
                   workspace: workspace,
-                  streamState: workspace.streamState(for: workspace.selectedThreadId)
+                  streamState: workspace.streamState(for: effectiveThreadId)
                 )
                 .id("spotlight-streaming")
               }
@@ -236,17 +283,17 @@ struct BotSpotlightView: View {
             .padding(18)
           }
           .onChange(of: messages.count) { _ in
-            if workspace.isActiveThreadBusy {
+            if isEffectiveThreadBusy {
               proxy.scrollTo("spotlight-streaming", anchor: .bottom)
             } else if let lastId = messages.last?.id {
               proxy.scrollTo(lastId, anchor: .bottom)
             }
           }
           .onReceive(
-            workspace.streamState(for: workspace.selectedThreadId).$streamedAnswer.dropFirst()
+            workspace.streamState(for: effectiveThreadId).$streamedAnswer.dropFirst()
           ) {
             _ in
-            if executionRegistry.isRunning(threadId: workspace.selectedThreadId) {
+            if executionRegistry.isRunning(threadId: effectiveThreadId) {
               proxy.scrollTo("spotlight-streaming", anchor: .bottom)
             }
           }
@@ -264,12 +311,12 @@ struct BotSpotlightView: View {
         } label: {
           HStack(spacing: 5) {
             ForgeBotMascotView(
-              isTyping: workspace.isActiveThreadBusy,
-              overrideStyle: workspace.activeBotMascotStyle,
+              isTyping: isEffectiveThreadBusy,
+              overrideStyle: effectiveBot.mascotStyle,
               scale: 0.16
             )
             .frame(width: 15, height: 15)
-            Text(workspace.activeBot.name)
+            Text(effectiveBot.name)
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             ForgeIcon(.chevronDown, size: 9)
@@ -286,7 +333,7 @@ struct BotSpotlightView: View {
         .popover(isPresented: $botSwitcherPresented, arrowEdge: .top) {
           ForgeCompactBotMenuPopover(
             bots: workspace.bots,
-            selectedBotId: workspace.selectedBotId,
+            selectedBotId: effectiveBotId,
             runningBotIds: workspace.runningBotIds,
             pendingDecisionCountByBot: Dictionary(
               uniqueKeysWithValues: workspace.bots.compactMap { bot in
@@ -348,6 +395,15 @@ struct BotSpotlightView: View {
 
   private func submitDraft() {
     guard canSend else { return }
+    if isPinned {
+      let text = pinnedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty else { return }
+      pinnedDraft = ""
+      Task {
+        await workspace.sendPromptInBot(text, botId: effectiveBotId)
+      }
+      return
+    }
     Task {
       await workspace.sendOrAppendInBot()
     }

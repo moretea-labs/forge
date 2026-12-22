@@ -46,7 +46,9 @@ enum BotSpotlightPanelPolicy {
     return NSRect(x: x, y: y, width: desired.width, height: desired.height)
   }
 
-  static func collectionBehavior(for mode: BotSpotlightPresentationMode) -> NSWindow.CollectionBehavior {
+  static func collectionBehavior(for mode: BotSpotlightPresentationMode)
+    -> NSWindow.CollectionBehavior
+  {
     switch mode {
     case .transientSpotlight:
       return [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
@@ -168,10 +170,20 @@ final class BotSpotlightPanelController: NSObject {
   func setPinned(_ pinned: Bool) {
     presentationMode = pinned ? .pinnedMini : .transientSpotlight
     pinnedState.isPinned = pinned
+    if pinned {
+      pinnedState.pinnedBotId = workspace.selectedBotId
+      pinnedState.pinnedThreadId = workspace.selectedThreadId
+    } else {
+      pinnedState.pinnedBotId = nil
+      pinnedState.pinnedThreadId = nil
+    }
     if let panel {
       panel.collectionBehavior = BotSpotlightPanelPolicy.collectionBehavior(for: presentationMode)
       if pinned {
-        savePinnedOrigin(panel.frame.origin, forBot: workspace.selectedBotId)
+        savePinnedOrigin(
+          panel.frame.origin,
+          forBot: pinnedState.pinnedBotId ?? workspace.selectedBotId
+        )
       }
     }
   }
@@ -187,15 +199,17 @@ final class BotSpotlightPanelController: NSObject {
 
   private func savePinnedOrigin(_ origin: NSPoint, forBot botId: String) {
     pinnedOriginsByBot[botId] = origin
-    UserDefaults.standard.set([Double(origin.x), Double(origin.y)], forKey: pinnedOriginKey(forBot: botId))
+    UserDefaults.standard.set(
+      [Double(origin.x), Double(origin.y)], forKey: pinnedOriginKey(forBot: botId))
   }
 
   private func loadPinnedOrigin(forBot botId: String) -> NSPoint? {
     if let cached = pinnedOriginsByBot[botId] {
       return cached
     }
-    guard let coords = UserDefaults.standard.array(forKey: pinnedOriginKey(forBot: botId)) as? [Double],
-          coords.count == 2
+    guard
+      let coords = UserDefaults.standard.array(forKey: pinnedOriginKey(forBot: botId)) as? [Double],
+      coords.count == 2
     else {
       return nil
     }
@@ -258,14 +272,17 @@ final class BotSpotlightPanelController: NSObject {
       Task { @MainActor in
         guard let self, let panel = self.panel else { return }
         let hasChildren = !(panel.childWindows?.isEmpty ?? true)
-        let isPopoverKey = NSApp.keyWindow.map {
-          $0.parent === panel || String(describing: type(of: $0)).contains("Popover")
-        } ?? false
-        guard BotSpotlightPanelPolicy.shouldHideOnResignKey(
-          mode: self.presentationMode,
-          hasChildWindows: hasChildren,
-          isPopoverKeyWindow: isPopoverKey
-        ) else {
+        let isPopoverKey =
+          NSApp.keyWindow.map {
+            $0.parent === panel || String(describing: type(of: $0)).contains("Popover")
+          } ?? false
+        guard
+          BotSpotlightPanelPolicy.shouldHideOnResignKey(
+            mode: self.presentationMode,
+            hasChildWindows: hasChildren,
+            isPopoverKeyWindow: isPopoverKey
+          )
+        else {
           return
         }
         self.hide()
@@ -279,7 +296,8 @@ final class BotSpotlightPanelController: NSObject {
     ) { [weak self] _ in
       Task { @MainActor in
         guard let self, let panel = self.panel, self.presentationMode == .pinnedMini else { return }
-        self.savePinnedOrigin(panel.frame.origin, forBot: self.workspace.selectedBotId)
+        let ownerBotId = self.pinnedState.pinnedBotId ?? self.workspace.selectedBotId
+        self.savePinnedOrigin(panel.frame.origin, forBot: ownerBotId)
       }
     }
 
@@ -305,9 +323,20 @@ final class BotSpotlightPanelController: NSObject {
 
   private func positionPanel(_ panel: BotSpotlightPanel) {
     let width: CGFloat = 640
-    let hasHistory = !(workspace.thread?.messages.isEmpty ?? true) || workspace.isActiveThreadBusy
+    let targetThreadId =
+      presentationMode == .pinnedMini
+      ? (pinnedState.pinnedThreadId ?? workspace.selectedThreadId)
+      : workspace.selectedThreadId
+    let targetThread = workspace.threads.first(where: { $0.id == targetThreadId })
+    let hasHistory =
+      !(targetThread?.messages.isEmpty ?? true)
+      || workspace.executionRegistry.isRunning(threadId: targetThreadId)
     let height: CGFloat = hasHistory ? 420 : 108
-    if presentationMode == .pinnedMini, let savedOrigin = loadPinnedOrigin(forBot: workspace.selectedBotId) {
+    let ownerBotId =
+      presentationMode == .pinnedMini
+      ? (pinnedState.pinnedBotId ?? workspace.selectedBotId)
+      : workspace.selectedBotId
+    if presentationMode == .pinnedMini, let savedOrigin = loadPinnedOrigin(forBot: ownerBotId) {
       let matchingScreen =
         NSScreen.screens.first(where: { $0.frame.contains(savedOrigin) }) ?? NSScreen.main
       let visible = matchingScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
@@ -363,6 +392,8 @@ final class BotSpotlightPanelController: NSObject {
 @MainActor
 private final class BotSpotlightPinState: ObservableObject {
   @Published var isPinned = false
+  @Published var pinnedBotId: String?
+  @Published var pinnedThreadId: String?
 }
 
 private struct BotSpotlightHostView: View {
@@ -387,6 +418,8 @@ private struct BotSpotlightHostView: View {
       workspace: workspace,
       focusTrigger: focusTrigger,
       isPinned: pinState.isPinned,
+      pinnedBotId: pinState.pinnedBotId,
+      pinnedThreadId: pinState.pinnedThreadId,
       onTogglePin: onTogglePin,
       onFocusChange: { isInputFocused = $0 },
       onClose: onClose,
