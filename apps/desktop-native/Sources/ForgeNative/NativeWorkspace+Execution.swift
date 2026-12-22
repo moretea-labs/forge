@@ -9,11 +9,13 @@ extension NativeWorkspace {
     expectedThreadId: String? = nil,
     zenRefinementContinuation: Bool = false,
     modelOverride: String? = nil,
-    promptOverride: String? = nil
+    promptOverride: String? = nil,
+    threadIdOverride: String? = nil
   ) async {
     let usingPromptOverride = promptOverride != nil
     let prompt = (promptOverride ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !prompt.isEmpty, let id = selectedThreadId,
+    let isBackgroundThreadSend = threadIdOverride != nil && threadIdOverride != selectedThreadId
+    guard !prompt.isEmpty, let id = threadIdOverride ?? selectedThreadId,
       !executionRegistry.isRunning(threadId: id),
       expectedThreadId == nil || expectedThreadId == id,
       let initialIndex = threads.firstIndex(where: { $0.id == id })
@@ -36,27 +38,30 @@ extension NativeWorkspace {
         let currentPrompt = (promptOverride ?? draft).trimmingCharacters(
           in: .whitespacesAndNewlines)
         guard !Task.isCancelled, !executionRegistry.isRunning(threadId: id),
-          selectedThreadId == id,
+          isBackgroundThreadSend || selectedThreadId == id,
           projectContextGeneration == generation,
           let resolvedIndex = threads.firstIndex(where: { $0.id == id }),
           target.binding.matches(threads[resolvedIndex]),
           currentPrompt == prompt
         else {
-          if selectedThreadId == id {
+          if isBackgroundThreadSend || selectedThreadId == id {
             self.error = L10n.t("workspace.execution.taskContextChanged")
           }
           return
         }
       } catch {
-        if selectedThreadId == id { self.error = error.localizedDescription }
+        if isBackgroundThreadSend || selectedThreadId == id {
+          self.error = error.localizedDescription
+        }
         return
       }
-    } else {
+    } else if !isBackgroundThreadSend {
       await autoResolveProjectContextIfNeeded(prompt: prompt, threadId: id)
     }
     let currentPromptAfterResolve = (promptOverride ?? draft).trimmingCharacters(
       in: .whitespacesAndNewlines)
-    guard !executionRegistry.isRunning(threadId: id), selectedThreadId == id,
+    guard !executionRegistry.isRunning(threadId: id),
+      isBackgroundThreadSend || selectedThreadId == id,
       let indexAfterResolve = threads.firstIndex(where: { $0.id == id }),
       currentPromptAfterResolve == prompt
     else { return }
@@ -97,6 +102,7 @@ extension NativeWorkspace {
         item: item,
         prompt: prompt,
         usingPromptOverride: usingPromptOverride,
+        isBackgroundThreadSend: isBackgroundThreadSend,
         turnProvider: turnProvider,
         modelOverride: modelOverride
       )
@@ -115,6 +121,7 @@ extension NativeWorkspace {
     item: ChatThread,
     prompt: String,
     usingPromptOverride: Bool,
+    isBackgroundThreadSend: Bool,
     turnProvider: String,
     modelOverride: String?
   ) async {
@@ -136,7 +143,7 @@ extension NativeWorkspace {
       return
     }
     guard !session.cancelRequestedBeforeTurn, !Task.isCancelled,
-      selectedThreadId == id,
+      isBackgroundThreadSend || selectedThreadId == id,
       let indexAfterLoad = threads.firstIndex(where: { $0.id == id }),
       threads[indexAfterLoad].selectedSkillIds == item.selectedSkillIds
     else {
@@ -153,7 +160,8 @@ extension NativeWorkspace {
     }
     draftSaveTask?.cancel()
     draftSaveTask = nil
-    threads[indexAfterLoad].pendingClientTurn = PendingClientTurn(id: turnId, thread: previousThread)
+    threads[indexAfterLoad].pendingClientTurn = PendingClientTurn(
+      id: turnId, thread: previousThread)
     if !usingPromptOverride {
       composerState.text = ""
       threads[indexAfterLoad].pendingDraft = nil
@@ -171,7 +179,7 @@ extension NativeWorkspace {
       ))
     if Self.shouldAutoTitleThread(
       currentTitle: threads[indexAfterLoad].title,
-      botName: activeBot.name
+      botName: bots.first(where: { $0.id == item.botId })?.name ?? activeBot.name
     ) {
       let derived = Self.derivedAutoThreadTitle(from: prompt)
       if !derived.isEmpty {
@@ -211,7 +219,8 @@ extension NativeWorkspace {
       var advisoryKnowledge: String?
       if shouldRecallContext {
         session.knowledgeRecallPending = true
-        executionRegistry.updateLiveActivityText(L10n.t("workspace.execution.loadingProjectContext"), threadId: id)
+        executionRegistry.updateLiveActivityText(
+          L10n.t("workspace.execution.loadingProjectContext"), threadId: id)
         let recallQuery = [item.requirementId, prompt]
           .compactMap { $0 }.joined(separator: " ")
         let recallTask = Task {
@@ -459,7 +468,8 @@ extension NativeWorkspace {
       || answer.contains("~~~forge-component")
   }
 
-  static func installedComponentsCapabilityHint(from host: ForgeExtensionHostCoordinator) -> String? {
+  static func installedComponentsCapabilityHint(from host: ForgeExtensionHostCoordinator) -> String?
+  {
     let enabled = host.componentsByID.values
       .filter(\.enabled)
       .sorted { $0.id < $1.id }
@@ -474,13 +484,15 @@ extension NativeWorkspace {
       let propsPart = keys.isEmpty ? "" : " props=[" + keys.joined(separator: ",") + "]"
       let desc = comp.description.trimmingCharacters(in: .whitespacesAndNewlines)
       let descPart = desc.isEmpty ? "" : " desc=\"\(String(desc.prefix(80)))\""
-      lines.append("- id=\"\(comp.id)\" title=\"\(comp.title)\" v\(comp.version)\(propsPart)\(descPart)")
+      lines.append(
+        "- id=\"\(comp.id)\" title=\"\(comp.title)\" v\(comp.version)\(propsPart)\(descPart)")
     }
     return lines.joined(separator: "\n")
   }
 
   nonisolated static func extractTemplatePropKeys(from template: String) -> [String] {
-    guard let regex = try? NSRegularExpression(pattern: "\\{\\{\\s*([a-zA-Z0-9_\\.]+)\\s*\\}\\}") else {
+    guard let regex = try? NSRegularExpression(pattern: "\\{\\{\\s*([a-zA-Z0-9_\\.]+)\\s*\\}\\}")
+    else {
       return []
     }
     let ns = template as NSString
@@ -536,7 +548,8 @@ extension NativeWorkspace {
     var updated = Set(threads[idx].dismissedProcessIds ?? [])
     updated.formUnion(eventIDs)
     updated.formUnion(textIDs)
-    threads[idx].dismissedProcessIds = updated.isEmpty ? threads[idx].dismissedProcessIds : Array(updated).sorted()
+    threads[idx].dismissedProcessIds =
+      updated.isEmpty ? threads[idx].dismissedProcessIds : Array(updated).sorted()
     threads[idx].pendingClientTurn = nil
     if let msgIdx = threads[idx].messages.firstIndex(where: { $0.id == message.id }) {
       threads[idx].messages[msgIdx].incomplete = false

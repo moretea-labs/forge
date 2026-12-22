@@ -400,7 +400,12 @@ struct BotSpotlightView: View {
       guard !text.isEmpty else { return }
       pinnedDraft = ""
       Task {
-        await workspace.sendPromptInBot(text, botId: effectiveBotId)
+        await workspace.sendPromptInBot(
+          text,
+          botId: effectiveBotId,
+          threadId: effectiveThreadId,
+          switchSelection: false
+        )
       }
       return
     }

@@ -110,7 +110,8 @@ enum BotLocalIntentRouter {
       command: "/browser", title: L10n.t("shell.context.builtinBrowser"),
       description: L10n.t("bot.intent.browser.description"), kind: .extensionCatalog),
     BotSlashCommandSpec(
-      command: "/subs", title: L10n.t("bot.intent.subsystems.title"), description: L10n.t("bot.intent.subsystems.description"),
+      command: "/subs", title: L10n.t("bot.intent.subsystems.title"),
+      description: L10n.t("bot.intent.subsystems.description"),
       kind: .extensionCatalog),
     BotSlashCommandSpec(
       command: "/extensions",
@@ -292,7 +293,9 @@ extension NativeWorkspace {
   ) -> Bool {
     guard let thread else { return true }
     if thread.readOnly == true { return true }
-    if !agentThreadMatchesContext(thread, repoId: repoId, checkoutId: checkoutId, projectId: projectId) {
+    if !agentThreadMatchesContext(
+      thread, repoId: repoId, checkoutId: checkoutId, projectId: projectId)
+    {
       return true
     }
     if thread.repoId != nil && (thread.checkoutId == nil || !checkoutIsAvailable) {
@@ -318,31 +321,79 @@ extension NativeWorkspace {
     persist()
   }
 
+  private func createBackgroundProjectlessQuickThread(botId: String) -> String {
+    let item = ChatThread(
+      botId: botId,
+      repoId: nil,
+      checkoutId: nil,
+      projectId: nil,
+      provider: selectedProvider,
+      model: selectedApiModel.isEmpty ? nil : selectedApiModel
+    )
+    threads.insert(item, at: 0)
+    loadedThreadIds.insert(item.id)
+    dirtyThreadIds.insert(item.id)
+    error = nil
+    persist()
+    return item.id
+  }
+
   /// Sends or appends a prompt directly into a Bot without overwriting the main composer draft.
+  /// When `switchSelection` is false (e.g. pinned Spotlight), targets `botId`/`threadId` without
+  /// mutating `selectedBotId` or `selectedThreadId` in the main window.
   /// Returns a user-visible block reason if sending could not start.
   @discardableResult
-  func sendPromptInBot(_ rawPrompt: String, botId: String? = nil) async -> String? {
+  func sendPromptInBot(
+    _ rawPrompt: String,
+    botId: String? = nil,
+    threadId: String? = nil,
+    switchSelection: Bool = true
+  ) async -> String? {
     let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     let resolvedBotId = botId ?? selectedBotId
-    if resolvedBotId != selectedBotId {
+    if switchSelection && resolvedBotId != selectedBotId {
       selectBot(resolvedBotId)
     }
-    let threadBusy = isSelectedThreadBusy
-    if handleBrowserSlashCommand(trimmed) { return nil }
-    if !threadBusy, handleSubsSlashCommand(trimmed) { return nil }
+    let explicitThread =
+      threadId.flatMap { id in
+        threads.first(where: {
+          $0.id == id && ($0.botId ?? ForgeBotProfile.defaultId) == resolvedBotId
+        })
+      }
+    let targetThreadId: String? =
+      switchSelection
+      ? selectedThreadId
+      : (explicitThread?.id
+        ?? threads.first(where: {
+          ($0.botId ?? ForgeBotProfile.defaultId) == resolvedBotId && $0.readOnly != true
+        })?.id)
+    let threadBusy = executionRegistry.isRunning(threadId: targetThreadId)
+    if switchSelection && handleBrowserSlashCommand(trimmed) { return nil }
+    if switchSelection && !threadBusy && handleSubsSlashCommand(trimmed) { return nil }
     if !threadBusy {
-      if Self.shouldStartProjectlessThreadForQuickPrompt(
-        thread: thread,
-        checkoutIsAvailable: checkoutIsAvailable,
-        repoId: repoId,
-        checkoutId: checkoutId,
-        projectId: selectedProjectId
-      ) {
-        startProjectlessQuickThread(botId: resolvedBotId)
+      let resolvedThreadId: String?
+      if switchSelection {
+        if Self.shouldStartProjectlessThreadForQuickPrompt(
+          thread: thread,
+          checkoutIsAvailable: checkoutIsAvailable,
+          repoId: repoId,
+          checkoutId: checkoutId,
+          projectId: selectedProjectId
+        ) {
+          startProjectlessQuickThread(botId: resolvedBotId)
+        }
+        resolvedThreadId = selectedThreadId
+      } else if let existingId = targetThreadId,
+        let existing = threads.first(where: { $0.id == existingId }),
+        existing.readOnly != true
+      {
+        resolvedThreadId = existingId
+      } else {
+        resolvedThreadId = createBackgroundProjectlessQuickThread(botId: resolvedBotId)
       }
       if let localMatch = BotLocalIntentRouter.match(trimmed),
-        let id = selectedThreadId,
+        let id = resolvedThreadId,
         let index = threads.firstIndex(where: { $0.id == id })
       {
         let afterMessageId = threads[index].messages.last?.id
@@ -356,16 +407,19 @@ extension NativeWorkspace {
       }
       if let reason = agentSendBlockReason {
         self.error = reason
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if switchSelection && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           draft = trimmed
         }
         return reason
       }
-      await send(promptOverride: trimmed)
+      await send(
+        promptOverride: trimmed,
+        threadIdOverride: switchSelection ? nil : resolvedThreadId
+      )
       return nil
     }
-    guard let activeThreadId = selectedThreadId else { return nil }
-    let targetBotId = threads.first(where: { $0.id == activeThreadId })?.botId ?? selectedBotId
+    guard let activeThreadId = targetThreadId else { return nil }
+    let targetBotId = threads.first(where: { $0.id == activeThreadId })?.botId ?? resolvedBotId
     pendingBotFollowUps.append(
       BotFollowUpItem(botId: targetBotId, threadId: activeThreadId, text: trimmed))
     return nil
