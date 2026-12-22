@@ -2516,7 +2516,7 @@
 "botInlineCard.autopilot.noProject" = "No project workspace linked yet. Select a project workspace first to use Autopilot.";
 "botInlineCard.autopilot.noTasks" = "No requirements available for Autopilot in this project.";
 "botInlineCard.autopilot.loading" = "Checking Autopilot status…";
-"botInlineCard.autopilot.codexBlockerNotice" = "ChatGPT · Codex does not support background Autopilot yet. Switch to an API-key model provider.";
+"botInlineCard.autopilot.codexBlockerNotice" = "Current Runtime does not expose ChatGPT · Codex for Autopilot yet. Update Forge Runtime, or switch to an API profile.";
 "botInlineCard.autopilot.managedCredBlockerNotice" = "Managed credential routes do not support background Autopilot yet. Switch to a direct API-key profile.";
 "botInlineCard.autopilot.switchModelAction" = "Switch Model";
 "botInlineCard.autopilot.openTasksPage" = "Open Tasks →";
@@ -2592,7 +2592,7 @@
 "projectAutopilot.reasonPriority" = "%d filtered";
 "projectAutopilot.reasonBlocked" = "%d provider blocked";
 "projectAutopilot.reasonFailed" = "%d failed";
-"projectAutopilot.codexBlocker" = "Codex sign-in cannot run Autopilot yet. Switch to an API provider in Model Settings.";
+"projectAutopilot.codexBlocker" = "Current Runtime has not enabled Codex for Autopilot. Update Runtime, or switch to an API profile in Model Settings.";
 
 "projectAutopilot.advancedSettings" = "Advanced Policy";
 "projectAutopilot.inheritedBadge" = "Project Default";
