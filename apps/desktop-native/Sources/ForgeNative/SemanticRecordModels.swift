@@ -29,6 +29,7 @@ struct ForgeRecord: Identifiable {
   var reconcileRequired = false
   var reconcileSourceRequirementId: String? = nil
   var reconcileSourceSpecRevision: Int? = nil
+  var requirementBasisSpecRevision: Int? = nil
   var id: String { "\(kind.rawValue):\(recordId)" }
 }
 struct RequirementDependencyDetail: Identifiable {

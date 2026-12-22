@@ -5568,6 +5568,40 @@ extension NativeWorkspaceTests {
     XCTAssertEqual(records[0].assignee, "Greyson")
   }
 
+  func testPlanningRecordsPreserveSpecRevisionAndReconcileMetadata() {
+    let requirementRows: [[String: Any]] = [
+      [
+        "requirementId": "REQ-SPEC-1",
+        "title": "Spec tracked requirement",
+        "state": "active",
+        "specRevision": 3,
+        "reconcileRequired": true,
+        "reconcileSourceRequirementId": "REQ-UPSTREAM-1",
+        "reconcileSourceSpecRevision": 2,
+      ]
+    ]
+    let planRows: [[String: Any]] = [
+      [
+        "planId": "PLAN-SPEC-1",
+        "goal": "Linked plan behind spec",
+        "requirementId": "REQ-SPEC-1",
+        "requirementBasisSpecRevision": 1,
+      ]
+    ]
+    let records = NativeWorkspace.planningRecords(
+      requirementRows: requirementRows,
+      planRows: planRows
+    )
+    XCTAssertEqual(records.count, 2)
+    XCTAssertEqual(records[0].kind, .requirement)
+    XCTAssertEqual(records[0].specRevision, 3)
+    XCTAssertTrue(records[0].reconcileRequired)
+    XCTAssertEqual(records[0].reconcileSourceRequirementId, "REQ-UPSTREAM-1")
+    XCTAssertEqual(records[0].reconcileSourceSpecRevision, 2)
+    XCTAssertEqual(records[1].kind, .plan)
+    XCTAssertEqual(records[1].requirementBasisSpecRevision, 1)
+  }
+
   func testRequirementDetailParsesCanonicalTaskMetadata() {
     let detail = NativeWorkspace.requirementDetail([
       "data": [

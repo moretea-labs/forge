@@ -184,7 +184,16 @@ struct RequirementsProjectTreeView: View {
                   .font(.system(size: 12.5))
                   .foregroundStyle(theme.ink.secondary.color)
                   .lineLimit(1)
-                Spacer()
+                Spacer(minLength: 8)
+                if let basis = plan.requirementBasisSpecRevision,
+                  let reqSpec = node.record.specRevision,
+                  basis < reqSpec
+                {
+                  ForgeMetaBadge(
+                    text: L10n.t("requirementDetail.planDriftBadge", "\(basis)", "\(reqSpec)"),
+                    tone: .caution
+                  )
+                }
               }
               .padding(.horizontal, 10)
               .padding(.vertical, 6)

@@ -271,6 +271,7 @@ extension NativeWorkspace {
       let title: String
       let requirementId: String?
       let parentPlanId: String?
+      let requirementBasisSpecRevision: Int?
     }
     let plans = planRows.compactMap { row -> PlanNode? in
       guard let id = row["planId"] as? String else { return nil }
@@ -278,7 +279,8 @@ extension NativeWorkspace {
         id: id,
         title: row["goal"] as? String ?? row["objective"] as? String ?? id,
         requirementId: row["requirementId"] as? String,
-        parentPlanId: row["parentPlanId"] as? String
+        parentPlanId: row["parentPlanId"] as? String,
+        requirementBasisSpecRevision: row["requirementBasisSpecRevision"] as? Int
       )
     }
     var result: [ForgeRecord] = []
@@ -304,7 +306,8 @@ extension NativeWorkspace {
           result.append(
             ForgeRecord(
               recordId: node.id, title: node.title, state: "Plan", kind: .plan, depth: depth,
-              requirementId: node.requirementId, parentPlanId: node.parentPlanId
+              requirementId: node.requirementId, parentPlanId: node.parentPlanId,
+              requirementBasisSpecRevision: node.requirementBasisSpecRevision
             ))
           if let children = childrenByParent[node.id] {
             appendChildren(children, depth: depth + 1)
@@ -318,7 +321,8 @@ extension NativeWorkspace {
         result.append(
           ForgeRecord(
             recordId: node.id, title: node.title, state: "Plan", kind: .plan, depth: baseDepth,
-            requirementId: node.requirementId, parentPlanId: node.parentPlanId
+            requirementId: node.requirementId, parentPlanId: node.parentPlanId,
+            requirementBasisSpecRevision: node.requirementBasisSpecRevision
           ))
       }
     }
@@ -348,7 +352,11 @@ extension NativeWorkspace {
           repositoryId: row["repoId"] as? String ?? row["repositoryId"] as? String,
           parentRequirementId: row["parentRequirementId"] as? String,
           progressSummary: row["progressSummary"] as? String ?? row["outcomeStatement"] as? String,
-          observedUpdatedAt: row["updatedAt"] as? String
+          observedUpdatedAt: row["updatedAt"] as? String,
+          specRevision: row["specRevision"] as? Int,
+          reconcileRequired: row["reconcileRequired"] as? Bool ?? false,
+          reconcileSourceRequirementId: row["reconcileSourceRequirementId"] as? String,
+          reconcileSourceSpecRevision: row["reconcileSourceSpecRevision"] as? Int
         ))
       if let owned = plansByRequirementId[requirementId] {
         appendPlanTree(owned, baseDepth: 1)
