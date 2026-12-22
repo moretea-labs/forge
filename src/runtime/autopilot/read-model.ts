@@ -31,14 +31,22 @@ export interface AutopilotRunSummary {
 }
 
 /** A bounded read-only projection; authorization secrets and execution policy stay with their owners. */
-export function summarizeAutopilotRun(run: AutopilotRun, currentRequirementRevision: number): AutopilotRunSummary {
+export function summarizeAutopilotRun(
+  run: AutopilotRun,
+  currentRequirementRevision: number,
+  currentRequirementSpecRevision?: number,
+): AutopilotRunSummary {
   const allEvidenceRefs = Array.isArray(run.evidenceRefs) ? run.evidenceRefs : [];
   const evidenceRefs = allEvidenceRefs.slice(-20).map((reference) => String(reference).slice(0, 512));
+  const requiresReapproval =
+    run.requirementSpecRevision !== undefined && currentRequirementSpecRevision !== undefined
+      ? run.requirementSpecRevision !== currentRequirementSpecRevision
+      : run.requirementRevision !== currentRequirementRevision;
   return {
     runId: run.runId,
     status: run.status,
     requirementRevision: run.requirementRevision,
-    requiresReapproval: run.requirementRevision !== currentRequirementRevision,
+    requiresReapproval,
     ...(run.currentPlanId?.trim() ? { currentPlanId: run.currentPlanId.trim() } : {}),
     ...(run.lastSummary?.trim() ? { lastSummary: run.lastSummary.trim().slice(0, 500) } : {}),
     ...(run.stopReason?.trim() ? { stopReason: run.stopReason.trim().slice(0, 500) } : {}),
@@ -57,7 +65,7 @@ export function summarizeAutopilotRun(run: AutopilotRun, currentRequirementRevis
 
 export function listAutopilotRunSummaries(
   controllerHome: string,
-  requirements: readonly { requirementId: string; repoId?: string; revision: number }[],
+  requirements: readonly { requirementId: string; repoId?: string; revision: number; specRevision?: number }[],
 ): Map<string, AutopilotRunSummary | null> {
   const runsByRepository = new Map<string, Map<string, AutopilotRun>>();
   const summaries = new Map<string, AutopilotRunSummary | null>();
@@ -77,7 +85,10 @@ export function listAutopilotRunSummaries(
       runsByRepository.set(repoId, runs);
     }
     const run = runs.get(requirement.requirementId);
-    summaries.set(requirement.requirementId, run ? summarizeAutopilotRun(run, requirement.revision) : null);
+    summaries.set(
+      requirement.requirementId,
+      run ? summarizeAutopilotRun(run, requirement.revision, requirement.specRevision) : null,
+    );
   }
   return summaries;
 }

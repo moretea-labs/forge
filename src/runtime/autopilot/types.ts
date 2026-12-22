@@ -25,6 +25,7 @@ export interface AutopilotRun {
   checkoutId: string;
   requirementId: string;
   requirementRevision: number;
+  requirementSpecRevision?: number;
   grantId: string;
   /** Durable provenance for whether this Run was started explicitly or by the existing GlobalScheduler. */
   dispatchSource?: 'explicit' | 'global_scheduler';

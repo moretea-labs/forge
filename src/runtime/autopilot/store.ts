@@ -66,6 +66,7 @@ export function createAutopilotRun(
     checkoutId: string;
     requirementId: string;
     requirementRevision: number;
+    requirementSpecRevision?: number;
     grantId: string;
     policy: AutopilotPolicy;
     dispatchSource?: 'explicit' | 'global_scheduler';
@@ -84,6 +85,7 @@ export function createAutopilotRun(
     checkoutId: input.checkoutId,
     requirementId: input.requirementId,
     requirementRevision: input.requirementRevision,
+    ...(input.requirementSpecRevision !== undefined ? { requirementSpecRevision: input.requirementSpecRevision } : {}),
     grantId: input.grantId,
     ...(input.dispatchSource ? { dispatchSource: input.dispatchSource } : {}),
     status: 'running',

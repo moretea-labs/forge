@@ -214,10 +214,21 @@ function authorizedCandidateGrant(input: {
       detail: 'The exact grant checkout is not an active registered placement.',
     };
   }
-  if (Number(grant.constraints?.requirementRevision) !== candidate.requirementRevision) {
+  if (candidate.reconcileRequired) {
     return {
       outcome: 'stale_authorization',
-      detail: 'Requirement semantic revision changed after authorization; explicit reapproval is required.',
+      detail: 'Requirement has pending upstream spec reconciliation; reconcile before dispatching.',
+    };
+  }
+  const approvedSpec = grant.constraints?.requirementSpecRevision;
+  const revisionMatches =
+    approvedSpec !== undefined && approvedSpec !== null && candidate.requirementSpecRevision !== undefined
+      ? Number(approvedSpec) === candidate.requirementSpecRevision
+      : Number(grant.constraints?.requirementRevision) === candidate.requirementRevision;
+  if (!revisionMatches) {
+    return {
+      outcome: 'stale_authorization',
+      detail: 'Requirement spec revision changed after authorization; explicit reapproval is required.',
     };
   }
   return { grant };

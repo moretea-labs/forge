@@ -1,5 +1,6 @@
 import { recordCanonicalGrant, revokeCanonicalGrant, listCanonicalGrants } from '../../../packages/kernel/identity/api';
 import {
+  currentRequirementSpecRevision,
   listRequirements,
   readRequirement,
   requirementSemanticView,
@@ -35,9 +36,15 @@ function target(repoId: string, requirementId: string) {
     scopeRef: { schemaVersion: 1 as const, kind: 'requirement' as const, id: requirementId },
   };
 }
-function constraints(requirementRevision: number, checkoutId: string, policy: AutopilotPolicy) {
+function constraints(
+  requirementRevision: number,
+  requirementSpecRevision: number,
+  checkoutId: string,
+  policy: AutopilotPolicy,
+) {
   return {
     requirementRevision,
+    requirementSpecRevision,
     checkoutId,
     endpoint: policy.endpoint,
     protocol: policy.protocol,
@@ -47,6 +54,27 @@ function constraints(requirementRevision: number, checkoutId: string, policy: Au
     maxToolCalls: policy.maxToolCalls,
     checkpointPlanIds: policy.checkpointPlanIds,
   };
+}
+
+function grantMatchesRequirementRevision(
+  grantConstraints: Record<string, unknown> | undefined,
+  requirement: { revision: number; specRevision?: number },
+): boolean {
+  const approvedSpec = grantConstraints?.requirementSpecRevision;
+  if (approvedSpec !== undefined && approvedSpec !== null) {
+    return Number(approvedSpec) === currentRequirementSpecRevision(requirement);
+  }
+  return Number(grantConstraints?.requirementRevision) === requirement.revision;
+}
+
+function runMatchesRequirementRevision(
+  run: { requirementRevision: number; requirementSpecRevision?: number },
+  requirement: { revision: number; specRevision?: number },
+): boolean {
+  if (run.requirementSpecRevision !== undefined) {
+    return run.requirementSpecRevision === currentRequirementSpecRevision(requirement);
+  }
+  return run.requirementRevision === requirement.revision;
 }
 
 export function activeAutopilotGrant(controllerHome: string, repoId: string, requirementId: string) {
@@ -170,9 +198,10 @@ export function authorizeAutopilot(input: {
   }
   const previous = activeAutopilotGrant(input.controllerHome, input.repoId, input.requirementId);
   const existingRun = readAutopilotRun(input.controllerHome, input.repoId, input.requirementId);
+  const requirementSpecRevision = currentRequirementSpecRevision(requirement);
   const stalePausedRun =
     existingRun?.value.status === 'paused' &&
-    (existingRun.value.requirementRevision !== requirement.revision ||
+    (!runMatchesRequirementRevision(existingRun.value, requirement) ||
       existingRun.value.checkoutId !== checkoutId ||
       !previous ||
       existingRun.value.grantId !== previous.grantId);
@@ -206,7 +235,7 @@ export function authorizeAutopilot(input: {
     capabilities: [CAPABILITY],
     target: target(input.repoId, input.requirementId),
     riskCeiling: 'workspace_write',
-    constraints: constraints(requirement.revision, checkoutId, policy),
+    constraints: constraints(requirement.revision, requirementSpecRevision, checkoutId, policy),
     expiresInMinutes: input.expiresInMinutes,
   });
   const refreshedRun = budgetRefresh
@@ -265,6 +294,7 @@ function launch(
   requirementId: string,
   grantId: string,
   requirementRevision: number,
+  requirementSpecRevision: number,
   dependencies?: AutopilotRunnerDependencies,
 ): void {
   const key = loopKey(controllerHome, repoId, requirementId);
@@ -277,7 +307,12 @@ function launch(
       const grant = activeAutopilotGrant(controllerHome, repoId, requirementId);
       if (!grant) return { ok: false, reason: 'authorization_expired_or_revoked' };
       if (grant.grantId !== grantId) return { ok: false, reason: 'authorization_superseded' };
-      if (Number(grant.constraints?.requirementRevision) !== requirementRevision) {
+      if (
+        !grantMatchesRequirementRevision(grant.constraints, {
+          revision: requirementRevision,
+          specRevision: requirementSpecRevision,
+        })
+      ) {
         return { ok: false, reason: 'authorization_revision_mismatch' };
       }
       return { ok: true };
@@ -307,9 +342,12 @@ export function startAutopilot(input: {
   const grant = activeAutopilotGrant(input.controllerHome, input.repoId, input.requirementId);
   if (!grant) throw new Error('AUTOPILOT_EXACT_GRANT_REQUIRED');
   const enrolled = grant.constraints ?? {};
-  if (Number(enrolled.requirementRevision) !== requirement.revision) {
+  const requirementSpecRevision = currentRequirementSpecRevision(requirement);
+  if (!grantMatchesRequirementRevision(enrolled, requirement)) {
+    const approved = enrolled.requirementSpecRevision ?? enrolled.requirementRevision;
+    const current = enrolled.requirementSpecRevision !== undefined ? requirementSpecRevision : requirement.revision;
     throw new Error(
-      `AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${String(enrolled.requirementRevision)},current=${requirement.revision}`,
+      `AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${String(approved)},current=${current}`,
     );
   }
   const checkoutId = String(enrolled.checkoutId ?? '').trim();
@@ -327,15 +365,24 @@ export function startAutopilot(input: {
     checkoutId,
     requirementId: input.requirementId,
     requirementRevision: requirement.revision,
+    requirementSpecRevision,
     grantId: grant.grantId,
     policy,
     dispatchSource: input.dispatchSource ?? 'explicit',
   });
-  launch(input.controllerHome, input.repoId, input.requirementId, grant.grantId, requirement.revision, {
-    ...input.dependencies,
-    ...(modelRound ? { modelRound } : {}),
-    apiKey,
-  });
+  launch(
+    input.controllerHome,
+    input.repoId,
+    input.requirementId,
+    grant.grantId,
+    requirement.revision,
+    requirementSpecRevision,
+    {
+      ...input.dependencies,
+      ...(modelRound ? { modelRound } : {}),
+      apiKey,
+    },
+  );
   return run;
 }
 
@@ -388,20 +435,31 @@ export function resumeAutopilot(input: {
   const requirement = requirementSemanticView(requirementRecord.value);
   const grant = activeAutopilotGrant(input.controllerHome, input.repoId, input.requirementId);
   if (!grant || grant.grantId !== run.value.grantId) throw new Error('AUTOPILOT_EXACT_GRANT_REQUIRED');
-  if (requirement.revision !== run.value.requirementRevision) {
+  const requirementSpecRevision = currentRequirementSpecRevision(requirement);
+  if (!runMatchesRequirementRevision(run.value, requirement)) {
+    const approved = run.value.requirementSpecRevision ?? run.value.requirementRevision;
+    const current = run.value.requirementSpecRevision !== undefined ? requirementSpecRevision : requirement.revision;
     throw new Error(
-      `AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${run.value.requirementRevision},current=${requirement.revision}`,
+      `AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${approved},current=${current}`,
     );
   }
   const updated =
     run.value.status === 'running'
       ? run
       : setAutopilotRunStatus(input.controllerHome, input.repoId, input.requirementId, 'running');
-  launch(input.controllerHome, input.repoId, input.requirementId, grant.grantId, requirement.revision, {
-    ...input.dependencies,
-    ...(modelRound ? { modelRound } : {}),
-    apiKey,
-  });
+  launch(
+    input.controllerHome,
+    input.repoId,
+    input.requirementId,
+    grant.grantId,
+    requirement.revision,
+    requirementSpecRevision,
+    {
+      ...input.dependencies,
+      ...(modelRound ? { modelRound } : {}),
+      apiKey,
+    },
+  );
   return updated;
 }
 
@@ -411,13 +469,20 @@ export function autopilotStatus(controllerHome: string, repoId: string, requirem
   const requirementRecord = readRequirement({ controllerHome }, requirementId);
   const requirement = requirementRecord ? requirementSemanticView(requirementRecord.value) : undefined;
   const approvedRevision = grant ? Number(grant.constraints?.requirementRevision) : undefined;
+  const approvedSpecRevision =
+    grant?.constraints?.requirementSpecRevision !== undefined
+      ? Number(grant.constraints.requirementSpecRevision)
+      : undefined;
+  const requirementSpecRevision = requirement ? currentRequirementSpecRevision(requirement) : undefined;
   return {
     run: run?.value,
     runRevision: run?.revision,
     grant,
     requirementRevision: requirement?.revision,
+    requirementSpecRevision,
     approvedRevision: Number.isFinite(approvedRevision) ? approvedRevision : undefined,
-    requiresReapproval: Boolean(grant && requirement && approvedRevision !== requirement.revision),
+    approvedSpecRevision: Number.isFinite(approvedSpecRevision) ? approvedSpecRevision : undefined,
+    requiresReapproval: Boolean(grant && requirement && !grantMatchesRequirementRevision(grant.constraints, requirement)),
     runtimeActive: activeLoops.has(loopKey(controllerHome, repoId, requirementId)),
   };
 }
@@ -439,13 +504,20 @@ export function autopilotStatusBatch(controllerHome: string, repoId: string, req
       (hasCompleteRequirementScan ? undefined : readRequirement({ controllerHome }, requirementId));
     const requirement = requirementRecord ? requirementSemanticView(requirementRecord.value) : undefined;
     const approvedRevision = grant ? Number(grant.constraints?.requirementRevision) : undefined;
+    const approvedSpecRevision =
+      grant?.constraints?.requirementSpecRevision !== undefined
+        ? Number(grant.constraints.requirementSpecRevision)
+        : undefined;
+    const requirementSpecRevision = requirement ? currentRequirementSpecRevision(requirement) : undefined;
     results.set(requirementId, {
       run: run?.value,
       runRevision: run?.revision,
       grant,
       requirementRevision: requirement?.revision,
+      requirementSpecRevision,
       approvedRevision: Number.isFinite(approvedRevision) ? approvedRevision : undefined,
-      requiresReapproval: Boolean(grant && requirement && approvedRevision !== requirement.revision),
+      approvedSpecRevision: Number.isFinite(approvedSpecRevision) ? approvedSpecRevision : undefined,
+      requiresReapproval: Boolean(grant && requirement && !grantMatchesRequirementRevision(grant.constraints, requirement)),
       runtimeActive: activeLoops.has(loopKey(controllerHome, repoId, requirementId)),
     });
   }

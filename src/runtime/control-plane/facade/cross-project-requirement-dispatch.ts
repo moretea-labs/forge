@@ -2,6 +2,7 @@ import type { ProjectIdentity } from '../../../../packages/kernel/identity/api/i
 import {
   REQUIREMENT_PRIORITIES,
   currentRequirementSemanticRevision,
+  currentRequirementSpecRevision,
   listRequirements,
   readRequirement,
   type Requirement,
@@ -26,6 +27,8 @@ export interface RequirementDispatchCandidate {
   requirementId: string;
   repoId?: string;
   requirementRevision: number;
+  requirementSpecRevision?: number;
+  reconcileRequired?: boolean;
   title: string;
   persistedState: RequirementState;
   readiness: RequirementDispatchReadiness;
@@ -104,6 +107,8 @@ function classifyRequirement(input: {
     requirementId: input.requirement.requirementId,
     ...(input.requirement.repoId ? { repoId: input.requirement.repoId } : {}),
     requirementRevision: currentRequirementSemanticRevision(input.requirement),
+    requirementSpecRevision: currentRequirementSpecRevision(input.requirement),
+    ...(input.requirement.reconcileRequired ? { reconcileRequired: true } : {}),
     title: input.requirement.title,
     persistedState: input.requirement.state,
     readiness,

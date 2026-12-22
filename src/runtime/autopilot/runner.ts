@@ -1,6 +1,10 @@
 import { randomUUID } from 'crypto';
 import { classifyRepositoryCommand } from '../../core/repository-command/classification';
-import { readRequirement, requirementSemanticView } from '../control-plane/persistence/requirement-store';
+import {
+  currentRequirementSpecRevision,
+  readRequirement,
+  requirementSemanticView,
+} from '../control-plane/persistence/requirement-store';
 import { listPlanContracts, planSemanticView } from '../control-plane/facade/plan-contract-store';
 import {
   resolveRepositoryCommandProcessIdByRequestId,
@@ -559,7 +563,15 @@ function validateAutopilotRunBoundary(
   }
 
   const latestRequirement = requirementSemanticView(latestRequirementRecord.value);
-  if (latestRequirement.revision !== currentRecord.value.requirementRevision) {
+  const expectedSpec = currentRecord.value.requirementSpecRevision;
+  const latestSpec = currentRequirementSpecRevision(latestRequirement);
+  const revisionChanged =
+    expectedSpec !== undefined
+      ? latestSpec !== expectedSpec
+      : latestRequirement.revision !== currentRecord.value.requirementRevision;
+  if (revisionChanged) {
+    const approved = expectedSpec !== undefined ? expectedSpec : currentRecord.value.requirementRevision;
+    const current = expectedSpec !== undefined ? latestSpec : latestRequirement.revision;
     updateAutopilotRun(
       controllerHome,
       repoId,
@@ -571,9 +583,9 @@ function validateAutopilotRunBoundary(
               status: 'paused',
               stopReason:
                 'requirement_revision_changed:approved=' +
-                run.requirementRevision +
+                approved +
                 ',current=' +
-                latestRequirement.revision,
+                current,
             }
           : run,
       'autopilot_reapproval_required',
@@ -616,9 +628,17 @@ export async function runAutopilotLoop(
   const initialRecord = readAutopilotRun(controllerHome, repoId, requirementId);
   if (!initialRecord) throw new Error(`AUTOPILOT_RUN_NOT_FOUND: ${requirementId}`);
   if (signal.aborted || initialRecord.value.status !== 'running') return;
-  if (requirement.revision !== initialRecord.value.requirementRevision) {
+  const initialSpec = initialRecord.value.requirementSpecRevision;
+  const currentSpec = currentRequirementSpecRevision(requirement);
+  const initialRevisionChanged =
+    initialSpec !== undefined
+      ? currentSpec !== initialSpec
+      : requirement.revision !== initialRecord.value.requirementRevision;
+  if (initialRevisionChanged) {
+    const approved = initialSpec !== undefined ? initialSpec : initialRecord.value.requirementRevision;
+    const current = initialSpec !== undefined ? currentSpec : requirement.revision;
     throw new Error(
-      `AUTOPILOT_REQUIREMENT_REVISION_CHANGED: approved=${initialRecord.value.requirementRevision},current=${requirement.revision}`,
+      `AUTOPILOT_REQUIREMENT_REVISION_CHANGED: approved=${approved},current=${current}`,
     );
   }
   const plans = listPlanContracts({ controllerHome, repoId, status: 'active', limit: 100 });
