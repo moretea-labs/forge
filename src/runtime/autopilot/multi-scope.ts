@@ -1,11 +1,12 @@
 import {
+  scopeAuthorizationRevision,
   scopeStorageKey,
   scopeTargetRevision,
   ownerScopeForTarget,
   scopesOverlap,
   type AutopilotScopeTarget,
 } from './scope-target';
-export { scopeStorageKey, scopeTargetRevision, ownerScopeForTarget } from './scope-target';
+export { scopeAuthorizationRevision, scopeStorageKey, scopeTargetRevision, ownerScopeForTarget } from './scope-target';
 export type { AutopilotScopeKind, AutopilotScopeTarget } from './scope-target';
 import { randomUUID } from 'crypto';
 import { listCanonicalGrants, recordCanonicalGrant, revokeCanonicalGrant } from '../../../packages/kernel/identity/api';
@@ -126,6 +127,7 @@ export function detectOverlappingActiveScope(
       checkoutId: run.checkoutId,
       requirementId: run.requirementId,
       requirementRevision: run.requirementRevision,
+      ...(run.requirementSpecRevision !== undefined ? { requirementSpecRevision: run.requirementSpecRevision } : {}),
     };
     if (ignoreScopeKey && scopeStorageKey(legacyTarget) === ignoreScopeKey) continue;
     if (scopesOverlap(target, legacyTarget)) {
@@ -207,7 +209,10 @@ export function authorizeScopedAutopilot(input: {
       scopeKind: input.target.kind,
       scopeKey: key,
       targetRevision: expectedRevision,
+      authorizationRevision: scopeAuthorizationRevision(input.target),
       requirementRevision: input.target.kind === 'project' ? undefined : input.target.requirementRevision,
+      requirementSpecRevision:
+        input.target.kind === 'project' ? undefined : input.target.requirementSpecRevision,
       planRevision: input.target.kind === 'plan' ? input.target.planRevision : undefined,
       checkoutId: input.target.checkoutId,
       endpoint: policy.endpoint,
@@ -348,7 +353,15 @@ export function startScopedAutopilot(input: {
   }
   const grant = activeScopedAutopilotGrant(input.controllerHome, input.target);
   if (!grant) throw new Error('AUTOPILOT_EXACT_GRANT_REQUIRED');
-  if (Number(grant.constraints?.targetRevision) !== scopeTargetRevision(input.target)) {
+  const grantSpecRevision = grant.constraints?.requirementSpecRevision;
+  const revisionMatches =
+    input.target.kind === 'requirement' &&
+    grantSpecRevision !== undefined &&
+    grantSpecRevision !== null &&
+    input.target.requirementSpecRevision !== undefined
+      ? Number(grantSpecRevision) === input.target.requirementSpecRevision
+      : Number(grant.constraints?.targetRevision) === scopeTargetRevision(input.target);
+  if (!revisionMatches) {
     throw new Error('AUTOPILOT_REVISION_REAPPROVAL_REQUIRED');
   }
   if (String(grant.constraints?.checkoutId ?? '') !== input.target.checkoutId) {

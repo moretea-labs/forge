@@ -17,6 +17,10 @@ import {
 } from '../../src/runtime/autopilot/service';
 import { readAutopilotRun } from '../../src/runtime/autopilot/store';
 import { summarizeAutopilotRun } from '../../src/runtime/autopilot/read-model';
+import {
+  authorizeScopedAutopilot,
+  startScopedAutopilot,
+} from '../../src/runtime/autopilot/multi-scope';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -157,5 +161,52 @@ describe('Autopilot Grant specRevision convergence', () => {
         dependencies: { apiKey: 'test', toolDefinitions: [], executeTool: async () => ({}) },
       }),
     ).toThrow('AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED');
+  });
+
+  test('multi-scope requirement Grant allows semantic progress bumps while blocking specRevision drift', () => {
+    const fx = fixture('multi-scope-spec');
+    const auth = authorizeScopedAutopilot({
+      controllerHome: fx.controllerHome,
+      target: {
+        kind: 'requirement',
+        repoId: fx.repository.repoId,
+        checkoutId: fx.repository.activeCheckoutId,
+        requirementId: 'REQ-SPEC-AUTO',
+        requirementRevision: 1,
+        requirementSpecRevision: 1,
+      },
+      confirmAuthorization: true,
+    });
+    expect(auth.grant.constraints?.requirementSpecRevision).toBe(1);
+    expect(auth.grant.constraints?.authorizationRevision).toBe(1);
+
+    // Spec revision bumped 1 -> 2 must fail closed even if targetRevision stays 1.
+    expect(() =>
+      startScopedAutopilot({
+        controllerHome: fx.controllerHome,
+        target: {
+          kind: 'requirement',
+          repoId: fx.repository.repoId,
+          checkoutId: fx.repository.activeCheckoutId,
+          requirementId: 'REQ-SPEC-AUTO',
+          requirementRevision: 1,
+          requirementSpecRevision: 2,
+        },
+      }),
+    ).toThrow('AUTOPILOT_REVISION_REAPPROVAL_REQUIRED');
+
+    // Semantic/progress revision bumped 1 -> 3 with unchanged specRevision=1 succeeds.
+    const started = startScopedAutopilot({
+      controllerHome: fx.controllerHome,
+      target: {
+        kind: 'requirement',
+        repoId: fx.repository.repoId,
+        checkoutId: fx.repository.activeCheckoutId,
+        requirementId: 'REQ-SPEC-AUTO',
+        requirementRevision: 3,
+        requirementSpecRevision: 1,
+      },
+    });
+    expect(started.value.status).toBe('running');
   });
 });

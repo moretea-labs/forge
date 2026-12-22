@@ -14,6 +14,7 @@ export type AutopilotScopeTarget =
       checkoutId: string;
       requirementId: string;
       requirementRevision: number;
+      requirementSpecRevision?: number;
       projectId?: string;
     }
   | {
@@ -23,6 +24,7 @@ export type AutopilotScopeTarget =
       planId: string;
       requirementId: string;
       requirementRevision: number;
+      requirementSpecRevision?: number;
       planRevision: number;
       projectId?: string;
     };
@@ -37,6 +39,11 @@ export function scopeTargetRevision(scope: AutopilotScopeTarget): number {
   if (scope.kind === 'project') return scope.projectRevision;
   if (scope.kind === 'requirement') return scope.requirementRevision;
   return scope.planRevision;
+}
+
+export function scopeAuthorizationRevision(scope: AutopilotScopeTarget): number {
+  if (scope.kind === 'requirement') return scope.requirementSpecRevision ?? scope.requirementRevision;
+  return scopeTargetRevision(scope);
 }
 
 export function ownerScopeForTarget(scope: AutopilotScopeTarget): string {
