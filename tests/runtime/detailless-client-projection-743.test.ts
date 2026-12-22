@@ -60,7 +60,7 @@ describe('Detailless Client Projection & Bot Delegation (#743 / #649)', () => {
     expect(() => assertMobileReadyClientPayload({ endpoint: 'http://localhost:8787/api' })).toThrow(
       'CLIENT_MOBILE_BOUNDARY_VIOLATION',
     );
-    expect(() => assertMobileReadyClientPayload({ path: '/Users/greyson/DevProjects/forge' })).toThrow(
+    expect(() => assertMobileReadyClientPayload({ path: '/Users/example/DevProjects/forge' })).toThrow(
       'CLIENT_MOBILE_BOUNDARY_VIOLATION',
     );
     expect(() => assertMobileReadyClientPayload({ storage: 'macOS Keychain' })).toThrow(

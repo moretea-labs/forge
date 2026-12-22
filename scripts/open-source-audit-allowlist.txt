@@ -46,6 +46,17 @@ tests/runtime/standalone-recovery.test.ts
 # Secret-marker rejection tests use non-secret synthetic values by design.
 tests/runtime/assistant-learning.test.ts
 tests/runtime/context-plane.test.ts
+tests/runtime/evidence-store-754.test.ts
+tests/runtime/client-e2e-convergence-743-723-718.test.ts
+# OSS generalizability checker self-test embeds synthetic negative fixtures.
+scripts/check-oss-generalizability.mjs
+# Synthetic absolute-path / CG-NAT test fixtures.
+tests/runtime/autonomous-convergence.test.ts
+tests/runtime/detailless-client-projection-743.test.ts
+tests/runtime/executor-dispatch.test.ts
+tests/runtime/forge-local-vault-enrollment.test.ts
+tests/runtime/workspace-pks-router.test.ts
+apps/desktop-native/Tests/ForgeNativeTests/ProviderConfigTests.swift
 # Supervisor service unit tests use synthetic homeDir placeholders for PATH assembly.
 # Local monitor bridge defaults may reference a development repository id.
 scripts/run-mobile-monitor-bridge.ts

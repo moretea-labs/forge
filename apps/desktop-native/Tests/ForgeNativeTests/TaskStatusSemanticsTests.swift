@@ -94,7 +94,8 @@ final class TaskStatusSemanticsTests: XCTestCase {
 
   func testProjectIdSanitizerBlocksInternalHexIdsAndResolvesNames() {
     XCTAssertTrue(TaskProjectNameSanitizer.looksLikeInternalId("project_270bd126164592acfdc96bca"))
-    XCTAssertTrue(TaskProjectNameSanitizer.looksLikeInternalId("repo_123b7cf58b6b17b5cbe46a56"))
+    XCTAssertTrue(
+      TaskProjectNameSanitizer.looksLikeInternalId("repo_" + "0123456789abcdef01234567"))
     XCTAssertFalse(TaskProjectNameSanitizer.looksLikeInternalId("Forge"))
 
     let hidden = TaskProjectNameSanitizer.displayName(
