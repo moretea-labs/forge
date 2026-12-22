@@ -150,6 +150,9 @@ struct RequirementsProjectTreeView: View {
             }
             .buttonStyle(.plain)
 
+            if node.record.reconcileRequired {
+              ForgeMetaBadge(text: L10n.t("requirementDetail.reconcileBadge"), tone: .caution)
+            }
             ForgeStatusPill(status: status)
 
             ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: L10n.t("agentActivityStrip.viewActivity")) {
