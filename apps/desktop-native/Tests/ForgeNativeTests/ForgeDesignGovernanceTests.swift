@@ -299,10 +299,15 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/SettingsWorkspaceView.swift"),
       encoding: .utf8
     )
-    let settingsModelsSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("UI/SettingsModelsSection.swift"),
-      encoding: .utf8
-    )
+    let settingsModelsSource =
+      try String(
+        contentsOf: sourceRoot.appendingPathComponent("UI/SettingsModelsSection.swift"),
+        encoding: .utf8
+      ) + "\n"
+      + (try String(
+        contentsOf: sourceRoot.appendingPathComponent("UI/SettingsModelsSection+RoutingPolicy.swift"),
+        encoding: .utf8
+      ))
     let settingsBackupSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/SettingsBackupSection.swift"),
       encoding: .utf8
