@@ -16,18 +16,6 @@ struct BotInlineProviderSetupBody: View {
   @State private var feedback: (text: String, isError: Bool)?
   @Environment(\.forgeTheme) private var theme
 
-  private var matchingCredentials: [ManagedApiCredentialDetail] {
-    let ep = endpointText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !ep.isEmpty else { return context.managedCredentials }
-    let origin = ApiProviderConfigHelpers.endpointOriginKey(ep)
-    return context.managedCredentials.filter { cred in
-      if let origin, let credOrigin = ApiProviderConfigHelpers.endpointOriginKey(cred.endpoint) {
-        return origin == credOrigin
-      }
-      return cred.endpoint == ep
-    }
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       if let resolved = item.resolvedSummary {
@@ -141,121 +129,19 @@ struct BotInlineProviderSetupBody: View {
       )
 
       // 2. Quick API Provider inline form
-      VStack(alignment: .leading, spacing: 7) {
-        HStack(spacing: 6) {
-          Text(L10n.t("botProviderSetup.quickSetupApiProvider"))
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(theme.ink.secondary.color)
-          Spacer(minLength: 4)
-          ForEach(ApiProviderConfigHelpers.quickPresets) { preset in
-            let isMatch = endpointText.trimmingCharacters(in: .whitespacesAndNewlines) == preset.endpoint
-            Button(preset.label) {
-              labelText = preset.label
-              endpointText = preset.endpoint
-              modelText = preset.model
-              apiProtocol = preset.apiProtocol
-              selectedCredentialRef = ""
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 10, weight: isMatch ? .semibold : .medium))
-            .foregroundStyle(isMatch ? theme.semantic.accent.color : theme.ink.tertiary.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-              isMatch ? theme.semantic.accentSoft.color : theme.surfaces.canvasRecessed.color,
-              in: Capsule()
-            )
-          }
-        }
-
-        HStack(spacing: 6) {
-          TextField(L10n.t("botProviderSetup.namePlaceholder"), text: $labelText)
-            .textFieldStyle(.plain)
-            .font(.system(size: 12))
-            .padding(.horizontal, 9)
-            .frame(height: 28)
-            .background(
-              theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-          TextField(L10n.t("botProviderSetup.modelPlaceholder"), text: $modelText)
-            .textFieldStyle(.plain)
-            .font(.system(size: 12, design: .monospaced))
-            .padding(.horizontal, 9)
-            .frame(height: 28)
-            .background(
-              theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-
-        TextField(L10n.t("botProviderSetup.endpointUrlPlaceholder"), text: $endpointText)
-          .textFieldStyle(.plain)
-          .font(.system(size: 11.5, design: .monospaced))
-          .padding(.horizontal, 9)
-          .frame(height: 28)
-          .background(
-            theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-        if !ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(endpointText) {
-          SecureField(L10n.t("settings.models.apiKeyPlaceholder"), text: $apiKeyText)
-            .textFieldStyle(.plain)
-            .font(.system(size: 11.5, design: .monospaced))
-            .padding(.horizontal, 9)
-            .frame(height: 28)
-            .background(
-              theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-
-        HStack(spacing: 5) {
-          ForEach(ApiProviderConfigHelpers.protocolOptions, id: \.id) { proto in
-            let selected = apiProtocol == proto.id
-            Button(proto.title) {
-              apiProtocol = proto.id
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-            .foregroundStyle(selected ? theme.semantic.accent.color : theme.ink.secondary.color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-              selected ? theme.semantic.accentSoft.color : theme.surfaces.canvasRecessed.color,
-              in: Capsule()
-            )
-          }
-        }
-
-        if apiProtocol == "anthropic" {
-          HStack(spacing: 5) {
-            ForgeIcon(.info, size: 10.5)
-              .foregroundStyle(theme.ink.tertiary.color)
-            Text(L10n.t("settings.models.anthropicAutopilotNotice"))
-              .font(.system(size: 10.5))
-              .foregroundStyle(theme.ink.tertiary.color)
-          }
-        }
-
-        if !matchingCredentials.isEmpty && apiKeyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          HStack(spacing: 6) {
-            Text(L10n.t("botProviderSetup.linkedCredential"))
-              .font(.system(size: 11))
-              .foregroundStyle(theme.ink.tertiary.color)
-            ForgeFlatMenuTrigger(
-              systemName: "key",
-              helpText: L10n.t("botProviderSetup.selectManagedApiKey"),
-              title: matchingCredentials.first(where: {
-                $0.credentialRef == selectedCredentialRef
-              })?.label ?? L10n.t("botProviderSetup.noBindingLocalOnly")
-            ) {
-              Button(L10n.t("botProviderSetup.noBindingLocalOnly")) { selectedCredentialRef = "" }
-              Divider()
-              ForEach(matchingCredentials, id: \.credentialRef) { cred in
-                Button(cred.label) { selectedCredentialRef = cred.credentialRef }
-              }
-            }
-            Spacer(minLength: 0)
-            Button(L10n.t("bot.intent.credentials.title")) { context.onOpenCredentialVault() }
-              .buttonStyle(.forgeGhost)
-          }
-        }
-      }
+      ApiProviderProfileForm(
+        label: $labelText,
+        endpoint: $endpointText,
+        model: $modelText,
+        apiProtocol: $apiProtocol,
+        apiKey: $apiKeyText,
+        credentialRef: $selectedCredentialRef,
+        authOptional: .constant(false),
+        title: L10n.t("botProviderSetup.quickSetupApiProvider"),
+        managedCredentials: context.managedCredentials,
+        onOpenCredentialVault: context.onOpenCredentialVault,
+        compact: true
+      )
 
       HStack(spacing: 8) {
         Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("botProviderSetup.saveAndEnable")) {

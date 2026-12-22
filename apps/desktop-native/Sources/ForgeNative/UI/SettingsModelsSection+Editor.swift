@@ -22,186 +22,31 @@ extension SettingsModelsSection {
     onNotice: @escaping ((text: String, isError: Bool)?) -> Void
   ) -> some View {
     let trimmedEndpoint = editor.wrappedValue.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-    let isLocalOrPrivate = ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(trimmedEndpoint)
-    let originKey = ApiProviderConfigHelpers.endpointOriginKey(trimmedEndpoint)
-    let matchingCreds = settingsStore.managedApiCredentials.filter { cred in
-      if trimmedEndpoint.isEmpty { return true }
-      if let originKey, let credOrigin = ApiProviderConfigHelpers.endpointOriginKey(cred.endpoint) {
-        return originKey == credOrigin
-      }
-      return cred.endpoint == trimmedEndpoint
-    }
     let isEditing = editor.wrappedValue.editingProfileId != nil
     let hasExistingKey = !editor.wrappedValue.credentialRef.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
     VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
-        Text(
-          isEditing
-            ? L10n.t("settings.models.editProviderTitle")
-            : L10n.t("settings.models.addProviderTitle")
-        )
-        .font(.system(size: 12.5, weight: .semibold))
-        .foregroundStyle(theme.ink.primary.color)
-        Spacer()
-        if !isEditing {
-          HStack(spacing: 5) {
-            ForEach(ApiProviderConfigHelpers.quickPresets) { preset in
-              let isMatch = trimmedEndpoint == preset.endpoint
-              Button(preset.label) {
-                editor.wrappedValue.label = preset.label
-                editor.wrappedValue.endpoint = preset.endpoint
-                editor.wrappedValue.model = preset.model
-                editor.wrappedValue.apiProtocol = preset.apiProtocol
-                editor.wrappedValue.credentialRef = ""
-                editor.wrappedValue.authOptional = ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(preset.endpoint)
-              }
-              .buttonStyle(.plain)
-              .font(.system(size: 10.5, weight: isMatch ? .semibold : .medium))
-              .foregroundStyle(isMatch ? theme.semantic.accent.color : theme.ink.secondary.color)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 3)
-              .background(
-                isMatch ? theme.semantic.accentSoft.color : theme.surfaces.input.color,
-                in: Capsule()
-              )
-            }
-          }
-        }
-      }
-
-      HStack(spacing: 8) {
-        TextField(L10n.t("botProviderSetup.namePlaceholder"), text: editor.label)
-          .textFieldStyle(.plain)
-          .font(.system(size: 12))
-          .padding(.horizontal, 10)
-          .frame(height: 30)
-          .background(
-            theme.surfaces.input.color,
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-        TextField(L10n.t("botProviderSetup.modelPlaceholder"), text: editor.model)
-          .textFieldStyle(.plain)
-          .font(.system(size: 12, design: .monospaced))
-          .padding(.horizontal, 10)
-          .frame(height: 30)
-          .background(
-            theme.surfaces.input.color,
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-        if !editor.wrappedValue.availableModels.isEmpty {
-          ForgeFlatMenuTrigger(
-            systemName: "list.bullet",
-            helpText: L10n.t("settings.models.chooseFetchedModel"),
-            title: L10n.t("settings.models.modelsCountBadge", editor.wrappedValue.availableModels.count)
-          ) {
-            ForEach(editor.wrappedValue.availableModels, id: \.self) { modelId in
-              Button {
-                editor.wrappedValue.model = modelId
-              } label: {
-                if editor.wrappedValue.model == modelId {
-                  Label(modelId, systemImage: "checkmark")
-                } else {
-                  Text(modelId)
-                }
-              }
-            }
-          }
-        }
-
-        Button(
-          editor.wrappedValue.fetchingModels
-            ? L10n.t("settings.models.fetchingModels")
-            : L10n.t("settings.models.fetchModels")
-        ) {
-          fetchModelsForEditor(editor: editor, onNotice: onNotice)
-        }
-        .buttonStyle(.forgeSecondary)
-        .disabled(editor.wrappedValue.fetchingModels || trimmedEndpoint.isEmpty)
-      }
-
-      TextField(L10n.t("botProviderSetup.endpointUrlPlaceholder"), text: editor.endpoint)
-        .textFieldStyle(.plain)
-        .font(.system(size: 12, design: .monospaced))
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(
-          theme.surfaces.input.color,
-          in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-      if !isLocalOrPrivate {
-        Toggle(L10n.t("settings.models.authOptionalToggle"), isOn: editor.authOptional)
-          .toggleStyle(.switch)
-          .controlSize(.mini)
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.ink.secondary.color)
-
-        if !editor.wrappedValue.authOptional {
-          SecureField(
-            isEditing && hasExistingKey
-              ? L10n.t("settings.models.apiKeyKeepExistingPlaceholder")
-              : L10n.t("settings.models.apiKeyPlaceholder"),
-            text: editor.apiKey
-          )
-          .textFieldStyle(.plain)
-          .font(.system(size: 12, design: .monospaced))
-          .padding(.horizontal, 10)
-          .frame(height: 30)
-          .background(
-            theme.surfaces.input.color,
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-      }
-
-      HStack(spacing: 8) {
-        HStack(spacing: 5) {
-          ForEach(ApiProviderConfigHelpers.protocolOptions, id: \.id) { proto in
-            let selected = editor.wrappedValue.apiProtocol == proto.id
-            Button(proto.title) {
-              editor.wrappedValue.apiProtocol = proto.id
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 11, weight: selected ? .semibold : .medium))
-            .foregroundStyle(selected ? theme.semantic.accent.color : theme.ink.secondary.color)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-              selected ? theme.semantic.accentSoft.color : theme.surfaces.input.color,
-              in: Capsule()
-            )
-          }
-        }
-
-        Spacer()
-
-        if !matchingCreds.isEmpty
-          && editor.wrappedValue.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          && !editor.wrappedValue.authOptional
-        {
-          ForgeFlatMenuTrigger(
-            systemName: "key",
-            helpText: L10n.t("botProviderSetup.selectManagedApiKey"),
-            title: matchingCreds.first(where: { $0.credentialRef == editor.wrappedValue.credentialRef })?.label
-              ?? L10n.t("settings.models.reuseManagedKey")
-          ) {
-            Button(L10n.t("botProviderSetup.noBindingLocalOnly")) { editor.wrappedValue.credentialRef = "" }
-            Divider()
-            ForEach(matchingCreds, id: \.credentialRef) { cred in
-              Button(cred.label) { editor.wrappedValue.credentialRef = cred.credentialRef }
-            }
-          }
-        }
-      }
-
-      if editor.wrappedValue.apiProtocol == "anthropic" {
-        HStack(spacing: 6) {
-          ForgeIcon(.info, size: 11)
-            .foregroundStyle(theme.ink.tertiary.color)
-          Text(L10n.t("settings.models.anthropicAutopilotNotice"))
-            .font(.system(size: 11))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-      }
+      ApiProviderProfileForm(
+        label: editor.label,
+        endpoint: editor.endpoint,
+        model: editor.model,
+        apiProtocol: editor.apiProtocol,
+        apiKey: editor.apiKey,
+        credentialRef: editor.credentialRef,
+        authOptional: editor.authOptional,
+        title: isEditing
+          ? L10n.t("settings.models.editProviderTitle")
+          : L10n.t("settings.models.addProviderTitle"),
+        showPresets: !isEditing,
+        isEditing: isEditing,
+        hasExistingKey: hasExistingKey,
+        availableModels: editor.wrappedValue.availableModels,
+        fetchingModels: editor.wrappedValue.fetchingModels,
+        onFetchModels: { fetchModelsForEditor(editor: editor, onNotice: onNotice) },
+        showAuthOptionalToggle: true,
+        managedCredentials: settingsStore.managedApiCredentials,
+        compact: false
+      )
 
       HStack(spacing: 8) {
         Button(editor.wrappedValue.saving ? L10n.t("botProviderSetup.saving") : L10n.t("botProviderSetup.saveAndEnable")) {
