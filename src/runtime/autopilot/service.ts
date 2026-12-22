@@ -15,6 +15,7 @@ import {
   updateAutopilotRun,
 } from './store';
 import { runAutopilotLoop, type AutopilotRunnerDependencies } from './runner';
+import { recordAutopilotRunResultToRequirement } from './result-writeback';
 import type { AutopilotPolicy } from './types';
 import { readAutopilotProviderApiKey } from './provider-config';
 import { CODEX_AUTOPILOT_ENDPOINT, createAutopilotCodexModelRound } from './codex-model-round';
@@ -326,6 +327,22 @@ function launch(
     })
     .finally(() => {
       if (activeLoops.get(key) === controller) activeLoops.delete(key);
+      try {
+        const finished = readAutopilotRun(controllerHome, repoId, requirementId)?.value;
+        if (finished && (finished.status === 'completed' || finished.status === 'blocked' || finished.status === 'failed')) {
+          const grant = activeAutopilotGrant(controllerHome, repoId, requirementId);
+          recordAutopilotRunResultToRequirement({
+            controllerHome,
+            repoId,
+            requirementId,
+            run: finished,
+            sessionId: `autopilot:${finished.runId}`,
+            principalId: grant?.principalId ?? 'forge-local-user',
+          });
+        }
+      } catch {
+        // Evidence write-back is best-effort and must never mask or corrupt durable run state.
+      }
     });
 }
 
