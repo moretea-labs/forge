@@ -134,8 +134,18 @@ test('explicit Codex selection never silently becomes the first API profile', ()
         apiProfiles: [{ id: 'old', endpoint: 'https://old.example.invalid/v1', model: 'old', apiProtocol: 'openai' }],
       }),
     );
-    expect(resolveAutopilotProviderSelection(home, {})).toEqual({ blocker: 'codex_transport_unsupported' });
-    expect(autopilotProviderReadiness(undefined, home, {}).ready).toBe(false);
+    const selection = resolveAutopilotProviderSelection(home, {});
+    expect(selection.blocker).toBeUndefined();
+    expect(selection.profile).toEqual({
+      endpoint: 'local:codex-chatgpt',
+      protocol: 'responses',
+      model: 'codex-chatgpt',
+      authOptional: true,
+      source: 'desktop-local-api',
+    });
+    const readiness = autopilotProviderReadiness(undefined, home, {});
+    expect(readiness.ready).toBe(true);
+    expect(readiness.credentialSource).toBe('optional-auth');
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

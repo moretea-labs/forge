@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
+import { CODEX_AUTOPILOT_ENDPOINT } from './codex-model-round';
 
 const execFileAsync = promisify(execFile);
 
@@ -114,7 +115,17 @@ function selectedDesktopProfileId(parsed: Record<string, unknown>): string {
 function selectedSchemaV2ApiProfile(parsed: Record<string, unknown>): ProviderSelection {
   const profiles = Array.isArray(parsed.apiProfiles) ? parsed.apiProfiles : [];
   const selection = typeof parsed.defaultProvider === 'string' ? parsed.defaultProvider.trim() : 'api';
-  if (selection === 'codex_chatgpt') return { blocker: 'codex_transport_unsupported' };
+  if (selection === 'codex_chatgpt') {
+    return {
+      profile: {
+        endpoint: CODEX_AUTOPILOT_ENDPOINT,
+        protocol: 'responses',
+        model: 'codex-chatgpt',
+        authOptional: true,
+        source: 'desktop-local-api',
+      },
+    };
+  }
   if (selection !== 'api' && !/^api:[A-Za-z0-9._-]{1,64}$/.test(selection)) {
     return { blocker: 'desktop_provider_unsupported' };
   }

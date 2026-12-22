@@ -16,6 +16,7 @@ import {
 import { runAutopilotLoop, type AutopilotRunnerDependencies } from './runner';
 import type { AutopilotPolicy } from './types';
 import { readAutopilotProviderApiKey } from './provider-config';
+import { CODEX_AUTOPILOT_ENDPOINT, createAutopilotCodexModelRound } from './codex-model-round';
 
 const CAPABILITY = 'autopilot:execute';
 const activeLoops = new Map<string, AbortController>();
@@ -77,6 +78,10 @@ function policyFromGrant(constraints: Record<string, unknown>): AutopilotPolicy 
     maxToolCalls: Number(constraints.maxToolCalls),
     checkpointPlanIds: Array.isArray(constraints.checkpointPlanIds) ? constraints.checkpointPlanIds.map(String) : [],
   });
+}
+
+function isCodexAutopilotPolicy(policy: AutopilotPolicy): boolean {
+  return policy.endpoint === CODEX_AUTOPILOT_ENDPOINT;
 }
 
 function providerApiKey(policy: AutopilotPolicy, supplied?: string): string | undefined {
@@ -312,8 +317,10 @@ export function startAutopilot(input: {
   const policy = policyFromGrant(enrolled as Record<string, unknown>);
   const key = loopKey(input.controllerHome, input.repoId, input.requirementId);
   if (activeLoops.has(key)) throw new Error('AUTOPILOT_ALREADY_RUNNING');
-  const apiKey = input.dependencies?.modelRound
-    ? input.dependencies.apiKey
+  const useCodexModelRound = !input.dependencies?.modelRound && isCodexAutopilotPolicy(policy);
+  const modelRound = input.dependencies?.modelRound ?? (useCodexModelRound ? createAutopilotCodexModelRound() : undefined);
+  const apiKey = modelRound
+    ? input.dependencies?.apiKey
     : providerApiKey(policy, input.dependencies?.apiKey);
   const run = createAutopilotRun(input.controllerHome, {
     repoId: input.repoId,
@@ -326,6 +333,7 @@ export function startAutopilot(input: {
   });
   launch(input.controllerHome, input.repoId, input.requirementId, grant.grantId, requirement.revision, {
     ...input.dependencies,
+    ...(modelRound ? { modelRound } : {}),
     apiKey,
   });
   return run;
@@ -370,8 +378,10 @@ export function resumeAutopilot(input: {
   } else if (input.approvedCheckpointRunId || input.approvedCheckpointPlanId) {
     throw new Error('AUTOPILOT_CHECKPOINT_NOT_PENDING');
   }
-  const apiKey = input.dependencies?.modelRound
-    ? input.dependencies.apiKey
+  const useCodexModelRound = !input.dependencies?.modelRound && isCodexAutopilotPolicy(run.value.policy);
+  const modelRound = input.dependencies?.modelRound ?? (useCodexModelRound ? createAutopilotCodexModelRound() : undefined);
+  const apiKey = modelRound
+    ? input.dependencies?.apiKey
     : providerApiKey(run.value.policy, input.dependencies?.apiKey);
   const requirementRecord = readRequirement({ controllerHome: input.controllerHome }, input.requirementId);
   if (!requirementRecord) throw new Error('AUTOPILOT_REQUIREMENT_NOT_FOUND');
@@ -389,6 +399,7 @@ export function resumeAutopilot(input: {
       : setAutopilotRunStatus(input.controllerHome, input.repoId, input.requirementId, 'running');
   launch(input.controllerHome, input.repoId, input.requirementId, grant.grantId, requirement.revision, {
     ...input.dependencies,
+    ...(modelRound ? { modelRound } : {}),
     apiKey,
   });
   return updated;
