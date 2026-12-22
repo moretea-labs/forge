@@ -28,6 +28,7 @@ struct TaskDetailPaneView: View {
   let onPauseOrResume: () -> Void
   let onCompleteWithEvidence: (_ evidenceRefs: [String], _ clearRemaining: Bool) -> Void
   let onReopen: () -> Void
+  var onMarkReconciled: ((_ detail: RequirementRecordDetail) -> Void)? = nil
   var isArchived: Bool = false
   var onArchive: (() -> Void)? = nil
   var onUnarchive: (() -> Void)? = nil
@@ -73,6 +74,9 @@ struct TaskDetailPaneView: View {
           }
 
           actionToolbar
+          if let detail, detail.reconcileRequired {
+            reconcileRequiredBanner(for: detail)
+          }
           if !pendingRequests.isEmpty {
             pendingDecisionBanner
           } else if showsInferredDecisionBanner {
@@ -239,6 +243,41 @@ struct TaskDetailPaneView: View {
           .foregroundStyle(theme.ink.tertiary.color)
       }
     }
+  }
+
+  private func reconcileRequiredBanner(for detail: RequirementRecordDetail) -> some View {
+    let sourceDesc: String = {
+      if let srcId = detail.reconcileSourceRequirementId {
+        if let srcSpec = detail.reconcileSourceSpecRevision {
+          return "\(srcId) (spec \(srcSpec))"
+        }
+        return srcId
+      }
+      return detail.requirementId
+    }()
+    return HStack(alignment: .center, spacing: 8) {
+      ForgeIcon(.rotateCw, size: 12)
+        .foregroundStyle(theme.semantic.decision.color)
+      Text(L10n.t("requirementDetail.reconcileRequiredBanner", "\(sourceDesc)"))
+        .font(.system(size: 12))
+        .foregroundStyle(theme.semantic.decision.color)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 8)
+      if let onMarkReconciled {
+        Button(L10n.t("requirementDetail.markReconciled")) {
+          onMarkReconciled(detail)
+        }
+        .buttonStyle(.forgeSecondary(size: .sm))
+        .disabled(loading)
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(
+      theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.09),
+      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+    )
   }
 
   private var pendingDecisionBanner: some View {
