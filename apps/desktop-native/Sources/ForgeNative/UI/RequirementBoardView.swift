@@ -129,7 +129,9 @@ struct RequirementKanbanBoardView: View {
           .lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 4)
-        if let priority = item.record.priority, !priority.isEmpty {
+        if item.record.reconcileRequired {
+          ForgeMetaBadge(text: L10n.t("requirementDetail.reconcileBadge"), tone: .caution)
+        } else if let priority = item.record.priority, !priority.isEmpty {
           ForgeMetaBadge(text: priority.uppercased(), tone: .neutral)
         }
       }
