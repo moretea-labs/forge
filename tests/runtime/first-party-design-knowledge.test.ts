@@ -40,7 +40,7 @@ describe('first-party Design knowledge package', () => {
     for (const required of [
       'User Job',
       'Optical centering differs from geometry',
-      'Visual Reviewed',
+      'Distinguish capture, actual model inspection, and visual judgment',
       'frozen',
       'real rendered screen',
       'project-specific source is still sovereign',
