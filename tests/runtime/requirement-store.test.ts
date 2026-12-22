@@ -1078,3 +1078,51 @@ test('Plan semantic context captures requirementBasisSpecRevision and detects st
   expect(planSemanticView(reconciledPlan).requirementBasisSpecRevision).toBe(2);
   expect(isPlanStaleAgainstRequirementSpec(reconciledPlan, afterSpec)).toBe(false);
 });
+
+test('substantive spec change on a project-scoped Requirement emits an idempotent Project Broadcast', async () => {
+  const { queryProjectBroadcasts } = await import('../../src/runtime/control-plane/project-broadcast');
+  const home = mkdtempSync(join('/tmp', 'forge-req-bcast-'));
+  homes.push(home);
+  const projectId = 'project-spec-bcast';
+  createProjectIdentity({
+    controllerHome: home,
+    value: { projectId, workspaceId: 'workspace-personal', displayName: 'Spec Broadcast' },
+  });
+  const options = { controllerHome: home, now: () => '2026-12-22T04:45:00.000Z' };
+  const root = createRequirement(options, {
+    requirementId: 'REQ-BCAST-ROOT',
+    projectId,
+    isProjectRoot: true,
+    title: 'Broadcast root',
+    outcomeStatement: 'Initial outcome.',
+  });
+  createRequirement(options, {
+    requirementId: 'REQ-BCAST-CHILD',
+    projectId,
+    parentRequirementId: root.requirementId,
+    title: 'Broadcast child',
+    outcomeStatement: 'Child outcome.',
+  });
+
+  // Progress update must not emit a Project Broadcast.
+  reviseRequirementSemantic(options, root.requirementId, {
+    expectedRevision: 1,
+    progressSummary: 'Non-substantive update.',
+  });
+  expect(queryProjectBroadcasts(home, { projectId }).items).toHaveLength(0);
+
+  // Substantive spec update emits one idempotent constraint broadcast.
+  reviseRequirementSemantic(options, root.requirementId, {
+    expectedRevision: 2,
+    acceptanceCriteria: ['NEW-AC'],
+  });
+  const broadcasts = queryProjectBroadcasts(home, { projectId });
+  expect(broadcasts.items).toHaveLength(1);
+  const envelope = broadcasts.items[0]!.value;
+  expect(envelope.type).toBe('constraint');
+  expect(envelope.epistemicKind).toBe('fact');
+  expect(envelope.grantsExecutionPermission).toBe(false);
+  expect(envelope.idempotencyKey).toBe('req-spec:REQ-BCAST-ROOT:r2');
+  expect(envelope.provenance.source).toBe('requirement_spec_change');
+  expect(envelope.summary).toContain('REQ-BCAST-CHILD');
+});

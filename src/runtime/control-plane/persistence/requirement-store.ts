@@ -29,6 +29,7 @@ import {
   PROJECT_PLACEMENT_NAMESPACE,
   PROJECT_SEMANTIC_NAMESPACE,
 } from '../workspace/workspace-store';
+import { publishProjectBroadcast } from '../project-broadcast';
 import {
   collectDescendantRootUpdatesWithinTransaction,
   resolveActiveProjectIdentityWithinTransaction,
@@ -440,8 +441,8 @@ function propagateSpecReconcileWithinTransaction(
   source: Requirement,
   changedSpecFields: readonly string[],
   at: string,
-): number {
-  if (changedSpecFields.length === 0) return 0;
+): { impactedIds: string[]; projectId?: string } {
+  if (changedSpecFields.length === 0) return { impactedIds: [] };
   const sourceId = source.requirementId;
   const sourceSpecRevision = currentRequirementSpecRevision(source);
   const directChildIds = listDirectChildRequirementIdsWithinTransaction(database, sourceId);
@@ -460,10 +461,10 @@ function propagateSpecReconcileWithinTransaction(
   }
 
   const reason = `Upstream ${sourceId} spec r${sourceSpecRevision} changed: ${changedSpecFields.join(', ')}`;
-  let flagged = 0;
+  const flaggedIds: string[] = [];
   for (const targetId of impactedIds) {
     if (targetId === sourceId) continue;
-    if (flagged >= MAX_SPEC_RECONCILE_PROPAGATION) break;
+    if (flaggedIds.length >= MAX_SPEC_RECONCILE_PROPAGATION) break;
     const target = readWithin(database, targetId);
     if (!target) continue;
     if (target.value.state === 'done' || target.value.state === 'cancelled') continue;
@@ -487,9 +488,10 @@ function propagateSpecReconcileWithinTransaction(
       expectedRevision: target.revision,
     });
     syncRequirementIndexesWithinTransaction(database, updated);
-    flagged += 1;
+    flaggedIds.push(targetId);
   }
-  return flagged;
+  const projectId = resolveProjectIdForRequirementWithinTransaction(database, source);
+  return { impactedIds: flaggedIds, ...(projectId ? { projectId } : {}) };
 }
 
 export function reviseRequirementSemantic(
@@ -500,7 +502,10 @@ export function reviseRequirementSemantic(
   const requirementId = id(requirementIdInput);
   if (!Number.isInteger(input.expectedRevision) || input.expectedRevision < 1)
     throw new Error('REQUIREMENT_EXPECTED_REVISION_INVALID');
-  return withControlPlaneTransaction(options.controllerHome, (database) => {
+  let pendingBroadcast:
+    | { projectId: string; source: Requirement; changedSpecFields: string[]; impactedIds: string[]; at: string }
+    | undefined;
+  const result = withControlPlaneTransaction(options.controllerHome, (database) => {
     const current = readWithin(database, requirementId);
     if (!current) throw new Error(`REQUIREMENT_NOT_FOUND: ${requirementId}`);
     const semanticRevision = currentRequirementSemanticRevision(current.value);
@@ -606,7 +611,16 @@ export function reviseRequirementSemantic(
         : classifyRequirementSpecChange(current.value, updated);
       const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at).value;
       if (specDiff.isSubstantive) {
-        propagateSpecReconcileWithinTransaction(database, written, specDiff.changedSpecFields, at);
+        const propagated = propagateSpecReconcileWithinTransaction(database, written, specDiff.changedSpecFields, at);
+        if (propagated.projectId && propagated.impactedIds.length > 0) {
+          pendingBroadcast = {
+            projectId: propagated.projectId,
+            source: written,
+            changedSpecFields: specDiff.changedSpecFields,
+            impactedIds: propagated.impactedIds,
+            at,
+          };
+        }
       }
       if (nextRootRequirementId) {
         collectDescendantRootUpdatesWithinTransaction(
@@ -766,7 +780,16 @@ export function reviseRequirementSemantic(
     }
     const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at);
     if (specDiff.isSubstantive) {
-      propagateSpecReconcileWithinTransaction(database, written.value, specDiff.changedSpecFields, at);
+      const propagated = propagateSpecReconcileWithinTransaction(database, written.value, specDiff.changedSpecFields, at);
+      if (propagated.projectId && propagated.impactedIds.length > 0) {
+        pendingBroadcast = {
+          projectId: propagated.projectId,
+          source: written.value,
+          changedSpecFields: specDiff.changedSpecFields,
+          impactedIds: propagated.impactedIds,
+          at,
+        };
+      }
     }
     if (hierarchyChanged && nextRootRequirementId) {
       collectDescendantRootUpdatesWithinTransaction(
@@ -797,6 +820,27 @@ export function reviseRequirementSemantic(
     if (projectRootToBind) bindProjectRootRequirementWithinTransaction(database, projectRootToBind, requirementId, at);
     return written.value;
   });
+  if (pendingBroadcast) {
+    const sourceSpecRev = currentRequirementSpecRevision(pendingBroadcast.source);
+    const previewIds = pendingBroadcast.impactedIds.slice(0, 8).join(', ');
+    const more = pendingBroadcast.impactedIds.length > 8 ? ` (+${pendingBroadcast.impactedIds.length - 8} more)` : '';
+    publishProjectBroadcast(options.controllerHome, {
+      projectId: pendingBroadcast.projectId,
+      idempotencyKey: `req-spec:${pendingBroadcast.source.requirementId}:r${sourceSpecRev}`,
+      type: 'constraint',
+      epistemicKind: 'fact',
+      severity: 'important',
+      title: `Requirement ${pendingBroadcast.source.requirementId} spec updated (r${sourceSpecRev})`,
+      summary: `Changed: ${pendingBroadcast.changedSpecFields.join(', ')}. Flagged for reconcile: ${previewIds}${more}.`,
+      author: { kind: 'controller', id: 'requirement-store' },
+      provenance: { source: 'requirement_spec_change', requirementId: pendingBroadcast.source.requirementId },
+      observedAt: pendingBroadcast.at,
+      evidenceRefs: [
+        { kind: 'requirement', ref: `${pendingBroadcast.source.requirementId}:spec:r${sourceSpecRev}` },
+      ],
+    });
+  }
+  return result;
 }
 
 export function createRequirement(options: RequirementStoreOptions, input: CreateRequirementInput): Requirement {
