@@ -44,6 +44,7 @@ describe('Autopilot Codex modelRound adapter', () => {
         expect(input.write).toBe(false);
         expect(input.proposalOnly).toBe(true);
         const toolResult = await input.onToolCall?.({
+          callId: 'call_1',
           tool: 'forge_autopilot_propose_round',
           arguments: {
             tool_name: 'read_repository_file',
@@ -55,8 +56,12 @@ describe('Autopilot Codex modelRound adapter', () => {
         return {
           threadId: 'thread_1',
           turnId: 'turn_1',
+          status: 'completed',
           text: '',
+          response: '',
           completedItems: 1,
+          commandsCompleted: 0,
+          fileChangesCompleted: 0,
           dynamicToolCallsCompleted: 1,
           usage: { promptTokens: 120, completionTokens: 30, totalTokens: 150 },
         };
@@ -78,14 +83,19 @@ describe('Autopilot Codex modelRound adapter', () => {
     const missingUsage = createAutopilotCodexModelRound({
       runTurn: async (input) => {
         await input.onToolCall?.({
+          callId: 'call_2',
           tool: 'forge_autopilot_propose_round',
           arguments: { tool_name: 'read_repository_file', tool_args: { path: 'a.ts' } },
         });
         return {
           threadId: 't1',
           turnId: 'u1',
+          status: 'completed',
           text: '',
+          response: '',
           completedItems: 1,
+          commandsCompleted: 0,
+          fileChangesCompleted: 0,
           dynamicToolCallsCompleted: 1,
         };
       },
@@ -97,10 +107,12 @@ describe('Autopilot Codex modelRound adapter', () => {
     const doubleCall = createAutopilotCodexModelRound({
       runTurn: async (input) => {
         await input.onToolCall?.({
+          callId: 'call_3',
           tool: 'forge_autopilot_propose_round',
           arguments: { tool_name: 'read_repository_file', tool_args: { path: 'a.ts' } },
         });
         const second = await input.onToolCall?.({
+          callId: 'call_4',
           tool: 'forge_autopilot_propose_round',
           arguments: { tool_name: 'read_repository_file', tool_args: { path: 'b.ts' } },
         });
@@ -108,8 +120,12 @@ describe('Autopilot Codex modelRound adapter', () => {
         return {
           threadId: 't2',
           turnId: 'u2',
+          status: 'completed',
           text: '',
+          response: '',
           completedItems: 1,
+          commandsCompleted: 0,
+          fileChangesCompleted: 0,
           dynamicToolCallsCompleted: 2,
           usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
         };

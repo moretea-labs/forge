@@ -37,7 +37,7 @@ describe('operation-digest i18n codes', () => {
     expect(queued.summaryParams).toEqual({ operation: 'run_check', phase: 'queued' });
 
     const failed = buildJobOperationDigest(
-      makeJob({ status: 'failed', error: { code: 'CHECK_FAILED', message: 'tests failed' } }),
+      makeJob({ status: 'failed', error: { code: 'CHECK_FAILED', message: 'tests failed', retryable: false } }),
     );
     expect(failed.summaryCode).toBe('failed_with_error');
     expect(failed.summaryParams?.operation).toBe('run_check');
