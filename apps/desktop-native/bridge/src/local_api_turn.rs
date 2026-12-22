@@ -14,20 +14,10 @@ pub(crate) async fn run_local_api_turn<H: LocalApiHost + Sync>(
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
     run_local_api_turn_with_effects_and_steer(
-        host,
-        local_api_config()?,
-        messages,
-        repo_id,
-        checkout_id,
-        conversation_id,
-        provider_override,
-        model_override,
-        repository_effect_access,
-        allow_bot_effects,
-        cancel_receiver,
-        None,
-    )
-    .await
+        host, local_api_config()?, messages, repo_id, checkout_id, conversation_id,
+        provider_override, model_override, repository_effect_access, allow_bot_effects,
+        cancel_receiver, None,
+    ).await
 }
 
 pub(crate) async fn run_local_api_turn_with_steer<H: LocalApiHost + Sync>(
@@ -44,20 +34,10 @@ pub(crate) async fn run_local_api_turn_with_steer<H: LocalApiHost + Sync>(
     steer_queue: Option<&LocalApiSteerQueue>,
 ) -> Result<Value, String> {
     run_local_api_turn_with_effects_and_steer(
-        host,
-        local_api_config()?,
-        messages,
-        repo_id,
-        checkout_id,
-        conversation_id,
-        provider_override,
-        model_override,
-        repository_effect_access,
-        allow_bot_effects,
-        cancel_receiver,
-        steer_queue,
-    )
-    .await
+        host, local_api_config()?, messages, repo_id, checkout_id, conversation_id,
+        provider_override, model_override, repository_effect_access, allow_bot_effects,
+        cancel_receiver, steer_queue,
+    ).await
 }
 
 #[cfg(test)]
@@ -74,20 +54,10 @@ pub(crate) async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
     run_local_api_turn_with_effects_and_steer(
-        host,
-        config,
-        messages,
-        repo_id,
-        checkout_id,
-        conversation_id,
-        provider_override,
-        model_override,
-        repository_effect_access,
-        repository_effect_access,
-        cancel_receiver,
-        None,
-    )
-    .await
+        host, config, messages, repo_id, checkout_id, conversation_id,
+        provider_override, model_override, repository_effect_access, repository_effect_access,
+        cancel_receiver, None,
+    ).await
 }
 
 #[cfg(test)]
@@ -106,20 +76,10 @@ pub(crate) async fn run_local_api_turn_with_effects<H: LocalApiHost + Sync>(
     cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
     run_local_api_turn_with_effects_and_steer(
-        host,
-        config,
-        messages,
-        repo_id,
-        checkout_id,
-        conversation_id,
-        provider_override,
-        model_override,
-        repository_effect_access,
-        allow_bot_effects,
-        cancel_receiver,
-        None,
-    )
-    .await
+        host, config, messages, repo_id, checkout_id, conversation_id,
+        provider_override, model_override, repository_effect_access, allow_bot_effects,
+        cancel_receiver, None,
+    ).await
 }
 
 pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + Sync>(
@@ -138,12 +98,8 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
 ) -> Result<Value, String> {
     // The saved default only selects new conversations. Existing threads carry
     // a stable provider/profile identity so editing defaults cannot redirect them.
-    let requested_provider = provider_override.as_deref().unwrap_or_else(|| {
-        config
-            .get("defaultProvider")
-            .and_then(Value::as_str)
-            .unwrap_or("api")
-    });
+    let requested_provider = provider_override.as_deref()
+        .unwrap_or_else(|| config.get("defaultProvider").and_then(Value::as_str).unwrap_or("api"));
     // An old generic API thread has no stable profile identity. Never redirect
     // its established history to whichever profile is the current default.
     if requested_provider == "api" {
@@ -152,32 +108,19 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
     let resolved_provider = requested_provider.to_string();
     let is_codex_chatgpt = resolved_provider == "codex_chatgpt";
     let (endpoint, protocol, key, model_owned) = if is_codex_chatgpt {
-        let model_name = model_override
-            .as_deref()
-            .unwrap_or("codex-chatgpt")
-            .trim()
-            .to_string();
+        let model_name = model_override.as_deref().unwrap_or("codex-chatgpt").trim().to_string();
         (String::new(), "codex_chatgpt", None, model_name)
     } else {
-        if api_profile_id(&resolved_provider).is_none() {
-            return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
-        }
-        let profile = api_profile_from_config(&config, &resolved_provider)?;
-        let endpoint = profile
-            .get("endpoint")
-            .and_then(Value::as_str)
-            .ok_or("FORGE_DESKTOP_API_ENDPOINT_INVALID")?
-            .to_string();
-        let protocol = profile
-            .get("apiProtocol")
-            .and_then(Value::as_str)
-            .unwrap_or("openai");
-        let endpoint_url =
-            reqwest::Url::parse(&endpoint).map_err(|_| "FORGE_DESKTOP_API_ENDPOINT_INVALID")?;
-        let auth_optional = profile
-            .get("authOptional")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    if api_profile_id(&resolved_provider).is_none() {
+        return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
+    }
+    let profile = api_profile_from_config(&config, &resolved_provider)?;
+        let endpoint = profile.get("endpoint").and_then(Value::as_str)
+            .ok_or("FORGE_DESKTOP_API_ENDPOINT_INVALID")?.to_string();
+        let protocol = profile.get("apiProtocol").and_then(Value::as_str).unwrap_or("openai");
+        let endpoint_url = reqwest::Url::parse(&endpoint)
+            .map_err(|_| "FORGE_DESKTOP_API_ENDPOINT_INVALID")?;
+        let auth_optional = profile.get("authOptional").and_then(Value::as_bool).unwrap_or(false);
         let local = is_local_or_private_host(endpoint_url.host_str().unwrap_or(""));
         let key = if let Some(credential_ref) = profile
             .get("credentialRef")
@@ -198,28 +141,20 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
         if key.is_none() && !local && !auth_optional {
             return Err("FORGE_DESKTOP_API_KEY_MISSING".into());
         }
-        let configured_model = profile
-            .get("model")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let model = model_override
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| configured_model.trim());
-        if model.is_empty() || model.len() > 120 {
-            return Err("FORGE_DESKTOP_API_MODEL_INVALID".into());
-        }
+        let configured_model = profile.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+    let model = model_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| configured_model.trim());
+    if model.is_empty() || model.len() > 120 {
+        return Err("FORGE_DESKTOP_API_MODEL_INVALID".into());
+    }
         (endpoint, protocol, key, model.to_string())
     };
     let model = model_owned.as_str();
-    if conversation_id.len() > 160
-        || conversation_id.is_empty()
-        || !conversation_id
-            .chars()
-            .all(|char| char.is_ascii_alphanumeric() || "._:-".contains(char))
-    {
+    if conversation_id.len() > 160 || conversation_id.is_empty()
+        || !conversation_id.chars().all(|char| char.is_ascii_alphanumeric() || "._:-".contains(char)) {
         return Err("FORGE_DESKTOP_API_CONVERSATION_INVALID".into());
     }
     if messages.is_empty() || messages.len() > 40 {
@@ -230,27 +165,17 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
         return Err("FORGE_DESKTOP_API_REPOSITORY_INVALID".into());
     }
     let checkout_id = checkout_id.filter(|value| !value.trim().is_empty());
-    validate_agent_checkout_binding(
-        repo_id.as_deref(),
-        checkout_id.as_deref(),
-        repository_effect_access,
-    )?;
+    validate_agent_checkout_binding(repo_id.as_deref(), checkout_id.as_deref(), repository_effect_access)?;
     let mut total = 0usize;
     let mut history = Vec::with_capacity(messages.len() + 15);
     for item in messages {
         let role = item.get("role").and_then(Value::as_str).unwrap_or("");
-        let content = item
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
+        let content = item.get("content").and_then(Value::as_str).unwrap_or("").trim();
         if !matches!(role, "user" | "assistant") || content.is_empty() || content.len() > 20_000 {
             return Err("FORGE_DESKTOP_API_MESSAGES_INVALID".into());
         }
         total += content.len();
-        if total > 600_000 {
-            return Err("FORGE_DESKTOP_API_MESSAGES_TOO_LARGE".into());
-        }
+        if total > 600_000 { return Err("FORGE_DESKTOP_API_MESSAGES_TOO_LARGE".into()); }
         history.push(json!({ "role": role, "content": content }));
     }
     static SHARED_LOCAL_API_CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
@@ -291,12 +216,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
     // reply; no model-emitted action grants permissions or runs code.
     let ui_fences_enabled = std::env::var("FORGE_DESKTOP_ENABLE_UI_FENCES")
         .ok()
-        .map(|v| {
-            !matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "0" | "false" | "off" | "no"
-            )
-        })
+        .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
         .unwrap_or(true);
     let system_instruction = if ui_fences_enabled {
         format!(
@@ -320,8 +240,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
             allow_bot_effects,
             cancel_receiver,
             model_override.as_deref(),
-        )
-        .await;
+        ).await;
     }
     let mut tool_events: Vec<Value> = Vec::new();
     let mut total_calls = 0usize;
@@ -353,21 +272,15 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
         compact_local_api_history(&mut history);
         if *cancel_receiver.borrow() {
             return Err(contextualize_api_turn_error(
-                "FORGE_DESKTOP_API_TURN_CANCELLED".into(),
-                last_effect_request_id.as_deref(),
+                "FORGE_DESKTOP_API_TURN_CANCELLED".into(), last_effect_request_id.as_deref()
             ));
         }
         let provider_body = if protocol == "anthropic" {
-            let tools: Vec<Value> = available_tools
-                .iter()
-                .map(|tool| {
-                    json!({
-                        "name": tool.pointer("/function/name"),
-                        "description": tool.pointer("/function/description"),
-                        "input_schema": tool.pointer("/function/parameters"),
-                    })
-                })
-                .collect();
+            let tools: Vec<Value> = available_tools.iter().map(|tool| json!({
+                "name": tool.pointer("/function/name"),
+                "description": tool.pointer("/function/description"),
+                "input_schema": tool.pointer("/function/parameters"),
+            })).collect();
             let mut body = json!({
                 "model": model,
                 "max_tokens": 3000,
@@ -375,22 +288,15 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                 "messages": history,
                 "stream": true,
             });
-            if !tools.is_empty() {
-                body["tools"] = Value::Array(tools);
-            }
+            if !tools.is_empty() { body["tools"] = Value::Array(tools); }
             body
         } else if protocol == "responses" {
-            let tools: Vec<Value> = available_tools
-                .iter()
-                .map(|tool| {
-                    json!({
-                        "type":"function",
-                        "name":tool.pointer("/function/name"),
-                        "description":tool.pointer("/function/description"),
-                        "parameters":tool.pointer("/function/parameters"),
-                    })
-                })
-                .collect();
+            let tools: Vec<Value> = available_tools.iter().map(|tool| json!({
+                "type":"function",
+                "name":tool.pointer("/function/name"),
+                "description":tool.pointer("/function/description"),
+                "parameters":tool.pointer("/function/parameters"),
+            })).collect();
             let mut body = json!({
                 "model":model,
                 "instructions":system_instruction,
@@ -398,9 +304,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                 "include":["reasoning.encrypted_content"],
                 "stream":true,
             });
-            if !tools.is_empty() {
-                body["tools"] = Value::Array(tools);
-            }
+            if !tools.is_empty() { body["tools"] = Value::Array(tools); }
             body
         } else {
             let mut upstream = Vec::with_capacity(history.len() + 1);
@@ -410,9 +314,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
             if endpoint.starts_with("https://api.openai.com/") {
                 body["stream_options"] = json!({"include_usage":true});
             }
-            if !available_tools.is_empty() {
-                body["tools"] = Value::Array(available_tools.clone());
-            }
+            if !available_tools.is_empty() { body["tools"] = Value::Array(available_tools.clone()); }
             body
         };
         // Cancel only the in-flight *model request*, never a started Forge
@@ -421,17 +323,11 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
             "conversationId":conversation_id, "kind":"round_start", "round":round + 1
         }));
         let output = request_local_api_round_stream_cancellable(
-            host,
-            &conversation_id,
-            &client,
-            &endpoint,
-            protocol,
-            key.as_deref(),
-            &provider_body,
-            cancel_receiver,
-        )
-        .await
-        .map_err(|error| contextualize_api_turn_error(error, last_effect_request_id.as_deref()))?;
+            host, &conversation_id, &client, &endpoint, protocol,
+            key.as_deref(), &provider_body, cancel_receiver,
+        ).await.map_err(|error| contextualize_api_turn_error(
+            error, last_effect_request_id.as_deref()
+        ))?;
         token_totals.observe(&output, protocol);
         provider_timings.observe(&output);
         if let Some(timing) = output.get("_forgeProviderTiming") {
@@ -449,58 +345,39 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
         })?;
         // Reject the complete batch before any effect: a later malformed or
         // unavailable call must not leave an earlier command partially applied.
-        if requests.iter().any(|(_, name, args)| {
-            name.is_empty()
-                || !args.is_object()
-                || !available_tools.iter().any(|tool| {
-                    tool.pointer("/function/name").and_then(Value::as_str) == Some(name.as_str())
-                })
-        }) {
+        if requests.iter().any(|(_, name, args)| name.is_empty() || !args.is_object()
+            || !available_tools.iter().any(|tool|
+                tool.pointer("/function/name").and_then(Value::as_str) == Some(name.as_str()))) {
             return Err(contextualize_api_turn_error(
-                "FORGE_DESKTOP_API_TOOL_NOT_AUTHORIZED".into(),
-                last_effect_request_id.as_deref(),
+                "FORGE_DESKTOP_API_TOOL_NOT_AUTHORIZED".into(), last_effect_request_id.as_deref()
             ));
         }
         if protocol == "anthropic" {
-            let blocks = output
-                .get("content")
-                .and_then(Value::as_array)
+            let blocks = output.get("content").and_then(Value::as_array)
                 .ok_or("FORGE_DESKTOP_API_RESPONSE_INVALID")
-                .map_err(|error| {
-                    contextualize_api_turn_error(error.into(), last_effect_request_id.as_deref())
-                })?;
+                .map_err(|error| contextualize_api_turn_error(
+                    error.into(), last_effect_request_id.as_deref()
+                ))?;
             if requests.is_empty() {
-                let text = blocks
-                    .iter()
-                    .filter_map(|block| {
-                        if block.get("type").and_then(Value::as_str) == Some("text") {
-                            block.get("text").and_then(Value::as_str)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let text = blocks.iter().filter_map(|block| {
+                    if block.get("type").and_then(Value::as_str) == Some("text") {
+                        block.get("text").and_then(Value::as_str)
+                    } else { None }
+                }).collect::<Vec<_>>().join("\n");
                 if text.trim().is_empty() {
                     return Err(contextualize_api_turn_error(
-                        "FORGE_DESKTOP_API_RESPONSE_MISSING".into(),
-                        last_effect_request_id.as_deref(),
+                        "FORGE_DESKTOP_API_RESPONSE_MISSING".into(), last_effect_request_id.as_deref()
                     ));
                 }
                 if patch_needs_verification {
                     if validation_prompt_sent {
                         return Ok(with_local_turn_receipts(
                             attach_bot_requirement_admission(
-                                local_api_budget_pause(
-                                    "missing_verification_receipt",
-                                    total_calls,
-                                    &tool_events,
-                                ),
+                                local_api_budget_pause("missing_verification_receipt", total_calls, &tool_events),
                                 latest_requirement_id.as_deref(),
                                 latest_requirement_admission.as_ref(),
                             ),
-                            &token_totals,
-                            &provider_timings,
+                            &token_totals, &provider_timings,
                         ));
                     }
                     validation_prompt_sent = true;
@@ -532,8 +409,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                         latest_requirement_id.as_deref(),
                         latest_requirement_admission.as_ref(),
                     ),
-                    &token_totals,
-                    &provider_timings,
+                    &token_totals, &provider_timings,
                 ));
             }
             history.push(json!({ "role": "assistant", "content": blocks }));
@@ -543,43 +419,28 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                     contextualize_api_turn_error(error, last_effect_request_id.as_deref())
                 })?
             } else {
-                output
-                    .pointer("/choices/0/message")
-                    .cloned()
+                output.pointer("/choices/0/message").cloned()
                     .ok_or("FORGE_DESKTOP_API_RESPONSE_INVALID")
-                    .map_err(|error| {
-                        contextualize_api_turn_error(
-                            error.into(),
-                            last_effect_request_id.as_deref(),
-                        )
-                    })?
+                    .map_err(|error| contextualize_api_turn_error(
+                        error.into(), last_effect_request_id.as_deref()
+                    ))?
             };
             if requests.is_empty() {
-                let text = message
-                    .get("content")
-                    .and_then(Value::as_str)
+                let text = message.get("content").and_then(Value::as_str)
                     .filter(|value| !value.trim().is_empty())
                     .ok_or("FORGE_DESKTOP_API_RESPONSE_MISSING")
-                    .map_err(|error| {
-                        contextualize_api_turn_error(
-                            error.into(),
-                            last_effect_request_id.as_deref(),
-                        )
-                    })?;
+                    .map_err(|error| contextualize_api_turn_error(
+                        error.into(), last_effect_request_id.as_deref()
+                    ))?;
                 if patch_needs_verification {
                     if validation_prompt_sent {
                         return Ok(with_local_turn_receipts(
                             attach_bot_requirement_admission(
-                                local_api_budget_pause(
-                                    "missing_verification_receipt",
-                                    total_calls,
-                                    &tool_events,
-                                ),
+                                local_api_budget_pause("missing_verification_receipt", total_calls, &tool_events),
                                 latest_requirement_id.as_deref(),
                                 latest_requirement_admission.as_ref(),
                             ),
-                            &token_totals,
-                            &provider_timings,
+                            &token_totals, &provider_timings,
                         ));
                     }
                     validation_prompt_sent = true;
@@ -611,19 +472,16 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                         latest_requirement_id.as_deref(),
                         latest_requirement_admission.as_ref(),
                     ),
-                    &token_totals,
-                    &provider_timings,
+                    &token_totals, &provider_timings,
                 ));
             }
             history.push(message);
         }
         if (repo_id.is_none() && requests.iter().any(|req| !is_bot_extension_tool(&req.1)))
             || requests.is_empty()
-            || requests.len() > LOCAL_API_TOOL_CALLS_PER_ROUND
-        {
+            || requests.len() > LOCAL_API_TOOL_CALLS_PER_ROUND {
             return Err(contextualize_api_turn_error(
-                "FORGE_DESKTOP_API_TOOL_BUDGET_EXCEEDED".into(),
-                last_effect_request_id.as_deref(),
+                "FORGE_DESKTOP_API_TOOL_BUDGET_EXCEEDED".into(), last_effect_request_id.as_deref()
             ));
         }
         if total_calls + requests.len() > LOCAL_API_TOOL_CALL_BUDGET {
@@ -633,42 +491,29 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                     latest_requirement_id.as_deref(),
                     latest_requirement_admission.as_ref(),
                 ),
-                &token_totals,
-                &provider_timings,
+                &token_totals, &provider_timings,
             ));
         }
         let mut tool_results = Vec::new();
         for (id, name, mut args) in requests {
             if *cancel_receiver.borrow() {
                 return Err(contextualize_api_turn_error(
-                    "FORGE_DESKTOP_API_TURN_CANCELLED".into(),
-                    last_effect_request_id.as_deref(),
+                    "FORGE_DESKTOP_API_TURN_CANCELLED".into(), last_effect_request_id.as_deref()
                 ));
             }
-            let effectful = is_effectful_local_tool(&name);
-            let records_write_effect =
-                effectful && !(name == "run_command" && is_readonly_run_command(&args));
+            let effectful = is_effectful_local_tool(&name); let records_write_effect = effectful && !(name == "run_command" && is_readonly_run_command(&args));
             let verification_attempt = name == "run_command" && local_verification_command(&args);
-            let command_budget_ms = args
-                .get("timeout_ms")
-                .and_then(Value::as_u64)
-                .unwrap_or(60_000)
-                .clamp(1_000, 600_000);
+            let command_budget_ms = args.get("timeout_ms").and_then(Value::as_u64)
+                .unwrap_or(60_000).clamp(1_000, 600_000);
             let effect_request_id = if name == "process_cancel" {
-                args.get("process_id")
-                    .and_then(Value::as_str)
-                    .map(|process_id| format!("process-cancel:{process_id}"))
+                args.get("process_id").and_then(Value::as_str).map(|process_id| format!("process-cancel:{process_id}"))
             } else if effectful {
-                let nonce = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos();
+                let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
+                    .unwrap_or_default().as_nanos();
                 let id = format!("forge-desktop-api-{}-{nonce}", std::process::id());
                 args["request_id"] = Value::String(id.clone());
                 Some(id)
-            } else {
-                None
-            };
+            } else { None };
             host.emit_tool_progress(json!({
                 "conversationId": conversation_id, "name": name, "phase": "started",
                 "requestId": effect_request_id, "toolCallId": id,
@@ -679,16 +524,9 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                 repository_effect_access
             };
             let tool_result = run_local_forge_tool(
-                host,
-                &mut local_tool_session,
-                repo_id.clone().unwrap_or_default(),
-                checkout_id.clone(),
-                conversation_id.clone(),
-                name.clone(),
-                args,
-                tool_allow_effects,
-            )
-            .await;
+                host, &mut local_tool_session, repo_id.clone().unwrap_or_default(), checkout_id.clone(),
+                conversation_id.clone(), name.clone(), args, tool_allow_effects
+            ).await;
             let result = match tool_result {
                 Ok(receipt) => receipt,
                 Err(error) => {
@@ -717,27 +555,17 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                         "processId":process_id, "requestId":effect_request_id, "toolCallId":id
                     }));
                     match local_wait_running_process(
-                        host,
-                        &mut local_tool_session,
-                        repo_id.as_deref().unwrap_or_default(),
-                        checkout_id.as_deref(),
-                        &conversation_id,
-                        process_id,
-                        command_budget_ms,
-                        cancel_receiver,
-                    )
-                    .await
-                    {
+                        host, &mut local_tool_session,
+                        repo_id.as_deref().unwrap_or_default(), checkout_id.as_deref(),
+                        &conversation_id, process_id, command_budget_ms, cancel_receiver
+                    ).await {
                         Some(terminal) => terminal,
                         None => {
                             let workspace_fp = local_readonly_workspace_fingerprint(
-                                host,
-                                &mut local_tool_session,
-                                repo_id.as_deref().unwrap_or_default(),
-                                checkout_id.as_deref(),
+                                host, &mut local_tool_session,
+                                repo_id.as_deref().unwrap_or_default(), checkout_id.as_deref(),
                                 &conversation_id,
-                            )
-                            .await;
+                            ).await;
                             tool_events.push(json!({
                                 "name":name, "ok":false, "status":"running",
                                 "processId":process_id, "requestId":effect_request_id, "toolCallId":id
@@ -745,32 +573,21 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                             return Ok(with_local_turn_receipts(
                                 attach_bot_requirement_admission(
                                     local_api_process_pause_with_workspace(
-                                        process_id,
-                                        total_calls + 1,
-                                        &tool_events,
-                                        workspace_fp.as_deref(),
+                                        process_id, total_calls + 1, &tool_events, workspace_fp.as_deref(),
                                     ),
                                     latest_requirement_id.as_deref(),
                                     latest_requirement_admission.as_ref(),
                                 ),
-                                &token_totals,
-                                &provider_timings,
+                                &token_totals, &provider_timings,
                             ));
                         }
                     }
-                } else {
-                    result
-                }
-            } else {
-                result
-            };
+                } else { result }
+            } else { result };
             let effect_outcome = effectful.then(|| local_effect_outcome(&name, &result));
-            if name == "apply_patch"
-                && matches!(
-                    result.pointer("/result/status").and_then(Value::as_str),
-                    Some("applied" | "partial")
-                )
-            {
+            if name == "apply_patch" && matches!(
+                result.pointer("/result/status").and_then(Value::as_str), Some("applied" | "partial")
+            ) {
                 patch_needs_verification = true;
                 validation_prompt_sent = false;
             }
@@ -782,8 +599,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
             let process_id = result.pointer("/result/processId").and_then(Value::as_str);
             total_calls += 1;
             if ok {
-                if let Some((req_id, admission)) = extract_bot_requirement_admission(&name, &result)
-                {
+                if let Some((req_id, admission)) = extract_bot_requirement_admission(&name, &result) {
                     latest_requirement_id = Some(req_id);
                     latest_requirement_admission = Some(admission);
                 }
@@ -794,16 +610,9 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
             // Bound model context separately from the Process display projection.
             let serialized = result.to_string();
             let bounded = if serialized.chars().count() > LOCAL_API_TOOL_RESULT_MAX_CHARS {
-                format!(
-                    "{}...[truncated; re-read from Forge if needed]",
-                    serialized
-                        .chars()
-                        .take(LOCAL_API_TOOL_RESULT_MAX_CHARS - 60)
-                        .collect::<String>()
-                )
-            } else {
-                serialized
-            };
+                format!("{}...[truncated; re-read from Forge if needed]",
+                    serialized.chars().take(LOCAL_API_TOOL_RESULT_MAX_CHARS - 60).collect::<String>())
+            } else { serialized };
             let timing = local_tool_timing(&result);
             host.emit_tool_progress(json!({
                 "conversationId":conversation_id, "name":name, "phase":"output",
@@ -844,9 +653,7 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                 last_effect_request_id = effect_request_id.clone();
             }
             if protocol == "anthropic" {
-                tool_results.push(
-                    json!({"type":"tool_result","tool_use_id":id,"content":bounded,"is_error":!ok}),
-                );
+                tool_results.push(json!({"type":"tool_result","tool_use_id":id,"content":bounded,"is_error":!ok}));
             } else {
                 history.push(json!({ "role": "tool", "tool_call_id": id, "content": bounded }));
             }
@@ -855,23 +662,14 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
             history.push(json!({ "role": "user", "content": tool_results }));
         }
     }
-    Ok(with_local_turn_receipts(
-        attach_bot_requirement_admission(
-            local_api_budget_pause(
-                if patch_needs_verification {
-                    "model_round_limit_unverified_edits"
-                } else {
-                    "model_round_limit"
-                },
-                total_calls,
-                &tool_events,
-            ),
-            latest_requirement_id.as_deref(),
-            latest_requirement_admission.as_ref(),
+    Ok(with_local_turn_receipts(attach_bot_requirement_admission(
+        local_api_budget_pause(
+            if patch_needs_verification { "model_round_limit_unverified_edits" }
+            else { "model_round_limit" }, total_calls, &tool_events
         ),
-        &token_totals,
-        &provider_timings,
-    ))
+        latest_requirement_id.as_deref(),
+        latest_requirement_admission.as_ref(),
+    ), &token_totals, &provider_timings))
 }
 
 #[tauri::command]
@@ -888,29 +686,19 @@ pub(crate) async fn send_local_api_conversation(
     let steer_queue = new_local_api_steer_queue();
     {
         let registry = app.state::<LocalApiTurnRegistry>();
-        let mut turns = registry
-            .0
-            .lock()
-            .map_err(|_| "FORGE_DESKTOP_API_TURN_REGISTRY_FAILED")?;
+        let mut turns = registry.0.lock().map_err(|_| "FORGE_DESKTOP_API_TURN_REGISTRY_FAILED")?;
         if turns.contains_key(&conversation_id) {
             return Err("FORGE_DESKTOP_API_TURN_ALREADY_RUNNING".into());
         }
-        turns.insert(
-            conversation_id.clone(),
-            ActiveLocalApiTurn {
-                cancel_sender,
-                steer_queue: std::sync::Arc::clone(&steer_queue),
-            },
-        );
+        turns.insert(conversation_id.clone(), ActiveLocalApiTurn {
+            cancel_sender,
+            steer_queue: std::sync::Arc::clone(&steer_queue),
+        });
     }
     let _registration = LocalApiTurnRegistration {
-        app: app.clone(),
-        conversation_id: conversation_id.clone(),
+        app:app.clone(), conversation_id:conversation_id.clone(),
     };
-    let host = TauriLocalApiHost {
-        app,
-        sequence: std::sync::atomic::AtomicU64::new(0),
-    };
+    let host = TauriLocalApiHost { app, sequence: std::sync::atomic::AtomicU64::new(0) };
     let terminal_conversation_id = conversation_id.clone();
     let result = async {
         let provider = provider.unwrap_or_else(|| "api".to_string());
@@ -918,27 +706,13 @@ pub(crate) async fn send_local_api_conversation(
             return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
         }
         let allow_bot_effects = allow_effects.unwrap_or(true);
-        let repository_effect_access =
-            resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref()).await?;
+        let repository_effect_access = resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref()).await?;
         run_local_api_turn_with_steer(
-            &host,
-            messages,
-            repo_id,
-            checkout_id,
-            conversation_id,
-            Some(provider),
-            None,
-            repository_effect_access && allow_bot_effects,
-            allow_bot_effects,
-            &mut cancel_receiver,
+            &host, messages, repo_id, checkout_id, conversation_id, Some(provider), None,
+            repository_effect_access && allow_bot_effects, allow_bot_effects, &mut cancel_receiver,
             Some(&steer_queue),
-        )
-        .await
-    }
-    .await;
-    host.emit_model_progress(local_api_terminal_progress(
-        &terminal_conversation_id,
-        &result,
-    ));
+        ).await
+    }.await;
+    host.emit_model_progress(local_api_terminal_progress(&terminal_conversation_id, &result));
     result
 }

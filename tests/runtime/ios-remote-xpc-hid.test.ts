@@ -570,7 +570,7 @@ describe('RemoteXPC HID backend', () => {
     // Embedded Python worker carries the same rotation logic and landscape warning
     const worker = remoteXpcHidWorkerSourceForTest();
     expect(worker).toContain("def normalized_point(x, y, width, height, rotation='none'):");
-    expect(worker).toContain("landscape_rotation_unset");
+    expect(worker).toContain('landscape_rotation_unset');
   });
 
   it('rejects unsupported rotation values before dispatching RemoteXPC HID input', async () => {
