@@ -28,6 +28,7 @@ export interface RegistryEntry {
   platforms: NodeJS.Platform[];
   semanticCapabilities?: string[];
   distribution?: 'product' | 'provider';
+  tier?: 'core-universal' | 'optional-extension' | 'provider';
 }
 interface Registry {
   schemaVersion: 1;
@@ -81,6 +82,13 @@ function registryFromPath(path: string, trustRepository: (repository: string) =>
       throw new Error(`PLUGIN_CATALOG_SEMANTIC_CAPABILITY_INVALID: ${plugin.id}`);
     if (plugin.distribution !== undefined && plugin.distribution !== 'product' && plugin.distribution !== 'provider')
       throw new Error(`PLUGIN_CATALOG_DISTRIBUTION_INVALID: ${plugin.id}`);
+    if (
+      plugin.tier !== undefined &&
+      plugin.tier !== 'core-universal' &&
+      plugin.tier !== 'optional-extension' &&
+      plugin.tier !== 'provider'
+    )
+      throw new Error(`PLUGIN_CATALOG_TIER_INVALID: ${plugin.id}`);
     ids.add(plugin.id);
   }
   return value;
