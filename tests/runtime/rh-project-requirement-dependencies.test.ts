@@ -10,6 +10,7 @@ import {
   readRequirement,
   requirementSemanticView,
   reviseRequirementSemantic,
+  updateRequirement,
 } from '../../src/runtime/control-plane/persistence/requirement-store';
 
 describe('rh_project Requirement dependencies', () => {
@@ -386,5 +387,53 @@ describe('rh_project Requirement dependencies', () => {
     expect(after.reconcileSourceSpecRevision).toBeUndefined();
     expect(after.needsAttention).toBe(false);
     expect(after.semanticRevision).toBe(3);
+  });
+
+  it('preserves unrelated coexisting attention state when clearing reconcileRequired', async () => {
+    createTask('attn-parent', 'repo-attn');
+    createTask('attn-child', 'repo-attn');
+    reviseRequirementSemantic({ controllerHome }, 'attn-child', {
+      expectedRevision: 1,
+      dependsOnRequirementIds: ['attn-parent'],
+    });
+
+    updateRequirement(
+      { controllerHome },
+      {
+        requirementId: 'attn-child',
+        action: 'test_seed_unrelated_attention',
+        mutate: (current) => ({
+          ...current,
+          needsAttention: true,
+          attentionSummary: 'Awaiting external API credential rotation',
+        }),
+      },
+    );
+
+    reviseRequirementSemantic({ controllerHome }, 'attn-parent', {
+      expectedRevision: 1,
+      outcomeStatement: 'Deliver updated attn-parent contract with stricter invariants.',
+    });
+
+    const flagged = readRequirement({ controllerHome }, 'attn-child')!.value;
+    expect(flagged.reconcileRequired).toBe(true);
+    expect(flagged.needsAttention).toBe(true);
+    expect(flagged.attentionSummary).toBe('Awaiting external API credential rotation');
+
+    const context = { controllerHome } as MultiRepositoryMcpToolContext;
+    const cleared = await callRhProjectRequirementOperation(context, undefined, 'requirement_revise', {
+      requirement_id: 'attn-child',
+      expected_revision: flagged.semanticRevision,
+      requirement_reconcile_required: false,
+    });
+    expect((cleared?.structuredContent as { status?: string } | undefined)?.status).toBe('ok');
+
+    const after = readRequirement({ controllerHome }, 'attn-child')!.value;
+    expect(after.reconcileRequired).toBe(false);
+    expect(after.reconcileReason).toBeUndefined();
+    expect(after.reconcileSourceRequirementId).toBeUndefined();
+    expect(after.reconcileSourceSpecRevision).toBeUndefined();
+    expect(after.needsAttention).toBe(true);
+    expect(after.attentionSummary).toBe('Awaiting external API credential rotation');
   });
 });

@@ -773,8 +773,7 @@ export function reviseRequirementSemantic(
       updated.reconcileReason = undefined;
       updated.reconcileSourceRequirementId = undefined;
       updated.reconcileSourceSpecRevision = undefined;
-      updated.needsAttention = false;
-      updated.attentionSummary = undefined;
+      if (!updated.attentionSummary?.trim()) updated.needsAttention = false;
     } else if (input.reconcileRequired === true) {
       updated.reconcileRequired = true;
     }
