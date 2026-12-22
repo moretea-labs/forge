@@ -37,16 +37,25 @@ fn summarize_folded_tool_text(raw: &str) -> String {
             parts.join(" ")
         };
         let preview: String = raw.chars().take(180).collect();
-        return format!("[folded older tool result: {header}; original={} chars; preview={preview}...]", raw.chars().count());
+        return format!(
+            "[folded older tool result: {header}; original={} chars; preview={preview}...]",
+            raw.chars().count()
+        );
     }
     let preview: String = raw.chars().take(200).collect();
-    format!("[folded older tool result: original={} chars; preview={preview}...]", raw.chars().count())
+    format!(
+        "[folded older tool result: original={} chars; preview={preview}...]",
+        raw.chars().count()
+    )
 }
 
 // Folds large tool outputs from rounds *prior* to the latest assistant turn
 // while keeping the active/latest round completely intact for accurate continuation.
 pub(crate) fn fold_older_tool_results(messages: &mut [Value]) -> bool {
-    let Some(last_assistant) = messages.iter().enumerate().rev()
+    let Some(last_assistant) = messages
+        .iter()
+        .enumerate()
+        .rev()
         .find(|(_, item)| item.get("role").and_then(Value::as_str) == Some("assistant"))
         .map(|(idx, _)| idx)
     else {
@@ -94,33 +103,52 @@ pub(crate) fn compact_local_api_history(messages: &mut Vec<Value>) -> bool {
     if messages.len() <= 18 && local_api_history_bytes(messages) <= LOCAL_API_HISTORY_MAX_BYTES {
         return folded_any;
     }
-    let assistants: Vec<usize> = messages.iter().enumerate()
+    let assistants: Vec<usize> = messages
+        .iter()
+        .enumerate()
         .filter(|(_, item)| item.get("role").and_then(Value::as_str) == Some("assistant"))
-        .map(|(index, _)| index).collect();
+        .map(|(index, _)| index)
+        .collect();
     let Some(last_assistant) = assistants.last().copied() else {
-        if messages.len() <= 1 { return false; }
+        if messages.len() <= 1 {
+            return false;
+        }
         let last = messages.last().cloned().unwrap_or(Value::Null);
         messages.clear();
         messages.push(last);
         return true;
     };
-    let start = assistants.iter().rev().nth(1).copied().unwrap_or(last_assistant);
-    if start < 2 { return false; }
+    let start = assistants
+        .iter()
+        .rev()
+        .nth(1)
+        .copied()
+        .unwrap_or(last_assistant);
+    if start < 2 {
+        return false;
+    }
     let first = messages[0].clone();
     // Latest explicit user request (often a task change) is more authoritative
     // than the conversation's original prompt. Keep it when old tool rounds go.
     // Anthropic tool results also use role=user. Do not mistake these for
     // instructions or orphan them from their tool_use on compaction. Real
     // multimodal user prompts (text + image blocks) must still be preserved.
-    let latest_task = messages[..start].iter().rev()
+    let latest_task = messages[..start]
+        .iter()
+        .rev()
         .find(|item| {
-            if item.get("role").and_then(Value::as_str) != Some("user") { return false; }
+            if item.get("role").and_then(Value::as_str) != Some("user") {
+                return false;
+            }
             let content = item.get("content");
             content.and_then(Value::as_str).is_some()
-                || content.and_then(Value::as_array).is_some_and(|parts|
-                    !parts.iter().any(|part| part.get("type").and_then(Value::as_str)
-                        == Some("tool_result")))
-        }).cloned();
+                || content.and_then(Value::as_array).is_some_and(|parts| {
+                    !parts
+                        .iter()
+                        .any(|part| part.get("type").and_then(Value::as_str) == Some("tool_result"))
+                })
+        })
+        .cloned();
     let recent = messages[start..].to_vec();
     messages.clear();
     messages.push(first.clone());
@@ -132,7 +160,10 @@ pub(crate) fn compact_local_api_history(messages: &mut Vec<Value>) -> bool {
     let preserved_prefix = messages.len();
     messages.extend(recent);
     if local_api_history_bytes(messages) > LOCAL_API_HISTORY_MAX_BYTES {
-        let last = messages.iter().enumerate().rev()
+        let last = messages
+            .iter()
+            .enumerate()
+            .rev()
             .find(|(_, item)| item.get("role").and_then(Value::as_str) == Some("assistant"))
             .map(|(index, _)| index);
         if let Some(last) = last.filter(|index| *index > preserved_prefix) {
@@ -145,83 +176,155 @@ pub(crate) fn compact_local_api_history(messages: &mut Vec<Value>) -> bool {
 // Verification is evidence from a successful Forge Process receipt, never
 // the model merely claiming it ran tests. Keep this list small and mechanical.
 pub(crate) fn local_verification_command(arguments: &Value) -> bool {
-    let Some(argv) = arguments.get("command").and_then(Value::as_array) else { return false };
-    let parts = argv.iter().map(|item| item.as_str()).collect::<Option<Vec<_>>>();
-    let Some(parts) = parts.filter(|parts| !parts.is_empty()) else { return false };
+    let Some(argv) = arguments.get("command").and_then(Value::as_array) else {
+        return false;
+    };
+    let parts = argv
+        .iter()
+        .map(|item| item.as_str())
+        .collect::<Option<Vec<_>>>();
+    let Some(parts) = parts.filter(|parts| !parts.is_empty()) else {
+        return false;
+    };
     let executable = parts[0].rsplit('/').next().unwrap_or(parts[0]);
     let suffix = &parts[1..];
     // Listing or describing a check is not validation evidence.
-    if suffix.iter().any(|arg| matches!(*arg,
-        "--help" | "--version" | "--collect-only" | "--list" | "-h" | "-V")) {
+    if suffix.iter().any(|arg| {
+        matches!(
+            *arg,
+            "--help" | "--version" | "--collect-only" | "--list" | "-h" | "-V"
+        )
+    }) {
         return false;
     }
     let repository_verification_script = || {
-        if !parts[0].starts_with("./") { return false; }
+        if !parts[0].starts_with("./") {
+            return false;
+        }
         let path = std::path::Path::new(parts[0]);
-        if path.components().any(|component| matches!(
-            component,
-            std::path::Component::ParentDir
-                | std::path::Component::RootDir
-                | std::path::Component::Prefix(_)
-        )) {
+        if path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        }) {
             return false;
         }
         let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
             return false;
         };
-        let Some(stem) = file_name.strip_suffix(".sh") else { return false; };
+        let Some(stem) = file_name.strip_suffix(".sh") else {
+            return false;
+        };
         ["test", "check", "verify"].iter().any(|prefix| {
             stem == *prefix
-                || stem.strip_prefix(prefix).is_some_and(|rest| {
-                    rest.starts_with('-') || rest.starts_with('_')
-                })
+                || stem
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('_'))
         })
     };
     match executable {
         _ if repository_verification_script() => true,
         "cargo" => matches!(suffix.first().copied(), Some("test" | "check" | "clippy")),
         "swift" => matches!(suffix.first().copied(), Some("test" | "build")),
-        "pytest" | "py.test" => !suffix.iter().any(|arg| matches!(*arg,
-            "--collect-only" | "--help" | "--version" | "-h" | "-V")),
+        "pytest" | "py.test" => !suffix.iter().any(|arg| {
+            matches!(
+                *arg,
+                "--collect-only" | "--help" | "--version" | "-h" | "-V"
+            )
+        }),
         "go" => suffix.first() == Some(&"test"),
-        "npm" | "pnpm" | "yarn" | "bun" =>
+        "npm" | "pnpm" | "yarn" | "bun" => {
             matches!(suffix.first().copied(), Some("test" | "check" | "build"))
-            || (suffix.first() == Some(&"run")
-                && matches!(suffix.get(1).copied(), Some("test" | "check" | "build"))),
-        "python" | "python3" => suffix.starts_with(&["-m", "pytest"])
-            && !suffix.iter().any(|arg| matches!(*arg,
-                "--collect-only" | "--help" | "--version" | "-h" | "-V")),
-        "xcodebuild" => !suffix.iter().any(|arg| matches!(*arg,
-            "-showBuildSettings" | "-list" | "-version" | "-help"))
-            && suffix.iter().enumerate().any(|(index, part)|
-                matches!(*part, "test" | "build")
-                && (index == 0 || !matches!(suffix[index - 1],
-                    "-scheme" | "-configuration" | "-project" | "-workspace"
-                    | "-destination" | "-derivedDataPath" | "-resultBundlePath"))),
-        "bash" | "zsh" | "sh" if suffix.first() == Some(&"-lc") || suffix.first() == Some(&"-c") => {
-            if suffix.len() != 2 { return false; }
+                || (suffix.first() == Some(&"run")
+                    && matches!(suffix.get(1).copied(), Some("test" | "check" | "build")))
+        }
+        "python" | "python3" => {
+            suffix.starts_with(&["-m", "pytest"])
+                && !suffix.iter().any(|arg| {
+                    matches!(
+                        *arg,
+                        "--collect-only" | "--help" | "--version" | "-h" | "-V"
+                    )
+                })
+        }
+        "xcodebuild" => {
+            !suffix
+                .iter()
+                .any(|arg| matches!(*arg, "-showBuildSettings" | "-list" | "-version" | "-help"))
+                && suffix.iter().enumerate().any(|(index, part)| {
+                    matches!(*part, "test" | "build")
+                        && (index == 0
+                            || !matches!(
+                                suffix[index - 1],
+                                "-scheme"
+                                    | "-configuration"
+                                    | "-project"
+                                    | "-workspace"
+                                    | "-destination"
+                                    | "-derivedDataPath"
+                                    | "-resultBundlePath"
+                            ))
+                })
+        }
+        "bash" | "zsh" | "sh"
+            if suffix.first() == Some(&"-lc") || suffix.first() == Some(&"-c") =>
+        {
+            if suffix.len() != 2 {
+                return false;
+            }
             let script = suffix[1];
             // Reject shell forms that can mask a check's exit code. Straight
             // "cd subdir && npm run check" remains valid.
-            if script.chars().any(|ch| ";|$<>".contains(ch)
-                || ch == '#' || ch == '"' || ch == char::from(39)
-                || ch == char::from(92) || ch == char::from(96)
-                || ch == '\n' || ch == '\r') { return false; }
+            if script.chars().any(|ch| {
+                ";|$<>".contains(ch)
+                    || ch == '#'
+                    || ch == '"'
+                    || ch == char::from(39)
+                    || ch == char::from(92)
+                    || ch == char::from(96)
+                    || ch == '\n'
+                    || ch == '\r'
+            }) {
+                return false;
+            }
             let segments: Vec<_> = script.split("&&").map(str::trim).collect();
             let command = match segments.as_slice() {
                 [check] => *check,
-                [directory, check] if directory.strip_prefix("cd ").is_some_and(|dir|
-                    !dir.is_empty() && !dir.chars().any(char::is_whitespace)
-                ) => *check,
+                [directory, check]
+                    if directory.strip_prefix("cd ").is_some_and(|dir| {
+                        !dir.is_empty() && !dir.chars().any(char::is_whitespace)
+                    }) =>
+                {
+                    *check
+                }
                 _ => return false,
             };
-            let commands = ["cargo test", "cargo check", "swift test", "swift build",
-                "pytest", "go test", "npm test", "npm run check", "npm run build",
-                "bun test", "xcodebuild test", "xcodebuild build"];
-            commands.iter().any(|pattern|
-                command == *pattern || command.starts_with(&format!("{pattern} "))
-            ) && !command.split_whitespace().any(|arg| matches!(arg,
-                "--help" | "--version" | "--collect-only" | "--list" | "-h" | "-V"))
+            let commands = [
+                "cargo test",
+                "cargo check",
+                "swift test",
+                "swift build",
+                "pytest",
+                "go test",
+                "npm test",
+                "npm run check",
+                "npm run build",
+                "bun test",
+                "xcodebuild test",
+                "xcodebuild build",
+            ];
+            commands
+                .iter()
+                .any(|pattern| command == *pattern || command.starts_with(&format!("{pattern} ")))
+                && !command.split_whitespace().any(|arg| {
+                    matches!(
+                        arg,
+                        "--help" | "--version" | "--collect-only" | "--list" | "-h" | "-V"
+                    )
+                })
         }
         _ => false,
     }
@@ -245,16 +348,32 @@ pub(crate) fn local_api_budget_pause_fallback_reason(reason_code: &str) -> &str 
     }
 }
 
-pub(crate) fn local_api_budget_pause(reason_code: &str, total_calls: usize, events: &[Value]) -> Value {
+pub(crate) fn local_api_budget_pause(
+    reason_code: &str,
+    total_calls: usize,
+    events: &[Value],
+) -> Value {
     let reason = local_api_budget_pause_fallback_reason(reason_code);
-    let recent = events.iter().rev().take(4).rev().map(|event| {
-        let name = event.get("name").and_then(Value::as_str).unwrap_or("tool");
-        let outcome = if event.get("ok").and_then(Value::as_bool) == Some(true) {
-            "ok"
-        } else { "failed" };
-        let id = event.get("requestId").and_then(Value::as_str).unwrap_or("read-only");
-        format!("- {name}: {outcome} · {id}")
-    }).collect::<Vec<_>>().join("\n");
+    let recent = events
+        .iter()
+        .rev()
+        .take(4)
+        .rev()
+        .map(|event| {
+            let name = event.get("name").and_then(Value::as_str).unwrap_or("tool");
+            let outcome = if event.get("ok").and_then(Value::as_bool) == Some(true) {
+                "ok"
+            } else {
+                "failed"
+            };
+            let id = event
+                .get("requestId")
+                .and_then(Value::as_str)
+                .unwrap_or("read-only");
+            format!("- {name}: {outcome} · {id}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     json!({
         "output": format!("Turn paused after reaching {reason}; task completion is not confirmed yet. Received {total_calls} tool receipts.\n{recent}\nSelect Resume Execution to inspect current Git status and required source files before deciding—do not blindly replay earlier write operations."),
         "pauseCode": reason_code,
@@ -270,21 +389,32 @@ pub(crate) fn local_api_budget_pause(reason_code: &str, total_calls: usize, even
 // A running Forge Process is an accepted, joinable operation, not an unknown outcome.
 pub(crate) fn local_running_process_id(receipt: &Value) -> Option<&str> {
     if receipt.get("ok").and_then(Value::as_bool) != Some(true)
-        || !matches!(receipt.pointer("/result/status").and_then(Value::as_str),
-            Some("starting" | "running" | "running_recovered"))
-        || receipt.pointer("/result/accepted").and_then(Value::as_bool) != Some(true) {
+        || !matches!(
+            receipt.pointer("/result/status").and_then(Value::as_str),
+            Some("starting" | "running" | "running_recovered")
+        )
+        || receipt.pointer("/result/accepted").and_then(Value::as_bool) != Some(true)
+    {
         return None;
     }
-    let id = receipt.pointer("/result/processId").and_then(Value::as_str)?;
-    let lightweight = id.strip_prefix("lightweight:").is_some_and(|uuid|
-        uuid.len() == 36 && uuid.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) { byte == b'-' }
-            else { byte.is_ascii_hexdigit() }
-        })
-    );
-    (lightweight || (id.starts_with("proc_") && id.len() <= 128
-        && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')))
-        .then_some(id)
+    let id = receipt
+        .pointer("/result/processId")
+        .and_then(Value::as_str)?;
+    let lightweight = id.strip_prefix("lightweight:").is_some_and(|uuid| {
+        uuid.len() == 36
+            && uuid.bytes().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_hexdigit()
+                }
+            })
+    });
+    (lightweight
+        || (id.starts_with("proc_")
+            && id.len() <= 128
+            && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')))
+    .then_some(id)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -294,17 +424,19 @@ pub(crate) struct LocalToolTiming {
 }
 
 pub(crate) fn local_tool_timing(receipt: &Value) -> LocalToolTiming {
-    let meta = receipt.pointer("/result/responseMeta")
+    let meta = receipt
+        .pointer("/result/responseMeta")
         .or_else(|| receipt.get("responseMeta"));
-    let finite_non_negative = |value: Option<f64>| {
-        value.filter(|duration| duration.is_finite() && *duration >= 0.0)
-    };
+    let finite_non_negative =
+        |value: Option<f64>| value.filter(|duration| duration.is_finite() && *duration >= 0.0);
     LocalToolTiming {
         server_duration_ms: finite_non_negative(
-            meta.and_then(|value| value.get("serverDurationMs")).and_then(Value::as_f64)
+            meta.and_then(|value| value.get("serverDurationMs"))
+                .and_then(Value::as_f64),
         ),
         canonical_duration_ms: finite_non_negative(
-            meta.and_then(|value| value.get("canonicalServerDurationMs")).and_then(Value::as_f64)
+            meta.and_then(|value| value.get("canonicalServerDurationMs"))
+                .and_then(Value::as_f64),
         ),
     }
 }
@@ -317,7 +449,8 @@ pub(crate) fn local_api_tool_output(name: &str, receipt: &Value) -> String {
         return serialized;
     }
     if !matches!(name, "run_command" | "process_status" | "process_cancel")
-        || !receipt.get("result").is_some_and(Value::is_object) {
+        || !receipt.get("result").is_some_and(Value::is_object)
+    {
         return serialized.chars().take(LIMIT).collect();
     }
     // Project before serializing: slicing JSON can destroy the terminal fields
@@ -329,12 +462,17 @@ pub(crate) fn local_api_tool_output(name: &str, receipt: &Value) -> String {
             display[key] = result[key].clone();
         }
     }
-    if result.get("exitCode").is_some_and(|value| value.is_number() || value.is_null()) {
+    if result
+        .get("exitCode")
+        .is_some_and(|value| value.is_number() || value.is_null())
+    {
         display["exitCode"] = result["exitCode"].clone();
     }
     for (key, max_chars) in [("processId", 128), ("status", 64)] {
         if let Some(text) = result.get(key).and_then(Value::as_str) {
-            if text.chars().count() <= max_chars { display[key] = json!(text); }
+            if text.chars().count() <= max_chars {
+                display[key] = json!(text);
+            }
         }
     }
     let mut text_limit = 600;
@@ -344,8 +482,11 @@ pub(crate) fn local_api_tool_output(name: &str, receipt: &Value) -> String {
                 display[key] = json!(text.chars().take(text_limit).collect::<String>());
             }
         }
-        let output = json!({"ok":receipt.get("ok").and_then(Value::as_bool),"result":display}).to_string();
-        if output.chars().count() <= LIMIT { return output; }
+        let output =
+            json!({"ok":receipt.get("ok").and_then(Value::as_bool),"result":display}).to_string();
+        if output.chars().count() <= LIMIT {
+            return output;
+        }
         // Account for JSON escaping (quotes, control characters, etc.), not
         // just the number of source characters. Bounded metadata fits alone.
         text_limit /= 2;
@@ -357,19 +498,31 @@ pub(crate) fn summarize_readonly_workspace_status(receipt: &Value) -> Option<Str
         return None;
     }
     let result = receipt.get("result")?;
-    let status = result.get("status").filter(|v| v.is_object()).unwrap_or(result);
+    let status = result
+        .get("status")
+        .filter(|v| v.is_object())
+        .unwrap_or(result);
     if !status.is_object() {
         return None;
     }
-    let branch = status.get("branch").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
-    let head = status.get("head").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty())
+    let branch = status
+        .get("branch")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let head = status
+        .get("head")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
         .map(|h| h.chars().take(9).collect::<String>());
     let collect_paths = |keys: &[&str]| -> Vec<String> {
         let mut out = Vec::new();
         for key in keys {
             if let Some(arr) = status.get(*key).and_then(Value::as_array) {
                 for item in arr {
-                    let entry = item.as_str()
+                    let entry = item
+                        .as_str()
                         .or_else(|| item.get("path").and_then(Value::as_str))
                         .map(str::trim)
                         .filter(|v| !v.is_empty());
@@ -388,10 +541,16 @@ pub(crate) fn summarize_readonly_workspace_status(receipt: &Value) -> Option<Str
     let untracked = collect_paths(&["untracked"]);
     let deleted = collect_paths(&["deleted"]);
     let mut parts = Vec::new();
-    if let Some(b) = branch { parts.push(format!("branch={b}")); }
-    if let Some(h) = head { parts.push(format!("head={h}")); }
+    if let Some(b) = branch {
+        parts.push(format!("branch={b}"));
+    }
+    if let Some(h) = head {
+        parts.push(format!("head={h}"));
+    }
     let total_changes = staged.len() + modified.len() + untracked.len() + deleted.len();
-    let explicit_dirty = status.get("dirty").and_then(Value::as_bool)
+    let explicit_dirty = status
+        .get("dirty")
+        .and_then(Value::as_bool)
         .or_else(|| status.get("clean").and_then(Value::as_bool).map(|c| !c));
     if total_changes == 0 && explicit_dirty != Some(true) {
         if parts.is_empty() && explicit_dirty.is_none() {
@@ -402,22 +561,45 @@ pub(crate) fn summarize_readonly_workspace_status(receipt: &Value) -> Option<Str
         parts.push("dirty".to_string());
     } else {
         let mut counts = Vec::new();
-        if !staged.is_empty() { counts.push(format!("staged={}", staged.len())); }
-        if !modified.is_empty() { counts.push(format!("modified={}", modified.len())); }
-        if !deleted.is_empty() { counts.push(format!("deleted={}", deleted.len())); }
-        if !untracked.is_empty() { counts.push(format!("untracked={}", untracked.len())); }
+        if !staged.is_empty() {
+            counts.push(format!("staged={}", staged.len()));
+        }
+        if !modified.is_empty() {
+            counts.push(format!("modified={}", modified.len()));
+        }
+        if !deleted.is_empty() {
+            counts.push(format!("deleted={}", deleted.len()));
+        }
+        if !untracked.is_empty() {
+            counts.push(format!("untracked={}", untracked.len()));
+        }
         let mut sample = Vec::new();
-        for p in staged.iter().chain(modified.iter()).chain(deleted.iter()).chain(untracked.iter()) {
+        for p in staged
+            .iter()
+            .chain(modified.iter())
+            .chain(deleted.iter())
+            .chain(untracked.iter())
+        {
             if !sample.contains(p) {
                 sample.push(p.clone());
-                if sample.len() >= 6 { break; }
+                if sample.len() >= 6 {
+                    break;
+                }
             }
         }
-        let suffix = if sample.is_empty() { String::new() } else { format!(": {}", sample.join(", ")) };
+        let suffix = if sample.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", sample.join(", "))
+        };
         parts.push(format!("dirty ({}{})", counts.join(" "), suffix));
     }
     let summary = parts.join(" ");
-    if summary.is_empty() { None } else { Some(summary.chars().take(400).collect()) }
+    if summary.is_empty() {
+        None
+    } else {
+        Some(summary.chars().take(400).collect())
+    }
 }
 
 pub(crate) async fn local_readonly_workspace_fingerprint<H: LocalApiHost + Sync>(
@@ -450,7 +632,11 @@ pub(crate) async fn local_readonly_workspace_fingerprint<H: LocalApiHost + Sync>
 }
 
 #[cfg(test)]
-pub(crate) fn local_api_process_pause(process_id: &str, total_calls: usize, events: &[Value]) -> Value {
+pub(crate) fn local_api_process_pause(
+    process_id: &str,
+    total_calls: usize,
+    events: &[Value],
+) -> Value {
     local_api_process_pause_with_workspace(process_id, total_calls, events, None)
 }
 
@@ -460,15 +646,19 @@ pub(crate) fn local_api_process_pause_with_workspace(
     events: &[Value],
     workspace_fingerprint: Option<&str>,
 ) -> Value {
-    let fp = workspace_fingerprint.map(str::trim).filter(|v| !v.is_empty());
+    let fp = workspace_fingerprint
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
     let mut output = format!("Forge command was accepted, but its terminal state is not confirmed yet: it may still be running, or it may have finished while status observation failed. Process ID: {process_id}. Do not replay this command; inspect the same Process with process_status first. Do not cancel solely because observation was interrupted—use process_cancel only if the user explicitly asks to stop or continuing poses a concrete safety risk.");
     let mut pause_params = json!({
         "processId": process_id,
         "totalCalls": total_calls,
     });
     if let Some(fingerprint) = fp {
-        output.push_str(&format!("
-Workspace snapshot (read-only): {fingerprint}"));
+        output.push_str(&format!(
+            "
+Workspace snapshot (read-only): {fingerprint}"
+        ));
         pause_params["workspaceFingerprint"] = json!(fingerprint);
     }
     json!({
@@ -481,7 +671,10 @@ Workspace snapshot (read-only): {fingerprint}"));
     })
 }
 
-pub(crate) fn local_api_terminal_progress(conversation_id: &str, result: &Result<Value, String>) -> Value {
+pub(crate) fn local_api_terminal_progress(
+    conversation_id: &str,
+    result: &Result<Value, String>,
+) -> Value {
     match result {
         Ok(data) => json!({
             "conversationId":conversation_id, "kind":"terminal",
@@ -506,7 +699,8 @@ pub(crate) fn local_terminal_process_receipt(process_id: &str, query: &Value) ->
     }
     let handle = query.get("result")?;
     if handle.get("processId").and_then(Value::as_str) != Some(process_id)
-        || handle.get("completed").and_then(Value::as_bool) != Some(true) {
+        || handle.get("completed").and_then(Value::as_bool) != Some(true)
+    {
         return None;
     }
     Some(json!({"ok":true,"result":{
@@ -544,9 +738,13 @@ pub(crate) async fn await_with_cancel<T>(
 }
 
 pub(crate) async fn local_wait_running_process<H: LocalApiHost + Sync>(
-    host: &H, session: &mut Option<LocalToolSession>,
-    repo_id: &str, checkout_id: Option<&str>,
-    conversation_id: &str, process_id: &str, timeout_ms: u64,
+    host: &H,
+    session: &mut Option<LocalToolSession>,
+    repo_id: &str,
+    checkout_id: Option<&str>,
+    conversation_id: &str,
+    process_id: &str,
+    timeout_ms: u64,
     cancel_receiver: &tokio::sync::watch::Receiver<bool>,
 ) -> Option<Value> {
     // A started effect belongs to Process Runtime. The Agent waits for its
@@ -554,18 +752,29 @@ pub(crate) async fn local_wait_running_process<H: LocalApiHost + Sync>(
     let deadline = tokio::time::Instant::now()
         + std::time::Duration::from_millis(timeout_ms.clamp(1_000, 600_000) + 15_000);
     loop {
-        if *cancel_receiver.borrow() { return None; }
+        if *cancel_receiver.borrow() {
+            return None;
+        }
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() { return None; }
+        if remaining.is_zero() {
+            return None;
+        }
         let wait_ms = (remaining.as_millis().min(10_000) as u64).max(1);
         let Some(query_result) = await_with_cancel(
             cancel_receiver,
             run_local_forge_tool(
-                host, session, repo_id.to_string(), checkout_id.map(str::to_owned),
-                conversation_id.to_string(), "process_status".to_string(),
-                json!({"process_id":process_id,"wait_ms":wait_ms}), false
+                host,
+                session,
+                repo_id.to_string(),
+                checkout_id.map(str::to_owned),
+                conversation_id.to_string(),
+                "process_status".to_string(),
+                json!({"process_id":process_id,"wait_ms":wait_ms}),
+                false,
             ),
-        ).await else {
+        )
+        .await
+        else {
             if let Some(mut in_flight) = session.take() {
                 let _ = in_flight._child.kill().await;
             }
@@ -578,7 +787,11 @@ pub(crate) async fn local_wait_running_process<H: LocalApiHost + Sync>(
         if query.get("ok").and_then(Value::as_bool) != Some(true)
             || query.pointer("/result/processId").and_then(Value::as_str) != Some(process_id)
             || query.pointer("/result/completed").and_then(Value::as_bool) != Some(false)
-            || query.pointer("/result/observationInterrupted").and_then(Value::as_bool) == Some(true) {
+            || query
+                .pointer("/result/observationInterrupted")
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
             return None;
         }
     }
@@ -586,6 +799,8 @@ pub(crate) async fn local_wait_running_process<H: LocalApiHost + Sync>(
 
 mod bot_extensions;
 pub(crate) use bot_extensions::*;
+mod readonly_command;
+pub(crate) use readonly_command::*;
 
 pub(crate) fn local_tool_catalog(allow_effects: bool) -> Vec<Value> {
     let mut tools = vec![
@@ -632,19 +847,29 @@ pub(crate) fn local_effect_outcome(name: &str, receipt: &Value) -> LocalEffectOu
         "process_cancel" => {
             let status = result.get("status").and_then(Value::as_str);
             match result.get("completed").and_then(Value::as_bool) {
-                Some(true) if matches!(status, Some("succeeded" | "failed" | "timed_out" | "cancelled")) => LocalEffectOutcome::Succeeded,
+                Some(true)
+                    if matches!(
+                        status,
+                        Some("succeeded" | "failed" | "timed_out" | "cancelled")
+                    ) =>
+                {
+                    LocalEffectOutcome::Succeeded
+                }
                 _ => LocalEffectOutcome::Unknown,
             }
         }
         "run_command" => match result.get("status").and_then(Value::as_str) {
-            Some("succeeded") if result.get("exitCode").and_then(Value::as_i64) == Some(0)
-                && result.get("ok").and_then(Value::as_bool) != Some(false)
-                && result.get("timedOut").and_then(Value::as_bool) != Some(true)
-                && result.get("cancelled").and_then(Value::as_bool) != Some(true) => {
+            Some("succeeded")
+                if result.get("exitCode").and_then(Value::as_i64) == Some(0)
+                    && result.get("ok").and_then(Value::as_bool) != Some(false)
+                    && result.get("timedOut").and_then(Value::as_bool) != Some(true)
+                    && result.get("cancelled").and_then(Value::as_bool) != Some(true) =>
+            {
                 LocalEffectOutcome::Succeeded
             }
-            Some("succeeded" | "failed" | "timed_out" | "cancelled" | "orphaned") =>
-                LocalEffectOutcome::TerminalFailure,
+            Some("succeeded" | "failed" | "timed_out" | "cancelled" | "orphaned") => {
+                LocalEffectOutcome::TerminalFailure
+            }
             Some("running") => LocalEffectOutcome::Unknown,
             _ => LocalEffectOutcome::Unknown,
         },
@@ -658,11 +883,13 @@ pub(crate) fn local_effect_outcome(name: &str, receipt: &Value) -> LocalEffectOu
             Some(false) => LocalEffectOutcome::TerminalFailure,
             None => LocalEffectOutcome::Unknown,
         },
-        "record_learning" | "memory_feedback" => match result.pointer("/result/recorded").and_then(Value::as_bool) {
-            Some(true) => LocalEffectOutcome::Succeeded,
-            Some(false) => LocalEffectOutcome::TerminalFailure,
-            None => LocalEffectOutcome::Unknown,
-        },
+        "record_learning" | "memory_feedback" => {
+            match result.pointer("/result/recorded").and_then(Value::as_bool) {
+                Some(true) => LocalEffectOutcome::Succeeded,
+                Some(false) => LocalEffectOutcome::TerminalFailure,
+                None => LocalEffectOutcome::Unknown,
+            }
+        }
         "forge_capability_execute" => LocalEffectOutcome::Succeeded,
         _ if is_mutating_bot_extension_tool(name) => LocalEffectOutcome::Succeeded,
         _ => LocalEffectOutcome::Unknown,
@@ -682,19 +909,29 @@ pub(crate) fn is_effectful_local_tool(name: &str) -> bool {
     ) || is_mutating_bot_extension_tool(name)
 }
 
-pub(crate) fn prepare_local_tool_arguments(name: &str, mut arguments: Value) -> Result<Value, String> {
+pub(crate) fn prepare_local_tool_arguments(
+    name: &str,
+    mut arguments: Value,
+) -> Result<Value, String> {
     if name != "run_command" {
         return Ok(arguments);
     }
-    let object = arguments.as_object_mut()
+    let object = arguments
+        .as_object_mut()
         .ok_or("FORGE_DESKTOP_LOCAL_TOOL_ARGUMENTS_INVALID")?;
-    let timeout_ms = object.get("timeout_ms").and_then(Value::as_u64)
-        .unwrap_or(60_000).clamp(1_000, 600_000);
+    let timeout_ms = object
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(60_000)
+        .clamp(1_000, 600_000);
     // A slow build keeps its canonical Process lease and runs to its own
     // timeout; the foreground model turn never waits more than one minute.
     // An accepted running receipt is resumed by Process ID, not re-executed.
     object.insert("timeout_ms".into(), Value::from(timeout_ms));
-    object.insert("interactive_wait_ms".into(), Value::from(timeout_ms.min(60_000)));
+    object.insert(
+        "interactive_wait_ms".into(),
+        Value::from(timeout_ms.min(60_000)),
+    );
     Ok(arguments)
 }
 
@@ -703,8 +940,13 @@ pub(crate) fn local_tool_execution_timeout(name: &str, arguments: &Value) -> std
         // Allow Process Runtime to accept the command and return a running
         // handle, rather than blocking the GUI for a long build.
         "run_command" => std::time::Duration::from_millis(
-            arguments.get("timeout_ms").and_then(Value::as_u64)
-                .unwrap_or(60_000).clamp(1_000, 600_000).min(60_000) + 60_000
+            arguments
+                .get("timeout_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(60_000)
+                .clamp(1_000, 600_000)
+                .min(60_000)
+                + 60_000,
         ),
         "apply_patch" => std::time::Duration::from_secs(180),
         "git_commit" => std::time::Duration::from_secs(150),
@@ -758,7 +1000,9 @@ pub(crate) fn local_effect_reconciliation_error(
 ) -> String {
     let request_id = effect_request_id.unwrap_or("unknown");
     match error {
-        Some(err) => format!("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:{request_id}:{err}"),
+        Some(err) => {
+            format!("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:{request_id}:{err}")
+        }
         None => format!("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:{request_id}"),
     }
 }
@@ -784,7 +1028,9 @@ pub(crate) trait LocalApiHost {
     fn emit_tool_progress(&self, payload: Value);
     fn emit_model_progress(&self, payload: Value);
     #[cfg(test)]
-    fn execute_test_tool(&self, _payload: &Value) -> Option<Result<Value, String>> { None }
+    fn execute_test_tool(&self, _payload: &Value) -> Option<Result<Value, String>> {
+        None
+    }
 }
 
 pub(crate) fn sequence_local_api_event(
@@ -806,15 +1052,26 @@ pub(crate) struct TauriLocalApiHost {
 
 impl LocalApiHost for TauriLocalApiHost {
     fn packaged_tool_script(&self) -> Result<PathBuf, String> {
-        self.app.path().resolve("resources/forge-local-tool.mjs", tauri::path::BaseDirectory::Resource)
+        self.app
+            .path()
+            .resolve(
+                "resources/forge-local-tool.mjs",
+                tauri::path::BaseDirectory::Resource,
+            )
             .map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_RESOURCE_UNAVAILABLE".to_string())
     }
 
     fn emit_tool_progress(&self, payload: Value) {
-        let _ = self.app.emit("forge-agent-tool-progress", sequence_local_api_event(payload, &self.sequence));
+        let _ = self.app.emit(
+            "forge-agent-tool-progress",
+            sequence_local_api_event(payload, &self.sequence),
+        );
     }
     fn emit_model_progress(&self, payload: Value) {
-        let _ = self.app.emit("forge-agent-model-progress", sequence_local_api_event(payload, &self.sequence));
+        let _ = self.app.emit(
+            "forge-agent-model-progress",
+            sequence_local_api_event(payload, &self.sequence),
+        );
     }
 }
 
@@ -831,15 +1088,21 @@ impl LocalToolSession {
         use std::process::Stdio;
 
         let config = runtime_config()?;
-        let source_root = config.repository_root
+        let source_root = config
+            .repository_root
             .filter(|path| PathBuf::from(path).is_absolute())
             .ok_or("FORGE_DESKTOP_LOCAL_SOURCE_UNAVAILABLE")?;
         let controller_home = controller_home()?.to_string_lossy().to_string();
         let script = {
             #[cfg(debug_assertions)]
             {
-                let dev_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/forge-local-tool.mjs");
-                if dev_script.is_file() { dev_script } else { host.packaged_tool_script()? }
+                let dev_script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("resources/forge-local-tool.mjs");
+                if dev_script.is_file() {
+                    dev_script
+                } else {
+                    host.packaged_tool_script()?
+                }
             }
             #[cfg(not(debug_assertions))]
             {
@@ -849,17 +1112,31 @@ impl LocalToolSession {
         if !script.is_file() {
             return Err("FORGE_DESKTOP_LOCAL_TOOL_RESOURCE_UNAVAILABLE".to_string());
         }
-        let bun = dirs::home_dir().map(|home| home.join(".bun/bin/bun"))
-            .filter(|candidate| candidate.is_file()).unwrap_or_else(|| PathBuf::from("bun"));
+        let bun = dirs::home_dir()
+            .map(|home| home.join(".bun/bin/bun"))
+            .filter(|candidate| candidate.is_file())
+            .unwrap_or_else(|| PathBuf::from("bun"));
         let mut child = tokio::process::Command::new(bun);
-        child.arg(script).arg("--session").kill_on_drop(true)
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        child
+            .arg(script)
+            .arg("--session")
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         #[cfg(unix)]
         child.process_group(0);
-        let mut child = child.spawn()
+        let mut child = child
+            .spawn()
             .map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE")?;
-        let stdin = child.stdin.take().ok_or("FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE")?;
-        let stdout = child.stdout.take().ok_or("FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE")?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or("FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE")?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or("FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE")?;
         Ok(Self {
             _child: child,
             stdin,
@@ -884,17 +1161,26 @@ impl LocalToolSession {
         if bytes.len() > 96 * 1024 {
             return Err("FORGE_DESKTOP_LOCAL_TOOL_REQUEST_TOO_LARGE".to_string());
         }
-        self.stdin.write_all(bytes.as_bytes()).await
+        self.stdin
+            .write_all(bytes.as_bytes())
+            .await
             .map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_DELIVERY_UNKNOWN")?;
-        self.stdin.write_all(b"\n").await
+        self.stdin
+            .write_all(b"\n")
+            .await
             .map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_DELIVERY_UNKNOWN")?;
-        self.stdin.flush().await
+        self.stdin
+            .flush()
+            .await
             .map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_DELIVERY_UNKNOWN")?;
 
         let read_bounded = async {
             let mut buf = Vec::new();
             loop {
-                let chunk = self.stdout.fill_buf().await
+                let chunk = self
+                    .stdout
+                    .fill_buf()
+                    .await
                     .map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN".to_string())?;
                 if chunk.is_empty() {
                     return if buf.is_empty() {
@@ -921,12 +1207,16 @@ impl LocalToolSession {
         };
 
         let raw_line = timeout(timeout_budget, read_bounded)
-            .await.map_err(|_| timeout_error.to_string())??;
+            .await
+            .map_err(|_| timeout_error.to_string())??;
         let text = std::str::from_utf8(&raw_line)
             .map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_RESULT_INVALID")?;
         let result: Value = serde_json::from_str(text.trim_end())
             .map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_RESULT_INVALID")?;
-        if let (Some(expected), Some(actual)) = (expected_call_id, result.get("callId").and_then(Value::as_u64)) {
+        if let (Some(expected), Some(actual)) = (
+            expected_call_id,
+            result.get("callId").and_then(Value::as_u64),
+        ) {
             if expected != actual {
                 return Err("FORGE_DESKTOP_LOCAL_TOOL_RESULT_INVALID".to_string());
             }
@@ -968,7 +1258,9 @@ pub(crate) async fn run_local_forge_tool_scoped<H: LocalApiHost + Sync>(
     }
     static CALL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let call_id = CALL_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tool_session = session.as_mut().ok_or("FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE")?;
+    let tool_session = session
+        .as_mut()
+        .ok_or("FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE")?;
     let payload = json!({
         "callId": call_id,
         "controllerHome": &tool_session.controller_home,
@@ -981,7 +1273,9 @@ pub(crate) async fn run_local_forge_tool_scoped<H: LocalApiHost + Sync>(
         "allowEffects": allow_effects,
         "internalRead": internal_read,
     });
-    let outcome = tool_session.call(payload, tool_timeout, timeout_error).await;
+    let outcome = tool_session
+        .call(payload, tool_timeout, timeout_error)
+        .await;
     if outcome.is_err() {
         if let Some(mut broken) = session.take() {
             let _ = broken._child.kill().await;
@@ -1001,7 +1295,15 @@ pub(crate) async fn run_local_forge_tool<H: LocalApiHost + Sync>(
     allow_effects: bool,
 ) -> Result<Value, String> {
     run_local_forge_tool_scoped(
-        host, session, repo_id, checkout_id, conversation_id, tool_name, arguments,
-        allow_effects, false,
-    ).await
+        host,
+        session,
+        repo_id,
+        checkout_id,
+        conversation_id,
+        tool_name,
+        arguments,
+        allow_effects,
+        false,
+    )
+    .await
 }

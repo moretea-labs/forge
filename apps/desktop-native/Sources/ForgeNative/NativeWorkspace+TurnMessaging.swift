@@ -327,29 +327,29 @@ extension NativeWorkspace {
     }
     switch trimmed {
     case "FORGE_DESKTOP_API_STREAM_INTERRUPTED":
-      return "模型流中断"
+      return L10n.t("workspace.turn.reason.streamInterrupted")
     case "FORGE_DESKTOP_API_STREAM_INCOMPLETE":
-      return "模型流未完整结束"
+      return L10n.t("workspace.turn.reason.streamIncomplete")
     case "FORGE_DESKTOP_API_REQUEST_FAILED":
-      return "模型连接失败"
+      return L10n.t("workspace.turn.reason.requestFailed")
     case "FORGE_DESKTOP_API_STREAM_UNSUPPORTED":
-      return "服务端不支持流式响应"
+      return L10n.t("workspace.turn.reason.streamUnsupported")
     case "FORGE_DESKTOP_API_STREAM_PROVIDER_ERROR":
-      return "上游模型返回错误"
+      return L10n.t("workspace.turn.reason.streamProviderError")
     case "FORGE_DESKTOP_API_RESPONSE_MISSING":
-      return "模型返回空内容"
+      return L10n.t("workspace.turn.reason.responseMissing")
     case "FORGE_DESKTOP_API_RESPONSE_INVALID":
-      return "模型响应格式异常"
+      return L10n.t("workspace.turn.reason.responseInvalid")
     case "FORGE_DESKTOP_API_TOOL_CALL_ID_INVALID":
-      return "工具调用 ID 无效"
+      return L10n.t("workspace.turn.reason.toolCallIdInvalid")
     case "FORGE_DESKTOP_API_TOOL_ARGUMENTS_INVALID":
-      return "工具参数 JSON 无效"
+      return L10n.t("workspace.turn.reason.toolArgumentsInvalid")
     case "FORGE_DESKTOP_API_TOOL_NOT_AUTHORIZED":
-      return "工具未获授权"
+      return L10n.t("workspace.turn.reason.toolNotAuthorized")
     case "FORGE_DESKTOP_API_TOOL_BUDGET_EXCEEDED":
-      return "单轮工具调用超限"
+      return L10n.t("workspace.turn.reason.toolBudgetExceeded")
     case "FORGE_DESKTOP_CODEX_DISCONNECTED":
-      return "Codex 服务连接断开"
+      return L10n.t("workspace.turn.reason.codexDisconnected")
     default:
       if let localized = ForgeBridgeErrorLocalizer.localize(trimmed) {
         return localized
