@@ -755,13 +755,13 @@ export function reviseRequirementSemantic(
         ? { parentRequirementId: nextParentRequirementId, rootRequirementId: nextRootRequirementId }
         : {}),
       state: legacyState,
-      ...(requestedState ? { needsAttention: false } : {}),
+      ...(requestedState && !(input.reconcileRequired ?? current.value.reconcileRequired) ? { needsAttention: false } : {}),
       semanticRevision: semanticRevision + 1,
       semanticUpdatedAt: at,
       revision: current.value.revision + 1,
       updatedAt: at,
     };
-    if (requestedState) delete updated.attentionSummary;
+    if (requestedState && !(input.reconcileRequired ?? current.value.reconcileRequired)) delete updated.attentionSummary;
     const specDiff = classifyRequirementSpecChange(current.value, updated);
     if (specDiff.isSubstantive) {
       updated.specRevision = currentRequirementSpecRevision(current.value) + 1;

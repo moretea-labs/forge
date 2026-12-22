@@ -436,4 +436,55 @@ describe('rh_project Requirement dependencies', () => {
     expect(after.needsAttention).toBe(true);
     expect(after.attentionSummary).toBe('Awaiting external API credential rotation');
   });
+
+  it('preserves attention state on requestedState transition while reconcileRequired remains true', async () => {
+    createTask('state-attn-parent', 'repo-state-attn');
+    createTask('state-attn-child', 'repo-state-attn');
+    reviseRequirementSemantic({ controllerHome }, 'state-attn-child', {
+      expectedRevision: 1,
+      dependsOnRequirementIds: ['state-attn-parent'],
+    });
+
+    updateRequirement(
+      { controllerHome },
+      {
+        requirementId: 'state-attn-child',
+        action: 'test_seed_unrelated_attention',
+        mutate: (current) => ({
+          ...current,
+          needsAttention: true,
+          attentionSummary: 'Pending security sign-off',
+        }),
+      },
+    );
+
+    reviseRequirementSemantic({ controllerHome }, 'state-attn-parent', {
+      expectedRevision: 1,
+      outcomeStatement: 'Updated parent contract triggering downstream reconcile.',
+    });
+
+    const flagged = readRequirement({ controllerHome }, 'state-attn-child')!.value;
+    expect(flagged.reconcileRequired).toBe(true);
+    expect(flagged.needsAttention).toBe(true);
+    expect(flagged.attentionSummary).toBe('Pending security sign-off');
+
+    const moved = reviseRequirementSemantic({ controllerHome }, 'state-attn-child', {
+      expectedRevision: flagged.semanticRevision,
+      state: 'open',
+    });
+    expect(moved.state).toBe('active');
+    expect(moved.reconcileRequired).toBe(true);
+    expect(moved.needsAttention).toBe(true);
+    expect(moved.attentionSummary).toBe('Pending security sign-off');
+
+    const cleared = reviseRequirementSemantic({ controllerHome }, 'state-attn-child', {
+      expectedRevision: moved.semanticRevision,
+      state: 'cancelled',
+      reconcileRequired: false,
+    });
+    expect(cleared.state).toBe('cancelled');
+    expect(cleared.reconcileRequired).toBe(false);
+    expect(cleared.needsAttention).toBe(false);
+    expect(cleared.attentionSummary).toBeUndefined();
+  });
 });
