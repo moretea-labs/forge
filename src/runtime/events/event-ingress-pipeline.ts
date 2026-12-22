@@ -17,6 +17,11 @@ import {
   type EventWorkflowRuntimeDependencies,
   executeEventWorkflowAutomation,
 } from './event-workflow-runtime';
+import {
+  findWorkflowGraphEventWaits,
+  resumeWorkflowGraphEventWait,
+  workflowGraphEventSignalFromEnvelope,
+} from '../workflows/event-wake';
 
 export interface ProcessEventIngressInput {
   controllerHome: string;
@@ -317,6 +322,85 @@ function buildDuplicateIngressResult(
   };
 }
 
+async function resumeMatchingWorkflowEventWaits(
+  input: ProcessEventIngressInput,
+  receiptKey: string,
+): Promise<{
+  dispatches: EventIngressDispatchTraceEntryV1[];
+  anyReconcileRequired: boolean;
+  resumedCount: number;
+}> {
+  if (!input.event.correlationId) {
+    return { dispatches: [], anyReconcileRequired: false, resumedCount: 0 };
+  }
+  const dispatches: EventIngressDispatchTraceEntryV1[] = [];
+  let anyReconcileRequired = false;
+  let resumedCount = 0;
+  let signal: ReturnType<typeof workflowGraphEventSignalFromEnvelope>;
+  let matches: ReturnType<typeof findWorkflowGraphEventWaits>;
+  try {
+    signal = workflowGraphEventSignalFromEnvelope(input.event);
+    matches = findWorkflowGraphEventWaits(input.controllerHome, signal);
+  } catch (err) {
+    return {
+      dispatches: [
+        {
+          ruleId: 'workflow-event-wait',
+          ruleRevision: 1,
+          routeId: 'event-wait-scan',
+          actionRef: `wait_event:${input.event.correlationId}`,
+          handlerKind: 'workflow',
+          readiness: 'blocked',
+          status: `reconcile_required:${err instanceof Error ? err.message : String(err)}`,
+          inboxResultRef: `inbox:event:${input.event.eventId}:receipt:${receiptKey}`,
+        },
+      ],
+      anyReconcileRequired: true,
+      resumedCount: 0,
+    };
+  }
+  for (const match of matches) {
+    try {
+      const resumed = await resumeWorkflowGraphEventWait(
+        input.controllerHome,
+        match,
+        signal,
+        input.dependencies?.workflowDependencies?.graphDependencies,
+      );
+      resumedCount += 1;
+      dispatches.push({
+        ruleId: 'workflow-event-wait',
+        ruleRevision: 1,
+        routeId: match.nodeId,
+        actionRef: `wait_event:${match.nodeId}`,
+        handlerKind: 'workflow',
+        readiness: 'ready',
+        workflowId: match.workflowId,
+        runId: match.runId,
+        scopeId: match.scopeId,
+        status: resumed.status,
+        inboxResultRef: `inbox:event:${input.event.eventId}:run:${match.runId}`,
+      });
+    } catch (err) {
+      anyReconcileRequired = true;
+      dispatches.push({
+        ruleId: 'workflow-event-wait',
+        ruleRevision: 1,
+        routeId: match.nodeId,
+        actionRef: `wait_event:${match.nodeId}`,
+        handlerKind: 'workflow',
+        readiness: 'ready',
+        workflowId: match.workflowId,
+        runId: match.runId,
+        scopeId: match.scopeId,
+        status: `reconcile_required:${err instanceof Error ? err.message : String(err)}`,
+        inboxResultRef: `inbox:event:${input.event.eventId}:reconcile:${match.runId}`,
+      });
+    }
+  }
+  return { dispatches, anyReconcileRequired, resumedCount };
+}
+
 /**
  * End-to-end #718 ingress pipeline:
  * 1. Persist durable EventIngressReceipt (dedupe replays, hold reconcile_required).
@@ -365,8 +449,13 @@ export async function processEventIngressWithRules(
       );
       const ruleEvalLatencyMs = roundMs(performance.now() - ruleEvalStart);
 
+      const dispatchStart = performance.now();
+      const waitWake = await resumeMatchingWorkflowEventWaits(input, activeReceipt.key);
       if (matches.length === 0) {
-        activeReceipt = acknowledgeEventIngress(input.controllerHome, activeReceipt.key, activeReceipt.revision);
+        const dispatchLatencyMs = roundMs(performance.now() - dispatchStart);
+        activeReceipt = waitWake.anyReconcileRequired
+          ? markEventIngressReconcileRequired(input.controllerHome, activeReceipt.key, activeReceipt.revision)
+          : acknowledgeEventIngress(input.controllerHome, activeReceipt.key, activeReceipt.revision);
         const totalLatencyMs = roundMs(performance.now() - startedAt);
         return {
           receiptKind,
@@ -375,14 +464,14 @@ export async function processEventIngressWithRules(
           plans: [],
           executions: [],
           requiresModelCall: false,
-          reconcileRequired: false,
-          trace: buildBaseTrace(input.event, activeReceipt, [], []),
+          reconcileRequired: waitWake.anyReconcileRequired,
+          trace: buildBaseTrace(input.event, activeReceipt, [], waitWake.dispatches),
           metrics: {
             totalLatencyMs,
             ruleEvalLatencyMs,
-            dispatchLatencyMs: 0,
+            dispatchLatencyMs,
             modelCallCount: 0,
-            workflowDispatchCount: 0,
+            workflowDispatchCount: waitWake.resumedCount,
             promptTokens: 0,
             completionTokens: 0,
             totalTokens: 0,
@@ -390,13 +479,14 @@ export async function processEventIngressWithRules(
         };
       }
 
-      const dispatchStart = performance.now();
       const plans = buildEventAutomationPlans(input.controllerHome, matches);
       const { executions, dispatches, anyReconcileRequired, requiresModelCall, modelCallCount } =
         await dispatchAutomationPlans(input, plans, activeReceipt.key);
       const dispatchLatencyMs = roundMs(performance.now() - dispatchStart);
+      const allDispatches = [...waitWake.dispatches, ...dispatches];
+      const allReconcileRequired = waitWake.anyReconcileRequired || anyReconcileRequired;
 
-      activeReceipt = anyReconcileRequired
+      activeReceipt = allReconcileRequired
         ? markEventIngressReconcileRequired(input.controllerHome, activeReceipt.key, activeReceipt.revision)
         : acknowledgeEventIngress(input.controllerHome, activeReceipt.key, activeReceipt.revision);
 
@@ -408,14 +498,14 @@ export async function processEventIngressWithRules(
         plans,
         executions,
         requiresModelCall,
-        reconcileRequired: anyReconcileRequired,
-        trace: buildBaseTrace(input.event, activeReceipt, buildRuleTraceEntries(matches, plans), dispatches),
+        reconcileRequired: allReconcileRequired,
+        trace: buildBaseTrace(input.event, activeReceipt, buildRuleTraceEntries(matches, plans), allDispatches),
         metrics: {
           totalLatencyMs,
           ruleEvalLatencyMs,
           dispatchLatencyMs,
           modelCallCount,
-          workflowDispatchCount: executions.length,
+          workflowDispatchCount: executions.length + waitWake.resumedCount,
           promptTokens: 0,
           completionTokens: 0,
           totalTokens: 0,
