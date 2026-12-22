@@ -26,6 +26,18 @@ export type UserFacingPhase =
   | 'needs_attention'
   | 'cancelled';
 
+export type OperationDigestSummaryCode =
+  | 'delegation_accepted'
+  | 'completed_with_files'
+  | 'completed'
+  | 'failed_with_error'
+  | 'timed_out_with_error'
+  | 'needs_attention_with_error'
+  | 'cancelled_with_error'
+  | 'terminal_without_error'
+  | 'still_in_phase'
+  | 'in_phase';
+
 interface OperationDigest {
   schemaVersion: 1;
   operationId?: string;
@@ -33,6 +45,8 @@ interface OperationDigest {
   phase: UserFacingPhase;
   status?: string;
   statusLabel: string;
+  summaryCode?: OperationDigestSummaryCode;
+  summaryParams?: Record<string, string | number>;
   summary: string;
   terminal: boolean;
   /** @deprecated Ambiguous legacy field. Prefer requestAccepted/resultAccepted. */
@@ -371,21 +385,50 @@ export function buildJobOperationDigest(
         : undefined;
 
   let summary: string;
+  let summaryCode: OperationDigestSummaryCode;
+  let summaryParams: Record<string, string | number> = { operation };
   if (child.delegationAccepted && phase === 'succeeded') {
     const runLabel = child.childRunStatus ? `，子 Run 状态 ${child.childRunStatus}` : '';
     const localLabel =
       !child.childRunStatus && child.childLocalJobStatus ? `，Local Job 状态 ${child.childLocalJobStatus}` : '';
+    summaryCode = 'delegation_accepted';
+    if (child.childRunStatus) summaryParams.childRunStatus = child.childRunStatus;
+    if (child.childLocalJobStatus) summaryParams.childLocalJobStatus = child.childLocalJobStatus;
     summary = `已接受 ${operation} 委派${runLabel}${localLabel}。父 Job 完成不代表 Task 验收通过。`;
   } else if (phase === 'succeeded') {
     const files = extractChangedFiles(job);
-    summary = files.length ? `已完成 ${operation}，涉及 ${files.length} 个文件。` : `已完成 ${operation}。`;
+    if (files.length) {
+      summaryCode = 'completed_with_files';
+      summaryParams.fileCount = files.length;
+      summary = `已完成 ${operation}，涉及 ${files.length} 个文件。`;
+    } else {
+      summaryCode = 'completed';
+      summary = `已完成 ${operation}。`;
+    }
   } else if (phase === 'failed' || phase === 'timed_out' || phase === 'needs_attention' || phase === 'cancelled') {
-    summary = errorMessage
-      ? `${statusLabelForPhase(phase)}：${errorMessage}`
-      : `${statusLabelForPhase(phase)}：${operation}`;
+    if (errorMessage) {
+      summaryCode =
+        phase === 'failed'
+          ? 'failed_with_error'
+          : phase === 'timed_out'
+            ? 'timed_out_with_error'
+            : phase === 'needs_attention'
+              ? 'needs_attention_with_error'
+              : 'cancelled_with_error';
+      summaryParams.errorMessage = errorMessage;
+      summary = `${statusLabelForPhase(phase)}：${errorMessage}`;
+    } else {
+      summaryCode = 'terminal_without_error';
+      summaryParams.phase = phase;
+      summary = `${statusLabelForPhase(phase)}：${operation}`;
+    }
   } else if (options.waited && !terminal) {
+    summaryCode = 'still_in_phase';
+    summaryParams.phase = phase;
     summary = `${operation} 仍在${statusLabelForPhase(phase)}，尚未到终态。`;
   } else {
+    summaryCode = 'in_phase';
+    summaryParams.phase = phase;
     summary = `${operation} ${statusLabelForPhase(phase)}。`;
   }
 
@@ -396,6 +439,8 @@ export function buildJobOperationDigest(
     phase,
     status: job.status,
     statusLabel: statusLabelForPhase(phase),
+    summaryCode,
+    summaryParams,
     summary: bound(summary, 500),
     terminal,
     // Keep the legacy field for compatibility; callers must use resultAccepted
