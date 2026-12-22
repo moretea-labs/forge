@@ -148,6 +148,7 @@ extension NativeWorkspace {
     let previousThread = threads[indexAfterLoad]
     guard previousThread.pendingClientTurn == nil else {
       error = L10n.t("workspace.execution.originalUnconfirmed")
+      errorKind = .pendingLockUnconfirmed
       return
     }
     draftSaveTask?.cancel()
@@ -329,6 +330,7 @@ extension NativeWorkspace {
       executionRegistry.endSession(threadId: id)
       guard await persistDurable() else { return }
       error = nil
+      errorKind = nil
       let shouldRefreshDiff = threads.first(where: { $0.id == id })?.repoId == repoId
       let hasResolvedRequirement = resolvedRequirementId != nil
       if shouldRefreshDiff || hasResolvedRequirement {
@@ -505,6 +507,7 @@ extension NativeWorkspace {
     threads[idx].updatedAt = Date()
     dirtyThreadIds.insert(id)
     error = nil
+    errorKind = nil
     persist()
   }
 
@@ -542,6 +545,7 @@ extension NativeWorkspace {
     threads[idx].updatedAt = Date()
     dirtyThreadIds.insert(id)
     error = nil
+    errorKind = nil
     draft = L10n.t("botAssistantRow.acknowledgeContinuationPrompt")
     persist()
   }

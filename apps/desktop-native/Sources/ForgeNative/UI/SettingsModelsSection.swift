@@ -26,6 +26,7 @@ struct SettingsModelsSection: View {
   @State private var fetchingProfileModelsId: String?
   @State private var showAdvancedManagedKeys = false
   @State private var deletingProfileId: String?
+  @State private var pendingDeleteProfile: ApiProviderProfileDetail?
 
   var body: some View {
     let profiles = settingsStore.localApiSettings?.profiles ?? []
@@ -434,17 +435,7 @@ struct SettingsModelsSection: View {
                     Divider()
 
                     Button(role: .destructive) {
-                      deletingProfileId = profile.id
-                      Task {
-                        let ok = await model.deleteApiProviderProfile(profileId: profile.id)
-                        if ok {
-                          if providerEditor.editingProfileId == profile.id { resetProviderEditor(editor: $providerEditor) }
-                          modelStatusNotice = (L10n.t("settings.models.providerDeleted", profile.label), false)
-                        } else if let err = model.error {
-                          modelStatusNotice = (err, true)
-                        }
-                        deletingProfileId = nil
-                      }
+                      pendingDeleteProfile = profile
                     } label: {
                       Label(
                         deletingProfileId == profile.id ? L10n.t("botActivityStrip.processing") : L10n.t("settings.models.deleteProvider"),
@@ -457,6 +448,35 @@ struct SettingsModelsSection: View {
               }
             }
           }
+        }
+      }
+      .confirmationDialog(
+        pendingDeleteProfile.map { L10n.t("settings.models.deleteProvider") + " · " + $0.label } ?? L10n.t("settings.models.deleteProvider"),
+        isPresented: Binding(
+          get: { pendingDeleteProfile != nil },
+          set: { if !$0 { pendingDeleteProfile = nil } }
+        ),
+        titleVisibility: .visible,
+        presenting: pendingDeleteProfile
+      ) { target in
+        Button(L10n.t("settings.models.deleteProvider"), role: .destructive) {
+          let profileId = target.id
+          let profileLabel = target.label
+          pendingDeleteProfile = nil
+          deletingProfileId = profileId
+          Task {
+            let ok = await model.deleteApiProviderProfile(profileId: profileId)
+            if ok {
+              if providerEditor.editingProfileId == profileId { resetProviderEditor(editor: $providerEditor) }
+              modelStatusNotice = (L10n.t("settings.models.providerDeleted", profileLabel), false)
+            } else if let err = model.error {
+              modelStatusNotice = (err, true)
+            }
+            deletingProfileId = nil
+          }
+        }
+        Button(L10n.t("common.cancel"), role: .cancel) {
+          pendingDeleteProfile = nil
         }
       }
 

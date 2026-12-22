@@ -152,7 +152,13 @@ final class NativeWorkspace: ObservableObject {
   var runtimeDescription: String {
     Self.runtimeDescription(runtimeStatus, loading: runtimeLoading)
   }
+  enum ComposerErrorKind: Equatable {
+    case pendingLockUnconfirmed
+    case billingOrAuth
+    case providerOrQuota
+  }
   @Published var error: String?
+  @Published var errorKind: ComposerErrorKind?
   var zenRefinementThreadId: String?
   var zenRefinementCancelRequested = false
   @Published var records: [ForgeRecord] = [] { didSet { projectionRevision &+= 1 } }

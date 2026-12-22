@@ -80,14 +80,20 @@ extension BotComposerPanel {
   }
 
   private func composerErrorAction(for message: String) -> ComposerErrorAction? {
-    if message == L10n.t("workspace.execution.originalUnconfirmed") {
-      return .clearPendingLock
+    if let kind = model.errorKind {
+      switch kind {
+      case .pendingLockUnconfirmed:
+        return .clearPendingLock
+      case .billingOrAuth:
+        return .openModelSettings
+      case .providerOrQuota:
+        return .switchModel
+      }
     }
     if ModelStabilityRouter.isBillingOrAuthError(message) {
       return .openModelSettings
     }
-    if message.contains(L10n.t("botComposerRouting.quota"))
-      || message.localizedCaseInsensitiveContains("provider")
+    if message.localizedCaseInsensitiveContains("provider")
       || message.contains("API")
     {
       return .switchModel
@@ -127,6 +133,7 @@ extension BotComposerPanel {
           voiceDictation.cancel()
         }
         model.error = nil
+        model.errorKind = nil
       }
       .buttonStyle(.forgeGhost)
     }
@@ -163,16 +170,34 @@ extension BotComposerPanel {
 
       let codexModels = model.codexChatgptStatus?.models ?? []
       let codexIsDefault = defaultProviderId == "codex_chatgpt"
-      if codexModels.isEmpty {
-        routingMenuItem(
-          title: "ChatGPT · Codex",
-          isSelected: model.selectedProvider == "codex_chatgpt",
-          isDefault: codexIsDefault
-        ) {
-          oneOffModelOverride.wrappedValue = nil
-          model.selectThreadProvider("codex_chatgpt")
-          showRoutingPopover = false
+      let codexSelected = model.selectedProvider == "codex_chatgpt"
+      routingMenuItem(
+        title: "ChatGPT · Codex",
+        isSelected: codexSelected && (oneOffModelOverride.wrappedValue == nil || codexModels.isEmpty),
+        isDefault: codexIsDefault
+      ) {
+        oneOffModelOverride.wrappedValue = nil
+        model.selectThreadProvider("codex_chatgpt")
+        showRoutingPopover = false
+      }
+      if codexSelected && !codexModels.isEmpty {
+        VStack(alignment: .leading, spacing: 2) {
+          ForEach(codexModels) { codexModel in
+            let selected =
+              oneOffModelOverride.wrappedValue == codexModel.id
+              || (oneOffModelOverride.wrappedValue == nil && codexModel.isDefault)
+            routingMenuItem(
+              title: "· \(codexModel.displayName)",
+              isSelected: selected,
+              isDefault: codexIsDefault && codexModel.isDefault
+            ) {
+              model.selectThreadProvider("codex_chatgpt")
+              oneOffModelOverride.wrappedValue = codexModel.id
+              showRoutingPopover = false
+            }
+          }
         }
+        .padding(.leading, 10)
       } else {
         ForEach(codexModels) { codexModel in
           let selected =
