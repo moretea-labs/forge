@@ -2593,6 +2593,7 @@
 "projectAutopilot.reasonFailed" = "%d failed";
 "projectAutopilot.codexBlocker" = "Codex sign-in cannot run Autopilot yet. Switch to an API provider in Model Settings.";
 
+"projectAutopilot.advancedSettings" = "Advanced Policy";
 "projectAutopilot.inheritedBadge" = "Project Default";
 
 "botAssistantRow.acknowledgeAndContinue" = "Acknowledge & Continue";

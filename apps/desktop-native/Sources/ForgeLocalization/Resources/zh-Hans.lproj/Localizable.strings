@@ -2593,6 +2593,7 @@
 "projectAutopilot.reasonFailed" = "启动失败 %d";
 "projectAutopilot.codexBlocker" = "Codex 登录态暂不支持 Autopilot，请前往模型设置切换至 API 供应商。";
 
+"projectAutopilot.advancedSettings" = "高级策略";
 "projectAutopilot.inheritedBadge" = "继承项目默认";
 
 "botAssistantRow.acknowledgeAndContinue" = "确认工作区并继续";

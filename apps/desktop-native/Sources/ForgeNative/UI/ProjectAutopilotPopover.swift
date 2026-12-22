@@ -19,6 +19,7 @@ struct ProjectAutopilotPopover: View {
   @State private var draftToolCalls = "32"
   @State private var draftTokens = "50000"
   @State private var minPriority = "all"
+  @State private var showAdvanced = false
   @State private var dispatching = false
   @State private var feedbackText: String?
   @Environment(\.forgeTheme) private var theme
@@ -164,84 +165,101 @@ struct ProjectAutopilotPopover: View {
         .foregroundStyle(theme.ink.tertiary.color)
         .fixedSize(horizontal: false, vertical: true)
 
-      HStack(spacing: 8) {
-        Text(L10n.t("analytics.dimension.model"))
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.ink.secondary.color)
-          .frame(width: 56, alignment: .leading)
-        if availableModels.isEmpty {
-          TextField(L10n.t("task.runtime.policyDefaultModel"), text: $draftModel)
-            .textFieldStyle(.plain)
-            .font(.system(size: 11, design: .monospaced))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-              theme.surfaces.controlSecondary.color.opacity(0.45),
-              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+      DisclosureGroup(isExpanded: $showAdvanced) {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(spacing: 8) {
+            Text(L10n.t("analytics.dimension.model"))
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .frame(width: 56, alignment: .leading)
+            if availableModels.isEmpty {
+              TextField(L10n.t("task.runtime.policyDefaultModel"), text: $draftModel)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11, design: .monospaced))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                  theme.surfaces.controlSecondary.color.opacity(0.45),
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+            } else {
+              ForgeFlatMenuTrigger(
+                systemName: "cpu",
+                helpText: L10n.t("analytics.dimension.model"),
+                title: draftModel.isEmpty ? L10n.t("task.runtime.policyDefaultModel") : draftModel
+              ) {
+                Button(L10n.t("task.runtime.policyDefaultModel")) { draftModel = "" }
+                Divider()
+                ForEach(availableModels, id: \.self) { modelId in
+                  Button(modelId) { draftModel = modelId }
+                }
+              }
+            }
+          }
+
+          HStack(spacing: 8) {
+            Text(L10n.t("task.runtime.policyBudget"))
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .frame(width: 56, alignment: .leading)
+            ForgeSegmentedControl(
+              options: BudgetPreset.allCases,
+              selection: $budgetPreset,
+              title: { preset in
+                switch preset {
+                case .standard: return L10n.t("task.runtime.policyPresetStandard")
+                case .longRun: return L10n.t("task.runtime.policyPresetLongRun")
+                case .custom: return L10n.t("task.runtime.policyPresetCustom")
+                }
+              }
             )
-        } else {
-          ForgeFlatMenuTrigger(
-            systemName: "cpu",
-            helpText: L10n.t("analytics.dimension.model"),
-            title: draftModel.isEmpty ? L10n.t("task.runtime.policyDefaultModel") : draftModel
-          ) {
-            Button(L10n.t("task.runtime.policyDefaultModel")) { draftModel = "" }
-            Divider()
-            ForEach(availableModels, id: \.self) { modelId in
-              Button(modelId) { draftModel = modelId }
+          }
+
+          if budgetPreset == .custom {
+            HStack(spacing: 6) {
+              compactNumberField(label: L10n.t("task.runtime.policyTurns"), text: $draftTurns, width: 48)
+              compactNumberField(label: L10n.t("task.runtime.policyToolCalls"), text: $draftToolCalls, width: 48)
+              compactNumberField(label: "Tokens", text: $draftTokens, width: 72)
+            }
+          }
+
+          HStack(spacing: 8) {
+            Text(L10n.t("projectAutopilot.minPriority"))
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .frame(width: 56, alignment: .leading)
+            ForgeSegmentedControl(
+              options: ["all", "high", "urgent"],
+              selection: $minPriority,
+              title: { key in
+                switch key {
+                case "high": return L10n.t("projectAutopilot.priorityHigh")
+                case "urgent": return L10n.t("projectAutopilot.priorityUrgent")
+                default: return L10n.t("projectAutopilot.priorityAll")
+                }
+              }
+            )
+            if let fallback = defaultRequirementPriority?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !fallback.isEmpty
+            {
+              ForgeMetaBadge(text: fallback, tone: .neutral, showDot: false)
             }
           }
         }
-      }
-
-      HStack(spacing: 8) {
-        Text(L10n.t("task.runtime.policyBudget"))
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.ink.secondary.color)
-          .frame(width: 56, alignment: .leading)
-        ForgeSegmentedControl(
-          options: BudgetPreset.allCases,
-          selection: $budgetPreset,
-          title: { preset in
-            switch preset {
-            case .standard: return L10n.t("task.runtime.policyPresetStandard")
-            case .longRun: return L10n.t("task.runtime.policyPresetLongRun")
-            case .custom: return L10n.t("task.runtime.policyPresetCustom")
-            }
-          }
-        )
-      }
-
-      if budgetPreset == .custom {
+        .padding(.top, 8)
+      } label: {
         HStack(spacing: 6) {
-          compactNumberField(label: L10n.t("task.runtime.policyTurns"), text: $draftTurns, width: 48)
-          compactNumberField(label: L10n.t("task.runtime.policyToolCalls"), text: $draftToolCalls, width: 48)
-          compactNumberField(label: "Tokens", text: $draftTokens, width: 72)
+          Text(L10n.t("projectAutopilot.advancedSettings"))
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+          Spacer(minLength: 4)
+          Text(policySummaryLine)
+            .font(.system(size: 10.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .lineLimit(1)
         }
       }
-
-      HStack(spacing: 8) {
-        Text(L10n.t("projectAutopilot.minPriority"))
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.ink.secondary.color)
-          .frame(width: 56, alignment: .leading)
-        ForgeSegmentedControl(
-          options: ["all", "high", "urgent"],
-          selection: $minPriority,
-          title: { key in
-            switch key {
-            case "high": return L10n.t("projectAutopilot.priorityHigh")
-            case "urgent": return L10n.t("projectAutopilot.priorityUrgent")
-            default: return L10n.t("projectAutopilot.priorityAll")
-            }
-          }
-        )
-        if let fallback = defaultRequirementPriority?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !fallback.isEmpty
-        {
-          ForgeMetaBadge(text: fallback, tone: .neutral, showDot: false)
-        }
-      }
+      .tint(theme.ink.tertiary.color)
 
       if let feedbackText, !feedbackText.isEmpty {
         Text(feedbackText)
@@ -275,6 +293,25 @@ struct ProjectAutopilotPopover: View {
     }
     .padding(14)
     .frame(width: 340)
+  }
+
+  private var policySummaryLine: String {
+    let modelLabel = draftModel.isEmpty ? L10n.t("task.runtime.policyDefaultModel") : draftModel
+    let budgetLabel: String = {
+      switch budgetPreset {
+      case .standard: return L10n.t("task.runtime.policyPresetStandard")
+      case .longRun: return L10n.t("task.runtime.policyPresetLongRun")
+      case .custom: return L10n.t("task.runtime.policyPresetCustom")
+      }
+    }()
+    let priorityLabel: String = {
+      switch minPriority {
+      case "high": return L10n.t("projectAutopilot.priorityHigh")
+      case "urgent": return L10n.t("projectAutopilot.priorityUrgent")
+      default: return L10n.t("projectAutopilot.priorityAll")
+      }
+    }()
+    return "\(modelLabel) · \(budgetLabel) · \(priorityLabel)"
   }
 
   private func compactNumberField(label: String, text: Binding<String>, width: CGFloat) -> some View {
