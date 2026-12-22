@@ -54,7 +54,11 @@ extension NativeWorkspace {
       dependentRequirementsTruncated: data["dependentRequirementsTruncated"] as? Bool,
       dependentRequirementCount: data["dependentRequirementCount"] as? Int,
       archivedAt: value["archivedAt"] as? String,
-      archivedReason: value["archivedReason"] as? String
+      archivedReason: value["archivedReason"] as? String,
+      specRevision: value["specRevision"] as? Int,
+      reconcileRequired: value["reconcileRequired"] as? Bool ?? false,
+      reconcileSourceRequirementId: value["reconcileSourceRequirementId"] as? String,
+      reconcileSourceSpecRevision: value["reconcileSourceSpecRevision"] as? Int
     )
   }
 

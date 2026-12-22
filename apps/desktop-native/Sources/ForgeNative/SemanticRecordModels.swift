@@ -25,6 +25,10 @@ struct ForgeRecord: Identifiable {
   var observedRunRequiresReapproval = false
   var observedRunRecoveryPending = false
   var archivedAt: String? = nil
+  var specRevision: Int? = nil
+  var reconcileRequired = false
+  var reconcileSourceRequirementId: String? = nil
+  var reconcileSourceSpecRevision: Int? = nil
   var id: String { "\(kind.rawValue):\(recordId)" }
 }
 struct RequirementDependencyDetail: Identifiable {
@@ -69,6 +73,10 @@ struct RequirementRecordDetail {
   let dependentRequirementCount: Int?
   var archivedAt: String? = nil
   var archivedReason: String? = nil
+  var specRevision: Int? = nil
+  var reconcileRequired = false
+  var reconcileSourceRequirementId: String? = nil
+  var reconcileSourceSpecRevision: Int? = nil
 }
 
 struct PlanRecordItem: Identifiable {

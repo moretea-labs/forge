@@ -124,6 +124,12 @@ struct RequirementDetailSheet: View {
           if let rev = detail?.revision {
             ForgeMetaBadge(text: "rev \(rev)", tone: .neutral)
           }
+          if let specRev = detail?.specRevision ?? item.record.specRevision {
+            ForgeMetaBadge(text: "spec \(specRev)", tone: .neutral)
+          }
+          if detail?.reconcileRequired == true || item.record.reconcileRequired {
+            ForgeMetaBadge(text: "RECONCILE", tone: .caution)
+          }
           Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.record.recordId, forType: .string)
@@ -177,6 +183,30 @@ struct RequirementDetailSheet: View {
     }
 
     if let detail {
+      if detail.reconcileRequired {
+        let sourceDesc: String = {
+          if let srcId = detail.reconcileSourceRequirementId {
+            if let srcSpec = detail.reconcileSourceSpecRevision {
+              return "\(srcId) (spec \(srcSpec))"
+            }
+            return srcId
+          }
+          return detail.requirementId
+        }()
+        HStack(alignment: .top, spacing: 8) {
+          Image(systemName: "arrow.triangle.2.circlepath")
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(theme.semantic.decision.color)
+          Text("Reconcile required — upstream spec changed: \(sourceDesc)")
+            .font(.system(size: 12))
+            .foregroundStyle(theme.semantic.decision.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .background(theme.semantic.decision.color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+      }
+
       if !detail.outcomeStatement.isEmpty {
         detailSection(L10n.t("requirementEdit.expectedOutcome")) {
           Text(detail.outcomeStatement)

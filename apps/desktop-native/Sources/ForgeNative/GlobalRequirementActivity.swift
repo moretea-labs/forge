@@ -35,7 +35,11 @@ extension NativeWorkspace {
       observedRunStatus: run?["status"] as? String,
       observedRunRequiresReapproval: run?["requiresReapproval"] as? Bool ?? false,
       observedRunRecoveryPending: run?["processReconciliationPending"] as? Bool ?? false,
-      archivedAt: row["archivedAt"] as? String
+      archivedAt: row["archivedAt"] as? String,
+      specRevision: row["specRevision"] as? Int,
+      reconcileRequired: row["reconcileRequired"] as? Bool ?? false,
+      reconcileSourceRequirementId: row["reconcileSourceRequirementId"] as? String,
+      reconcileSourceSpecRevision: row["reconcileSourceSpecRevision"] as? Int
     )
   }
 
