@@ -561,13 +561,20 @@ pub(crate) async fn run_local_api_turn_with_effects_and_steer<H: LocalApiHost + 
                     ).await {
                         Some(terminal) => terminal,
                         None => {
+                            let workspace_fp = local_readonly_workspace_fingerprint(
+                                host, &mut local_tool_session,
+                                repo_id.as_deref().unwrap_or_default(), checkout_id.as_deref(),
+                                &conversation_id,
+                            ).await;
                             tool_events.push(json!({
                                 "name":name, "ok":false, "status":"running",
                                 "processId":process_id, "requestId":effect_request_id, "toolCallId":id
                             }));
                             return Ok(with_local_turn_receipts(
                                 attach_bot_requirement_admission(
-                                    local_api_process_pause(process_id, total_calls + 1, &tool_events),
+                                    local_api_process_pause_with_workspace(
+                                        process_id, total_calls + 1, &tool_events, workspace_fp.as_deref(),
+                                    ),
                                     latest_requirement_id.as_deref(),
                                     latest_requirement_admission.as_ref(),
                                 ),

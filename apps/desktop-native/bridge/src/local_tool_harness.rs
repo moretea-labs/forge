@@ -352,14 +352,128 @@ pub(crate) fn local_api_tool_output(name: &str, receipt: &Value) -> String {
     }
 }
 
+pub(crate) fn summarize_readonly_workspace_status(receipt: &Value) -> Option<String> {
+    if receipt.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let result = receipt.get("result")?;
+    let status = result.get("status").filter(|v| v.is_object()).unwrap_or(result);
+    if !status.is_object() {
+        return None;
+    }
+    let branch = status.get("branch").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let head = status.get("head").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty())
+        .map(|h| h.chars().take(9).collect::<String>());
+    let collect_paths = |keys: &[&str]| -> Vec<String> {
+        let mut out = Vec::new();
+        for key in keys {
+            if let Some(arr) = status.get(*key).and_then(Value::as_array) {
+                for item in arr {
+                    let entry = item.as_str()
+                        .or_else(|| item.get("path").and_then(Value::as_str))
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty());
+                    if let Some(path) = entry {
+                        if !out.iter().any(|existing| existing == path) {
+                            out.push(path.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    };
+    let staged = collect_paths(&["staged"]);
+    let modified = collect_paths(&["modified", "unstaged", "changed"]);
+    let untracked = collect_paths(&["untracked"]);
+    let deleted = collect_paths(&["deleted"]);
+    let mut parts = Vec::new();
+    if let Some(b) = branch { parts.push(format!("branch={b}")); }
+    if let Some(h) = head { parts.push(format!("head={h}")); }
+    let total_changes = staged.len() + modified.len() + untracked.len() + deleted.len();
+    let explicit_dirty = status.get("dirty").and_then(Value::as_bool)
+        .or_else(|| status.get("clean").and_then(Value::as_bool).map(|c| !c));
+    if total_changes == 0 && explicit_dirty != Some(true) {
+        if parts.is_empty() && explicit_dirty.is_none() {
+            return None;
+        }
+        parts.push("clean".to_string());
+    } else if total_changes == 0 {
+        parts.push("dirty".to_string());
+    } else {
+        let mut counts = Vec::new();
+        if !staged.is_empty() { counts.push(format!("staged={}", staged.len())); }
+        if !modified.is_empty() { counts.push(format!("modified={}", modified.len())); }
+        if !deleted.is_empty() { counts.push(format!("deleted={}", deleted.len())); }
+        if !untracked.is_empty() { counts.push(format!("untracked={}", untracked.len())); }
+        let mut sample = Vec::new();
+        for p in staged.iter().chain(modified.iter()).chain(deleted.iter()).chain(untracked.iter()) {
+            if !sample.contains(p) {
+                sample.push(p.clone());
+                if sample.len() >= 6 { break; }
+            }
+        }
+        let suffix = if sample.is_empty() { String::new() } else { format!(": {}", sample.join(", ")) };
+        parts.push(format!("dirty ({}{})", counts.join(" "), suffix));
+    }
+    let summary = parts.join(" ");
+    if summary.is_empty() { None } else { Some(summary.chars().take(400).collect()) }
+}
+
+pub(crate) async fn local_readonly_workspace_fingerprint<H: LocalApiHost + Sync>(
+    host: &H,
+    session: &mut Option<LocalToolSession>,
+    repo_id: &str,
+    checkout_id: Option<&str>,
+    conversation_id: &str,
+) -> Option<String> {
+    if repo_id.trim().is_empty() {
+        return None;
+    }
+    let receipt = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        run_local_forge_tool(
+            host,
+            session,
+            repo_id.to_string(),
+            checkout_id.map(str::to_owned),
+            conversation_id.to_string(),
+            "git_status".to_string(),
+            json!({ "refresh": true }),
+            false,
+        ),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    summarize_readonly_workspace_status(&receipt)
+}
+
 pub(crate) fn local_api_process_pause(process_id: &str, total_calls: usize, events: &[Value]) -> Value {
+    local_api_process_pause_with_workspace(process_id, total_calls, events, None)
+}
+
+pub(crate) fn local_api_process_pause_with_workspace(
+    process_id: &str,
+    total_calls: usize,
+    events: &[Value],
+    workspace_fingerprint: Option<&str>,
+) -> Value {
+    let fp = workspace_fingerprint.map(str::trim).filter(|v| !v.is_empty());
+    let mut output = format!("Forge command was accepted, but its terminal state is not confirmed yet: it may still be running, or it may have finished while status observation failed. Process ID: {process_id}. Do not replay this command; inspect the same Process with process_status first. Do not cancel solely because observation was interrupted—use process_cancel only if the user explicitly asks to stop or continuing poses a concrete safety risk.");
+    let mut pause_params = json!({
+        "processId": process_id,
+        "totalCalls": total_calls,
+    });
+    if let Some(fingerprint) = fp {
+        output.push_str(&format!("
+Workspace snapshot (read-only): {fingerprint}"));
+        pause_params["workspaceFingerprint"] = json!(fingerprint);
+    }
     json!({
-        "output": format!("Forge command was accepted, but its terminal state is not confirmed yet: it may still be running, or it may have finished while status observation failed. Process ID: {process_id}. Do not replay this command; inspect the same Process with process_status first. Do not cancel solely because observation was interrupted—use process_cancel only if the user explicitly asks to stop or continuing poses a concrete safety risk."),
+        "output": output,
         "pauseCode": "process_terminal_unconfirmed",
-        "pauseParams": {
-            "processId": process_id,
-            "totalCalls": total_calls,
-        },
+        "pauseParams": pause_params,
         "incomplete":true,
         "toolActivityCount":total_calls,
         "toolEvents":events

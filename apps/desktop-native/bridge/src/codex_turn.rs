@@ -752,13 +752,24 @@ pub(crate) async fn run_codex_chatgpt_turn_with_model<H: LocalApiHost + Sync>(
                         ).await {
                             Some(terminal) => terminal,
                             None => {
+                                let workspace_fp = local_readonly_workspace_fingerprint(
+                                    host, local_tool_session,
+                                    repo_id.as_deref().unwrap_or_default(), checkout_id.as_deref(),
+                                    &conversation_id,
+                                ).await;
                                 tool_events.push(json!({
                                     "name": name, "ok": false, "status": "running",
                                     "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id
                                 }));
                                 let _ = child.kill().await;
                                 return Ok(with_local_turn_receipts(
-                                    attach_bot_requirement_admission(local_api_process_pause(process_id, total_calls + 1, &tool_events), latest_requirement_id.as_deref(), latest_requirement_admission.as_ref()),
+                                    attach_bot_requirement_admission(
+                                        local_api_process_pause_with_workspace(
+                                            process_id, total_calls + 1, &tool_events, workspace_fp.as_deref(),
+                                        ),
+                                        latest_requirement_id.as_deref(),
+                                        latest_requirement_admission.as_ref(),
+                                    ),
                                     &token_totals, &provider_timings,
                                 ));
                             }

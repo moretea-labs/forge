@@ -270,7 +270,7 @@ fn managed_process_receipt_pauses_without_replaying_the_command() {
     assert_eq!(paused["incomplete"],true);
     assert_eq!(paused["toolEvents"][0]["processId"],"proc_abc_123");
     assert!(paused["output"].as_str().unwrap().contains("process_status"));
-    assert!(paused["output"].as_str().unwrap().contains("尚未确认终态"));
+    assert!(paused["output"].as_str().unwrap().contains("terminal state is not confirmed yet"));
     assert!(local_tool_catalog(false).iter().any(|tool|
         tool.pointer("/function/name").and_then(Value::as_str)==Some("process_status")
     ));
@@ -597,4 +597,30 @@ mod semantic_project_bridge_tests {
         assert!(project_pagination_value(&json!({ "limit": 0 }), "limit", 50, 1, 100).is_err());
         assert!(project_pagination_value(&json!({ "limit": 101 }), "limit", 50, 1, 100).is_err());
     }
+}
+
+#[test]
+fn summarize_readonly_workspace_status_and_pause_payload_include_fingerprint() {
+    let clean = json!({"ok":true,"result":{"status":{"branch":"main","head":"4ed384046abcdef","clean":true}}});
+    assert_eq!(summarize_readonly_workspace_status(&clean).as_deref(), Some("branch=main head=4ed384046 clean"));
+
+    let dirty = json!({"ok":true,"result":{"status":{
+        "branch":"main",
+        "head":"4ed384046abcdef",
+        "staged":["a.rs"],
+        "modified":["b.rs","c.rs"],
+        "untracked":["d.txt"]
+    }}});
+    let summary = summarize_readonly_workspace_status(&dirty).expect("dirty summary");
+    assert!(summary.contains("branch=main head=4ed384046 dirty"));
+    assert!(summary.contains("staged=1"));
+    assert!(summary.contains("modified=2"));
+    assert!(summary.contains("untracked=1"));
+    assert!(summary.contains("a.rs"));
+
+    assert_eq!(summarize_readonly_workspace_status(&json!({"ok":false})), None);
+
+    let paused = local_api_process_pause_with_workspace("proc_fp_1", 2, &[], Some(&summary));
+    assert_eq!(paused["pauseParams"]["workspaceFingerprint"], summary);
+    assert!(paused["output"].as_str().unwrap().contains("Workspace snapshot (read-only): branch=main"));
 }
