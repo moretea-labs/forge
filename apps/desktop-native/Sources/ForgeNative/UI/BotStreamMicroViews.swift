@@ -142,11 +142,36 @@ struct BotInlineModelSwitcherBody: View {
       if context.modelOptions.isEmpty {
         BotInlineProviderSetupBody(item: item, context: context)
       } else {
-        TimelineView(.periodic(from: .now, by: anyRouteCooling ? 1.0 : 60.0)) { timeline in
+        if anyRouteCooling {
+          TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+            modelOptionsList(now: timeline.date)
+          }
+        } else {
+          modelOptionsList(now: Date())
+        }
+        if let notice = routeTestNotice {
+          Text(notice.text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(
+              notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
+        }
+        Button(L10n.t("botStream.modelRoutingSettings")) { context.onOpenSettingsModels() }
+          .buttonStyle(.forgeSecondary)
+      }
+    }
+    .task {
+      if context.codexStatus == nil {
+        await context.onCheckCodexStatus()
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func modelOptionsList(now: Date) -> some View {
           VStack(spacing: 5) {
             ForEach(context.modelOptions) { option in
               let liveCooldown = stabilityRouter.cooldownRemainingSeconds(
-                for: option.providerId, now: timeline.date)
+                for: option.providerId, now: now)
               HStack(spacing: 8) {
                 Button {
                   context.onSelectModelRoute(option)
@@ -202,22 +227,6 @@ struct BotInlineModelSwitcherBody: View {
               )
             }
           }
-        }
-        if let notice = routeTestNotice {
-          Text(notice.text)
-            .font(.system(size: 11.5))
-            .foregroundStyle(
-              notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
-        }
-        Button(L10n.t("botStream.modelRoutingSettings")) { context.onOpenSettingsModels() }
-          .buttonStyle(.forgeSecondary)
-      }
-    }
-    .task {
-      if context.codexStatus == nil {
-        await context.onCheckCodexStatus()
-      }
-    }
   }
 }
 

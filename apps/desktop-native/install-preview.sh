@@ -98,8 +98,8 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Forge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.104</string>
-  <key>CFBundleVersion</key><string>0.1.104</string>
+  <key>CFBundleShortVersionString</key><string>0.1.105</string>
+  <key>CFBundleVersion</key><string>0.1.105</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Used to transcribe voice input into a Forge Agent message draft without sending automatically.</string>

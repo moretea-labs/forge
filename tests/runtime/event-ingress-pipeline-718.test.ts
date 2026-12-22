@@ -565,6 +565,7 @@ describe('Event-driven automation ingress pipeline (#718)', () => {
       revision: 1,
       enabled: true,
       handler: { kind: 'capability', capabilityId: 'plugin.github.add_comment' },
+      inputContract: { body: { type: 'string', required: true } },
       authorization: { risk: 'read', requiresApproval: false },
     });
 
@@ -574,6 +575,7 @@ describe('Event-driven automation ingress pipeline (#718)', () => {
       revision: 1,
       enabled: true,
       handler: { kind: 'emit_event', source: 'forge.internal', eventType: 'issue.triaged' },
+      inputContract: { issue: { type: 'string', required: true } },
       authorization: { risk: 'read', requiresApproval: false },
     });
 

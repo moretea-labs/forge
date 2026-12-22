@@ -631,6 +631,7 @@ describe('bot.control opt-in capability', () => {
     });
     expect(blockedImpl?.isError).toBe(true);
     expect(JSON.stringify(blockedImpl)).toContain('MISSING_VERIFIED_EVIDENCE');
+    expect(JSON.stringify(blockedImpl)).toContain('accepted prefixes: process:<id>, check:<id>, requirement:<id>');
 
     // Auto-focus hidden spin detection: caller OMITS focus_tag, touches two different .xcstrings files -> inferredFocusTag='i18n' triggers anti_spin_triggered!
     const spin1 = parseResult(

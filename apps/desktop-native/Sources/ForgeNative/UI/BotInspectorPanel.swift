@@ -41,7 +41,7 @@ struct BotInspectorPanel: View {
   }
 
   @State private var progressDisplayMode: BotProgressDisplayMode = .timeline
-  @State var existingSentPaths: Set<String> = []
+  @State private var existingSentPaths: Set<String> = []
   @Environment(\.forgeTheme) var theme
 
   var body: some View {
@@ -89,7 +89,7 @@ struct BotInspectorPanel: View {
           case .progress:
             inspectorProgressBody
           case .attachments:
-            inspectorAttachmentsBody
+            inspectorAttachmentsBody(existingSentPaths: $existingSentPaths)
           case .changes:
             inspectorChangesBody
           case .knowledge:

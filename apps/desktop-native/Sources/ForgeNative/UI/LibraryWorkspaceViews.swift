@@ -41,8 +41,8 @@ struct ExtensionsWorkspaceView: View {
     self._tab = tab
   }
 
-  @State var selectedOfficialPlugin: PluginManagementItem?
-  @State var selectedConnectedPlugin: ProjectPluginDetail?
+  @State private var selectedOfficialPlugin: PluginManagementItem?
+  @State private var selectedConnectedPlugin: ProjectPluginDetail?
   @State private var pluginSearchQuery = ""
   @State private var debouncedPluginSearchQuery = ""
   @State private var pluginStatusFilter: PluginCatalogStatusFilter = .all
@@ -175,10 +175,10 @@ struct ExtensionsWorkspaceView: View {
       }
     }
     .sheet(item: $selectedOfficialPlugin) { item in
-      officialPluginDetailSheet(item)
+      officialPluginDetailSheet(item) { selectedOfficialPlugin = nil }
     }
     .sheet(item: $selectedConnectedPlugin) { item in
-      connectedPluginDetailSheet(item)
+      connectedPluginDetailSheet(item) { selectedConnectedPlugin = nil }
     }
   }
 

@@ -1,0 +1,207 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  deleteBotProfile,
+  ensureReadonlyBackfillForBlockedRuns,
+  listBlockedRunsNeedingReadonlyBackfill,
+  openBotSession,
+  READONLY_BACKFILL_PHASE_ID,
+  upsertBotProfile,
+  writeBotSessionRun,
+} from '../../src/runtime/bots';
+
+const tempDirs: string[] = [];
+
+function makeControllerHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-bot-backfill-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('bot non-blocking readonly backfill', () => {
+  it('spawns one readonly discovery backfill for a blocked scoped writer run without conflict and stays idempotent', () => {
+    const home = makeControllerHome();
+    const repoId = 'repo_backfill_1';
+    const now = new Date('2026-12-21T09:00:00Z');
+
+    upsertBotProfile(
+      home,
+      {
+        botId: 'assistant-main',
+        name: 'Main Assistant',
+        tier: 'assistant',
+        defaultRepoId: repoId,
+        cadencePolicy: {
+          schemaVersion: 2,
+          phases: [
+            {
+              id: 'implement',
+              title: 'Implement',
+              objective: 'Ship scoped slice',
+              writePolicy: 'scoped',
+              exitGate: { requiredArtifactKeys: ['verification'] },
+              maxTurns: 2,
+            },
+          ],
+        },
+      },
+      now,
+    );
+
+    const opened = openBotSession(home, {
+      botId: 'assistant-main',
+      repoId,
+      requirementId: 'req_100',
+      allowedPaths: ['src/feature.ts'],
+      now,
+    });
+    opened.run.blockedReason = 'turn_budget_exhausted';
+    writeBotSessionRun(home, opened.run);
+
+    const plan = listBlockedRunsNeedingReadonlyBackfill(home, repoId, now);
+    expect(plan.activeReadonlyBackfillCount).toBe(0);
+    expect(plan.candidates).toHaveLength(1);
+    expect(plan.candidates[0]?.runId).toBe(opened.run.runId);
+    expect(plan.candidates[0]?.blockedReason).toBe('turn_budget_exhausted');
+
+    const first = ensureReadonlyBackfillForBlockedRuns(home, { repoId, now });
+    expect(first.parentBotId).toBe('assistant-main');
+    expect(first.spawned).toHaveLength(1);
+    expect(first.spawned[0]?.directive?.writePolicy).toBe('readonly');
+    expect(first.spawned[0]?.directive?.phaseId).toBe(READONLY_BACKFILL_PHASE_ID);
+    expect(first.activeReadonlyBackfillCount).toBe(1);
+
+    // Second call must be idempotent and not spawn a duplicate backfill run.
+    const second = ensureReadonlyBackfillForBlockedRuns(home, { repoId, now });
+    expect(second.spawned).toHaveLength(0);
+    expect(second.skippedReason).toBe('no_candidates');
+  });
+
+  it('respects maxParallelBackfills cap when multiple writer runs are blocked', () => {
+    const home = makeControllerHome();
+    const repoId = 'repo_backfill_2';
+    const now = new Date('2026-12-21T09:05:00Z');
+
+    upsertBotProfile(
+      home,
+      {
+        botId: 'assistant-cap',
+        name: 'Cap Assistant',
+        tier: 'assistant',
+        defaultRepoId: repoId,
+        cadencePolicy: {
+          schemaVersion: 2,
+          phases: [
+            {
+              id: 'implement',
+              title: 'Implement',
+              objective: 'Ship slice',
+              writePolicy: 'scoped',
+              maxTurns: 2,
+            },
+          ],
+        },
+      },
+      now,
+    );
+
+    const runA = openBotSession(home, {
+      botId: 'assistant-cap',
+      repoId,
+      requirementId: 'req_a',
+      newRun: true,
+      now,
+    }).run;
+    runA.blockedReason = 'time_budget_exhausted';
+    writeBotSessionRun(home, runA);
+
+    const runB = openBotSession(home, {
+      botId: 'assistant-cap',
+      repoId,
+      requirementId: 'req_b',
+      newRun: true,
+      now,
+    }).run;
+    runB.blockedReason = 'anti_spin_triggered';
+    writeBotSessionRun(home, runB);
+
+    const first = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      maxParallelBackfills: 1,
+      now,
+    });
+    expect(first.spawned).toHaveLength(1);
+    expect(first.activeReadonlyBackfillCount).toBe(1);
+
+    const capped = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      maxParallelBackfills: 1,
+      now,
+    });
+    expect(capped.spawned).toHaveLength(0);
+    expect(capped.skippedReason).toBe('at_backfill_capacity');
+  });
+
+  it('skips cleanly when no assistant parent bot exists', () => {
+    const home = makeControllerHome();
+    const repoId = 'repo_backfill_3';
+    const now = new Date('2026-12-21T09:10:00Z');
+
+    upsertBotProfile(
+      home,
+      {
+        botId: 'assistant-temp',
+        name: 'Temp Assistant',
+        tier: 'assistant',
+        defaultRepoId: repoId,
+      },
+      now,
+    );
+
+    upsertBotProfile(
+      home,
+      {
+        botId: 'specialist-only',
+        name: 'Specialist Only',
+        tier: 'specialist',
+        parentBotId: 'assistant-temp',
+        defaultRepoId: repoId,
+        cadencePolicy: {
+          schemaVersion: 2,
+          phases: [
+            {
+              id: 'implement',
+              title: 'Implement',
+              objective: 'Ship slice',
+              writePolicy: 'scoped',
+              maxTurns: 2,
+            },
+          ],
+        },
+      },
+      now,
+    );
+
+    const run = openBotSession(home, {
+      botId: 'specialist-only',
+      repoId,
+      requirementId: 'req_c',
+      now,
+    }).run;
+    run.blockedReason = 'turn_budget_exhausted';
+    writeBotSessionRun(home, run);
+    deleteBotProfile(home, 'assistant-temp', now);
+
+    const res = ensureReadonlyBackfillForBlockedRuns(home, { repoId, now });
+    expect(res.spawned).toHaveLength(0);
+    expect(res.skippedReason).toBe('no_assistant_parent');
+  });
+});

@@ -273,7 +273,9 @@ export function evaluatePhaseExitGate(input: {
       reasons.push('MISSING_EVIDENCE_REFS');
     }
     if (gate.requireVerifiedEvidence && input.verifiedEvidenceRefs.length === 0) {
-      reasons.push('MISSING_VERIFIED_EVIDENCE');
+      reasons.push(
+        'MISSING_VERIFIED_EVIDENCE (accepted prefixes: process:<id>, check:<id>, requirement:<id>)',
+      );
     }
     if (Array.isArray(gate.denyPathPatterns) && gate.denyPathPatterns.length > 0) {
       const denied = input.effectiveTargets.filter((target) =>

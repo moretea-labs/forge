@@ -21,21 +21,10 @@ struct SettingsModelsSection: View {
   }
 
   @State private var testingProviderId: String?
-  @State var modelStatusNotice: (text: String, isError: Bool)?
-  @State var showProviderEditor = false
-  @State var editingProfileId: String?
-  @State var editorLabel = ""
-  @State var editorEndpoint = ""
-  @State var editorModel = ""
-  @State var editorProtocol = "openai"
-  @State var editorApiKey = ""
-  @State var editorCredentialRef = ""
-  @State var editorAuthOptional = false
-  @State var editorAvailableModels: [String] = []
-  @State var fetchingEditorModels = false
+  @State private var modelStatusNotice: (text: String, isError: Bool)?
+  @State private var providerEditor = SettingsProviderEditorState()
   @State private var fetchingProfileModelsId: String?
   @State private var showAdvancedManagedKeys = false
-  @State var savingProvider = false
   @State private var deletingProfileId: String?
 
   var body: some View {
@@ -218,19 +207,19 @@ struct SettingsModelsSection: View {
             .foregroundStyle(theme.ink.primary.color)
           Spacer()
           Button {
-            if showProviderEditor && editingProfileId == nil {
-              resetProviderEditor()
+            if providerEditor.isPresented && providerEditor.editingProfileId == nil {
+              resetProviderEditor(editor: $providerEditor)
             } else {
-              openNewProviderEditor()
+              openNewProviderEditor(editor: $providerEditor)
             }
           } label: {
             HStack(spacing: 5) {
               ForgeIcon(
-                systemName: (showProviderEditor && editingProfileId == nil) ? "xmark" : "plus",
+                systemName: (providerEditor.isPresented && providerEditor.editingProfileId == nil) ? "xmark" : "plus",
                 size: 10.5
               )
               Text(
-                (showProviderEditor && editingProfileId == nil)
+                (providerEditor.isPresented && providerEditor.editingProfileId == nil)
                   ? L10n.t("settings.models.cancelAddProvider")
                   : L10n.t("settings.models.addProvider")
               )
@@ -239,8 +228,8 @@ struct SettingsModelsSection: View {
           .buttonStyle(.forgeSecondary)
         }
 
-        if showProviderEditor {
-          providerEditorCard
+        if providerEditor.isPresented {
+          providerEditorCard(editor: $providerEditor, onNotice: { modelStatusNotice = $0 })
         }
 
         ForgeListContainer {
@@ -436,11 +425,11 @@ struct SettingsModelsSection: View {
                     .disabled(!profile.endpointReady || testingProviderId != nil)
 
                     Button {
-                      openEditProviderEditor(profile)
+                      openEditProviderEditor(profile, editor: $providerEditor)
                     } label: {
                       Label(L10n.t("settings.models.editProvider"), systemImage: "pencil")
                     }
-                    .disabled(savingProvider || deletingProfileId != nil)
+                    .disabled(providerEditor.saving || deletingProfileId != nil)
 
                     Divider()
 
@@ -449,7 +438,7 @@ struct SettingsModelsSection: View {
                       Task {
                         let ok = await model.deleteApiProviderProfile(profileId: profile.id)
                         if ok {
-                          if editingProfileId == profile.id { resetProviderEditor() }
+                          if providerEditor.editingProfileId == profile.id { resetProviderEditor(editor: $providerEditor) }
                           modelStatusNotice = (L10n.t("settings.models.providerDeleted", profile.label), false)
                         } else if let err = model.error {
                           modelStatusNotice = (err, true)
@@ -462,7 +451,7 @@ struct SettingsModelsSection: View {
                         systemImage: "trash"
                       )
                     }
-                    .disabled(savingProvider || deletingProfileId != nil)
+                    .disabled(providerEditor.saving || deletingProfileId != nil)
                   }
                 }
               }

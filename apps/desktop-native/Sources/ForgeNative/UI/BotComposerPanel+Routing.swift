@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension BotComposerPanel {
-  var compactRoutingTitle: String {
+  func compactRoutingTitle(oneOffModelOverride: String?) -> String {
     if model.selectedProvider == "codex_chatgpt" || oneOffModelOverride == "codex-chatgpt" {
       if let override = oneOffModelOverride, !override.isEmpty, override != "codex-chatgpt" {
         if let option = model.codexChatgptStatus?.models.first(where: { $0.id == override }) {
@@ -34,7 +34,7 @@ extension BotComposerPanel {
     }
   }
 
-  var activeRoutingTitle: String {
+  func activeRoutingTitle(oneOffModelOverride: String?) -> String {
     if model.selectedProvider == "codex_chatgpt" || oneOffModelOverride == "codex-chatgpt" {
       if let override = oneOffModelOverride, !override.isEmpty, override != "codex-chatgpt" {
         let label = model.codexChatgptStatus?.models.first(where: { $0.id == override })?.displayName ?? override
@@ -134,20 +134,25 @@ extension BotComposerPanel {
     .padding(.vertical, 5)
   }
 
-  var routingPopoverCard: some View {
+  func routingPopoverCard(
+    oneOffModelOverride: Binding<String?>,
+    routingModelSearchQuery: Binding<String>,
+    fetchingRoutingModels: Binding<Bool>,
+    routingFetchNotice: Binding<String?>
+  ) -> some View {
     let defaultProviderId = model.localApiSettings?.defaultProvider
     let profiles = model.localApiSettings?.profiles ?? []
     let hasExplicitProfileSelected =
       profiles.contains(where: { $0.providerId == model.selectedProvider })
     return VStack(alignment: .leading, spacing: 2) {
       let isAutoSelected =
-        oneOffModelOverride == nil && model.selectedProvider != "codex_chatgpt"
+        oneOffModelOverride.wrappedValue == nil && model.selectedProvider != "codex_chatgpt"
         && !hasExplicitProfileSelected
       routingMenuItem(
         title: "Auto · \(routingStore.policy.optimizeFor.label)",
         isSelected: isAutoSelected
       ) {
-        oneOffModelOverride = nil
+        oneOffModelOverride.wrappedValue = nil
         if model.selectedProvider == "codex_chatgpt",
           let apiProvider = model.localApiSettings?.defaultApiProfile?.providerId
         {
@@ -164,7 +169,7 @@ extension BotComposerPanel {
           isSelected: model.selectedProvider == "codex_chatgpt",
           isDefault: codexIsDefault
         ) {
-          oneOffModelOverride = nil
+          oneOffModelOverride.wrappedValue = nil
           model.selectThreadProvider("codex_chatgpt")
           showRoutingPopover = false
         }
@@ -172,15 +177,15 @@ extension BotComposerPanel {
         ForEach(codexModels) { codexModel in
           let selected =
             model.selectedProvider == "codex_chatgpt"
-            && (oneOffModelOverride == codexModel.id
-              || (oneOffModelOverride == nil && codexModel.isDefault))
+            && (oneOffModelOverride.wrappedValue == codexModel.id
+              || (oneOffModelOverride.wrappedValue == nil && codexModel.isDefault))
           routingMenuItem(
             title: "Codex · \(codexModel.displayName)",
             isSelected: selected,
             isDefault: codexIsDefault && codexModel.isDefault
           ) {
             model.selectThreadProvider("codex_chatgpt")
-            oneOffModelOverride = codexModel.id
+            oneOffModelOverride.wrappedValue = codexModel.id
             showRoutingPopover = false
           }
         }
@@ -192,20 +197,20 @@ extension BotComposerPanel {
             let isDefault = defaultProviderId == profile.providerId
             let selectedDefaultModel =
               model.selectedProvider == profile.providerId
-              && (oneOffModelOverride == nil || oneOffModelOverride == profile.model)
+              && (oneOffModelOverride.wrappedValue == nil || oneOffModelOverride.wrappedValue == profile.model)
             routingMenuItem(
               title: profile.label,
               isSelected: selectedDefaultModel,
               isDefault: isDefault,
               muted: !profile.endpointReady
             ) {
-              oneOffModelOverride = nil
+              oneOffModelOverride.wrappedValue = nil
               model.selectThreadProvider(profile.providerId)
               showRoutingPopover = false
             }
             let extraModels = profile.availableModels.filter { $0 != profile.model }
             if !extraModels.isEmpty && model.selectedProvider == profile.providerId {
-              let query = routingModelSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+              let query = routingModelSearchQuery.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
               let filteredModels =
                 query.isEmpty
                 ? extraModels
@@ -216,14 +221,14 @@ extension BotComposerPanel {
                     .foregroundStyle(theme.ink.tertiary.color)
                   TextField(
                     L10n.t("botComposerRouting.searchModelsPlaceholder"),
-                    text: $routingModelSearchQuery
+                    text: routingModelSearchQuery
                   )
                   .textFieldStyle(.plain)
                   .font(.system(size: 11.5))
                   .foregroundStyle(theme.ink.primary.color)
-                  if !routingModelSearchQuery.isEmpty {
+                  if !routingModelSearchQuery.wrappedValue.isEmpty {
                     Button {
-                      routingModelSearchQuery = ""
+                      routingModelSearchQuery.wrappedValue = ""
                     } label: {
                       ForgeIcon(.x, size: 10)
                         .foregroundStyle(theme.ink.tertiary.color)
@@ -252,15 +257,15 @@ extension BotComposerPanel {
                   VStack(alignment: .leading, spacing: 2) {
                     ForEach(filteredModels, id: \.self) { modelId in
                       let isModelSelected =
-                        model.selectedProvider == profile.providerId && oneOffModelOverride == modelId
+                        model.selectedProvider == profile.providerId && oneOffModelOverride.wrappedValue == modelId
                       routingMenuItem(
                         title: "· \(modelId)",
                         isSelected: isModelSelected,
                         muted: !profile.endpointReady
                       ) {
                         model.selectThreadProvider(profile.providerId)
-                        oneOffModelOverride = modelId
-                        routingModelSearchQuery = ""
+                        oneOffModelOverride.wrappedValue = modelId
+                        routingModelSearchQuery.wrappedValue = ""
                         showRoutingPopover = false
                       }
                     }
@@ -278,28 +283,28 @@ extension BotComposerPanel {
         activeApiProfile.endpointReady
       {
         Button {
-          guard !fetchingRoutingModels else { return }
+          guard !fetchingRoutingModels.wrappedValue else { return }
           let pid = activeApiProfile.providerId
-          fetchingRoutingModels = true
-          routingFetchNotice = nil
+          fetchingRoutingModels.wrappedValue = true
+          routingFetchNotice.wrappedValue = nil
           Task {
             do {
               let fetched = try await model.refreshApiProfileModels(providerId: pid)
-              routingFetchNotice = fetched.isEmpty
+              routingFetchNotice.wrappedValue = fetched.isEmpty
                 ? L10n.t("settings.models.fetchModelsEmpty")
                 : L10n.t("settings.models.fetchModelsSuccess", fetched.count)
             } catch {
-              routingFetchNotice = L10n.t("settings.models.fetchModelsFailed", error.localizedDescription)
+              routingFetchNotice.wrappedValue = L10n.t("settings.models.fetchModelsFailed", error.localizedDescription)
             }
-            fetchingRoutingModels = false
+            fetchingRoutingModels.wrappedValue = false
           }
         } label: {
           HStack(spacing: 6) {
-            if fetchingRoutingModels {
+            if fetchingRoutingModels.wrappedValue {
               ProgressView().controlSize(.mini)
             }
             Text(
-              fetchingRoutingModels
+              fetchingRoutingModels.wrappedValue
                 ? L10n.t("settings.models.fetchingModels")
                 : L10n.t("settings.models.fetchModels")
             )
@@ -313,9 +318,9 @@ extension BotComposerPanel {
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(fetchingRoutingModels)
-        if let routingFetchNotice, !routingFetchNotice.isEmpty {
-          Text(routingFetchNotice)
+        .disabled(fetchingRoutingModels.wrappedValue)
+        if let notice = routingFetchNotice.wrappedValue, !notice.isEmpty {
+          Text(notice)
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
             .lineLimit(2)
@@ -435,6 +440,7 @@ extension BotComposerPanel {
 
   func applyHighlightedSuggestion(
     _ builtInSpecs: [BotSlashCommandSpec], _ customCommands: [AgentCommandExtensionItem],
+    highlightedSlashIndex: Int,
     execute: Bool
   ) -> Bool {
     let total = builtInSpecs.count + customCommands.count

@@ -717,6 +717,8 @@ export function guardBotDirectEditApply(
           message: `${code}: ${guard.reasons.join(' | ')}`,
           phaseId: guard.phaseId,
           writePolicy: guard.writePolicy,
+          ...(typeof guard.hasWritePhase === 'boolean' ? { hasWritePhase: guard.hasWritePhase } : {}),
+          ...(guard.phaseMap && guard.phaseMap.length > 0 ? { phaseMap: guard.phaseMap } : {}),
           ...(guard.enforcementMode ? { enforcementMode: guard.enforcementMode } : {}),
           ...(guard.suggestedBotIds && guard.suggestedBotIds.length > 0
             ? { suggestedBotIds: guard.suggestedBotIds }
@@ -778,6 +780,8 @@ export function guardBotExecuteCommand(
           message: `${code}: ${guard.reasons.join(' | ')}`,
           phaseId: guard.phaseId,
           writePolicy: guard.writePolicy,
+          ...(typeof guard.hasWritePhase === 'boolean' ? { hasWritePhase: guard.hasWritePhase } : {}),
+          ...(guard.phaseMap && guard.phaseMap.length > 0 ? { phaseMap: guard.phaseMap } : {}),
           ...(guard.enforcementMode ? { enforcementMode: guard.enforcementMode } : {}),
           ...(guard.suggestedBotIds && guard.suggestedBotIds.length > 0
             ? { suggestedBotIds: guard.suggestedBotIds }

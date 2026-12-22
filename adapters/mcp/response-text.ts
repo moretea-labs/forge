@@ -165,6 +165,107 @@ function compactBoundedTextProjection(
   return projection;
 }
 
+function compactBotPhase(value: unknown): Record<string, unknown> | undefined {
+  const phase = asRecord(value);
+  if (!phase) return undefined;
+  const exitGate = asRecord(phase.exitGate);
+  const projected: Record<string, unknown> = {};
+  if (typeof phase.id === 'string') projected.id = phase.id;
+  if (typeof phase.name === 'string') projected.name = phase.name;
+  if (typeof phase.writePolicy === 'string') projected.writePolicy = phase.writePolicy;
+  if (typeof phase.maxTurns === 'number') projected.maxTurns = phase.maxTurns;
+  if (exitGate) {
+    projected.exitGate = {
+      ...(exitGate.requireSelectedRequirement === true ? { requireSelectedRequirement: true } : {}),
+      ...(exitGate.requireEvidenceRefs === true ? { requireEvidenceRefs: true } : {}),
+      ...(exitGate.requireVerifiedEvidence === true ? { requireVerifiedEvidence: true } : {}),
+      ...(Array.isArray(exitGate.requiredArtifactKeys) && exitGate.requiredArtifactKeys.length > 0
+        ? { requiredArtifactKeys: exitGate.requiredArtifactKeys }
+        : {}),
+    };
+  }
+  return Object.keys(projected).length > 0 ? projected : undefined;
+}
+
+function compactBotRun(value: unknown): Record<string, unknown> | undefined {
+  const run = asRecord(value);
+  if (!run || typeof run.runId !== 'string') return undefined;
+  const allowedPaths = Array.isArray(run.allowedPaths)
+    ? run.allowedPaths.filter((item): item is string => typeof item === 'string').slice(0, 12)
+    : undefined;
+  return {
+    runId: run.runId,
+    ...(typeof run.botId === 'string' ? { botId: run.botId } : {}),
+    ...(typeof run.repoId === 'string' ? { repoId: run.repoId } : {}),
+    ...(typeof run.status === 'string' ? { status: run.status } : {}),
+    ...(typeof run.activePhaseIndex === 'number' ? { activePhaseIndex: run.activePhaseIndex } : {}),
+    ...(run.activeRequirementId !== undefined ? { activeRequirementId: run.activeRequirementId } : {}),
+    ...(typeof run.focusTag === 'string' ? { focusTag: run.focusTag } : {}),
+    ...(typeof run.totalTurns === 'number' ? { totalTurns: run.totalTurns } : {}),
+    ...(typeof run.phaseTurns === 'number' ? { phaseTurns: run.phaseTurns } : {}),
+    ...(typeof run.blockedReason === 'string' ? { blockedReason: run.blockedReason } : {}),
+    ...(typeof run.outcome === 'string' ? { outcome: run.outcome } : {}),
+    ...(typeof run.updatedAt === 'string' ? { updatedAt: run.updatedAt } : {}),
+    ...(allowedPaths && allowedPaths.length > 0 ? { allowedPaths } : {}),
+  };
+}
+
+function compactBotControlProjection(
+  structuredContent: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const projection: Record<string, unknown> = {};
+  if (Array.isArray(structuredContent.runs)) {
+    const runs = structuredContent.runs
+      .map((entry) => compactBotRun(entry))
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry))
+      .slice(0, 20);
+    if (runs.length > 0) {
+      projection.runs = runs;
+      projection.runCount = structuredContent.runs.length;
+    }
+  }
+  const run = compactBotRun(structuredContent.run);
+  if (run) projection.run = run;
+  const activePhase = compactBotPhase(structuredContent.activePhase ?? structuredContent.phase);
+  if (activePhase) projection.activePhase = activePhase;
+  const nextPhase = compactBotPhase(structuredContent.nextPhase);
+  if (nextPhase) projection.nextPhase = nextPhase;
+  if (typeof structuredContent.botId === 'string') projection.botId = structuredContent.botId;
+  if (typeof structuredContent.phaseId === 'string') projection.phaseId = structuredContent.phaseId;
+  if (typeof structuredContent.writePolicy === 'string') projection.writePolicy = structuredContent.writePolicy;
+  if (typeof structuredContent.shouldShift === 'boolean') projection.shouldShift = structuredContent.shouldShift;
+  if (typeof structuredContent.shiftReason === 'string') projection.shiftReason = structuredContent.shiftReason;
+  if (typeof structuredContent.directive === 'string') {
+    projection.directive = excerptUtf8HeadTail(structuredContent.directive, 1200);
+  }
+  if (Array.isArray(structuredContent.reasons) && structuredContent.reasons.length > 0) {
+    projection.reasons = structuredContent.reasons.slice(0, 12);
+  }
+  if (Array.isArray(structuredContent.warnings) && structuredContent.warnings.length > 0) {
+    projection.warnings = structuredContent.warnings.slice(0, 12);
+  }
+  const bot = asRecord(structuredContent.bot);
+  if (bot && typeof bot.botId === 'string') {
+    const cadence = asRecord(bot.cadencePolicy);
+    const phases = Array.isArray(cadence?.phases)
+      ? cadence.phases
+          .map((p) => {
+            const rec = asRecord(p);
+            if (!rec || typeof rec.id !== 'string') return undefined;
+            const wp = typeof rec.writePolicy === 'string' ? rec.writePolicy : 'scoped';
+            return `${rec.id}(${wp})`;
+          })
+          .filter((p): p is string => Boolean(p))
+      : undefined;
+    projection.bot = {
+      botId: bot.botId,
+      ...(typeof bot.name === 'string' ? { name: bot.name } : {}),
+      ...(phases && phases.length > 0 ? { phases } : {}),
+    };
+  }
+  return Object.keys(projection).length > 0 ? projection : undefined;
+}
+
 function compactTruncatedProjection(
   structuredContent: Record<string, unknown>,
   maxExcerptBytes: number,
@@ -181,6 +282,8 @@ function compactTruncatedProjection(
   }
   const pluginInventory = compactPluginInventory(structuredContent);
   if (pluginInventory) return pluginInventory;
+  const botControl = compactBotControlProjection(structuredContent);
+  if (botControl) return botControl;
   const boundedText = compactBoundedTextProjection(structuredContent, maxExcerptBytes);
   if (boundedText) return boundedText;
   return {};

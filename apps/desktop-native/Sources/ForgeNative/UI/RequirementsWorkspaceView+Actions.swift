@@ -16,7 +16,7 @@ struct TaskWorkspaceSnapshot {
 /// Scope projection and mutation helpers for RequirementsWorkspaceView,
 /// extracted to keep each UI file concise and under the 500-line governance cap.
 extension RequirementsWorkspaceView {
-  var scopeLabel: String {
+  func scopeLabel(for scope: TaskScope) -> String {
     switch scope {
     case .allTasks: return L10n.t("activityCorner.allTasks")
     case .standalone: return L10n.t("requirements.action.standaloneTask")
@@ -51,7 +51,7 @@ extension RequirementsWorkspaceView {
     return options
   }
 
-  func computeScopeItems() -> [RequirementDisplayItem] {
+  func computeScopeItems(scope: TaskScope) -> [RequirementDisplayItem] {
     switch scope {
     case .allTasks:
       return model.globalActivityItems.map(displayItem(from:))
@@ -78,8 +78,12 @@ extension RequirementsWorkspaceView {
   }
 
   /// Single-pass projection avoiding repeated O(N) rebuilds per SwiftUI body evaluation.
-  func computeWorkspaceSnapshot(query rawQuery: String) -> TaskWorkspaceSnapshot {
-    let allItems = computeScopeItems()
+  func computeWorkspaceSnapshot(
+    scope: TaskScope,
+    statusFilter: TaskWorkspaceFilter,
+    query rawQuery: String
+  ) -> TaskWorkspaceSnapshot {
+    let allItems = computeScopeItems(scope: scope)
     let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     var counts: [TaskWorkspaceFilter: Int] = [.all: allItems.count]
     var filtered: [RequirementDisplayItem] = []
@@ -120,7 +124,7 @@ extension RequirementsWorkspaceView {
     )
   }
 
-  var defaultCreateProjectId: String? {
+  func defaultCreateProjectId(scope: TaskScope) -> String? {
     if case .project(let pid, _, _) = scope { return pid }
     return nil
   }
@@ -189,35 +193,46 @@ extension RequirementsWorkspaceView {
     }
   }
 
-  func selectProjectScope(projectId: String, repoId: String?, label: String) {
-    scope = .project(projectId: projectId, repoId: repoId, label: label)
+  func selectProjectScope(
+    projectId: String,
+    repoId: String?,
+    label: String,
+    scope: Binding<TaskScope>,
+    loadingProjectScope: Binding<Bool>
+  ) {
+    scope.wrappedValue = .project(projectId: projectId, repoId: repoId, label: label)
     guard let repoId else { return }
-    loadingProjectScope = true
+    loadingProjectScope.wrappedValue = true
     model.openProject(repoId)
     Task {
       await model.loadPage()
       await model.refreshPlanningAutopilotStatuses()
-      loadingProjectScope = false
+      loadingProjectScope.wrappedValue = false
     }
   }
 
-  func loadDetailForSelection(_ requirementId: String) {
-    detailLoading = true
-    detailError = nil
+  func loadDetailForSelection(
+    _ requirementId: String,
+    selectedDetail: Binding<RequirementRecordDetail?>,
+    detailLoading: Binding<Bool>,
+    detailError: Binding<String?>
+  ) {
+    detailLoading.wrappedValue = true
+    detailError.wrappedValue = nil
     Task {
       do {
         let fetched = try await model.readGlobalRequirementDetail(requirementId)
         if selectedTaskId == requirementId {
-          selectedDetail = fetched
-          detailError = nil
+          selectedDetail.wrappedValue = fetched
+          detailError.wrappedValue = nil
         }
       } catch {
         if selectedTaskId == requirementId {
-          detailError = error.localizedDescription
+          detailError.wrappedValue = error.localizedDescription
         }
       }
       if selectedTaskId == requirementId {
-        detailLoading = false
+        detailLoading.wrappedValue = false
       }
     }
   }
@@ -231,7 +246,7 @@ extension RequirementsWorkspaceView {
     let title = detail?.title ?? item.record.title
     let assistantPrompt: String = {
       if let req = pendingRequest {
-        return L10n.t("task.decision.botPromptWithRequest", req.title, req.summary.isEmpty ? req.actionRequired : req.summary)
+        return L10n.t("task.decision.botPromptWithRequest", req.title, req.summary.isEmpty ? req.localizedActionRequired : req.summary)
       }
       let summaryCandidate: String = {
         if let blocker = activity.blocker?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -259,7 +274,12 @@ extension RequirementsWorkspaceView {
     )
   }
 
-  func triggerRowPrimaryAction(item: RequirementDisplayItem, activity: DetaillessActivityItem) {
+  func triggerRowPrimaryAction(
+    item: RequirementDisplayItem,
+    activity: DetaillessActivityItem,
+    selectedDetail: RequirementRecordDetail?,
+    onRefreshScope: @escaping () -> Void
+  ) {
     let plan = TaskActionPlan.forDimensions(activity.dimensions)
     switch plan.primary.kind {
     case .handleDecision:
@@ -279,7 +299,7 @@ extension RequirementsWorkspaceView {
     case .viewProgress, .reviewDeliverables:
       selectedTaskId = item.id
     case .verifyStatus:
-      refreshCurrentScope()
+      onRefreshScope()
     default:
       onContinueInBot(L10n.t("requirements.action.continueTask", "\(item.record.title)", "\(activity.taskRef)"))
     }
@@ -287,7 +307,8 @@ extension RequirementsWorkspaceView {
 
   func submitCreateTask(
     projectId: String?, repoId: String?, title: String, outcome: String,
-    criteria: [String], priority: String
+    criteria: [String], priority: String,
+    onRefreshScope: () -> Void
   ) async -> String? {
     if projectId == nil {
       let createdId = await model.createStandaloneRequirement(
@@ -311,7 +332,7 @@ extension RequirementsWorkspaceView {
       title: title, outcome: outcome, acceptanceCriteria: criteria, priority: priority
     )
     if let createdId {
-      refreshCurrentScope()
+      onRefreshScope()
       selectedTaskId = createdId
       return nil
     }
@@ -320,7 +341,9 @@ extension RequirementsWorkspaceView {
 
   func submitRevision(
     item: RequirementDisplayItem, rev: Int, title: String, outcome: String,
-    criteria: [String], priority: String?, remaining: [String]?
+    criteria: [String], priority: String?, remaining: [String]?,
+    scope: TaskScope,
+    onRefreshScope: () -> Void
   ) async -> String? {
     if item.activity?.isStandalone == true && item.record.repositoryId == nil {
       let ok = await model.reviseStandaloneRequirement(
@@ -329,13 +352,13 @@ extension RequirementsWorkspaceView {
       )
       return ok ? nil : (model.error ?? L10n.t("requirements.action.updateFailed"))
     }
-    await ensureProjectContext(for: item)
+    await ensureProjectContext(for: item, scope: scope)
     let ok = await model.reviseRequirement(
       id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome,
       acceptanceCriteria: criteria, priority: priority, remainingWork: remaining
     )
     if ok {
-      refreshCurrentScope()
+      onRefreshScope()
       return nil
     }
     return model.error ?? L10n.t("requirements.action.updateFailed")
@@ -343,7 +366,9 @@ extension RequirementsWorkspaceView {
 
   func submitTransition(
     item: RequirementDisplayItem, rev: Int, title: String, outcome: String,
-    criteria: [String], state: String, refs: [String]?, remaining: [String]?
+    criteria: [String], state: String, refs: [String]?, remaining: [String]?,
+    scope: TaskScope,
+    onRefreshScope: () -> Void
   ) async -> String? {
     if item.activity?.isStandalone == true && item.record.repositoryId == nil {
       let ok = await model.reviseStandaloneRequirement(
@@ -353,20 +378,20 @@ extension RequirementsWorkspaceView {
       )
       return ok ? nil : (model.error ?? L10n.t("requirements.action.statusUpdateFailed"))
     }
-    await ensureProjectContext(for: item)
+    await ensureProjectContext(for: item, scope: scope)
     let ok = await model.transitionRequirement(
       id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome,
       acceptanceCriteria: criteria, state: state, acceptedEvidenceRefs: refs,
       remainingWork: remaining
     )
     if ok {
-      refreshCurrentScope()
+      onRefreshScope()
       return nil
     }
     return model.error ?? L10n.t("requirements.action.statusUpdateFailed")
   }
 
-  func ensureProjectContext(for item: RequirementDisplayItem) async {
+  func ensureProjectContext(for item: RequirementDisplayItem, scope: TaskScope) async {
     let targetRepoId: String? = {
       if let rid = item.record.repositoryId, !rid.isEmpty { return rid }
       if case .project(_, let rid, _) = scope { return rid }
@@ -381,7 +406,11 @@ extension RequirementsWorkspaceView {
     }
   }
 
-  func refreshCurrentScope() {
+  func refreshCurrentScope(
+    scope: TaskScope,
+    statusFilter: TaskWorkspaceFilter,
+    debouncedSearchQuery: String
+  ) {
     let filterKey = statusFilter.rawValue
     let query = debouncedSearchQuery
     Task {

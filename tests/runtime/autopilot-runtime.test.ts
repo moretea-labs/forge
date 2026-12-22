@@ -236,7 +236,8 @@ describe('Requirement Autopilot',() => {
     let processId='';
     await runAutopilotLoop(fx.controllerHome,fx.repository.repoId,'REQ-AUTO',new AbortController().signal,{
       toolDefinitions:executeCommandDefinition,validateAuthorization:()=>({ok:true}),
-      executeTool:async()=>{
+      executeTool:async(name)=>{
+        if (name !== 'execute_command') return { ok: true };
         invoked+=1;
         const started=await startLightweightRepositoryCommand({
           controllerHome:fx.controllerHome,repository:fx.repository,
@@ -324,7 +325,7 @@ describe('Requirement Autopilot',() => {
     let recoveryRounds=0;
     await runAutopilotLoop(fx.controllerHome,fx.repository.repoId,'REQ-AUTO',new AbortController().signal,{
       toolDefinitions:executeCommandDefinition,validateAuthorization:()=>({ok:true}),
-      executeTool:async()=>{ invoked+=1; throw new Error('MUST_NOT_REPLAY_PREVIOUS_COMMAND'); },
+      executeTool:async(name)=>{ if (name !== 'execute_command') return { ok: true }; invoked+=1; throw new Error('MUST_NOT_REPLAY_PREVIOUS_COMMAND'); },
       modelRound:async(input)=>{
         recoveryRounds+=1;
         const messages=input.body.messages as Array<{role:string;content?:string}>;
@@ -446,7 +447,7 @@ describe('Requirement Autopilot',() => {
           },
         }]}}],usage:{prompt_tokens:100,completion_tokens:30,total_tokens:130}};
       },
-      executeTool:async()=>{toolCalls+=1;throw new Error('MUST_NOT_REPLAY_PREVIOUS_COMMAND');},
+      executeTool:async(name)=>{ if (name !== 'execute_command') return { ok: true }; toolCalls+=1;throw new Error('MUST_NOT_REPLAY_PREVIOUS_COMMAND');},
     });
     const completed=readAutopilotRun(fx.controllerHome,fx.repository.repoId,'REQ-AUTO')?.value;
     expect(toolCalls).toBe(1);
@@ -641,7 +642,7 @@ describe('Requirement Autopilot',() => {
         endpoint:'https://example.invalid/v1',
         protocol:'chat_completions',
         model:'fixture-model',
-        maxTurns:8,
+        maxTurns:12,
         maxToolCalls:12,
         maxTotalTokens:20_000,
       },
@@ -665,7 +666,7 @@ describe('Requirement Autopilot',() => {
         modelRound:async(input)=>{
           observedBodies.push(input.body);
           round+=1;
-          const decision=round >= 5;
+          const decision=round >= 9;
           return {
             choices:[{message:{
               role:'assistant',
@@ -692,7 +693,8 @@ describe('Requirement Autopilot',() => {
     expect(system).not.toContain('progress-secret-marker');
     expect(system).not.toContain('accepted-evidence-marker');
     const finalMessages=observedBodies.at(-1)?.messages as Array<Record<string,unknown>>;
-    expect(finalMessages.length).toBeLessThanOrEqual(7);
+    expect(finalMessages.length).toBeLessThanOrEqual(15);
+    expect(String(finalMessages[2]?.content ?? '')).toContain('Earlier repository exploration was compacted');
     const toolContents=finalMessages.filter((message)=>message.role==='tool').map((message)=>String(message.content ?? ''));
     expect(toolContents.every((content)=>content.length <= 6_000)).toBe(true);
   });
@@ -728,7 +730,8 @@ describe('Requirement Autopilot',() => {
       {
         toolDefinitions:executeCommandDefinition,
         validateAuthorization:()=>({ok:true}),
-        executeTool:async(_name,args)=>{
+        executeTool:async(name,args)=>{
+          if (name !== 'execute_command') return { ok: true };
           observedCommands.push(args.command);
           return {ok:true};
         },
@@ -1385,7 +1388,7 @@ describe('Requirement Autopilot',() => {
       {
         apiKey:'test',
         toolDefinitions:executeCommandDefinition,
-        executeTool:async()=>{ executorCalls += 1; return {ok:true}; },
+        executeTool:async(name)=>{ if (name !== 'execute_command') return { ok: true }; executorCalls += 1; return {ok:true}; },
         validateAuthorization:()=>({ok:true}),
         fetchImpl:async()=>{
           fetchCount += 1;

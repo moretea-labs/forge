@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+
 const SQLITE_BUSY_ERRCODES = new Set([5, 6, 261, 517, 773]);
 const SQLITE_BUSY_CODES = new Set([
   'SQLITE_BUSY',
@@ -32,9 +34,11 @@ export function sqliteBusyError(path: string, error: unknown): ControlPlaneSqlit
   return new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_BUSY', `CONTROL_PLANE_SQLITE_BUSY: ${path}: ${message}`);
 }
 
+const moduleRequire = createRequire(import.meta.url);
+
 function sqliteConstructor(): new (path: string) => any {
   const runtimeModule = process.versions.bun ? 'bun:sqlite' : 'node:sqlite';
-  const sqlite = require(runtimeModule) as any;
+  const sqlite = moduleRequire(runtimeModule) as any;
   const Constructor = sqlite.Database ?? sqlite.DatabaseSync;
   if (!Constructor)
     throw new ControlPlaneSqliteError(

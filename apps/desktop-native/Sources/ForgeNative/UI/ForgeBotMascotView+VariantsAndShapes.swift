@@ -3,7 +3,7 @@ import SwiftUI
 extension ForgeBotMascotView {
   // MARK: - 8. Orbit Atom (Dual Tilted Cyan-Mint Electron Orbits + Luminous Core)
 
-  var orbitAtomBody: some View {
+  func orbitAtomBody(breathing: Bool, rotating: Bool) -> some View {
     let colors = ForgeBotMascotStyle.orbitAtom.signatureColors
     return ZStack {
       Circle()
@@ -70,7 +70,7 @@ extension ForgeBotMascotView {
 
   // MARK: - 9. Cloud Sprite (Soft Floating Periwinkle Cloud with Rosy Cheeks)
 
-  var cloudSpriteBody: some View {
+  func cloudSpriteBody(breathing: Bool, blinking: Bool) -> some View {
     let colors = ForgeBotMascotStyle.cloudSprite.signatureColors
     let faceInk = ForgeColorSpec(hex: 0x1E2540, alpha: 0.90).color
     return ZStack {
@@ -132,7 +132,7 @@ extension ForgeBotMascotView {
 
   // MARK: - 10. Flame Core (Forge Spirit Flame with Inner Glow & Rising Spark)
 
-  var flameCoreBody: some View {
+  func flameCoreBody(breathing: Bool, blinking: Bool) -> some View {
     let colors = ForgeBotMascotStyle.flameCore.signatureColors
     let emberInk = ForgeColorSpec(hex: 0x2B110A, alpha: 0.92).color
     return ZStack {

@@ -372,6 +372,25 @@ struct UserRequestDetail: Identifiable, Equatable {
     kind == "user_decision_request" && actionRequired == "product_decision"
       && !requestId.hasPrefix("subsystem:")
   }
+
+  var localizedActionRequired: String {
+    switch actionRequired.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "grant_permission":
+      return L10n.t("userRequest.actionRequired.grantPermission")
+    case "login":
+      return L10n.t("userRequest.actionRequired.login")
+    case "confirm_destructive":
+      return L10n.t("userRequest.actionRequired.confirmDestructive")
+    case "product_decision":
+      return L10n.t("userRequest.actionRequired.productDecision")
+    case "approve_scope":
+      return L10n.t("userRequest.actionRequired.approveScope")
+    case "authorize_run":
+      return L10n.t("userRequest.actionRequired.authorizeRun")
+    default:
+      return actionRequired
+    }
+  }
 }
 
 struct NativeNavigationEntry: Equatable {

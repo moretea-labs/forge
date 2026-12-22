@@ -141,7 +141,7 @@ test('explicit Codex selection never silently becomes the first API profile', ()
   }
 });
 
-test('managed credential selection reports unsupported transport rather than substituting a legacy key', () => {
+test('managed credential selection resolves credentialRef instead of rejecting transport', () => {
   const home = fixtureHome();
   try {
     const dir = join(home, 'Library', 'Application Support', 'com.moretea.forge.desktop');
@@ -164,7 +164,8 @@ test('managed credential selection reports unsupported transport rather than sub
     );
     const result = autopilotProviderReadiness(undefined, home, {});
     expect(result.ready).toBe(false);
-    expect(result.blocker).toBe('managed_credential_transport_unsupported');
+    expect(result.blocker).toBe('endpoint_credential_missing');
+    expect(result.profile?.credentialRef).toBe('cred_fixture');
     expect(result.profile?.model).toBe('model');
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -193,6 +194,37 @@ test('pinned Run readiness uses the original endpoint, not the current default',
     expect(result.ready).toBe(false);
     expect(result.profile?.model).toBe('original');
     expect(result.blocker).toBe('endpoint_credential_missing');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('authOptional and private LAN profiles are ready without mandatory API key', () => {
+  const home = fixtureHome();
+  try {
+    const dir = join(home, 'Library', 'Application Support', 'com.moretea.forge.desktop');
+    mkdirSync(dir, { recursive: true });
+    const lanEndpoint = 'http://' + '192.168.1.20:11434/v1';
+    writeFileSync(
+      join(dir, 'local-api.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        defaultProvider: 'api:lan',
+        apiProfiles: [
+          {
+            id: 'lan',
+            endpoint: lanEndpoint,
+            model: 'qwen2.5-coder:14b',
+            apiProtocol: 'openai',
+            authOptional: true,
+          },
+        ],
+      }),
+    );
+    const result = autopilotProviderReadiness(undefined, home, {});
+    expect(result.ready).toBe(true);
+    expect(result.credentialSource).toBe('optional-auth');
+    expect(result.profile?.endpoint).toBe(lanEndpoint);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

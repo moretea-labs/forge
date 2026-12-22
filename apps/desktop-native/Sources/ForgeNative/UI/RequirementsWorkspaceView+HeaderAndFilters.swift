@@ -1,33 +1,37 @@
 import SwiftUI
 
 extension RequirementsWorkspaceView {
-  var scopePickerMenu: some View {
+  func scopePickerMenu(
+    scope: Binding<TaskScope>,
+    onSelectProjectScope: @escaping (_ projectId: String, _ repoId: String?, _ label: String) -> Void,
+    onRefreshScope: @escaping () -> Void
+  ) -> some View {
     ForgeFlatMenuTrigger(
       systemName: "folder",
       helpText: L10n.t("requirements.filter.switchScope"),
-      title: scopeLabel
+      title: scopeLabel(for: scope.wrappedValue)
     ) {
       Button {
-        scope = .allTasks
-        refreshCurrentScope()
+        scope.wrappedValue = .allTasks
+        onRefreshScope()
       } label: {
-        Text(scope == .allTasks ? L10n.t("requirements.filter.allTasksChecked") : L10n.t("activityCorner.allTasks"))
+        Text(scope.wrappedValue == .allTasks ? L10n.t("requirements.filter.allTasksChecked") : L10n.t("activityCorner.allTasks"))
       }
       Button {
-        scope = .standalone
-        refreshCurrentScope()
+        scope.wrappedValue = .standalone
+        onRefreshScope()
       } label: {
-        Text(scope == .standalone ? L10n.t("requirements.filter.standaloneTasksChecked") : L10n.t("requirements.action.standaloneTask"))
+        Text(scope.wrappedValue == .standalone ? L10n.t("requirements.filter.standaloneTasksChecked") : L10n.t("requirements.action.standaloneTask"))
       }
       if !projectOptions.isEmpty {
         Divider()
         ForEach(projectOptions) { option in
           let isSelected: Bool = {
-            if case .project(let pid, _, _) = scope { return pid == option.id }
+            if case .project(let pid, _, _) = scope.wrappedValue { return pid == option.id }
             return false
           }()
           Button {
-            selectProjectScope(projectId: option.id, repoId: option.repoId, label: option.label)
+            onSelectProjectScope(option.id, option.repoId, option.label)
           } label: {
             Text(isSelected ? "✓ \(option.label)" : option.label)
           }
@@ -36,12 +40,17 @@ extension RequirementsWorkspaceView {
     }
   }
 
-  func filterRow(counts: [TaskWorkspaceFilter: Int]) -> some View {
+  func filterRow(
+    counts: [TaskWorkspaceFilter: Int],
+    scope: TaskScope,
+    debouncedSearchQuery: String,
+    statusFilter: Binding<TaskWorkspaceFilter>
+  ) -> some View {
     let useGlobalCounts = scope == .allTasks && debouncedSearchQuery.isEmpty
     return HStack(spacing: 10) {
       ForgeInlineTabBar(
         options: TaskWorkspaceFilter.allCases,
-        selection: $statusFilter,
+        selection: statusFilter,
         title: { filter in
           switch filter {
           case .needsMe, .running:
@@ -75,24 +84,31 @@ extension RequirementsWorkspaceView {
   }
 
   @ViewBuilder
-  func emptyStateView(hasAnyInScope: Bool) -> some View {
+  func emptyStateView(
+    hasAnyInScope: Bool,
+    scope: TaskScope,
+    statusFilter: Binding<TaskWorkspaceFilter>,
+    searchQuery: Binding<String>,
+    createSheetShown: Binding<Bool>,
+    onRefreshScope: @escaping () -> Void
+  ) -> some View {
     if activeErrorMessage != nil && !hasAnyInScope {
       ForgeTruthfulEmptyStateView(
         icon: .alertTriangle,
         title: L10n.t("requirements.filter.loadListFailed"),
         message: L10n.t("requirements.filter.retryConnectionHint"),
         primaryActionTitle: L10n.t("task.action.retry"),
-        primaryAction: { refreshCurrentScope() }
+        primaryAction: { onRefreshScope() }
       )
-    } else if hasAnyInScope && (statusFilter != .all || !searchQuery.isEmpty) {
+    } else if hasAnyInScope && (statusFilter.wrappedValue != .all || !searchQuery.wrappedValue.isEmpty) {
       ForgeTruthfulEmptyStateView(
         icon: .search,
         title: L10n.t("requirements.filter.noMatchingTasks"),
         message: L10n.t("requirements.filter.clearOrChangeKeywords"),
         primaryActionTitle: L10n.t("requirements.filter.clearFilters"),
         primaryAction: {
-          statusFilter = .all
-          searchQuery = ""
+          statusFilter.wrappedValue = .all
+          searchQuery.wrappedValue = ""
         }
       )
     } else {
@@ -101,12 +117,15 @@ extension RequirementsWorkspaceView {
         title: scope == .standalone ? L10n.t("requirements.filter.noStandaloneTasks") : L10n.t("requirements.filter.noTasks"),
         message: L10n.t("requirements.filter.standaloneGoalHint"),
         primaryActionTitle: L10n.t("createRequirement.sheetTitle"),
-        primaryAction: { createSheetShown = true }
+        primaryAction: { createSheetShown.wrappedValue = true }
       )
     }
   }
 
-  func fullSizeTaskCanvas(snapshot: TaskWorkspaceSnapshot) -> some View {
+  func fullSizeTaskCanvas(
+    snapshot: TaskWorkspaceSnapshot,
+    canvasFocusRequirementId: Binding<String?>
+  ) -> some View {
     let sourceRecords: [ForgeRecord] = {
       var byId: [String: ForgeRecord] = [:]
       for item in snapshot.currentItems {
@@ -118,7 +137,7 @@ extension RequirementsWorkspaceView {
       for rec in model.records where rec.kind == .plan {
         byId[rec.recordId] = rec
       }
-      if let focusId = canvasFocusRequirementId, byId[focusId] == nil {
+      if let focusId = canvasFocusRequirementId.wrappedValue, byId[focusId] == nil {
         for rec in model.globalActivityRecords where rec.recordId == focusId {
           byId[rec.recordId] = rec
         }
@@ -140,8 +159,8 @@ extension RequirementsWorkspaceView {
     return RequirementSpatialCanvasView(
       records: sourceRecords,
       activityByRequirementId: activityByReq,
-      focusRequirementId: canvasFocusRequirementId,
-      onClearFocus: { canvasFocusRequirementId = nil },
+      focusRequirementId: canvasFocusRequirementId.wrappedValue,
+      onClearFocus: { canvasFocusRequirementId.wrappedValue = nil },
       statusResolver: statusFromRecord,
       onInspect: { picked in
         selectedTaskId = picked.id
@@ -158,7 +177,10 @@ extension RequirementsWorkspaceView {
     )
   }
 
-  func taskTreeCanvasSheet(for focusItem: RequirementDisplayItem) -> some View {
+  func taskTreeCanvasSheet(
+    for focusItem: RequirementDisplayItem,
+    canvasFocusItem: Binding<RequirementDisplayItem?>
+  ) -> some View {
     let sourceRecords: [ForgeRecord] = {
       var byId: [String: ForgeRecord] = [:]
       for rec in model.globalActivityRecords { byId[rec.recordId] = rec }
@@ -186,7 +208,7 @@ extension RequirementsWorkspaceView {
         ForgeMetaBadge(text: L10n.t("requirements.filter.taskDependencyTree"), tone: .neutral)
         Spacer()
         Button(L10n.t("botComposerRouting.close")) {
-          canvasFocusItem = nil
+          canvasFocusItem.wrappedValue = nil
         }
         .buttonStyle(.forgeSecondary(size: .sm))
         .keyboardShortcut(.cancelAction)
@@ -203,14 +225,14 @@ extension RequirementsWorkspaceView {
         statusResolver: statusFromRecord,
         onInspect: { picked in
           selectedTaskId = picked.id
-          canvasFocusItem = nil
+          canvasFocusItem.wrappedValue = nil
         },
         onOpenActivity: { activityId in
-          canvasFocusItem = nil
+          canvasFocusItem.wrappedValue = nil
           ForgeWindowRouter.shared.openActivityPanel(itemId: activityId)
         },
         onContinueInBot: { picked in
-          canvasFocusItem = nil
+          canvasFocusItem.wrappedValue = nil
           onContinueInBot(
             L10n.t("requirements.action.continueTask", "\(picked.record.title)", "\(picked.activity?.taskRef ?? picked.record.recordId)")
           )

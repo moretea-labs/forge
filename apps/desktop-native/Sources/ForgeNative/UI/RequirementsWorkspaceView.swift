@@ -36,22 +36,21 @@ struct RequirementsWorkspaceView: View {
     self.onSummonBot = onSummonBot
   }
 
-  @State var scope: TaskScope = .allTasks
-  @State var searchQuery = ""
-  @State var debouncedSearchQuery = ""
-  @State var statusFilter: TaskWorkspaceFilter = .all
+  @State private var scope: TaskScope = .allTasks
+  @State private var searchQuery = ""
+  @State private var debouncedSearchQuery = ""
+  @State private var statusFilter: TaskWorkspaceFilter = .all
   @SceneStorage("forge.v4.requirementsViewMode") var viewModeRaw: String =
     RequirementViewMode.tree.rawValue
-  @State var selectedDetail: RequirementRecordDetail?
-  @State var detailLoading = false
-  @State var detailError: String?
-  @State var editingRequirement: RequirementDisplayItem?
-  @State var canvasFocusItem: RequirementDisplayItem?
-  @State var canvasFocusRequirementId: String?
-  @State var collapsedNodeIds: Set<String> = []
-  @State var createSheetShown = false
-  @State var cleanupSheetShown = false
-  @State var loadingProjectScope = false
+  @State private var selectedDetail: RequirementRecordDetail?
+  @State private var detailLoading = false
+  @State private var detailError: String?
+  @State private var editingRequirement: RequirementDisplayItem?
+  @State private var canvasFocusItem: RequirementDisplayItem?
+  @State private var canvasFocusRequirementId: String?
+  @State private var createSheetShown = false
+  @State private var cleanupSheetShown = false
+  @State private var loadingProjectScope = false
   @Environment(\.forgeTheme) var theme
 
   var viewMode: RequirementViewMode {
@@ -99,8 +98,25 @@ struct RequirementsWorkspaceView: View {
     }
   }
 
+  private func refreshScope() {
+    refreshCurrentScope(scope: scope, statusFilter: statusFilter, debouncedSearchQuery: debouncedSearchQuery)
+  }
+
+  private func loadDetail(_ requirementId: String) {
+    loadDetailForSelection(
+      requirementId,
+      selectedDetail: $selectedDetail,
+      detailLoading: $detailLoading,
+      detailError: $detailError
+    )
+  }
+
   var body: some View {
-    let snapshot = computeWorkspaceSnapshot(query: debouncedSearchQuery)
+    let snapshot = computeWorkspaceSnapshot(
+      scope: scope,
+      statusFilter: statusFilter,
+      query: debouncedSearchQuery
+    )
     let firstLoad = isInitialLoading(allScopeItemsEmpty: snapshot.allScopeItems.isEmpty)
     let totalCount = Self.resolveHeaderCount(
       scope: scope,
@@ -116,7 +132,19 @@ struct RequirementsWorkspaceView: View {
       showHeaderDivider: true,
       leadingExtra: {
         HStack(spacing: 8) {
-          scopePickerMenu
+          scopePickerMenu(
+            scope: $scope,
+            onSelectProjectScope: { projectId, repoId, label in
+              selectProjectScope(
+                projectId: projectId,
+                repoId: repoId,
+                label: label,
+                scope: $scope,
+                loadingProjectScope: $loadingProjectScope
+              )
+            },
+            onRefreshScope: refreshScope
+          )
           if case .project(let projectId, let repoId, let label) = scope {
             let openItems = snapshot.allScopeItems.filter {
               $0.status != .delivered && $0.status != .cancelled
@@ -169,7 +197,7 @@ struct RequirementsWorkspaceView: View {
             helpText: L10n.t("requirements.refreshTaskList"),
             isLoading: globalActivityStore.loading || loadingProjectScope
           ) {
-            refreshCurrentScope()
+            refreshScope()
           }
         }
       }
@@ -178,7 +206,12 @@ struct RequirementsWorkspaceView: View {
         let isWide = proxy.size.width >= 820
         if viewMode == .canvas {
           VStack(alignment: .leading, spacing: 12) {
-            filterRow(counts: snapshot.filterCounts)
+            filterRow(
+              counts: snapshot.filterCounts,
+              scope: scope,
+              debouncedSearchQuery: debouncedSearchQuery,
+              statusFilter: $statusFilter
+            )
               .padding(.horizontal, 24)
               .padding(.top, 14)
             DataLoadStatusBanner(
@@ -187,7 +220,7 @@ struct RequirementsWorkspaceView: View {
               errorMessage: activeErrorMessage,
               lastLoadedAt: globalActivityStore.lastLoadedAt,
               resourceLabel: L10n.t("requirements.taskProgress"),
-              onRetry: { refreshCurrentScope() },
+              onRetry: { refreshScope() },
               onInspectConnection: { ForgeWindowRouter.shared.send(.openSettingsTab(.runtime)) }
             )
             .padding(.horizontal, 24)
@@ -195,10 +228,17 @@ struct RequirementsWorkspaceView: View {
               ForgeTruthfulLoadingView(title: L10n.t("requirements.loadingTasks"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if snapshot.currentItems.isEmpty {
-              emptyStateView(hasAnyInScope: !snapshot.allScopeItems.isEmpty)
+              emptyStateView(
+                hasAnyInScope: !snapshot.allScopeItems.isEmpty,
+                scope: scope,
+                statusFilter: $statusFilter,
+                searchQuery: $searchQuery,
+                createSheetShown: $createSheetShown,
+                onRefreshScope: refreshScope
+              )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-              fullSizeTaskCanvas(snapshot: snapshot)
+              fullSizeTaskCanvas(snapshot: snapshot, canvasFocusRequirementId: $canvasFocusRequirementId)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -233,7 +273,7 @@ struct RequirementsWorkspaceView: View {
       async let requestsLoad: Void = model.loadUserRequests(includeAllProjects: true)
       _ = await (activityLoad, requestsLoad)
       if let currentId = selectedTaskId, selectedDetail?.requirementId != currentId {
-        loadDetailForSelection(currentId)
+        loadDetail(currentId)
       }
     }
     .task(id: searchQuery) {
@@ -246,14 +286,14 @@ struct RequirementsWorkspaceView: View {
       debouncedSearchQuery = searchQuery
     }
     .onChange(of: statusFilter) { _ in
-      refreshCurrentScope()
+      refreshScope()
     }
     .onChange(of: debouncedSearchQuery) { _ in
-      refreshCurrentScope()
+      refreshScope()
     }
     .onChange(of: selectedTaskId) { nextId in
       if let nextId {
-        loadDetailForSelection(nextId)
+        loadDetail(nextId)
       } else {
         selectedDetail = nil
         detailError = nil
@@ -272,34 +312,39 @@ struct RequirementsWorkspaceView: View {
         onRevise: { rev, title, outcome, criteria, priority, remaining in
           await submitRevision(
             item: item, rev: rev, title: title, outcome: outcome,
-            criteria: criteria, priority: priority, remaining: remaining
+            criteria: criteria, priority: priority, remaining: remaining,
+            scope: scope,
+            onRefreshScope: refreshScope
           )
         },
         onTransition: { rev, title, outcome, criteria, state, refs, remaining in
           await submitTransition(
             item: item, rev: rev, title: title, outcome: outcome,
-            criteria: criteria, state: state, refs: refs, remaining: remaining
+            criteria: criteria, state: state, refs: refs, remaining: remaining,
+            scope: scope,
+            onRefreshScope: refreshScope
           )
         }
       )
     }
     .sheet(item: $canvasFocusItem) { focusItem in
-      taskTreeCanvasSheet(for: focusItem)
+      taskTreeCanvasSheet(for: focusItem, canvasFocusItem: $canvasFocusItem)
     }
     .sheet(isPresented: $cleanupSheetShown) {
       HistoryCleanupSheet {
-        refreshCurrentScope()
+        refreshScope()
       }
     }
     .sheet(isPresented: $createSheetShown) {
       CreateRequirementSheet(
         projectOptions: projectOptions,
-        initialProjectId: defaultCreateProjectId,
+        initialProjectId: defaultCreateProjectId(scope: scope),
         onDismiss: { createSheetShown = false },
         onSubmit: { projectId, repoId, title, outcome, criteria, priority in
           await submitCreateTask(
             projectId: projectId, repoId: repoId, title: title,
-            outcome: outcome, criteria: criteria, priority: priority
+            outcome: outcome, criteria: criteria, priority: priority,
+            onRefreshScope: refreshScope
           )
         }
       )
@@ -315,21 +360,33 @@ struct RequirementsWorkspaceView: View {
     let useFullWidth = isSplit || viewMode == .board
     return ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
-        filterRow(counts: snapshot.filterCounts)
+        filterRow(
+          counts: snapshot.filterCounts,
+          scope: scope,
+          debouncedSearchQuery: debouncedSearchQuery,
+          statusFilter: $statusFilter
+        )
         DataLoadStatusBanner(
           isLoading: globalActivityStore.loading || loadingProjectScope,
           hasCachedData: !snapshot.allScopeItems.isEmpty,
           errorMessage: activeErrorMessage,
           lastLoadedAt: globalActivityStore.lastLoadedAt,
           resourceLabel: L10n.t("requirements.taskProgress"),
-          onRetry: { refreshCurrentScope() },
+          onRetry: { refreshScope() },
           onInspectConnection: { ForgeWindowRouter.shared.send(.openSettingsTab(.runtime)) }
         )
 
         if isInitialLoading {
           ForgeTruthfulLoadingView(title: L10n.t("requirements.loadingTasks"))
         } else if snapshot.currentItems.isEmpty {
-          emptyStateView(hasAnyInScope: !snapshot.allScopeItems.isEmpty)
+          emptyStateView(
+            hasAnyInScope: !snapshot.allScopeItems.isEmpty,
+            scope: scope,
+            statusFilter: $statusFilter,
+            searchQuery: $searchQuery,
+            createSheetShown: $createSheetShown,
+            onRefreshScope: refreshScope
+          )
         } else {
           contentBody(currentItems: snapshot.currentItems, boardAvailableWidth: max(0, containerWidth - 40))
         }
@@ -356,7 +413,14 @@ struct RequirementsWorkspaceView: View {
             showProjectLabel: scope == .allTasks,
             onSelect: { selectedTaskId = item.id },
             onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: activity.id) },
-            onTriggerPrimary: { triggerRowPrimaryAction(item: item, activity: activity) }
+            onTriggerPrimary: {
+              triggerRowPrimaryAction(
+                item: item,
+                activity: activity,
+                selectedDetail: selectedDetail,
+                onRefreshScope: refreshScope
+              )
+            }
           )
           .equatable()
           .contextMenu {
@@ -366,7 +430,7 @@ struct RequirementsWorkspaceView: View {
                   Task {
                     if await model.unarchiveRequirement(item.id) {
                       if selectedTaskId == item.id { selectedTaskId = nil }
-                      refreshCurrentScope()
+                      refreshScope()
                     }
                   }
                 }
@@ -375,7 +439,7 @@ struct RequirementsWorkspaceView: View {
                   Task {
                     if await model.archiveRequirement(item.id) {
                       if selectedTaskId == item.id { selectedTaskId = nil }
-                      refreshCurrentScope()
+                      refreshScope()
                     }
                   }
                 }
@@ -385,7 +449,7 @@ struct RequirementsWorkspaceView: View {
                 Task {
                   if await model.deleteRequirement(item.id) {
                     if selectedTaskId == item.id { selectedTaskId = nil }
-                    refreshCurrentScope()
+                    refreshScope()
                   }
                 }
               }
@@ -449,7 +513,7 @@ struct RequirementsWorkspaceView: View {
       errorMessage: detailError,
       showBackButton: showBackButton,
       onBack: { selectedTaskId = nil },
-      onRefresh: { loadDetailForSelection(item.id) },
+      onRefresh: { loadDetail(item.id) },
       onOpenTreeCanvas: {
         canvasFocusRequirementId = item.id
         viewModeRaw = RequirementViewMode.canvas.rawValue
@@ -512,9 +576,11 @@ struct RequirementsWorkspaceView: View {
             criteria: detail.acceptanceCriteria,
             state: "completed",
             refs: refs,
-            remaining: clearRemaining ? [] : detail.remainingWork
+            remaining: clearRemaining ? [] : detail.remainingWork,
+            scope: scope,
+            onRefreshScope: refreshScope
           )
-          loadDetailForSelection(item.id)
+          loadDetail(item.id)
         }
       },
       onReopen: {
@@ -528,9 +594,11 @@ struct RequirementsWorkspaceView: View {
             criteria: detail.acceptanceCriteria,
             state: "open",
             refs: detail.acceptedEvidenceRefs,
-            remaining: detail.remainingWork
+            remaining: detail.remainingWork,
+            scope: scope,
+            onRefreshScope: refreshScope
           )
-          loadDetailForSelection(item.id)
+          loadDetail(item.id)
         }
       },
       isArchived: item.record.archivedAt != nil || selectedDetail?.archivedAt != nil,
@@ -538,7 +606,7 @@ struct RequirementsWorkspaceView: View {
         Task {
           if await model.archiveRequirement(item.id) {
             selectedTaskId = nil
-            refreshCurrentScope()
+            refreshScope()
           }
         }
       },
@@ -546,7 +614,7 @@ struct RequirementsWorkspaceView: View {
         Task {
           if await model.unarchiveRequirement(item.id) {
             selectedTaskId = nil
-            refreshCurrentScope()
+            refreshScope()
           }
         }
       },
@@ -554,7 +622,7 @@ struct RequirementsWorkspaceView: View {
         Task {
           if await model.deleteRequirement(item.id) {
             selectedTaskId = nil
-            refreshCurrentScope()
+            refreshScope()
           }
         }
       }

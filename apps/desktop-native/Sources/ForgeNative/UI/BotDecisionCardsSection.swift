@@ -156,7 +156,7 @@ struct BotDecisionCardsSection: View {
           id: req.requestId,
           title: req.title,
           projectName: nil,
-          summary: req.summary.isEmpty ? req.actionRequired : req.summary,
+          summary: req.summary.isEmpty ? req.localizedActionRequired : req.summary,
           requirementId: req.targetRequirementId,
           requestId: req.requestId
         )
@@ -270,7 +270,7 @@ struct BotDecisionCardsSection: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       if !req.actionRequired.isEmpty {
-        Text(isBotMode ? req.actionRequired : L10n.t("botDecisionCards.actionRequired", "\(req.actionRequired)"))
+        Text(isBotMode ? req.localizedActionRequired : L10n.t("botDecisionCards.actionRequired", "\(req.localizedActionRequired)"))
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.semantic.decision.color)
           .fixedSize(horizontal: false, vertical: true)
@@ -299,7 +299,7 @@ struct BotDecisionCardsSection: View {
               id: req.requestId,
               title: req.title,
               projectName: nil,
-              summary: req.summary.isEmpty ? req.actionRequired : req.summary,
+              summary: req.summary.isEmpty ? req.localizedActionRequired : req.summary,
               requirementId: req.targetRequirementId,
               requestId: req.requestId
             )

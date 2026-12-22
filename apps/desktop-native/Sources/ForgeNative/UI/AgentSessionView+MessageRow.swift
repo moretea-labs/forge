@@ -8,7 +8,8 @@ extension AgentSessionView {
   @ViewBuilder
   func messageRow(
     _ message: ChatMessage, activityItems: [DetaillessActivityItem],
-    activityByKey: [String: DetaillessActivityItem]
+    activityByKey: [String: DetaillessActivityItem],
+    copiedMessageId: Binding<String?>
   ) -> some View {
     if message.role == "user" {
       BotUserMessageRow(
@@ -132,13 +133,13 @@ extension AgentSessionView {
         }
 
         HStack(spacing: 8) {
-          Button(copiedMessageId == message.id ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("agentMessageRow.copy")) {
+          Button(copiedMessageId.wrappedValue == message.id ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("agentMessageRow.copy")) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(message.text, forType: .string)
-            copiedMessageId = message.id
+            copiedMessageId.wrappedValue = message.id
             Task {
               try? await Task.sleep(for: .seconds(1.5))
-              if copiedMessageId == message.id { copiedMessageId = nil }
+              if copiedMessageId.wrappedValue == message.id { copiedMessageId.wrappedValue = nil }
             }
           }
           .buttonStyle(.forgeGhost)
@@ -154,7 +155,7 @@ extension AgentSessionView {
           let metaParts: [String] = [
             message.modelUsed?.isEmpty == false ? message.modelUsed : nil,
             message.providerTiming?.compactLabel,
-            message.usage.map { "\($0.totalTokens) tokens" },
+            message.usage.map { "\(UsageAnalyticsEngine.formatCompact($0.totalTokens)) tokens" },
           ].compactMap { $0 }
           if !metaParts.isEmpty {
             Text(metaParts.joined(separator: " · "))

@@ -42,7 +42,8 @@ RULES = (
 )
 
 RE_GIANT_WORKSPACE = re.compile(r"@(?:ObservedObject|EnvironmentObject)\b[^\n]*\bNativeWorkspace\b")
-RE_ANIMATION = re.compile(r"\.animation\s*\(([^)\n]*)\)")
+RE_ANIMATION_OPEN = re.compile(r"\.animation\s*\(")
+RE_ANIMATION_BOUND = re.compile(r"\b(?:value|body)\s*:")
 RE_FOREACH_INDICES = re.compile(r"\bForEach\s*\([^)\n]*\.indices\b")
 RE_TASK_SPAWN = re.compile(r"\bTask\s*(?:\.detached)?\s*\{")
 RE_ACTION_CONTEXT = re.compile(
@@ -59,6 +60,45 @@ RE_TS_SYNC_SPAWN = re.compile(r"\b(?:execFileSync|execSync|spawnSync)\s*\(")
 def strip_comment(line: str) -> str:
     idx = line.find("//")
     return line[:idx] if idx >= 0 else line
+
+
+def extract_animation_args(lines: list[str], start_idx: int, col: int) -> str | None:
+    """Extract the full balanced argument list starting right after `.animation(`."""
+    depth = 1
+    in_string = False
+    escaped = False
+    parts: list[str] = []
+
+    for i in range(start_idx, len(lines)):
+        segment = strip_comment(lines[i])
+        if i == start_idx:
+            segment = segment[col:]
+        for ch in segment:
+            if in_string:
+                parts.append(ch)
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+                parts.append(ch)
+            elif ch == "(":
+                depth += 1
+                parts.append(ch)
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return "".join(parts)
+                parts.append(ch)
+            else:
+                parts.append(ch)
+        parts.append("\n")
+
+    return None
 
 
 def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
@@ -89,9 +129,11 @@ def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
         if RE_GIANT_WORKSPACE.search(line):
             findings.append(("GIANT_WORKSPACE_OBSERVE", lineno, line.strip()[:100]))
 
-        for m in RE_ANIMATION.finditer(line):
-            inner = m.group(1)
-            if "value:" not in inner and "body:" not in inner and inner.strip():
+        for m in RE_ANIMATION_OPEN.finditer(line):
+            inner = extract_animation_args(lines, idx, m.end())
+            if inner is None:
+                continue
+            if not RE_ANIMATION_BOUND.search(inner) and inner.strip():
                 findings.append(("UNBOUNDED_ANIMATION_MODIFIER", lineno, line.strip()[:100]))
 
         if RE_FOREACH_INDICES.search(line):

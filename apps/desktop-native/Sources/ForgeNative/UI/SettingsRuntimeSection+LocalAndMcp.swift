@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 extension SettingsRuntimeSection {
-  var localDatabaseSection: some View {
+  func localDatabaseSection(historyCleanupShown: Binding<Bool>) -> some View {
     ForgeOpenSection(
       L10n.t("settings.runtime.localDb.title"),
       subtitle: L10n.t("settings.runtime.localDb.directAccessDesc")
@@ -51,7 +51,7 @@ extension SettingsRuntimeSection {
 
       HStack(spacing: 8) {
         Button(L10n.t("settings.runtime.localDb.cleanHistoryButton")) {
-          historyCleanupShown = true
+          historyCleanupShown.wrappedValue = true
         }
         .buttonStyle(.forgePrimary)
 
@@ -64,7 +64,7 @@ extension SettingsRuntimeSection {
     }
   }
 
-  var mcpServiceSection: some View {
+  func mcpServiceSection(copiedEndpoint: Binding<Bool>) -> some View {
     let mcp = runtimeStore.mcpServiceStatus
     let isRunning = mcp?.running == true
     return ForgeOpenSection(
@@ -109,13 +109,13 @@ extension SettingsRuntimeSection {
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(theme.ink.primary.color)
                 .textSelection(.enabled)
-              Button(copiedEndpoint ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy")) {
+              Button(copiedEndpoint.wrappedValue ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(mcp.endpoint, forType: .string)
-                copiedEndpoint = true
+                copiedEndpoint.wrappedValue = true
                 Task {
                   try? await Task.sleep(nanoseconds: 1_500_000_000)
-                  copiedEndpoint = false
+                  copiedEndpoint.wrappedValue = false
                 }
               }
               .buttonStyle(.forgeGhost)

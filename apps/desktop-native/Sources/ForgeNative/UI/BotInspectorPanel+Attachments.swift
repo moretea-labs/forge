@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 extension BotInspectorPanel {
-  var inspectorAttachmentsBody: some View {
+  func inspectorAttachmentsBody(existingSentPaths: Binding<Set<String>>) -> some View {
     let pendingImages = model.pendingImageURLs
     let pendingContexts = model.pendingContextPaths
     let sentPaths: [String] = {
@@ -104,7 +104,7 @@ extension BotInspectorPanel {
         ForgeSectionHeader(L10n.t("botInspectorAttachments.referencedFiles"), count: sentPaths.count)
         ForgeListContainer {
           ForEach(Array(sentPaths.enumerated()), id: \.offset) { idx, path in
-            let exists = existingSentPaths.contains(path)
+            let exists = existingSentPaths.wrappedValue.contains(path)
             ForgeListRow(showDivider: idx < sentPaths.count - 1, verticalPadding: 7) {
               HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -148,7 +148,7 @@ extension BotInspectorPanel {
     .task(id: sentPaths) {
       let paths = sentPaths
       guard !paths.isEmpty else {
-        existingSentPaths = []
+        existingSentPaths.wrappedValue = []
         return
       }
       let checked = await Task.detached(priority: .utility) {
@@ -157,7 +157,7 @@ extension BotInspectorPanel {
         for p in paths where fm.fileExists(atPath: p) { existing.insert(p) }
         return existing
       }.value
-      if !Task.isCancelled { existingSentPaths = checked }
+      if !Task.isCancelled { existingSentPaths.wrappedValue = checked }
     }
   }
 }

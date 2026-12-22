@@ -37,13 +37,13 @@ struct BotComposerPanel: View {
     self.onChooseImages = onChooseImages
   }
 
-  @State var oneOffModelOverride: String?
-  @State var routingModelSearchQuery = ""
-  @State var fetchingRoutingModels = false
-  @State var routingFetchNotice: String?
+  @State private var oneOffModelOverride: String?
+  @State private var routingModelSearchQuery = ""
+  @State private var fetchingRoutingModels = false
+  @State private var routingFetchNotice: String?
   @State private var routingTriggerHover = false
   @State private var isDropTargeted = false
-  @State var highlightedSlashIndex = 0
+  @State private var highlightedSlashIndex = 0
   @State private var slashPopupDismissed = false
   @FocusState private var isComposerFocused: Bool
   @Environment(\.forgeTheme) var theme
@@ -265,13 +265,13 @@ struct BotComposerPanel: View {
           highlightedSlashIndex = (highlightedSlashIndex + 1) % totalSuggestions
         },
         onTabComplete: {
-          applyHighlightedSuggestion(builtInSpecs, customCommands, execute: false)
+          applyHighlightedSuggestion(builtInSpecs, customCommands, highlightedSlashIndex: highlightedSlashIndex, execute: false)
         },
         onDismiss: { slashPopupDismissed = true }
       )
       .onSubmit {
         guard !voiceDictation.blocksSend else { return }
-        if showsSuggestions, applyHighlightedSuggestion(builtInSpecs, customCommands, execute: true)
+        if showsSuggestions, applyHighlightedSuggestion(builtInSpecs, customCommands, highlightedSlashIndex: highlightedSlashIndex, execute: true)
         {
           return
         }
@@ -319,7 +319,7 @@ struct BotComposerPanel: View {
           }
         } label: {
           HStack(alignment: .center, spacing: 4) {
-            Text(clientMode == .bot ? compactRoutingTitle : activeRoutingTitle)
+            Text(clientMode == .bot ? compactRoutingTitle(oneOffModelOverride: oneOffModelOverride) : activeRoutingTitle(oneOffModelOverride: oneOffModelOverride))
               .font(.system(size: 12, weight: .medium))
               .lineLimit(1)
               .truncationMode(.tail)
@@ -347,7 +347,52 @@ struct BotComposerPanel: View {
         .help(L10n.t("botComposer.routingPermissionsModeTooltip"))
         .accessibilityIdentifier("bot.composer.modelSwitcher")
         .popover(isPresented: $showRoutingPopover, arrowEdge: .top) {
-          routingPopoverCard
+          routingPopoverCard(
+            oneOffModelOverride: $oneOffModelOverride,
+            routingModelSearchQuery: $routingModelSearchQuery,
+            fetchingRoutingModels: $fetchingRoutingModels,
+            routingFetchNotice: $routingFetchNotice
+          )
+        }
+
+        if clientMode == .agent {
+          let isFullAccess = model.repositoryAccessMode == "full_access"
+          Button {
+            let nextMode = isFullAccess ? "request" : "full_access"
+            Task { _ = await model.setRepositoryAccessMode(nextMode) }
+          } label: {
+            HStack(spacing: 4) {
+              ForgeIcon(isFullAccess ? .shieldCheck : .lock, size: 11)
+              Text(isFullAccess ? L10n.t("settings.bot.fullAccess") : L10n.t("settings.bot.askConfirmation"))
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+            }
+            .foregroundStyle(isFullAccess ? theme.semantic.decision.color : theme.ink.secondary.color)
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(
+              isFullAccess
+                ? theme.semantic.decision.color.opacity(0.12)
+                : theme.surfaces.controlSecondary.color.opacity(0.5),
+              in: Capsule()
+            )
+            .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t("botComposer.togglePermissionModeTooltip"))
+          .accessibilityIdentifier("agent.composer.permissionToggle")
+
+          if let branch = model.project?.defaultBranch?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !branch.isEmpty
+          {
+            Text(branch)
+              .font(.system(size: 11, weight: .medium, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+              .padding(.horizontal, 7)
+              .frame(height: 24)
+              .background(theme.surfaces.canvasRecessed.color, in: Capsule())
+          }
         }
 
         Spacer()

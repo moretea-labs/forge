@@ -47,7 +47,7 @@ struct AgentSessionView: View {
 
   @State private var inspectorTab: BotInspectorTab = .progress
   @State private var inlineActivityExpanded = false
-  @State var copiedMessageId: String?
+  @State private var copiedMessageId: String?
   @State private var showRoutingPopover = false
   @State private var showProjectPopover = false
   @StateObject private var windowModel = ConversationWindowModel()
@@ -296,7 +296,7 @@ struct AgentSessionView: View {
                 return map
               }()
               ForEach(visibleMessages, id: \.id) { message in
-                messageRow(message, activityItems: activityItems, activityByKey: activityByKey)
+                messageRow(message, activityItems: activityItems, activityByKey: activityByKey, copiedMessageId: $copiedMessageId)
                   .id(message.id)
                 if let anchoredCards = anchoredByMessageId[message.id] {
                   ForEach(anchoredCards) { card in

@@ -89,3 +89,13 @@ export {
   resolveEffectivePhaseBudget,
   type EffectivePhaseBudget,
 } from './adaptive-budget';
+
+export {
+  ensureReadonlyBackfillForBlockedRuns,
+  listBlockedRunsNeedingReadonlyBackfill,
+  READONLY_BACKFILL_PHASE_ID,
+  type BlockedRunBackfillCandidate,
+  type ReadonlyBackfillPlan,
+  type ReadonlyBackfillResult,
+  type ReadonlyBackfillSpawnedEntry,
+} from './nonblocking-backfill';

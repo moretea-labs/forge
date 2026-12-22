@@ -3,7 +3,7 @@ import SwiftUI
 extension ForgeBotMascotView {
   // MARK: - 6. Pixel Cat (Rose-Coral Cyber Cat with Ear Twitch & Blinking OLED Eyes)
 
-  var pixelCatBody: some View {
+  func pixelCatBody(breathing: Bool, blinking: Bool) -> some View {
     let colors = ForgeBotMascotStyle.pixelCat.signatureColors
     let visorInk = ForgeColorSpec(hex: 0x1D1322, alpha: 0.94).color
     return ZStack {
@@ -99,7 +99,7 @@ extension ForgeBotMascotView {
 
   // MARK: - 7. Mech Owl (Emerald-Teal Optical Lens Eyes & Focused Gaze)
 
-  var mechOwlBody: some View {
+  func mechOwlBody(breathing: Bool, blinking: Bool) -> some View {
     let colors = ForgeBotMascotStyle.mechOwl.signatureColors
     let bodyDark = ForgeColorSpec(hex: 0x0F2622, alpha: 0.96).color
     return ZStack {
@@ -149,8 +149,8 @@ extension ForgeBotMascotView {
 
         VStack(spacing: 2.5) {
           HStack(spacing: 6) {
-            owlLensEye(colors: colors)
-            owlLensEye(colors: colors)
+            owlLensEye(colors: colors, blinking: blinking)
+            owlLensEye(colors: colors, blinking: blinking)
           }
           ForgeDiamondShape()
             .fill(ForgeColorSpec(hex: 0xFBBF24).color)
@@ -162,7 +162,7 @@ extension ForgeBotMascotView {
     }
   }
 
-  private func owlLensEye(colors: (primary: ForgeColorSpec, secondary: ForgeColorSpec)) -> some View
+  private func owlLensEye(colors: (primary: ForgeColorSpec, secondary: ForgeColorSpec), blinking: Bool) -> some View
   {
     ZStack {
       Circle()

@@ -2639,3 +2639,10 @@
 "bridge.error.category.requirementCreate" = "需求创建校验失败（%@）。";
 "bridge.error.category.workflowPolicies" = "工作流策略校验失败（%@）。";
 "bridge.error.category.agent" = "Agent 参数或执行校验失败（%@）。";
+"userRequest.actionRequired.grantPermission" = "授予权限";
+"userRequest.actionRequired.login" = "需要登录授权";
+"userRequest.actionRequired.confirmDestructive" = "确认高风险操作";
+"userRequest.actionRequired.productDecision" = "产品决策";
+"userRequest.actionRequired.approveScope" = "确认范围";
+"userRequest.actionRequired.authorizeRun" = "授权执行";
+"botComposer.togglePermissionModeTooltip" = "点击切换「每次确认」与「完全访问」权限模式";

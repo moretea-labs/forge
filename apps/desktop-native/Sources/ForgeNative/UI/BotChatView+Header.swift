@@ -6,7 +6,12 @@ extension BotChatView {
   func botHeaderControls(
     hasMessages: Bool,
     hasPendingDecisionCards: Bool,
-    sidebarCollapsed: Bool = true
+    sidebarCollapsed: Bool = true,
+    showBotSwitcher: Binding<Bool>,
+    showThreadHistory: Binding<Bool>,
+    creatingBotSheet: Binding<Bool>,
+    editingBotSheet: Binding<ForgeBotProfile?>,
+    botSwitcherHovering: Binding<Bool>
   ) -> some View {
     let historyThreads = model.activeBotThreads.filter { $0.hasMessages }
     let canStartNewThread = hasMessages || !model.draft.isEmpty
@@ -34,10 +39,10 @@ extension BotChatView {
           systemName: "clock",
           helpText: L10n.t("shell.threadHistory")
         ) {
-          showThreadHistory.toggle()
+          showThreadHistory.wrappedValue.toggle()
         }
         .accessibilityIdentifier("bot.header.threadHistory")
-        .popover(isPresented: $showThreadHistory, arrowEdge: .bottom) {
+        .popover(isPresented: showThreadHistory, arrowEdge: .bottom) {
           BotThreadHistoryPopover(
             botName: model.activeBot.name,
             threads: historyThreads.map { t in
@@ -50,11 +55,11 @@ extension BotChatView {
               )
             },
             onSelectThread: { id in
-              showThreadHistory = false
+              showThreadHistory.wrappedValue = false
               model.selectThread(id)
             },
             onNewThread: {
-              showThreadHistory = false
+              showThreadHistory.wrappedValue = false
               model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
             }
           )
@@ -65,7 +70,7 @@ extension BotChatView {
 
       if sidebarCollapsed {
       Button {
-        showBotSwitcher.toggle()
+        showBotSwitcher.wrappedValue.toggle()
       } label: {
         ViewThatFits(in: .horizontal) {
           HStack(alignment: .center, spacing: 6) {
@@ -107,14 +112,14 @@ extension BotChatView {
           }
         }
         .foregroundStyle(
-          botSwitcherHovering || showBotSwitcher
+          botSwitcherHovering.wrappedValue || showBotSwitcher.wrappedValue
             ? theme.ink.primary.color : theme.ink.secondary.color
         )
         .padding(.leading, 8)
         .padding(.trailing, 10)
         .frame(height: 30)
         .background(
-          botSwitcherHovering || showBotSwitcher
+          botSwitcherHovering.wrappedValue || showBotSwitcher.wrappedValue
             ? theme.surfaces.controlSecondary.color
             : theme.surfaces.controlSecondary.color.opacity(0.55),
           in: Capsule()
@@ -122,8 +127,8 @@ extension BotChatView {
         .contentShape(Capsule())
       }
       .buttonStyle(.plain)
-      .onHover { botSwitcherHovering = $0 }
-      .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: botSwitcherHovering)
+      .onHover { botSwitcherHovering.wrappedValue = $0 }
+      .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: botSwitcherHovering.wrappedValue)
       .help(
         hasPendingDecisionCards
           ? L10n.t("botChatHeader.currentBotPendingDecision")
@@ -133,14 +138,22 @@ extension BotChatView {
       )
       .accessibilityLabel(L10n.t("botChatHeader.switchBot"))
       .accessibilityIdentifier("bot.header.botSwitcher")
-      .popover(isPresented: $showBotSwitcher, arrowEdge: .bottom) {
-        botSwitcherPopover()
+      .popover(isPresented: showBotSwitcher, arrowEdge: .bottom) {
+        botSwitcherPopover(
+          showBotSwitcher: showBotSwitcher,
+          creatingBotSheet: creatingBotSheet,
+          editingBotSheet: editingBotSheet
+        )
       }
       }
     }
   }
 
-  private func botSwitcherPopover() -> some View {
+  private func botSwitcherPopover(
+    showBotSwitcher: Binding<Bool>,
+    creatingBotSheet: Binding<Bool>,
+    editingBotSheet: Binding<ForgeBotProfile?>
+  ) -> some View {
     let threadCounts = model.threadCountsByBot()
     let activeSpecialists: [RuntimeBotProfileSummary] = {
       guard let groups = try? RuntimeBotProfilesStoreIO.loadGroups() else { return [] }
@@ -162,22 +175,22 @@ extension BotChatView {
       canStartNewThread: false,
       hasThreadHistory: false,
       onNewThread: {
-        showBotSwitcher = false
+        showBotSwitcher.wrappedValue = false
         model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
       },
       onOpenThreadHistory: {
-        showBotSwitcher = false
+        showBotSwitcher.wrappedValue = false
       },
       onSelectBot: { id in
         model.selectBot(id)
-        showBotSwitcher = false
+        showBotSwitcher.wrappedValue = false
       },
       onEditBot: { bot in
-        showBotSwitcher = false
-        editingBotSheet = bot
+        showBotSwitcher.wrappedValue = false
+        editingBotSheet.wrappedValue = bot
       },
       onSummonSpecialist: { specialist in
-        showBotSwitcher = false
+        showBotSwitcher.wrappedValue = false
         if model.selectedBotId != ForgeBotProfile.defaultId {
           model.selectBot(ForgeBotProfile.defaultId)
         }
@@ -188,15 +201,15 @@ extension BotChatView {
         model.composerState.requestFocus()
       },
       onCreateBot: {
-        showBotSwitcher = false
-        creatingBotSheet = true
+        showBotSwitcher.wrappedValue = false
+        creatingBotSheet.wrappedValue = true
       },
       onManageBots: {
-        showBotSwitcher = false
+        showBotSwitcher.wrappedValue = false
         ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
       },
       onOpenDecisions: {
-        showBotSwitcher = false
+        showBotSwitcher.wrappedValue = false
         if let targetBot = model.bots.first(where: { model.totalPendingDecisionCount(forBot: $0.id) > 0 }) {
           model.selectBot(targetBot.id)
         } else if let waitingTask = model.globalActivityItems.first(where: { $0.status == .waitingDecision }) {

@@ -1,53 +1,77 @@
 import AppKit
 import SwiftUI
 
+struct ForgeShellNavigationBindings {
+  let activeSubsystemId: Binding<String?>
+  let lastNonSettingsDestination: Binding<DetaillessDestination>
+  let lastNonSettingsSubsystemId: Binding<String?>
+  let lastNonBrowserDestination: Binding<DetaillessDestination>
+  let sidebarCollapsedBeforeSettings: Binding<Bool?>
+  let backHistory: Binding<[ForgeShellHistoryEntry]>
+  let forwardHistory: Binding<[ForgeShellHistoryEntry]>
+  let isReplayingHistory: Binding<Bool>
+  let rightRailPane: Binding<ForgeRightRailPane>
+}
+
 extension ForgeShellView {
-  func pushHistoryIfNeeded() {
-    guard !isReplayingHistory else { return }
-    let snapshot = currentHistoryEntry
+  private func currentHistoryEntry(nav: ForgeShellNavigationBindings) -> ForgeShellHistoryEntry {
+    ForgeShellHistoryEntry(
+      destination: destination,
+      threadId: destination == .bot ? model.selectedThreadId : nil,
+      subsystemId: nav.activeSubsystemId.wrappedValue
+    )
+  }
+
+  private func isSettingsSurface(nav: ForgeShellNavigationBindings) -> Bool {
+    nav.activeSubsystemId.wrappedValue == nil && destination == .settings
+  }
+
+  func pushHistoryIfNeeded(nav: ForgeShellNavigationBindings) {
+    guard !nav.isReplayingHistory.wrappedValue else { return }
+    let snapshot = currentHistoryEntry(nav: nav)
     guard snapshot.destination != .settings else { return }
-    if backHistory.last != snapshot {
-      backHistory.append(snapshot)
-      if backHistory.count > 30 {
-        backHistory.removeFirst(backHistory.count - 30)
+    if nav.backHistory.wrappedValue.last != snapshot {
+      nav.backHistory.wrappedValue.append(snapshot)
+      if nav.backHistory.wrappedValue.count > 30 {
+        nav.backHistory.wrappedValue.removeFirst(nav.backHistory.wrappedValue.count - 30)
       }
     }
-    forwardHistory.removeAll()
+    nav.forwardHistory.wrappedValue.removeAll()
   }
 
-  func openSubsystem(_ id: String) {
-    if activeSubsystemId != id {
-      pushHistoryIfNeeded()
+  func openSubsystem(_ id: String, nav: ForgeShellNavigationBindings) {
+    if nav.activeSubsystemId.wrappedValue != id {
+      pushHistoryIfNeeded(nav: nav)
     }
-    activeSubsystemId = id
+    nav.activeSubsystemId.wrappedValue = id
   }
 
-  func navigateBack() {
-    guard let previous = backHistory.popLast() else { return }
-    let current = currentHistoryEntry
+  func navigateBack(nav: ForgeShellNavigationBindings) {
+    guard let previous = nav.backHistory.wrappedValue.popLast() else { return }
+    let current = currentHistoryEntry(nav: nav)
     if current.destination != .settings {
-      forwardHistory.append(current)
+      nav.forwardHistory.wrappedValue.append(current)
     }
-    applyHistoryEntry(previous)
+    applyHistoryEntry(previous, nav: nav)
   }
 
-  func navigateForward() {
-    guard let next = forwardHistory.popLast() else { return }
-    let current = currentHistoryEntry
+  func navigateForward(nav: ForgeShellNavigationBindings) {
+    guard let next = nav.forwardHistory.wrappedValue.popLast() else { return }
+    let current = currentHistoryEntry(nav: nav)
     if current.destination != .settings {
-      backHistory.append(current)
+      nav.backHistory.wrappedValue.append(current)
     }
-    applyHistoryEntry(next)
+    applyHistoryEntry(next, nav: nav)
   }
 
-  private func applyHistoryEntry(_ entry: ForgeShellHistoryEntry) {
-    isReplayingHistory = true
-    defer { isReplayingHistory = false }
+  private func applyHistoryEntry(_ entry: ForgeShellHistoryEntry, nav: ForgeShellNavigationBindings) {
+    nav.isReplayingHistory.wrappedValue = true
+    defer { nav.isReplayingHistory.wrappedValue = false }
     if let sub = entry.subsystemId {
-      activeSubsystemId = sub
+      nav.activeSubsystemId.wrappedValue = sub
       return
     }
-    selectDestination(entry.destination)
+    selectDestination(entry.destination, nav: nav)
     if entry.destination == .bot, let threadId = entry.threadId,
       model.threads.contains(where: { $0.id == threadId })
     {
@@ -55,44 +79,44 @@ extension ForgeShellView {
     }
   }
 
-  func returnFromSettings() {
+  func returnFromSettings(nav: ForgeShellNavigationBindings) {
     let targetDestination =
-      lastNonSettingsDestination == .settings ? .bot : lastNonSettingsDestination
-    let targetSubsystem = lastNonSettingsSubsystemId
-    if let prevCollapsed = sidebarCollapsedBeforeSettings {
+      nav.lastNonSettingsDestination.wrappedValue == .settings ? .bot : nav.lastNonSettingsDestination.wrappedValue
+    let targetSubsystem = nav.lastNonSettingsSubsystemId.wrappedValue
+    if let prevCollapsed = nav.sidebarCollapsedBeforeSettings.wrappedValue {
       sidebarCollapsed = prevCollapsed
-      sidebarCollapsedBeforeSettings = nil
+      nav.sidebarCollapsedBeforeSettings.wrappedValue = nil
     }
     if let sub = targetSubsystem {
-      activeSubsystemId = sub
+      nav.activeSubsystemId.wrappedValue = sub
       destinationRaw = targetDestination.rawValue
     } else {
-      selectDestination(targetDestination)
+      selectDestination(targetDestination, nav: nav)
     }
   }
 
-  func selectDestination(_ next: DetaillessDestination) {
+  func selectDestination(_ next: DetaillessDestination, nav: ForgeShellNavigationBindings) {
     if next == .settings {
-      if !isSettingsSurface {
-        lastNonSettingsDestination = destination == .settings ? .bot : destination
-        lastNonSettingsSubsystemId = activeSubsystemId
-        sidebarCollapsedBeforeSettings = sidebarCollapsed
+      if !isSettingsSurface(nav: nav) {
+        nav.lastNonSettingsDestination.wrappedValue = destination == .settings ? .bot : destination
+        nav.lastNonSettingsSubsystemId.wrappedValue = nav.activeSubsystemId.wrappedValue
+        nav.sidebarCollapsedBeforeSettings.wrappedValue = sidebarCollapsed
       }
-      if rightRailPane == .activity { rightRailPane = .none }
+      if nav.rightRailPane.wrappedValue == .activity { nav.rightRailPane.wrappedValue = .none }
     } else {
-      if destination != next || activeSubsystemId != nil {
-        pushHistoryIfNeeded()
+      if destination != next || nav.activeSubsystemId.wrappedValue != nil {
+        pushHistoryIfNeeded(nav: nav)
       }
-      lastNonSettingsDestination = next
-      lastNonSettingsSubsystemId = nil
+      nav.lastNonSettingsDestination.wrappedValue = next
+      nav.lastNonSettingsSubsystemId.wrappedValue = nil
       if next != .browser {
-        lastNonBrowserDestination = next
+        nav.lastNonBrowserDestination.wrappedValue = next
       }
       if next != .bot {
         navigationStore.botReturnAnchor = nil
       }
     }
-    activeSubsystemId = nil
+    nav.activeSubsystemId.wrappedValue = nil
     destinationRaw = next.rawValue
     switch next {
     case .bot:
@@ -110,7 +134,7 @@ extension ForgeShellView {
         await model.refreshPlanningAutopilotStatuses()
       }
     case .browser:
-      if rightRailPane == .browser { rightRailPane = .none }
+      if nav.rightRailPane.wrappedValue == .browser { nav.rightRailPane.wrappedValue = .none }
     case .workflows:
       break
     case .knowledge:
@@ -128,24 +152,33 @@ extension ForgeShellView {
     }
   }
 
-  var destinationSurface: some View {
+  func destinationSurface(
+    activeSubsystemId: Binding<String?>,
+    backHistory: Binding<[ForgeShellHistoryEntry]>,
+    selectedTaskItemId: Binding<String?>,
+    automationTab: Binding<AutomationTab>,
+    extensionsTab: Binding<ExtensionsHubTab>,
+    settingsTab: Binding<SettingsTab>,
+    summonBotRequest: Binding<ForgeBotSummonRequest?>,
+    nav: ForgeShellNavigationBindings
+  ) -> some View {
     ForgeShellDestinationSurface(
       model: model,
       destination: destination,
-      activeSubsystemId: $activeSubsystemId,
-      backHistory: $backHistory,
+      activeSubsystemId: activeSubsystemId,
+      backHistory: backHistory,
       sidebarCollapsed: $sidebarCollapsed,
       inspectorVisible: inspectorVisibleBinding,
       clientMode: clientModeBinding,
       clientModeRaw: $clientModeRaw,
-      selectedTaskItemId: $selectedTaskItemId,
-      automationTab: $automationTab,
-      extensionsTab: $extensionsTab,
-      settingsTab: $settingsTab,
-      summonBotRequest: $summonBotRequest,
-      onSelectDestination: selectDestination,
+      selectedTaskItemId: selectedTaskItemId,
+      automationTab: automationTab,
+      extensionsTab: extensionsTab,
+      settingsTab: settingsTab,
+      summonBotRequest: summonBotRequest,
+      onSelectDestination: { selectDestination($0, nav: nav) },
       onAddLocalProject: chooseLocalProjectFolder,
-      onReturnFromSettings: returnFromSettings
+      onReturnFromSettings: { returnFromSettings(nav: nav) }
     )
   }
 

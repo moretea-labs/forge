@@ -2639,3 +2639,10 @@
 "bridge.error.category.requirementCreate" = "Requirement creation validation failed (%@).";
 "bridge.error.category.workflowPolicies" = "Workflow policy check failed (%@).";
 "bridge.error.category.agent" = "Agent argument or execution validation failed (%@).";
+"userRequest.actionRequired.grantPermission" = "Grant Permission";
+"userRequest.actionRequired.login" = "Sign In Required";
+"userRequest.actionRequired.confirmDestructive" = "Confirm Destructive Action";
+"userRequest.actionRequired.productDecision" = "Product Decision";
+"userRequest.actionRequired.approveScope" = "Approve Scope";
+"userRequest.actionRequired.authorizeRun" = "Authorize Execution";
+"botComposer.togglePermissionModeTooltip" = "Click to switch between Ask Confirmation and Full Access";

@@ -44,7 +44,10 @@ struct AgentInlineActivityStrip: View {
         if let count = activity?.toolActivityCount, count > 0 {
           ForgeMetaBadge(text: L10n.t("agentActivityStrip.stepCount", "\(count)"), tone: .neutral)
         } else if let firstTask = activeAutopilotItems.first {
-          ForgeMetaBadge(text: firstTask.taskRef, tone: .neutral)
+          let trimmedProject = firstTask.projectName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+          let badgeText = trimmedProject.isEmpty ? firstTask.status.label : trimmedProject
+          ForgeMetaBadge(text: badgeText, tone: .neutral)
+            .help(firstTask.taskRef)
           if activeAutopilotItems.count > 1 {
             ForgeMetaBadge(text: L10n.t("agentActivityStrip.totalItems", "\(activeAutopilotItems.count)"), tone: .positive)
           }

@@ -22,6 +22,8 @@ export interface BotWriteGuardResult {
   allowed: boolean;
   phaseId?: string;
   writePolicy?: BotPhaseWritePolicy;
+  hasWritePhase?: boolean;
+  phaseMap?: string[];
   enforcementMode?: BotEnforcementMode;
   suggestedBotIds?: string[];
   reasons: string[];
@@ -228,8 +230,14 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
   const warnings: string[] = [];
   const violatedPaths: string[] = [];
 
+  const phaseMap = phases.map((p) => `${p.id}(${p.writePolicy ?? 'scoped'})`);
+  const hasWritePhase = phases.some((p) => p.writePolicy !== 'readonly');
+
   if (phase.writePolicy === 'readonly') {
-    reasons.push(`READONLY_PHASE (${phase.id}): ${input.operation} mutation blocked`);
+    const phaseHint = hasWritePhase
+      ? `workflow phases: ${phaseMap.join(' -> ')}`
+      : `workflow has NO write phase: ${phaseMap.join(' -> ')}; handoff to a writable specialist or run outside readonly bot_run_id`;
+    reasons.push(`READONLY_PHASE (${phase.id}): ${input.operation} mutation blocked [${phaseHint}]`);
     for (const p of targetPaths) violatedPaths.push(p);
   }
 
@@ -265,6 +273,8 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
     allowed: reasons.length === 0,
     phaseId: phase.id,
     writePolicy: phase.writePolicy,
+    hasWritePhase,
+    phaseMap,
     reasons,
     warnings,
     violatedPaths: Array.from(new Set(violatedPaths)),

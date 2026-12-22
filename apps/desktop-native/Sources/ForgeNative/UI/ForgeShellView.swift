@@ -27,32 +27,32 @@ struct ForgeShellView: View {
     .rawValue
   @AppStorage("forge.v3.clientMode") var clientModeRaw = ForgeClientMode.bot.rawValue
   @SceneStorage("forge.v3.libraryExpanded") private var libraryExpanded = false
-  @State var activeSubsystemId: String?
-  @State var settingsTab: SettingsTab = .general
-  @State var lastNonSettingsDestination: DetaillessDestination = .bot
-  @State var lastNonSettingsSubsystemId: String?
-  @State var lastNonBrowserDestination: DetaillessDestination = .bot
-  @State var sidebarCollapsedBeforeSettings: Bool?
-  @State var backHistory: [ForgeShellHistoryEntry] = []
-  @State var forwardHistory: [ForgeShellHistoryEntry] = []
-  @State var isReplayingHistory = false
-  @State var automationTab: AutomationTab = .workflows
-  @State var selectedTaskItemId: String?
-  @State var extensionsTab: ExtensionsHubTab = .plugins
+  @State private var activeSubsystemId: String?
+  @State private var settingsTab: SettingsTab = .general
+  @State private var lastNonSettingsDestination: DetaillessDestination = .bot
+  @State private var lastNonSettingsSubsystemId: String?
+  @State private var lastNonBrowserDestination: DetaillessDestination = .bot
+  @State private var sidebarCollapsedBeforeSettings: Bool?
+  @State private var backHistory: [ForgeShellHistoryEntry] = []
+  @State private var forwardHistory: [ForgeShellHistoryEntry] = []
+  @State private var isReplayingHistory = false
+  @State private var automationTab: AutomationTab = .workflows
+  @State private var selectedTaskItemId: String?
+  @State private var extensionsTab: ExtensionsHubTab = .plugins
   @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = ForgePaneWidthSpec.sidebar.defaultWidth
   @SceneStorage("forge.v3.browserSplitWidth") private var browserSplitWidth: Double = ForgePaneWidthSpec.browser.defaultWidth
   @SceneStorage("forge.v4.documentSplitWidth") private var documentSplitWidth: Double = ForgePaneWidthSpec.document.defaultWidth
   @SceneStorage("forge.v4.activityRailWidth") private var activityRailWidth: Double = ForgePaneWidthSpec.activity.defaultWidth
   @SceneStorage("forge.v4.sidebarCollapsed") var sidebarCollapsed = true
   @State private var shellContainerWidth: Double = 1080
-  @State var rightRailPane: ForgeRightRailPane = .none
+  @State private var rightRailPane: ForgeRightRailPane = .none
   @State private var activeDocumentRequest: ForgeDocumentWorkspaceRequest?
   @State private var documentExpanded = false
   @State private var activityPanelSelectedId: String?
   @State private var activityReturnMessageId: String?
   @State private var activityReturnClientMode: ForgeClientMode?
   @State private var commandPaletteShown = false
-  @State var summonBotRequest: ForgeBotSummonRequest? = nil
+  @State private var summonBotRequest: ForgeBotSummonRequest? = nil
   @State private var quickComposerTriggeredActivity = false
 
   init(model: NativeWorkspace) {
@@ -74,6 +74,20 @@ struct ForgeShellView: View {
 
   var isSettingsSurface: Bool {
     activeSubsystemId == nil && destination == .settings
+  }
+
+  private var navigationBindings: ForgeShellNavigationBindings {
+    ForgeShellNavigationBindings(
+      activeSubsystemId: $activeSubsystemId,
+      lastNonSettingsDestination: $lastNonSettingsDestination,
+      lastNonSettingsSubsystemId: $lastNonSettingsSubsystemId,
+      lastNonBrowserDestination: $lastNonBrowserDestination,
+      sidebarCollapsedBeforeSettings: $sidebarCollapsedBeforeSettings,
+      backHistory: $backHistory,
+      forwardHistory: $forwardHistory,
+      isReplayingHistory: $isReplayingHistory,
+      rightRailPane: $rightRailPane
+    )
   }
 
   private func captureBotReturnAnchor(messageId: String? = nil, sourceLabel: String? = nil) {
@@ -161,7 +175,16 @@ struct ForgeShellView: View {
             }
             .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
         }
-        destinationSurface
+        destinationSurface(
+          activeSubsystemId: $activeSubsystemId,
+          backHistory: $backHistory,
+          selectedTaskItemId: $selectedTaskItemId,
+          automationTab: $automationTab,
+          extensionsTab: $extensionsTab,
+          settingsTab: $settingsTab,
+          summonBotRequest: $summonBotRequest,
+          nav: navigationBindings
+        )
           .environment(\.forgeSidebarCollapsed, isSettingsSurface ? false : sidebarCollapsed)
           .environment(
             \.forgeReserveActivityCornerSpace,
@@ -174,10 +197,10 @@ struct ForgeShellView: View {
           isOpen: browserSplitOpenBinding, destination: destination,
           isSettingsSurface: isSettingsSurface,
           reduceMotion: reduceMotion, maxAvailableWidth: maxBrowserWidth,
-          onSelectDestination: selectDestination,
+          onSelectDestination: { selectDestination($0, nav: navigationBindings) },
           onRestorePreviousDestination: {
             let target = lastNonBrowserDestination == .browser ? .bot : lastNonBrowserDestination
-            selectDestination(target)
+            selectDestination(target, nav: navigationBindings)
           },
           onContinueInBot: {
             summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: L10n.t("shell.context.builtinBrowser"))
@@ -188,7 +211,7 @@ struct ForgeShellView: View {
           request: activeDocumentRequest, isOpen: rightRailPane == .document, isSettingsSurface: isSettingsSurface,
           availableWidth: proxy.size.width - activeSidebarWidth, drawerWidth: $documentSplitWidth,
           isExpanded: $documentExpanded, model: model, extensionHost: extensionHost, reduceMotion: reduceMotion,
-          onLocateMessage: { selectDestination(.bot); ForgeWindowRouter.shared.send(.returnToMessage($0)) },
+          onLocateMessage: { selectDestination(.bot, nav: navigationBindings); ForgeWindowRouter.shared.send(.returnToMessage($0)) },
           onClose: { rightRailPane = .none; documentExpanded = false }
         )
         if isActivityPanelOpen && !isSettingsSurface {
@@ -212,12 +235,12 @@ struct ForgeShellView: View {
               let returnMode = activityReturnClientMode ?? .bot
               rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
               if returnMode == .bot { clientModeRaw = ForgeClientMode.bot.rawValue }
-              selectDestination(.bot); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
+              selectDestination(.bot, nav: navigationBindings); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
             }},
             onLocateMessage: { messageId in
-              selectDestination(.bot); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
+              selectDestination(.bot, nav: navigationBindings); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
             },
-            onFollowUpActivity: { prompt in selectDestination(.bot); model.draft = prompt },
+            onFollowUpActivity: { prompt in selectDestination(.bot, nav: navigationBindings); model.draft = prompt },
             onContinueInBot: { itemId in
               rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
               summonBotRequest = ForgeBotSummonRequest(
@@ -262,32 +285,32 @@ struct ForgeShellView: View {
   private func handleWindowRoute(_ route: ForgeWindowRoute) {
     switch route {
     case .navigateDestination(let next):
-      selectDestination(next)
+      selectDestination(next, nav: navigationBindings)
     case .toggleSettings:
-      if isSettingsSurface { returnFromSettings() } else { selectDestination(.settings) }
+      if isSettingsSurface { returnFromSettings(nav: navigationBindings) } else { selectDestination(.settings, nav: navigationBindings) }
     case .openCredentialVault:
       settingsTab = .credentials
-      selectDestination(.settings)
+      selectDestination(.settings, nav: navigationBindings)
     case .openSettingsTab(let target):
       settingsTab = target
-      selectDestination(.settings)
+      selectDestination(.settings, nav: navigationBindings)
     case .openTaskItem(let itemId):
       if !itemId.isEmpty { selectedTaskItemId = itemId }
-      selectDestination(.requirements)
+      selectDestination(.requirements, nav: navigationBindings)
     case .openExtensionsTab(let target):
       extensionsTab = target
-      selectDestination(.plugins)
+      selectDestination(.plugins, nav: navigationBindings)
     case .openSubsystem(let id):
-      openSubsystem(id)
+      openSubsystem(id, nav: navigationBindings)
     case .openAutomationTab(let tab):
       automationTab = tab
-      selectDestination(.workflows)
+      selectDestination(.workflows, nav: navigationBindings)
     case .openWorkflowCanvas(let wfId):
       automationTab = .workflows
       if let wfId, !wfId.isEmpty {
         navigationStore.pendingCanvasWorkflowId = wfId
       }
-      selectDestination(.workflows)
+      selectDestination(.workflows, nav: navigationBindings)
     case .toggleSidebar:
       toggleSidebarMode()
     case .toggleClientMode:
@@ -295,7 +318,7 @@ struct ForgeShellView: View {
         clientModeBinding.wrappedValue = (clientMode == .bot ? .agent : .bot)
       }
     case .toggleInspector:
-      if destination != .bot || activeSubsystemId != nil { selectDestination(.bot) }
+      if destination != .bot || activeSubsystemId != nil { selectDestination(.bot, nav: navigationBindings) }
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         if clientMode == .bot {
           clientModeRaw = ForgeClientMode.agent.rawValue
@@ -386,11 +409,11 @@ struct ForgeShellView: View {
             quickComposerTriggeredActivity = true
             Task {
               if await model.sendPromptInBot(trimmed, botId: botId) != nil {
-                summonBotRequest = nil; selectDestination(.bot)
+                summonBotRequest = nil; selectDestination(.bot, nav: navigationBindings)
               }
             }
           },
-          onOpenConversation: { summonBotRequest = nil; selectDestination(.bot) },
+          onOpenConversation: { summonBotRequest = nil; selectDestination(.bot, nav: navigationBindings) },
           onDismiss: { summonBotRequest = nil }
         )
       }
@@ -402,7 +425,7 @@ struct ForgeShellView: View {
           activeSubsystemId: $activeSubsystemId,
           settingsTab: $settingsTab,
           extensionsTab: $extensionsTab,
-          onSelectDestination: selectDestination
+          onSelectDestination: { selectDestination($0, nav: navigationBindings) }
         )
       }
     }
@@ -411,7 +434,7 @@ struct ForgeShellView: View {
 
   private func toggleSidebarMode() {
     if isSettingsSurface {
-      returnFromSettings()
+      returnFromSettings(nav: navigationBindings)
       return
     }
     withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
@@ -434,15 +457,15 @@ struct ForgeShellView: View {
       ShellSidebarHeaderBar(
         backDisabled: backHistory.isEmpty,
         forwardDisabled: forwardHistory.isEmpty,
-        navigateBack: navigateBack,
-        navigateForward: navigateForward,
+        navigateBack: { navigateBack(nav: navigationBindings) },
+        navigateForward: { navigateForward(nav: navigationBindings) },
         onOpenCommandPalette: {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
             commandPaletteShown = true
           }
         },
         onNewThread: {
-          selectDestination(.bot)
+          selectDestination(.bot, nav: navigationBindings)
           if model.thread?.messages.isEmpty != true || !model.draft.isEmpty {
             model.newThread()
           }
@@ -459,11 +482,11 @@ struct ForgeShellView: View {
         pendingDecisionCount: model.totalPendingDecisionCount(forBot: model.selectedBotId),
         runningCount: model.cachedGlobalRunningCount,
         libraryExpanded: $libraryExpanded,
-        onSelectDestination: selectDestination,
-        onSelectSubsystem: openSubsystem,
+        onSelectDestination: { selectDestination($0, nav: navigationBindings) },
+        onSelectSubsystem: { openSubsystem($0, nav: navigationBindings) },
         onOpenSubsystemsCatalog: {
           extensionsTab = .subsystems
-          selectDestination(.plugins)
+          selectDestination(.plugins, nav: navigationBindings)
         },
         onOpenCommandPalette: {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
@@ -479,7 +502,7 @@ struct ForgeShellView: View {
       ShellSidebarSettingsFooter(
         isSettingsSurface: isSettingsSurface,
         error: Binding(get: { model.error }, set: { model.error = $0 }),
-        onSelectSettings: { selectDestination(.settings) }
+        onSelectSettings: { selectDestination(.settings, nav: navigationBindings) }
       )
     }
   }

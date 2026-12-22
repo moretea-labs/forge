@@ -42,13 +42,13 @@ struct BotChatView: View {
 
   @State private var showRoutingPopover = false
   @State private var showProjectPopover = false
-  @State var showBotSwitcher = false
-  @State var showThreadHistory = false
-  @State var creatingBotSheet = false
-  @State var editingBotSheet: ForgeBotProfile? = nil
+  @State private var showBotSwitcher = false
+  @State private var showThreadHistory = false
+  @State private var creatingBotSheet = false
+  @State private var editingBotSheet: ForgeBotProfile? = nil
   @State private var previewingComponent: ForgeExtensionRegistryEntry? = nil
   @StateObject private var windowModel = ConversationWindowModel()
-  @State var botSwitcherHovering = false
+  @State private var botSwitcherHovering = false
   @ObservedObject private var botStreamStore = BotStreamStore.shared
   @Namespace private var botStageNamespace
   @Environment(\.forgeTheme) var theme
@@ -100,7 +100,12 @@ struct BotChatView: View {
         botHeaderControls(
           hasMessages: !currentMessages.isEmpty,
           hasPendingDecisionCards: !currentPendingDecisionCards.isEmpty || !currentWaitingDecisionTasks.isEmpty,
-          sidebarCollapsed: sidebarCollapsed
+          sidebarCollapsed: sidebarCollapsed,
+          showBotSwitcher: $showBotSwitcher,
+          showThreadHistory: $showThreadHistory,
+          creatingBotSheet: $creatingBotSheet,
+          editingBotSheet: $editingBotSheet,
+          botSwitcherHovering: $botSwitcherHovering
         )
       },
       content: {
@@ -134,7 +139,7 @@ struct BotChatView: View {
                       id: req.requestId,
                       title: req.title,
                       projectName: nil,
-                      summary: req.summary.isEmpty ? req.actionRequired : req.summary,
+                      summary: req.summary.isEmpty ? req.localizedActionRequired : req.summary,
                       requirementId: req.targetRequirementId,
                       requestId: req.requestId
                     )

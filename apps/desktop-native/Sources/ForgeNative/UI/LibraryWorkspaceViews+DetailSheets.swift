@@ -2,7 +2,7 @@ import SwiftUI
 
 extension ExtensionsWorkspaceView {
   @ViewBuilder
-  func officialPluginDetailSheet(_ initialItem: PluginManagementItem) -> some View {
+  func officialPluginDetailSheet(_ initialItem: PluginManagementItem, onClose: @escaping () -> Void) -> some View {
     let item =
       model.pluginManagement.first(where: { $0.pluginId == initialItem.pluginId }) ?? initialItem
     let needsInstallOrUpdate = item.compatible && item.installedVersion != item.version
@@ -24,7 +24,7 @@ extension ExtensionsWorkspaceView {
           }
         }
         Spacer()
-        Button(L10n.t("botComposerRouting.close")) { selectedOfficialPlugin = nil }
+        Button(L10n.t("botComposerRouting.close")) { onClose() }
           .buttonStyle(.forgeGhost)
           .keyboardShortcut(.cancelAction)
       }
@@ -64,7 +64,7 @@ extension ExtensionsWorkspaceView {
   }
 
   @ViewBuilder
-  func connectedPluginDetailSheet(_ initialItem: ProjectPluginDetail) -> some View {
+  func connectedPluginDetailSheet(_ initialItem: ProjectPluginDetail, onClose: @escaping () -> Void) -> some View {
     let item = model.plugins.first(where: { $0.pluginId == initialItem.pluginId }) ?? initialItem
     let status = PluginServiceDirectory.actionableStatus(for: item)
     let official = PluginServiceDirectory.matchingOfficialPlugin(for: item, in: model.pluginManagement)
@@ -101,7 +101,7 @@ extension ExtensionsWorkspaceView {
           }
         }
         Spacer()
-        Button(L10n.t("botComposerRouting.close")) { selectedConnectedPlugin = nil }
+        Button(L10n.t("botComposerRouting.close")) { onClose() }
           .buttonStyle(.forgeGhost)
           .keyboardShortcut(.cancelAction)
       }

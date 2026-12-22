@@ -22,9 +22,9 @@ struct ForgeBotMascotView: View {
   @ObservedObject private var mascotStore = ForgeMascotStore.shared
   @Environment(\.forgeTheme) var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State var breathing = false
-  @State var blinking = false
-  @State var rotating = false
+  @State private var breathing = false
+  @State private var blinking = false
+  @State private var rotating = false
 
   private var activeStyle: ForgeBotMascotStyle {
     overrideStyle ?? mascotStore.style
@@ -35,7 +35,12 @@ struct ForgeBotMascotView: View {
   }
 
   var isEnergetic: Bool {
-    resolvedState != .idle
+    switch resolvedState {
+    case .thinking, .localAction, .streaming:
+      return true
+    case .idle, .listening, .completed, .waitingDecision:
+      return false
+    }
   }
 
   var body: some View {
@@ -72,11 +77,11 @@ struct ForgeBotMascotView: View {
         case .pulseWave: pulseWaveBody
         case .prismStar: prismStarBody
         case .jellyBuddy: jellyBuddyBody
-        case .pixelCat: pixelCatBody
-        case .mechOwl: mechOwlBody
-        case .orbitAtom: orbitAtomBody
-        case .cloudSprite: cloudSpriteBody
-        case .flameCore: flameCoreBody
+        case .pixelCat: pixelCatBody(breathing: breathing, blinking: blinking)
+        case .mechOwl: mechOwlBody(breathing: breathing, blinking: blinking)
+        case .orbitAtom: orbitAtomBody(breathing: breathing, rotating: rotating)
+        case .cloudSprite: cloudSpriteBody(breathing: breathing, blinking: blinking)
+        case .flameCore: flameCoreBody(breathing: breathing, blinking: blinking)
         }
       }
       .rotationEffect(

@@ -22,8 +22,8 @@ struct SettingsRuntimeSection: View {
     [(id: String, title: String, kind: String, reason: String, safe: Bool)] = []
   @State private var cleanupNotice: String?
   @State private var diagnosing = false
-  @State var historyCleanupShown = false
-  @State var copiedEndpoint = false
+  @State private var historyCleanupShown = false
+  @State private var copiedEndpoint = false
 
   static func localizedConnectionTitle(_ raw: String) -> String {
     let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -42,8 +42,8 @@ struct SettingsRuntimeSection: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
-      localDatabaseSection
-      mcpServiceSection
+      localDatabaseSection(historyCleanupShown: $historyCleanupShown)
+      mcpServiceSection(copiedEndpoint: $copiedEndpoint)
       ForgeOpenSection(
         L10n.t("settings.runtime.environmentAndConnection"),
         subtitle: L10n.t("settings.runtime.sectionSubtitle")

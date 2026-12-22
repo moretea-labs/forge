@@ -225,6 +225,75 @@ describe('MCP text-channel response budget', () => {
     ]);
   });
 
+  test('preserves compact bot.control run, phase, and gate fields when text mirror truncates', () => {
+    const botRunPayload = {
+      repoId: 'repo-test',
+      run: {
+        runId: 'shenbaobao-product-dev-live',
+        botId: 'product-dev',
+        repoId: 'repo-test',
+        status: 'active',
+        activePhaseIndex: 0,
+        activeRequirementId: 'req-123',
+        focusTag: 'design_slice_ocr',
+        totalTurns: 4,
+        updatedAt: '2026-12-21T13:00:00.000Z',
+        allowedPaths: ['apps/ios/Foo.swift'],
+        hugeHistory: 'x'.repeat(20 * 1024),
+      },
+      activePhase: {
+        id: 'design_slice',
+        writePolicy: 'readonly',
+        maxTurns: 3,
+        exitGate: {
+          requireSelectedRequirement: true,
+          requiredArtifactKeys: ['userGoal', 'minimalSlice'],
+        },
+      },
+      bot: {
+        botId: 'product-dev',
+        name: 'Product Dev',
+        systemInstructions: 'y'.repeat(10 * 1024),
+        cadencePolicy: {
+          phases: [
+            { id: 'design_slice', writePolicy: 'readonly' },
+            { id: 'review_optimize', writePolicy: 'readonly' },
+          ],
+        },
+      },
+    };
+    const botMirror = JSON.parse(
+      budgetMcpTextMirror(JSON.stringify(botRunPayload), botRunPayload),
+    ) as Record<string, unknown>;
+    expect(botMirror.truncatedTextChannel).toBe(true);
+    expect(botMirror.run).toEqual({
+      runId: 'shenbaobao-product-dev-live',
+      botId: 'product-dev',
+      repoId: 'repo-test',
+      status: 'active',
+      activePhaseIndex: 0,
+      activeRequirementId: 'req-123',
+      focusTag: 'design_slice_ocr',
+      totalTurns: 4,
+      updatedAt: '2026-12-21T13:00:00.000Z',
+      allowedPaths: ['apps/ios/Foo.swift'],
+    });
+    expect(botMirror.activePhase).toEqual({
+      id: 'design_slice',
+      writePolicy: 'readonly',
+      maxTurns: 3,
+      exitGate: {
+        requireSelectedRequirement: true,
+        requiredArtifactKeys: ['userGoal', 'minimalSlice'],
+      },
+    });
+    expect(botMirror.bot).toEqual({
+      botId: 'product-dev',
+      name: 'Product Dev',
+      phases: ['design_slice(readonly)', 'review_optimize(readonly)'],
+    });
+  });
+
   test('keeps small successful mirrors and oversized error mirrors complete', () => {
     const small = { repoId: 'repo-test', status: 'ok' };
     expect(budgetMcpTextMirror(JSON.stringify(small), small)).toBe(JSON.stringify(small));
