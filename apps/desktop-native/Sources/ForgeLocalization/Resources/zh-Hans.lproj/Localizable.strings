@@ -626,6 +626,7 @@
 "runtime.observation.confirmedRunning" = "本地服务正在运行";
 "runtime.observation.historyNotConfirmedRunning" = "历史运行记录未确认仍在执行";
 "runtime.observation.originalCredentialsNotReady" = "原执行模型凭据未就绪";
+"runtime.observation.credentialsAccessBlocked" = "受管理 API 凭据已存在于钥匙串，但运行时读取被钥匙串 ACL 阻止";
 "runtime.observation.originalResultPendingReview" = "原执行结果待核对";
 "runtime.observation.noActiveAuthNotRunning" = "尚无有效执行授权 · 当前未运行";
 "runtime.observation.notRunning" = "当前未运行";

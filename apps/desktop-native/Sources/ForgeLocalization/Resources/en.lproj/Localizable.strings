@@ -626,6 +626,7 @@
 "runtime.observation.confirmedRunning" = "Local service is running";
 "runtime.observation.historyNotConfirmedRunning" = "Historical run not confirmed still running";
 "runtime.observation.originalCredentialsNotReady" = "Original execution model credentials are not ready";
+"runtime.observation.credentialsAccessBlocked" = "Managed API credential exists in Keychain, but runtime access is blocked by Keychain ACL";
 "runtime.observation.originalResultPendingReview" = "Original execution result pending verification";
 "runtime.observation.noActiveAuthNotRunning" = "No active execution authorization · Not running";
 "runtime.observation.notRunning" = "Not running";

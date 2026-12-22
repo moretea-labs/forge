@@ -20,6 +20,7 @@ struct GlobalTaskRuntimeObservation {
       case "codex_transport_unsupported": return L10n.t("runtime.observation.codexNotConnected")
       case "managed_credential_transport_unsupported": return L10n.t("runtime.observation.credentialsNotConnected")
       case "endpoint_credential_missing": return L10n.t("runtime.observation.originalCredentialsNotReady")
+      case "endpoint_credential_access_blocked": return L10n.t("runtime.observation.credentialsAccessBlocked")
       default: return L10n.t("runtime.observation.modelServiceNotReady")
       }
     }

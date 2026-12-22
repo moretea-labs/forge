@@ -22,7 +22,8 @@ export type AutopilotProviderBlocker =
   | 'profile_missing'
   | 'desktop_provider_unsupported'
   | 'desktop_profile_invalid'
-  | 'endpoint_credential_missing';
+  | 'endpoint_credential_missing'
+  | 'endpoint_credential_access_blocked';
 
 type ProviderSelection = {
   profile?: AutopilotProviderProfile;
@@ -32,8 +33,9 @@ type ProviderSelection = {
 const ENDPOINT_KEYCHAIN_SERVICE = 'com.moretea.forge.desktop.api';
 const MANAGED_KEYCHAIN_SERVICE = 'com.moretea.forge.desktop.credential';
 const KEYCHAIN_CACHE_TTL_MS = 15_000;
-const keychainApiKeyCache = new Map<string, { value: string | undefined; expiresAt: number }>();
-const keychainApiKeyInFlight = new Map<string, Promise<string | undefined>>();
+type KeychainLookupResult = { value: string | undefined; blocked: boolean };
+const keychainApiKeyCache = new Map<string, { result: KeychainLookupResult; expiresAt: number }>();
+const keychainApiKeyInFlight = new Map<string, Promise<KeychainLookupResult>>();
 
 export function clearAutopilotProviderKeyCache(): void {
   keychainApiKeyCache.clear();
@@ -187,11 +189,32 @@ export function readAutopilotProviderProfile(
   return resolveAutopilotProviderSelection(homeDir, env).profile;
 }
 
-function readKeychainSecretSync(service: string, account: string): string | undefined {
+function isKeychainErrorBlocked(error: unknown): boolean {
+  const err = error as { status?: number; code?: string } | undefined;
+  return err?.code === 'ETIMEDOUT' || err?.status === 36 || err?.status === 51;
+}
+
+async function isKeychainItemBlockedAsync(service: string, account: string, error: unknown): Promise<boolean> {
+  if (isKeychainErrorBlocked(error)) return true;
+  const err = error as { status?: number } | undefined;
+  // Exit status 44 is errSecItemNotFound; double-check item metadata without -w
+  // asynchronously when the secret read failed for another reason so ACL blocks stay honest.
+  if (err?.status === 44) return false;
+  try {
+    await execFileAsync('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account], {
+      timeout: 1_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readKeychainSecretSync(service: string, account: string): KeychainLookupResult {
   const cacheKey = `${service}::${account}`;
   const cached = keychainApiKeyCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return cached.value;
+    return cached.result;
   }
   try {
     const value = execFileSync(
@@ -203,24 +226,28 @@ function readKeychainSecretSync(service: string, account: string): string | unde
         timeout: 2_000,
       },
     ).trim();
-    const resolved = value || undefined;
-    keychainApiKeyCache.set(cacheKey, { value: resolved, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
-    return resolved;
-  } catch {
-    keychainApiKeyCache.set(cacheKey, { value: undefined, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
-    return undefined;
+    const result: KeychainLookupResult = { value: value || undefined, blocked: false };
+    keychainApiKeyCache.set(cacheKey, { result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+    return result;
+  } catch (error) {
+    const result: KeychainLookupResult = {
+      value: undefined,
+      blocked: isKeychainErrorBlocked(error),
+    };
+    keychainApiKeyCache.set(cacheKey, { result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+    return result;
   }
 }
 
-async function readKeychainSecretAsync(service: string, account: string): Promise<string | undefined> {
+async function readKeychainSecretAsync(service: string, account: string): Promise<KeychainLookupResult> {
   const cacheKey = `${service}::${account}`;
   const cached = keychainApiKeyCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return cached.value;
+    return cached.result;
   }
   const existing = keychainApiKeyInFlight.get(cacheKey);
   if (existing) return existing;
-  const lookup = (async (): Promise<string | undefined> => {
+  const lookup = (async (): Promise<KeychainLookupResult> => {
     try {
       const { stdout } = await execFileAsync(
         '/usr/bin/security',
@@ -230,12 +257,16 @@ async function readKeychainSecretAsync(service: string, account: string): Promis
           timeout: 2_000,
         },
       );
-      const resolved = stdout.trim() || undefined;
-      keychainApiKeyCache.set(cacheKey, { value: resolved, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
-      return resolved;
-    } catch {
-      keychainApiKeyCache.set(cacheKey, { value: undefined, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
-      return undefined;
+      const result: KeychainLookupResult = { value: stdout.trim() || undefined, blocked: false };
+      keychainApiKeyCache.set(cacheKey, { result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+      return result;
+    } catch (error) {
+      const result: KeychainLookupResult = {
+        value: undefined,
+        blocked: await isKeychainItemBlockedAsync(service, account, error),
+      };
+      keychainApiKeyCache.set(cacheKey, { result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+      return result;
     } finally {
       keychainApiKeyInFlight.delete(cacheKey);
     }
@@ -278,28 +309,73 @@ function resolveCredentialRefForProfile(
   }
 }
 
+type CredentialLookupResolution = {
+  key?: string;
+  source: 'managed-credential' | 'endpoint-scoped' | 'missing';
+  accessBlocked: boolean;
+};
+
+function resolveAutopilotProviderApiKeySync(
+  endpoint: string,
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir = homedir(),
+  credentialRef?: string,
+): CredentialLookupResolution {
+  const normalized = validatedEndpoint(endpoint);
+  if (!normalized) return { source: 'missing', accessBlocked: false };
+  if (validatedEndpoint(env.FORGE_AUTOPILOT_API_ENDPOINT) === normalized) {
+    const runtimeKey = env.FORGE_AUTOPILOT_API_KEY?.trim();
+    if (runtimeKey) return { key: runtimeKey, source: 'endpoint-scoped', accessBlocked: false };
+  }
+  let accessBlocked = false;
+  if (process.platform === 'darwin') {
+    const resolvedRef = resolveCredentialRefForProfile(normalized, homeDir, credentialRef);
+    if (resolvedRef) {
+      const managed = readKeychainSecretSync(MANAGED_KEYCHAIN_SERVICE, resolvedRef);
+      if (managed.value) return { key: managed.value, source: 'managed-credential', accessBlocked: false };
+      accessBlocked = accessBlocked || managed.blocked;
+    }
+    const endpointLookup = readKeychainSecretSync(ENDPOINT_KEYCHAIN_SERVICE, normalized);
+    if (endpointLookup.value) return { key: endpointLookup.value, source: 'endpoint-scoped', accessBlocked: false };
+    accessBlocked = accessBlocked || endpointLookup.blocked;
+  }
+  return { source: 'missing', accessBlocked };
+}
+
+async function resolveAutopilotProviderApiKeyAsync(
+  endpoint: string,
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir = homedir(),
+  credentialRef?: string,
+): Promise<CredentialLookupResolution> {
+  const normalized = validatedEndpoint(endpoint);
+  if (!normalized) return { source: 'missing', accessBlocked: false };
+  if (validatedEndpoint(env.FORGE_AUTOPILOT_API_ENDPOINT) === normalized) {
+    const runtimeKey = env.FORGE_AUTOPILOT_API_KEY?.trim();
+    if (runtimeKey) return { key: runtimeKey, source: 'endpoint-scoped', accessBlocked: false };
+  }
+  let accessBlocked = false;
+  if (process.platform === 'darwin') {
+    const resolvedRef = resolveCredentialRefForProfile(normalized, homeDir, credentialRef);
+    if (resolvedRef) {
+      const managed = await readKeychainSecretAsync(MANAGED_KEYCHAIN_SERVICE, resolvedRef);
+      if (managed.value) return { key: managed.value, source: 'managed-credential', accessBlocked: false };
+      accessBlocked = accessBlocked || managed.blocked;
+    }
+    const endpointLookup = await readKeychainSecretAsync(ENDPOINT_KEYCHAIN_SERVICE, normalized);
+    if (endpointLookup.value) return { key: endpointLookup.value, source: 'endpoint-scoped', accessBlocked: false };
+    accessBlocked = accessBlocked || endpointLookup.blocked;
+  }
+  return { source: 'missing', accessBlocked };
+}
+
 export function readAutopilotProviderApiKey(
   endpoint: string,
   env: NodeJS.ProcessEnv = process.env,
   homeDir = homedir(),
   credentialRef?: string,
 ): string | undefined {
-  const normalized = validatedEndpoint(endpoint);
-  if (!normalized) return undefined;
-  if (validatedEndpoint(env.FORGE_AUTOPILOT_API_ENDPOINT) === normalized) {
-    const runtimeKey = env.FORGE_AUTOPILOT_API_KEY?.trim();
-    if (runtimeKey) return runtimeKey;
-  }
-  if (process.platform === 'darwin') {
-    const resolvedRef = resolveCredentialRefForProfile(normalized, homeDir, credentialRef);
-    if (resolvedRef) {
-      const managedKey = readKeychainSecretSync(MANAGED_KEYCHAIN_SERVICE, resolvedRef);
-      if (managedKey) return managedKey;
-    }
-    const endpointKey = readKeychainSecretSync(ENDPOINT_KEYCHAIN_SERVICE, normalized);
-    if (endpointKey) return endpointKey;
-  }
-  return undefined;
+  return resolveAutopilotProviderApiKeySync(endpoint, env, homeDir, credentialRef).key;
 }
 
 export async function readAutopilotProviderApiKeyAsync(
@@ -308,22 +384,7 @@ export async function readAutopilotProviderApiKeyAsync(
   homeDir = homedir(),
   credentialRef?: string,
 ): Promise<string | undefined> {
-  const normalized = validatedEndpoint(endpoint);
-  if (!normalized) return undefined;
-  if (validatedEndpoint(env.FORGE_AUTOPILOT_API_ENDPOINT) === normalized) {
-    const runtimeKey = env.FORGE_AUTOPILOT_API_KEY?.trim();
-    if (runtimeKey) return runtimeKey;
-  }
-  if (process.platform === 'darwin') {
-    const resolvedRef = resolveCredentialRefForProfile(normalized, homeDir, credentialRef);
-    if (resolvedRef) {
-      const managedKey = await readKeychainSecretAsync(MANAGED_KEYCHAIN_SERVICE, resolvedRef);
-      if (managedKey) return managedKey;
-    }
-    const endpointKey = await readKeychainSecretAsync(ENDPOINT_KEYCHAIN_SERVICE, normalized);
-    if (endpointKey) return endpointKey;
-  }
-  return undefined;
+  return (await resolveAutopilotProviderApiKeyAsync(endpoint, env, homeDir, credentialRef)).key;
 }
 
 function endpointAllowsNoKey(profile: AutopilotProviderProfile): boolean {
@@ -352,12 +413,12 @@ export function autopilotProviderReadiness(
   if (!profile || selection.blocker) {
     return { profile, ready: false, credentialSource: 'missing', blocker: selection.blocker ?? 'profile_missing' };
   }
-  const hasKey = Boolean(readAutopilotProviderApiKey(profile.endpoint, env, homeDir, profile.credentialRef));
-  if (hasKey) {
+  const lookup = resolveAutopilotProviderApiKeySync(profile.endpoint, env, homeDir, profile.credentialRef);
+  if (lookup.key) {
     return {
       profile,
       ready: true,
-      credentialSource: profile.credentialRef ? 'managed-credential' : 'endpoint-scoped',
+      credentialSource: lookup.source,
     };
   }
   if (endpointAllowsNoKey(profile)) {
@@ -367,7 +428,7 @@ export function autopilotProviderReadiness(
     profile,
     ready: false,
     credentialSource: 'missing',
-    blocker: 'endpoint_credential_missing',
+    blocker: lookup.accessBlocked ? 'endpoint_credential_access_blocked' : 'endpoint_credential_missing',
   };
 }
 
@@ -388,12 +449,12 @@ export async function autopilotProviderReadinessAsync(
   if (!profile || selection.blocker) {
     return { profile, ready: false, credentialSource: 'missing', blocker: selection.blocker ?? 'profile_missing' };
   }
-  const hasKey = Boolean(await readAutopilotProviderApiKeyAsync(profile.endpoint, env, homeDir, profile.credentialRef));
-  if (hasKey) {
+  const lookup = await resolveAutopilotProviderApiKeyAsync(profile.endpoint, env, homeDir, profile.credentialRef);
+  if (lookup.key) {
     return {
       profile,
       ready: true,
-      credentialSource: profile.credentialRef ? 'managed-credential' : 'endpoint-scoped',
+      credentialSource: lookup.source,
     };
   }
   if (endpointAllowsNoKey(profile)) {
@@ -403,6 +464,6 @@ export async function autopilotProviderReadinessAsync(
     profile,
     ready: false,
     credentialSource: 'missing',
-    blocker: 'endpoint_credential_missing',
+    blocker: lookup.accessBlocked ? 'endpoint_credential_access_blocked' : 'endpoint_credential_missing',
   };
 }
