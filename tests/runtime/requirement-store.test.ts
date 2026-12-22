@@ -1028,3 +1028,53 @@ test('separates specRevision from semantic/progress revisions and propagates rec
   expect(reconciled.reconcileSourceSpecRevision).toBeUndefined();
   expect(reconciled.specRevision).toBe(1);
 });
+
+test('Plan semantic context captures requirementBasisSpecRevision and detects staleness only on substantive spec changes', async () => {
+  const { createPlanSemanticContext, isPlanStaleAgainstRequirementSpec, planSemanticView, revisePlanSemanticContext } =
+    await import('../../src/runtime/control-plane/facade/plan-contract-store');
+  const home = mkdtempSync(join('/tmp', 'forge-plan-basis-spec-'));
+  homes.push(home);
+  const reqOptions = { controllerHome: home, now: () => '2026-12-22T04:40:00.000Z' };
+  const planOptions = { controllerHome: home, repoId: 'repo-basis-spec', now: () => '2026-12-22T04:40:00.000Z' };
+
+  const req = createRequirement(reqOptions, {
+    requirementId: 'REQ-M4-PLAN-BASIS',
+    isRoot: true,
+    title: 'Plan basis requirement',
+    outcomeStatement: 'Initial goal.',
+    acceptanceCriteria: ['AC-1'],
+  });
+  const plan = createPlanSemanticContext(planOptions, {
+    planId: 'plan-m4-basis',
+    repoId: 'repo-basis-spec',
+    requirementId: req.requirementId,
+    expectedRequirementRevision: 1,
+    goal: 'Deliver AC-1',
+  });
+  expect(planSemanticView(plan).requirementBasisSpecRevision).toBe(1);
+  expect(isPlanStaleAgainstRequirementSpec(plan, req)).toBe(false);
+
+  const afterProgress = reviseRequirementSemantic(reqOptions, req.requirementId, {
+    expectedRevision: 1,
+    progressSummary: 'Started implementation.',
+  });
+  expect(afterProgress.semanticRevision).toBe(2);
+  expect(afterProgress.specRevision).toBe(1);
+  expect(isPlanStaleAgainstRequirementSpec(plan, afterProgress)).toBe(false);
+
+  const afterSpec = reviseRequirementSemantic(reqOptions, req.requirementId, {
+    expectedRevision: 2,
+    acceptanceCriteria: ['AC-1', 'AC-2'],
+  });
+  expect(afterSpec.semanticRevision).toBe(3);
+  expect(afterSpec.specRevision).toBe(2);
+  expect(isPlanStaleAgainstRequirementSpec(plan, afterSpec)).toBe(true);
+
+  const reconciledPlan = revisePlanSemanticContext(planOptions, plan.planId, {
+    expectedRevision: 1,
+    requirementBasisSpecRevision: 2,
+    goal: 'Deliver AC-1 and AC-2',
+  });
+  expect(planSemanticView(reconciledPlan).requirementBasisSpecRevision).toBe(2);
+  expect(isPlanStaleAgainstRequirementSpec(reconciledPlan, afterSpec)).toBe(false);
+});

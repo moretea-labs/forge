@@ -188,6 +188,8 @@ export interface PlanSemanticItem {
 export interface PlanSemanticContext {
   /** Requirement semantic revision used as planning provenance; never an execution gate. */
   requirementBasisRevision?: number;
+  /** Requirement substantive spec revision used as planning basis; rises only on goal/criteria/dependency/hierarchy changes. */
+  requirementBasisSpecRevision?: number;
   sourceBasisRevision: string;
   goal: string;
   nonGoals: string[];

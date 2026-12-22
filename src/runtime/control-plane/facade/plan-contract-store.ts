@@ -27,6 +27,7 @@ import {
 } from '../persistence/semantic-change';
 import {
   currentRequirementSemanticRevision,
+  currentRequirementSpecRevision,
   readRequirement,
   readRequirementWithinTransaction,
 } from '../persistence/requirement-store';
@@ -165,6 +166,7 @@ export interface PlanSemanticView {
   /** One-way lineage fact: this Plan is historical and its obligations continue in the named successor. */
   supersededBy?: string;
   requirementBasisRevision?: number;
+  requirementBasisSpecRevision?: number;
   sourceBasisRevision: string;
   goal: string;
   nonGoals: string[];
@@ -188,6 +190,7 @@ export interface RevisePlanSemanticInput {
   /** Optional one-way successor relation. Once set it cannot be cleared or changed. */
   supersededBy?: string;
   requirementBasisRevision?: number;
+  requirementBasisSpecRevision?: number;
   sourceBasisRevision?: string;
   goal?: string;
   nonGoals?: string[];
@@ -207,6 +210,8 @@ export interface CreatePlanSemanticInput {
   /** Optional immutable refinement parent. Omit for a root Plan. */
   parentPlanId?: string;
   requirementBasisRevision?: number;
+  /** Optional explicit Requirement substantive spec revision; defaults to the Requirement's current specRevision atomically. */
+  requirementBasisSpecRevision?: number;
   /** Expected current Requirement semantic revision; checked atomically with Plan persistence. */
   expectedRequirementRevision?: number;
   scopeKey?: string;
@@ -224,6 +229,7 @@ export interface CreatePlanSemanticInput {
 function legacyPlanSemanticContext(plan: PlanContract) {
   return {
     requirementBasisRevision: undefined,
+    requirementBasisSpecRevision: undefined,
     sourceBasisRevision: plan.sourceRevision,
     goal: plan.goal,
     nonGoals: [...plan.nonGoals],
@@ -234,6 +240,20 @@ function legacyPlanSemanticContext(plan: PlanContract) {
     integrationStrategy: plan.integrationStrategy,
     items: plan.steps.map((step) => ({ id: step.id, objective: step.objective, dependencies: [...step.dependencies] })),
   };
+}
+
+/**
+ * Returns true only when the Requirement's substantive specRevision has advanced
+ * past the specRevision this Plan was created/reconciled against.
+ * Progress or metadata edits (which only bump semanticRevision) do not make a Plan stale.
+ */
+export function isPlanStaleAgainstRequirementSpec(
+  plan: Pick<PlanContract, 'semanticContext'>,
+  requirement: { specRevision?: number },
+): boolean {
+  const basisSpec = plan.semanticContext?.requirementBasisSpecRevision;
+  if (basisSpec === undefined) return false;
+  return currentRequirementSpecRevision(requirement) > basisSpec;
 }
 
 export function planSemanticView(plan: PlanContract): PlanSemanticView {
@@ -249,6 +269,9 @@ export function planSemanticView(plan: PlanContract): PlanSemanticView {
     ...(plan.parentPlanId?.trim() ? { parentPlanId: plan.parentPlanId.trim() } : {}),
     ...(plan.supersededBy?.trim() ? { supersededBy: plan.supersededBy.trim() } : {}),
     requirementBasisRevision: semantic.requirementBasisRevision,
+    ...(semantic.requirementBasisSpecRevision !== undefined
+      ? { requirementBasisSpecRevision: semantic.requirementBasisSpecRevision }
+      : {}),
     sourceBasisRevision: semantic.sourceBasisRevision,
     goal: semantic.goal,
     nonGoals: [...semantic.nonGoals],
@@ -876,6 +899,9 @@ function repairDraftPlanContractUnlocked(
     semanticContext: {
       ...candidateSemantic,
       requirementBasisRevision: previousSemantic.requirementBasisRevision,
+      ...(previousSemantic.requirementBasisSpecRevision !== undefined
+        ? { requirementBasisSpecRevision: previousSemantic.requirementBasisSpecRevision }
+        : {}),
     },
     createdAt: current.createdAt,
     updatedAt: at,
@@ -1049,6 +1075,9 @@ export function createPlanSemanticContext(
     const at = nowIso(options);
     const semanticContext = {
       requirementBasisRevision,
+      ...(input.requirementBasisSpecRevision !== undefined
+        ? { requirementBasisSpecRevision: Number(input.requirementBasisSpecRevision) }
+        : {}),
       sourceBasisRevision,
       goal,
       nonGoals: bounded(input.nonGoals, 20),
@@ -1100,6 +1129,9 @@ export function createPlanSemanticContext(
           throw new Error(
             `PLAN_REQUIREMENT_REVISION_CONFLICT:${requirementId}:expected=${expectedRequirementRevision}:actual=${actualRevision}`,
           );
+        }
+        if (semanticContext.requirementBasisSpecRevision === undefined) {
+          semanticContext.requirementBasisSpecRevision = currentRequirementSpecRevision(requirement.value);
         }
       }
       writeControlPlaneRecordWithinTransaction(database, {
@@ -1196,6 +1228,17 @@ export function revisePlanSemanticContext(
                 throw new Error('PLAN_REQUIREMENT_BASIS_REVISION_INVALID');
               return Number(input.requirementBasisRevision);
             })();
+      const requirementBasisSpecRevision =
+        input.requirementBasisSpecRevision === undefined
+          ? previous.requirementBasisSpecRevision
+          : (() => {
+              if (
+                !Number.isInteger(input.requirementBasisSpecRevision) ||
+                Number(input.requirementBasisSpecRevision) < 1
+              )
+                throw new Error('PLAN_REQUIREMENT_BASIS_SPEC_REVISION_INVALID');
+              return Number(input.requirementBasisSpecRevision);
+            })();
       const sourceBasisRevision =
         input.sourceBasisRevision === undefined
           ? previous.sourceBasisRevision
@@ -1203,6 +1246,7 @@ export function revisePlanSemanticContext(
       const items = input.items === undefined ? previous.items : normalizePlanSemanticItems(input.items);
       const semanticContext = {
         requirementBasisRevision,
+        ...(requirementBasisSpecRevision !== undefined ? { requirementBasisSpecRevision } : {}),
         sourceBasisRevision,
         goal,
         nonGoals: input.nonGoals === undefined ? previous.nonGoals : bounded(input.nonGoals, 20),
