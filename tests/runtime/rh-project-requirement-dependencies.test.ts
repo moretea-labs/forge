@@ -349,4 +349,42 @@ describe('rh_project Requirement dependencies', () => {
     expect(blockedIds).not.toContain('downstream-a');
     expect(blockedIds).not.toContain('downstream-b');
   });
+
+  it('clears propagated reconcileRequired metadata via rh_project requirement_revise under CAS', async () => {
+    createTask('spec-parent', 'repo-spec');
+    createTask('spec-child', 'repo-spec');
+    reviseRequirementSemantic({ controllerHome }, 'spec-child', {
+      expectedRevision: 1,
+      dependsOnRequirementIds: ['spec-parent'],
+    });
+
+    const revisedParent = reviseRequirementSemantic({ controllerHome }, 'spec-parent', {
+      expectedRevision: 1,
+      outcomeStatement: 'Deliver updated spec-parent contract with stricter guarantees.',
+    });
+    expect(revisedParent.specRevision).toBe(2);
+
+    const flagged = readRequirement({ controllerHome }, 'spec-child')!.value;
+    expect(flagged.reconcileRequired).toBe(true);
+    expect(flagged.reconcileReason).toContain('spec-parent');
+    expect(flagged.reconcileSourceRequirementId).toBe('spec-parent');
+    expect(flagged.reconcileSourceSpecRevision).toBe(2);
+    expect(flagged.needsAttention).toBe(true);
+
+    const context = { controllerHome } as MultiRepositoryMcpToolContext;
+    const cleared = await callRhProjectRequirementOperation(context, undefined, 'requirement_revise', {
+      requirement_id: 'spec-child',
+      expected_revision: 2,
+      requirement_reconcile_required: false,
+    });
+    expect((cleared?.structuredContent as { status?: string } | undefined)?.status).toBe('ok');
+
+    const after = readRequirement({ controllerHome }, 'spec-child')!.value;
+    expect(after.reconcileRequired).toBe(false);
+    expect(after.reconcileReason).toBeUndefined();
+    expect(after.reconcileSourceRequirementId).toBeUndefined();
+    expect(after.reconcileSourceSpecRevision).toBeUndefined();
+    expect(after.needsAttention).toBe(false);
+    expect(after.semanticRevision).toBe(3);
+  });
 });
