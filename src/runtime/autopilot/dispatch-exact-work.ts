@@ -1,5 +1,9 @@
 import { getPlanContract, isCurrentPlanContract, planSemanticView } from '../control-plane/facade/plan-contract-store';
-import { currentRequirementSemanticRevision, readRequirement } from '../control-plane/persistence/requirement-store';
+import {
+  currentRequirementSemanticRevision,
+  currentRequirementSpecRevision,
+  readRequirement,
+} from '../control-plane/persistence/requirement-store';
 
 export interface DispatchRevisionRef {
   id: string;
@@ -26,6 +30,7 @@ export interface ExactDispatchWorkAuthority {
     | (DispatchRevisionRef & {
         projectId?: string;
         repoId?: string;
+        specRevision?: number;
         ready: boolean;
       })
     | undefined;
@@ -33,6 +38,7 @@ export interface ExactDispatchWorkAuthority {
     | (DispatchRevisionRef & {
         requirementId?: string;
         requirementRevision?: number;
+        requirementBasisSpecRevision?: number;
         current: boolean;
       })
     | undefined;
@@ -46,9 +52,13 @@ export function canonicalExactDispatchWorkAuthority(controllerHome: string): Exa
       return {
         id: current.requirementId,
         revision: currentRequirementSemanticRevision(current),
+        specRevision: currentRequirementSpecRevision(current),
         projectId: current.projectId,
         repoId: current.repoId,
-        ready: !current.needsAttention && (current.state === 'planned' || current.state === 'active'),
+        ready:
+          !current.needsAttention &&
+          !current.reconcileRequired &&
+          (current.state === 'planned' || current.state === 'active'),
       };
     },
     plan(id) {
@@ -60,6 +70,7 @@ export function canonicalExactDispatchWorkAuthority(controllerHome: string): Exa
         revision: view.revision,
         requirementId: view.requirementId,
         requirementRevision: view.requirementBasisRevision,
+        requirementBasisSpecRevision: view.requirementBasisSpecRevision,
         current: isCurrentPlanContract(plan) && (plan.status === 'approved' || plan.status === 'executing'),
       };
     },
@@ -117,7 +128,10 @@ export function sealExactDispatchWork(
         plan.id !== work.plan.id ||
         plan.revision !== work.plan.revision ||
         plan.requirementId !== current.id ||
-        plan.requirementRevision !== current.revision
+        plan.requirementRevision !== current.revision ||
+        (plan.requirementBasisSpecRevision !== undefined &&
+          current.specRevision !== undefined &&
+          plan.requirementBasisSpecRevision !== current.specRevision)
       )
         return undefined;
     }
