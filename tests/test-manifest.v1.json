@@ -1446,6 +1446,10 @@
       "module": "process-runtime",
       "resource": "temp-isolated"
     },
+    "tests/runtime/runtime-recovery-transport-restart.test.ts": {
+      "module": "process-runtime",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/runtime-release-resource-claims.test.ts": {
       "module": "process-runtime",
       "resource": "process-tree"
