@@ -4,7 +4,9 @@ export type ConsoleLocale = 'en' | 'zh-Hans';
 export type ConsoleMessageParams = Record<string, string | number | boolean>;
 
 export function resolveConsoleLocale(raw?: string | null): ConsoleLocale {
-  const normalized = String(raw || '').trim().toLowerCase();
+  const normalized = String(raw || '')
+    .trim()
+    .toLowerCase();
   if (normalized.startsWith('zh')) return 'zh-Hans';
   return 'en';
 }
@@ -24,6 +26,14 @@ const EN_MESSAGES: Record<string, string> = {
   'console.automation.trigger.manual': 'Manual only',
   'console.automation.historyTrigger.manual': 'Manual',
   'console.automation.historyTrigger.timer': 'Timer',
+  'console.automation.mode.browser_watch': 'Page change watch',
+  'console.automation.mode.browser_keepalive': 'Session keepalive',
+  'console.automation.mode.schedule': 'Scheduled task',
+  'console.automation.summary.browser_watch':
+    'Quietly watches the target page; wakes the controller only when content changes.',
+  'console.automation.summary.browser_keepalive':
+    'Quietly refreshes the signed-in session; stays silent while healthy and wakes the controller if auth expires.',
+  'console.automation.summary.schedule': 'Persistent scheduled task managed by the Forge Schedule Engine.',
   'console.automation.policySummary':
     'Failures {consecutiveFailures}/{maxFailures} · Cooldown {cooldownMinutes} min · Shadow: {shadowMode}',
 
@@ -156,8 +166,7 @@ const EN_MESSAGES: Record<string, string> = {
   'console.handoff.decision.review.necessityExplanation':
     'An acceptance failure, ambiguity, or assistant output needs your decision to fix, adjust, or stop.',
   'console.handoff.decision.review.impact': 'Your decision selects whether to repair, re-verify, or close.',
-  'console.handoff.decision.review.afterApproval':
-    'After recording, open the task to repair, verify, or finalize.',
+  'console.handoff.decision.review.afterApproval': 'After recording, open the task to repair, verify, or finalize.',
   'console.handoff.decision.review.ifRejected': 'The task stays in review and will not auto-continue.',
   'console.handoff.decision.review.primaryActionLabel': 'Record review',
 
@@ -283,6 +292,12 @@ const ZH_HANS_MESSAGES: Record<string, string> = {
   'console.automation.trigger.manual': '仅手动运行',
   'console.automation.historyTrigger.manual': '手动',
   'console.automation.historyTrigger.timer': '定时',
+  'console.automation.mode.browser_watch': '网页变更监听',
+  'console.automation.mode.browser_keepalive': '登录保活',
+  'console.automation.mode.schedule': '自动任务',
+  'console.automation.summary.browser_watch': '静默观察目标页面；只有内容发生变化时才恢复控制器。',
+  'console.automation.summary.browser_keepalive': '静默刷新登录态；正常时不打扰，认证失效时再恢复控制器。',
+  'console.automation.summary.schedule': '由 Forge Schedule Engine 管理的持久自动任务。',
   'console.automation.policySummary':
     '连续失败 {consecutiveFailures}/{maxFailures} · 冷却 {cooldownMinutes} 分钟 · 影子模式：{shadowMode}',
 
@@ -374,8 +389,7 @@ const ZH_HANS_MESSAGES: Record<string, string> = {
   'console.handoff.decision.approval.impact': '当前审批没有可执行的现行动作，只能记录决定。',
   'console.handoff.decision.approval.afterApproval':
     '只会记录你的决定，不会自动执行。需要继续时请从当前任务与仓库原生能力发起操作。',
-  'console.handoff.decision.approval.ifRejected':
-    '相关操作保持未执行；你可以缩小范围、改成预览、补充信息或取消。',
+  'console.handoff.decision.approval.ifRejected': '相关操作保持未执行；你可以缩小范围、改成预览、补充信息或取消。',
   'console.handoff.decision.approval.primaryActionLabel': '仅记录决定',
 
   'console.handoff.decision.approval_destructive.typeLabel': '高风险操作审批',
@@ -394,18 +408,15 @@ const ZH_HANS_MESSAGES: Record<string, string> = {
   'console.handoff.decision.authorization.necessityExplanation':
     '系统缺少执行所需的账号、插件或仓库权限；单击“批准”不能补齐权限。',
   'console.handoff.decision.authorization.impact': '补齐权限后需要重新检查任务，系统才会决定是否继续。',
-  'console.handoff.decision.authorization.afterApproval':
-    '配置或授权完成后，返回任务页重新运行检查或继续任务。',
+  'console.handoff.decision.authorization.afterApproval': '配置或授权完成后，返回任务页重新运行检查或继续任务。',
   'console.handoff.decision.authorization.ifRejected': '任务保持阻塞，但不会产生额外副作用。',
   'console.handoff.decision.authorization.primaryActionLabel': '记录处理结果',
 
   'console.handoff.decision.clarification.typeLabel': '需要补充范围',
   'console.handoff.decision.clarification.necessityLabel': '需要澄清',
-  'console.handoff.decision.clarification.necessityExplanation':
-    '目标或修改边界不足，继续执行可能偏离你的真实需求。',
+  'console.handoff.decision.clarification.necessityExplanation': '目标或修改边界不足，继续执行可能偏离你的真实需求。',
   'console.handoff.decision.clarification.impact': '补充目标、允许路径和验收标准后，系统会重新选择执行方式。',
-  'console.handoff.decision.clarification.afterApproval':
-    '此项不能通过“批准”自动解决，需要修改任务描述后重新提交。',
+  'console.handoff.decision.clarification.afterApproval': '此项不能通过“批准”自动解决，需要修改任务描述后重新提交。',
   'console.handoff.decision.clarification.ifRejected': '当前请求不会执行。',
   'console.handoff.decision.clarification.primaryActionLabel': '记录补充说明',
 
@@ -479,9 +490,11 @@ const ZH_HANS_MESSAGES: Record<string, string> = {
   'console.recommendation.needsSetup.title': 'Select or register a repository first',
   'console.recommendation.needsSetup.description': 'A repository must be ready before running tasks.',
   'console.recommendation.attention.title': 'Resolve high-priority items first',
-  'console.recommendation.attention.description': '{count} item(s) need your attention before the assistant can continue.',
+  'console.recommendation.attention.description':
+    '{count} item(s) need your attention before the assistant can continue.',
   'console.recommendation.plugins.title': 'Complete plugin setup',
-  'console.recommendation.plugins.description': 'Core repository capabilities are ready, but some assistant plugins are not connected yet.',
+  'console.recommendation.plugins.description':
+    'Core repository capabilities are ready, but some assistant plugins are not connected yet.',
   'console.recommendation.ready.title': 'Create a new task for your assistant',
   'console.recommendation.ready.description': 'System is ready. Enter a natural-language task to begin.',
   'console.experience.readiness.label.ready': 'Ready',
@@ -597,7 +610,11 @@ export function localizeConsolePayload<T>(payload: T, locale: ConsoleLocale): T 
     }
   }
 
-  if (typeof out.statusKey === 'string' && typeof out.statusLabel === 'string' && typeof out.statusLabelKey !== 'string') {
+  if (
+    typeof out.statusKey === 'string' &&
+    typeof out.statusLabel === 'string' &&
+    typeof out.statusLabelKey !== 'string'
+  ) {
     out.statusLabel = tConsole(out.statusKey, undefined, locale, out.statusLabel);
   }
 

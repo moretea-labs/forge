@@ -1021,7 +1021,7 @@ describe('Local Execution Bridge', () => {
     );
     expect(projectedWatcher).toMatchObject({
       mode: 'browser_watch',
-      modeLabel: '网页变更监听',
+      modeLabel: 'Page change watch',
       status: 'enabled',
       schedule: 'Daily at 20:00',
       delivery: '变化时唤醒 ChatGPT',
