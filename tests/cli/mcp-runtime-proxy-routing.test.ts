@@ -243,6 +243,7 @@ describe('MCP text-channel response budget', () => {
       },
       activePhase: {
         id: 'design_slice',
+        title: 'Design Slice',
         writePolicy: 'readonly',
         maxTurns: 3,
         exitGate: {
@@ -280,6 +281,7 @@ describe('MCP text-channel response budget', () => {
     });
     expect(botMirror.activePhase).toEqual({
       id: 'design_slice',
+      title: 'Design Slice',
       writePolicy: 'readonly',
       maxTurns: 3,
       exitGate: {
@@ -292,6 +294,135 @@ describe('MCP text-channel response budget', () => {
       name: 'Product Dev',
       phases: ['design_slice(readonly)', 'review_optimize(readonly)'],
     });
+  });
+
+  test('preserves object directive and activeRuns in truncated bot.control mirrors', () => {
+    const directivePayload = {
+      repoId: 'repo-test',
+      bot: {
+        botId: 'forge-core-dev',
+        name: 'Forge Core Dev',
+        systemInstructions: 'z'.repeat(18 * 1024),
+        cadencePolicy: {
+          phases: [
+            { id: 'triage_design', writePolicy: 'readonly' },
+            { id: 'implement', writePolicy: 'scoped' },
+          ],
+        },
+      },
+      run: {
+        runId: 'forge-core-dev-live',
+        botId: 'forge-core-dev',
+        repoId: 'repo-test',
+        status: 'active',
+        activePhaseIndex: 1,
+        activePhaseId: 'implement',
+        writePolicy: 'scoped',
+        activeRequirementId: 'req_forge_migrated_gh_300',
+        totalTurns: 211,
+      },
+      directive: {
+        phaseId: 'implement',
+        phaseIndex: 1,
+        phaseCount: 2,
+        title: 'Implement',
+        objective: 'x'.repeat(4000),
+        writePolicy: 'scoped',
+        activeRequirementId: 'req_forge_migrated_gh_300',
+        exitGate: { requireEvidenceRefs: true, requiredArtifactKeys: ['verification'] },
+        missingArtifactKeys: ['verification'],
+        phaseTurns: 1,
+        effectiveMaxTurns: 4,
+        remainingTurns: 3,
+        remainingMinutes: 45,
+        deliveryLocked: false,
+        shiftRequired: false,
+        nextPhaseId: 'triage_design',
+        nextPhaseTitle: 'Triage & Design',
+        allowedPaths: ['adapters/mcp/response-text.ts'],
+      },
+      activeRuns: [
+        {
+          runId: 'forge-core-dev-live',
+          botId: 'forge-core-dev',
+          activePhaseId: 'implement',
+          writePolicy: 'scoped',
+        },
+      ],
+    };
+    const mirror = JSON.parse(
+      budgetMcpTextMirror(JSON.stringify(directivePayload), directivePayload),
+    ) as Record<string, unknown>;
+    expect(mirror.truncatedTextChannel).toBe(true);
+    expect(mirror.directive).toEqual({
+      phaseId: 'implement',
+      phaseIndex: 1,
+      phaseCount: 2,
+      title: 'Implement',
+      writePolicy: 'scoped',
+      activeRequirementId: 'req_forge_migrated_gh_300',
+      exitGate: { requireEvidenceRefs: true, requiredArtifactKeys: ['verification'] },
+      missingArtifactKeys: ['verification'],
+      phaseTurns: 1,
+      effectiveMaxTurns: 4,
+      remainingTurns: 3,
+      remainingMinutes: 45,
+      shiftRequired: false,
+      nextPhaseId: 'triage_design',
+      nextPhaseTitle: 'Triage & Design',
+      allowedPaths: ['adapters/mcp/response-text.ts'],
+    });
+    expect(mirror.activeRuns).toEqual([
+      {
+        runId: 'forge-core-dev-live',
+        botId: 'forge-core-dev',
+        activePhaseId: 'implement',
+        writePolicy: 'scoped',
+      },
+    ]);
+    expect(mirror.activeRunCount).toBe(1);
+  });
+
+  test('shrinks runs and activeRuns slices to stay within budget instead of dropping bot.control projection', () => {
+    const makeRun = (i: number) => ({
+      runId: `run-${i}-with-long-identifier-to-press-budget`,
+      botId: 'forge-core-dev',
+      repoId: 'repo-test-with-long-suffix',
+      status: 'active',
+      activePhaseIndex: 1,
+      activePhaseId: 'implement',
+      writePolicy: 'scoped',
+      activeRequirementId: `req_forge_migrated_gh_${300 + i}`,
+      focusTag: `focus_tag_long_value_${i}_${'f'.repeat(80)}`,
+      totalTurns: 10 + i,
+    });
+    const payload = {
+      repoId: 'repo-test',
+      runs: Array.from({ length: 20 }, (_, i) => makeRun(i)),
+      activeRuns: Array.from({ length: 10 }, (_, i) => makeRun(i)),
+      directive: {
+        phaseId: 'implement',
+        writePolicy: 'scoped',
+        activeRequirementId: 'req_forge_migrated_gh_300',
+      },
+      padding: 'x'.repeat(20 * 1024),
+    };
+    const budget = 3200;
+    const mirrorText = budgetMcpTextMirror(JSON.stringify(payload), payload, false, budget);
+    expect(Buffer.byteLength(mirrorText, 'utf8')).toBeLessThanOrEqual(budget);
+    const mirror = JSON.parse(mirrorText) as Record<string, unknown>;
+    expect(mirror.truncatedTextChannel).toBe(true);
+    expect(mirror.directive).toEqual({
+      phaseId: 'implement',
+      writePolicy: 'scoped',
+      activeRequirementId: 'req_forge_migrated_gh_300',
+    });
+    expect(mirror.runCount).toBe(20);
+    expect(mirror.activeRunCount).toBe(10);
+    const shrunkRuns = (mirror.runs as unknown[] | undefined) ?? [];
+    const shrunkActiveRuns = (mirror.activeRuns as unknown[] | undefined) ?? [];
+    expect(shrunkRuns.length).toBeLessThan(20);
+    expect(shrunkActiveRuns.length).toBeLessThan(10);
   });
 
   test('keeps small successful mirrors and oversized error mirrors complete', () => {

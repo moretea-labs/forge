@@ -171,7 +171,7 @@ function compactBotPhase(value: unknown): Record<string, unknown> | undefined {
   const exitGate = asRecord(phase.exitGate);
   const projected: Record<string, unknown> = {};
   if (typeof phase.id === 'string') projected.id = phase.id;
-  if (typeof phase.name === 'string') projected.name = phase.name;
+  if (typeof phase.title === 'string') projected.title = phase.title;
   if (typeof phase.writePolicy === 'string') projected.writePolicy = phase.writePolicy;
   if (typeof phase.maxTurns === 'number') projected.maxTurns = phase.maxTurns;
   if (exitGate) {
@@ -199,6 +199,8 @@ function compactBotRun(value: unknown): Record<string, unknown> | undefined {
     ...(typeof run.repoId === 'string' ? { repoId: run.repoId } : {}),
     ...(typeof run.status === 'string' ? { status: run.status } : {}),
     ...(typeof run.activePhaseIndex === 'number' ? { activePhaseIndex: run.activePhaseIndex } : {}),
+    ...(typeof run.activePhaseId === 'string' ? { activePhaseId: run.activePhaseId } : {}),
+    ...(typeof run.writePolicy === 'string' ? { writePolicy: run.writePolicy } : {}),
     ...(run.activeRequirementId !== undefined ? { activeRequirementId: run.activeRequirementId } : {}),
     ...(typeof run.focusTag === 'string' ? { focusTag: run.focusTag } : {}),
     ...(typeof run.totalTurns === 'number' ? { totalTurns: run.totalTurns } : {}),
@@ -206,6 +208,39 @@ function compactBotRun(value: unknown): Record<string, unknown> | undefined {
     ...(typeof run.blockedReason === 'string' ? { blockedReason: run.blockedReason } : {}),
     ...(typeof run.outcome === 'string' ? { outcome: run.outcome } : {}),
     ...(typeof run.updatedAt === 'string' ? { updatedAt: run.updatedAt } : {}),
+    ...(allowedPaths && allowedPaths.length > 0 ? { allowedPaths } : {}),
+  };
+}
+
+function compactBotDirective(value: unknown): Record<string, unknown> | undefined {
+  const dir = asRecord(value);
+  if (!dir || typeof dir.phaseId !== 'string') return undefined;
+  const exitGate = compactBotPhase({ exitGate: dir.exitGate })?.exitGate;
+  const missingArtifactKeys = Array.isArray(dir.missingArtifactKeys)
+    ? dir.missingArtifactKeys.filter((item): item is string => typeof item === 'string').slice(0, 12)
+    : undefined;
+  const allowedPaths = Array.isArray(dir.allowedPaths)
+    ? dir.allowedPaths.filter((item): item is string => typeof item === 'string').slice(0, 12)
+    : undefined;
+  return {
+    phaseId: dir.phaseId,
+    ...(typeof dir.phaseIndex === 'number' ? { phaseIndex: dir.phaseIndex } : {}),
+    ...(typeof dir.phaseCount === 'number' ? { phaseCount: dir.phaseCount } : {}),
+    ...(typeof dir.title === 'string' ? { title: dir.title } : {}),
+    ...(typeof dir.writePolicy === 'string' ? { writePolicy: dir.writePolicy } : {}),
+    ...(dir.activeRequirementId !== undefined ? { activeRequirementId: dir.activeRequirementId } : {}),
+    ...(exitGate ? { exitGate } : {}),
+    ...(missingArtifactKeys && missingArtifactKeys.length > 0 ? { missingArtifactKeys } : {}),
+    ...(typeof dir.phaseTurns === 'number' ? { phaseTurns: dir.phaseTurns } : {}),
+    ...(typeof dir.effectiveMaxTurns === 'number' ? { effectiveMaxTurns: dir.effectiveMaxTurns } : {}),
+    ...(typeof dir.remainingTurns === 'number' ? { remainingTurns: dir.remainingTurns } : {}),
+    ...(typeof dir.remainingMinutes === 'number' ? { remainingMinutes: dir.remainingMinutes } : {}),
+    ...(typeof dir.blockedReason === 'string' ? { blockedReason: dir.blockedReason } : {}),
+    ...(dir.deliveryLocked === true ? { deliveryLocked: true } : {}),
+    ...(typeof dir.shiftRequired === 'boolean' ? { shiftRequired: dir.shiftRequired } : {}),
+    ...(typeof dir.shiftReason === 'string' ? { shiftReason: dir.shiftReason } : {}),
+    ...(typeof dir.nextPhaseId === 'string' ? { nextPhaseId: dir.nextPhaseId } : {}),
+    ...(typeof dir.nextPhaseTitle === 'string' ? { nextPhaseTitle: dir.nextPhaseTitle } : {}),
     ...(allowedPaths && allowedPaths.length > 0 ? { allowedPaths } : {}),
   };
 }
@@ -224,6 +259,16 @@ function compactBotControlProjection(
       projection.runCount = structuredContent.runs.length;
     }
   }
+  if (Array.isArray(structuredContent.activeRuns)) {
+    const activeRuns = structuredContent.activeRuns
+      .map((entry) => compactBotRun(entry))
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry))
+      .slice(0, 10);
+    if (activeRuns.length > 0) {
+      projection.activeRuns = activeRuns;
+      projection.activeRunCount = structuredContent.activeRuns.length;
+    }
+  }
   const run = compactBotRun(structuredContent.run);
   if (run) projection.run = run;
   const activePhase = compactBotPhase(structuredContent.activePhase ?? structuredContent.phase);
@@ -237,6 +282,9 @@ function compactBotControlProjection(
   if (typeof structuredContent.shiftReason === 'string') projection.shiftReason = structuredContent.shiftReason;
   if (typeof structuredContent.directive === 'string') {
     projection.directive = excerptUtf8HeadTail(structuredContent.directive, 1200);
+  } else {
+    const compactDirective = compactBotDirective(structuredContent.directive);
+    if (compactDirective) projection.directive = compactDirective;
   }
   if (Array.isArray(structuredContent.reasons) && structuredContent.reasons.length > 0) {
     projection.reasons = structuredContent.reasons.slice(0, 12);
@@ -289,6 +337,40 @@ function compactTruncatedProjection(
   return {};
 }
 
+function shrinkBotRunSlicesToBudget(
+  baseSummary: Record<string, unknown>,
+  projection: Record<string, unknown>,
+  effectiveBudget: number,
+): string | undefined {
+  const hasRuns = Array.isArray(projection.runs);
+  const hasActiveRuns = Array.isArray(projection.activeRuns);
+  if (!hasRuns && !hasActiveRuns) return undefined;
+  const candidate: Record<string, unknown> = { ...projection };
+  let runs = hasRuns ? [...(projection.runs as unknown[])] : [];
+  let activeRuns = hasActiveRuns ? [...(projection.activeRuns as unknown[])] : [];
+  while (runs.length > 0 || activeRuns.length > 0) {
+    if (runs.length >= activeRuns.length && runs.length > 0) {
+      runs = runs.slice(0, Math.floor(runs.length / 2));
+    } else if (activeRuns.length > 0) {
+      activeRuns = activeRuns.slice(0, Math.floor(activeRuns.length / 2));
+    }
+    if (hasRuns) {
+      if (runs.length > 0) candidate.runs = runs;
+      else delete candidate.runs;
+    }
+    if (hasActiveRuns) {
+      if (activeRuns.length > 0) candidate.activeRuns = activeRuns;
+      else delete candidate.activeRuns;
+    }
+    if (Object.keys(candidate).length === 0) break;
+    const encoded = JSON.stringify({ ...baseSummary, ...candidate });
+    if (Buffer.byteLength(encoded, 'utf8') <= effectiveBudget) {
+      return encoded;
+    }
+  }
+  return undefined;
+}
+
 export function budgetMcpTextMirror(
   text: string,
   structuredContent: Record<string, unknown>,
@@ -319,6 +401,10 @@ export function budgetMcpTextMirror(
     const withProjection = JSON.stringify({ ...baseSummary, ...projection });
     if (Buffer.byteLength(withProjection, 'utf8') <= effectiveBudget) {
       return withProjection;
+    }
+    const shrunk = shrinkBotRunSlicesToBudget(baseSummary, projection, effectiveBudget);
+    if (shrunk) {
+      return shrunk;
     }
   }
   return baseJson;
