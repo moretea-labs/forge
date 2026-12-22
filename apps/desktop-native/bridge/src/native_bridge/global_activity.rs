@@ -228,6 +228,9 @@ pub(super) async fn revise(args: &Value) -> Result<Value, String> {
             .collect();
         action_args["requirement_remaining_work"] = json!(items);
     }
+    if let Some(reconcile_required) = args.get("reconcileRequired").and_then(Value::as_bool) {
+        action_args["requirement_reconcile_required"] = json!(reconcile_required);
+    }
     let response = call_runtime_tool(
         "capability_execute",
         json!({

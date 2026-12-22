@@ -322,6 +322,15 @@ struct RequirementsWorkspaceView: View {
             scope: scope,
             onRefreshScope: refreshScope
           )
+        },
+        onMarkReconciled: { detail in
+          await submitRevision(
+            item: item, rev: detail.revision, title: detail.title, outcome: detail.outcomeStatement,
+            criteria: detail.acceptanceCriteria, priority: detail.priority,
+            remaining: detail.remainingWork, reconcileRequired: false,
+            scope: scope,
+            onRefreshScope: refreshScope
+          )
         }
       )
     }

@@ -342,20 +342,23 @@ extension RequirementsWorkspaceView {
   func submitRevision(
     item: RequirementDisplayItem, rev: Int, title: String, outcome: String,
     criteria: [String], priority: String?, remaining: [String]?,
+    reconcileRequired: Bool? = nil,
     scope: TaskScope,
     onRefreshScope: () -> Void
   ) async -> String? {
     if item.activity?.isStandalone == true && item.record.repositoryId == nil {
       let ok = await model.reviseStandaloneRequirement(
         id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome,
-        acceptanceCriteria: criteria, priority: priority, remainingWork: remaining
+        acceptanceCriteria: criteria, priority: priority, remainingWork: remaining,
+        reconcileRequired: reconcileRequired
       )
       return ok ? nil : (model.error ?? L10n.t("requirements.action.updateFailed"))
     }
     await ensureProjectContext(for: item, scope: scope)
     let ok = await model.reviseRequirement(
       id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome,
-      acceptanceCriteria: criteria, priority: priority, remainingWork: remaining
+      acceptanceCriteria: criteria, priority: priority, remainingWork: remaining,
+      reconcileRequired: reconcileRequired
     )
     if ok {
       onRefreshScope()

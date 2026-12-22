@@ -35,6 +35,7 @@ function hasSemanticRevisionField(args: Record<string, unknown>): boolean {
     Array.isArray(args.requirement_delivery_references) ||
     typeof args.requirement_progress_summary === 'string' ||
     Array.isArray(args.requirement_remaining_work) ||
+    typeof args.requirement_reconcile_required === 'boolean' ||
     Array.isArray(args.requirement_accepted_evidence_refs) ||
     Array.isArray(args.requirement_dependencies) ||
     Array.isArray(args.requirement_legacy_aliases) ||
@@ -72,6 +73,9 @@ function buildRevisionPayload(
       : {}),
     ...(Array.isArray(args.requirement_remaining_work)
       ? { remainingWork: args.requirement_remaining_work.map(String) }
+      : {}),
+    ...(typeof args.requirement_reconcile_required === 'boolean'
+      ? { reconcileRequired: args.requirement_reconcile_required }
       : {}),
     ...(Array.isArray(args.requirement_accepted_evidence_refs)
       ? { acceptedEvidenceRefs: args.requirement_accepted_evidence_refs.map(String) }

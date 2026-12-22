@@ -51,6 +51,7 @@ fn requirement_task_edit_validates_status_priority_and_owner_before_runtime_call
             status.map(str::to_owned),
             priority.map(str::to_owned),
             assignee.map(str::to_owned),
+            None,
         ))
     };
     assert_eq!(
@@ -96,6 +97,7 @@ fn requirement_task_completion_rejects_invalid_remaining_work_before_runtime_cal
         Some(vec!["a".repeat(501)]),
         None,
         Some("done".into()),
+        None,
         None,
         None,
     ));
@@ -154,6 +156,7 @@ fn requirement_task_dependencies_validate_on_create_and_revise() {
         None,
         None,
         Some(vec!["a".repeat(161)]),
+        None,
         None,
         None,
         None,
@@ -262,6 +265,7 @@ fn requirement_task_scope_accepts_repository_or_standalone_project_identity() {
         "Task".into(),
         "Outcome".into(),
         vec![],
+        None,
         None,
         None,
         None,

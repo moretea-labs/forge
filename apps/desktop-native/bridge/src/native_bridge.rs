@@ -476,6 +476,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                 args.get("assignee")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                args.get("reconcileRequired").and_then(Value::as_bool),
             )
             .await
         }

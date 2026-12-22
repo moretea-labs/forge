@@ -21,6 +21,7 @@ struct RequirementDetailSheet: View {
         _ state: String, _ evidenceRefs: [String]?, _ remainingWork: [String]?
       ) async -> String?
     )? = nil
+  var onMarkReconciled: ((_ detail: RequirementRecordDetail) async -> String?)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
@@ -193,13 +194,31 @@ struct RequirementDetailSheet: View {
           }
           return detail.requirementId
         }()
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
           ForgeIcon(.rotateCw, size: 12)
             .foregroundStyle(theme.semantic.decision.color)
           Text(L10n.t("requirementDetail.reconcileRequiredBanner", "\(sourceDesc)"))
             .font(.system(size: 12))
             .foregroundStyle(theme.semantic.decision.color)
             .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 8)
+          if let onMarkReconciled {
+            Button(L10n.t("requirementDetail.markReconciled")) {
+              saving = true
+              actionError = nil
+              Task {
+                let err = await onMarkReconciled(detail)
+                saving = false
+                if let err {
+                  actionError = err
+                } else {
+                  await refreshDetail()
+                }
+              }
+            }
+            .buttonStyle(.forgeSecondary(size: .sm))
+            .disabled(saving)
+          }
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)

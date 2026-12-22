@@ -407,7 +407,8 @@ extension NativeWorkspace {
     taskStatus: String? = nil,
     priority: String? = nil,
     acceptedEvidenceRefs: [String]? = nil,
-    remainingWork: [String]? = nil
+    remainingWork: [String]? = nil,
+    reconcileRequired: Bool? = nil
   ) async -> Bool {
     guard expectedRevision > 0 else {
       error = L10n.t("requirement.activity.versionUnconfirmed")
@@ -434,6 +435,7 @@ extension NativeWorkspace {
     if let priority { arguments["priority"] = priority }
     if let acceptedEvidenceRefs { arguments["acceptedEvidenceRefs"] = acceptedEvidenceRefs }
     if let remainingWork { arguments["remainingWork"] = remainingWork }
+    if let reconcileRequired { arguments["reconcileRequired"] = reconcileRequired }
     do {
       _ = try await ForgeBridge.request("revise_global_requirement", arguments)
       error = nil

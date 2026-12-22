@@ -83,6 +83,11 @@ export const rhProjectRequirementProperties: Record<string, unknown> = {
     description:
       'Remaining Requirement acceptance work for requirement_revise; a semantic description, not scheduler state.',
   },
+  requirement_reconcile_required: {
+    type: 'boolean',
+    description:
+      'Explicitly set or clear the reconcile-required attention flag for requirement_revise under expected_revision CAS. Setting false clears upstream spec-change reconciliation state and its attention flag.',
+  },
   requirement_accepted_evidence_refs: {
     type: 'array',
     maxItems: 100,

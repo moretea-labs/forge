@@ -226,6 +226,7 @@ pub(crate) async fn revise_requirement(
     task_status: Option<String>,
     priority: Option<String>,
     assignee: Option<String>,
+    reconcile_required: Option<bool>,
 ) -> Result<Value, String> {
     if !has_repository_or_project_scope(repo_id.as_ref(), project_id.as_ref()) {
         return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_SCOPE_REQUIRED".to_string());
@@ -258,6 +259,7 @@ pub(crate) async fn revise_requirement(
         "requirement_accepted_evidence_refs": accepted_evidence_refs,
         "requirement_remaining_work": remaining_work,
         "requirement_dependencies": dependencies,
+        "requirement_reconcile_required": reconcile_required,
         "request_id": request_id("requirement-revise")
     })).await?;
     let data = semantic_facade_data(result);

@@ -2666,3 +2666,4 @@
 "requirementDetail.specBadge" = "spec %@";
 "requirementDetail.reconcileBadge" = "需对账";
 "requirementDetail.reconcileRequiredBanner" = "需要重新对账——上游规范已变更：%@";
+"requirementDetail.markReconciled" = "标记已对账";

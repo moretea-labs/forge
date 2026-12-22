@@ -68,7 +68,8 @@ extension NativeWorkspace {
     id: String, expectedRevision: Int,
     title: String, outcome: String, acceptanceCriteria: [String],
     taskStatus: String? = nil, priority: String? = nil, assignee: String? = nil,
-    dependencyRequirementIds: [String]? = nil, remainingWork: [String]? = nil
+    dependencyRequirementIds: [String]? = nil, remainingWork: [String]? = nil,
+    reconcileRequired: Bool? = nil
   ) async -> Bool {
     guard let projectId = requireWritableSemanticProjectId() else { return false }
     guard expectedRevision > 0 else {
@@ -99,6 +100,7 @@ extension NativeWorkspace {
         arguments["dependencyRequirementIds"] = dependencyRequirementIds
       }
       if let remainingWork { arguments["remainingWork"] = remainingWork }
+      if let reconcileRequired { arguments["reconcileRequired"] = reconcileRequired }
       let receipt = try await ForgeBridge.request("revise_requirement", arguments)
       guard let changed = receipt["requirement"] as? [String: Any],
         changed["requirementId"] as? String == id,

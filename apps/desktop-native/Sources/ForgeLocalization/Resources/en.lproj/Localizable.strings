@@ -2666,3 +2666,4 @@
 "requirementDetail.specBadge" = "spec %@";
 "requirementDetail.reconcileBadge" = "RECONCILE";
 "requirementDetail.reconcileRequiredBanner" = "Reconcile required — upstream spec changed: %@";
+"requirementDetail.markReconciled" = "Mark Reconciled";
