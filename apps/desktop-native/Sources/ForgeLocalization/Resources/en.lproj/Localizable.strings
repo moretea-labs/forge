@@ -2528,6 +2528,7 @@
 "task.runtime.renewAndResume" = "Renew & Resume";
 "task.runtime.recentTools" = "Recent Tools";
 "task.runtime.budgetUsage" = "Budget";
+"botInlineCard.autopilot.moreTasks" = "+%d more requirements in Tasks";
 "botInlineCard.autopilot.longRunToggle" = "Long Run (48 turns)";
 "settings.models.addProvider" = "Add Provider";
 "settings.models.cancelAddProvider" = "Cancel";

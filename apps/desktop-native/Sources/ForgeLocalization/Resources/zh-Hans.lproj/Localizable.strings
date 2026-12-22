@@ -2528,6 +2528,7 @@
 "task.runtime.renewAndResume" = "续期并继续";
 "task.runtime.recentTools" = "近期工具";
 "task.runtime.budgetUsage" = "执行预算";
+"botInlineCard.autopilot.moreTasks" = "任务面板中还有 %d 项需求";
 "botInlineCard.autopilot.longRunToggle" = "长程模式 (48 轮)";
 "settings.models.addProvider" = "添加提供商";
 "settings.models.cancelAddProvider" = "取消";

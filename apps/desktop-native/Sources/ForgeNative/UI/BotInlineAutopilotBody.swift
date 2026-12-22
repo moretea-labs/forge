@@ -53,6 +53,23 @@ struct BotInlineAutopilotBody: View {
     return 5
   }
 
+  private var liveSummary: (running: Int, paused: Int, blocked: Int) {
+    var running = 0
+    var paused = 0
+    var blocked = 0
+    for row in context.autopilotTasks {
+      guard let status = row.autopilot else { continue }
+      if status.runtimeActive {
+        running += 1
+      } else if status.runStatus == "paused" || status.requiresReapproval || status.checkpointPlanId != nil {
+        paused += 1
+      } else if !status.providerReady {
+        blocked += 1
+      }
+    }
+    return (running, paused, blocked)
+  }
+
   private var detectedBlocker: String? {
     for task in context.autopilotTasks {
       if let blocker = task.autopilot?.providerBlocker, !blocker.isEmpty {
@@ -123,10 +140,31 @@ struct BotInlineAutopilotBody: View {
             .font(.system(size: 12.5))
             .foregroundStyle(theme.ink.secondary.color)
         } else {
+          let summary = liveSummary
+          if summary.running > 0 || summary.paused > 0 || summary.blocked > 0 {
+            HStack(spacing: 6) {
+              if summary.running > 0 {
+                ForgeMetaBadge(text: L10n.t("projectAutopilot.statusRunning", summary.running), tone: .positive, showDot: true)
+              }
+              if summary.paused > 0 {
+                ForgeMetaBadge(text: L10n.t("projectAutopilot.statusPaused", summary.paused), tone: .caution, showDot: true)
+              }
+              if summary.blocked > 0 {
+                ForgeMetaBadge(text: L10n.t("projectAutopilot.statusBlocked", summary.blocked), tone: .caution, showDot: true)
+              }
+              Spacer(minLength: 4)
+            }
+          }
           VStack(spacing: 6) {
             ForEach(context.autopilotTasks.prefix(5)) { row in
               autopilotTaskRow(row)
             }
+          }
+          let overflowCount = context.autopilotTasks.count - 5
+          if overflowCount > 0 {
+            Text(L10n.t("botInlineCard.autopilot.moreTasks", overflowCount))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
           }
         }
       }
