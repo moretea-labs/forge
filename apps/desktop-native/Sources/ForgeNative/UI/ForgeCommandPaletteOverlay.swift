@@ -366,18 +366,30 @@ struct ForgeCommandPaletteOverlay: View {
       }
 
       if !q.isEmpty, debouncedQuery == q {
+        let threadById = Dictionary(
+          model.threads.map { ($0.id, $0) },
+          uniquingKeysWith: { first, _ in first }
+        )
         for hit in cachedFtsHits where !seenThreadIds.contains(hit.threadId) {
           seenThreadIds.insert(hit.threadId)
           let snippet = hit.snippet
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+          let botTag = multiBot
+            ? threadById[hit.threadId].flatMap {
+              botNameById[$0.botId ?? ForgeBotProfile.defaultId]
+            }
+            : nil
+          let snippetTag = snippet.isEmpty ? nil : String(snippet.prefix(48))
+          let combinedTag = [botTag, snippetTag].compactMap { $0 }.filter { !$0.isEmpty }.joined(
+            separator: " · ")
           items.append(
             CommandPaletteEntry(
               id: "fts.\(hit.id)",
               section: L10n.t("palette.section.historyHits"),
               symbol: "text.magnifyingglass",
               title: hit.title.isEmpty ? L10n.t("palette.historyChat") : hit.title,
-              trailingTag: snippet.isEmpty ? nil : String(snippet.prefix(48)),
+              trailingTag: combinedTag.isEmpty ? nil : combinedTag,
               shortcut: nil,
               statusDot: model.isThreadRunning(hit.threadId),
               run: {
