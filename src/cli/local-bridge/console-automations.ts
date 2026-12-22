@@ -1,6 +1,11 @@
 import type { RepositoryRecord } from '../../core/repository/types';
 import { evaluateSchedule, retiredScheduleReason } from '../../runtime/workflow/schedules/engine';
-import { getSchedule, listOccurrences, listSchedules, saveSchedule } from '../../../packages/kernel/scheduler/api/index';
+import {
+  getSchedule,
+  listOccurrences,
+  listSchedules,
+  saveSchedule,
+} from '../../../packages/kernel/scheduler/api/index';
 import type { RepositorySchedule, ScheduleOccurrence } from '../../../packages/kernel/scheduler/api/index';
 
 export type ConsoleAutomationMode = 'browser_watch' | 'browser_keepalive' | 'schedule';
@@ -80,13 +85,20 @@ function cronLabel(expression?: string): string | undefined {
 function triggerLabel(schedule: RepositorySchedule): string {
   const trigger = schedule.trigger;
   switch (trigger.type) {
-    case 'interval': return `每 ${trigger.everyMinutes ?? '?'} 分钟`;
-    case 'cron': return cronLabel(trigger.cronExpression) ?? '自定义时间计划';
-    case 'calendar': return trigger.calendarAt ? `单次 · ${trigger.calendarAt}` : '指定时间';
-    case 'condition': return `条件满足时 · ${trigger.condition?.kind ?? 'condition'}`;
-    case 'repository-event': return `仓库事件 · ${trigger.eventName ?? 'repository event'}`;
-    case 'dependency-checkpoint': return '依赖完成时';
-    case 'manual': return '仅手动运行';
+    case 'interval':
+      return `每 ${trigger.everyMinutes ?? '?'} 分钟`;
+    case 'cron':
+      return cronLabel(trigger.cronExpression) ?? '自定义时间计划';
+    case 'calendar':
+      return trigger.calendarAt ? `单次 · ${trigger.calendarAt}` : '指定时间';
+    case 'condition':
+      return `条件满足时 · ${trigger.condition?.kind ?? 'condition'}`;
+    case 'repository-event':
+      return `仓库事件 · ${trigger.eventName ?? 'repository event'}`;
+    case 'dependency-checkpoint':
+      return '依赖完成时';
+    case 'manual':
+      return '仅手动运行';
   }
 }
 
@@ -113,7 +125,8 @@ function occurrenceResult(occurrence?: ScheduleOccurrence): string | undefined {
   if (occurrence.decision === 'stopped') return '已停止';
   if (occurrence.status === 'failed') return '失败';
   if (occurrence.status === 'succeeded') return '执行成功';
-  if (occurrence.status === 'running' || occurrence.status === 'queued' || occurrence.status === 'created') return '运行中';
+  if (occurrence.status === 'running' || occurrence.status === 'queued' || occurrence.status === 'created')
+    return '运行中';
   if (occurrence.status === 'skipped') return '已跳过';
   return occurrence.status;
 }
@@ -122,7 +135,8 @@ function occurrenceTone(occurrence: ScheduleOccurrence): ConsoleAutomationHistor
   if (occurrence.status === 'failed' || occurrence.decision === 'operation_blocked') return 'red';
   if (occurrence.decision === 'stopped' || occurrence.decision === 'budget_exhausted') return 'amber';
   if (occurrence.status === 'succeeded') return 'green';
-  if (occurrence.status === 'running' || occurrence.status === 'queued' || occurrence.status === 'created') return 'blue';
+  if (occurrence.status === 'running' || occurrence.status === 'queued' || occurrence.status === 'created')
+    return 'blue';
   return 'gray';
 }
 
@@ -130,13 +144,18 @@ function displayOccurrenceReason(reason?: string): string | undefined {
   const value = reason?.trim();
   if (!value) return undefined;
   if (value === 'Browser session keepalive refreshed successfully.') return '登录会话刷新成功，未发现认证问题。';
-  if (value === 'Browser watcher baseline recorded; no Controller wake was emitted.') return '已建立观察基线；没有唤醒 ChatGPT。';
-  if (value === 'Browser watcher observation is unchanged; no Controller wake was emitted.') return '页面没有变化；保持静默。';
+  if (value === 'Browser watcher baseline recorded; no Controller wake was emitted.')
+    return '已建立观察基线；没有唤醒 ChatGPT。';
+  if (value === 'Browser watcher observation is unchanged; no Controller wake was emitted.')
+    return '页面没有变化；保持静默。';
   if (value.startsWith('Browser watcher requires authentication:')) return '目标登录状态已失效，需要重新认证。';
   return value;
 }
 
-export function resolveAutomationTriggerI18n(schedule: RepositorySchedule): { key: string; params?: ConsoleI18nParams } {
+export function resolveAutomationTriggerI18n(schedule: RepositorySchedule): {
+  key: string;
+  params?: ConsoleI18nParams;
+} {
   const trigger = schedule.trigger;
   switch (trigger.type) {
     case 'interval':
@@ -145,13 +164,22 @@ export function resolveAutomationTriggerI18n(schedule: RepositorySchedule): { ke
       const value = trigger.cronExpression?.trim() ?? '';
       const daily = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/.exec(value);
       if (daily && Number(daily[1]) <= 59 && Number(daily[2]) <= 23) {
-        return { key: 'console.automation.trigger.cronDaily', params: { hour: Number(daily[2]), minute: Number(daily[1]) } };
+        return {
+          key: 'console.automation.trigger.cronDaily',
+          params: {
+            hour: String(Number(daily[2])).padStart(2, '0'),
+            minute: String(Number(daily[1])).padStart(2, '0'),
+          },
+        };
       }
       const hourly = /^(\d{1,2})\s+\*\s+\*\s+\*\s+\*$/.exec(value);
       if (hourly && Number(hourly[1]) <= 59) {
         return Number(hourly[1]) === 0
           ? { key: 'console.automation.trigger.cronHourlyTop' }
-          : { key: 'console.automation.trigger.cronHourlyMinute', params: { minute: Number(hourly[1]) } };
+          : {
+              key: 'console.automation.trigger.cronHourlyMinute',
+              params: { minute: String(Number(hourly[1])).padStart(2, '0') },
+            };
       }
       const everyMinutes = /^\*\/(\d{1,2})\s+\*\s+\*\s+\*\s+\*$/.exec(value);
       if (everyMinutes && Number(everyMinutes[1]) > 0) {
@@ -166,7 +194,10 @@ export function resolveAutomationTriggerI18n(schedule: RepositorySchedule): { ke
     case 'condition':
       return { key: 'console.automation.trigger.condition', params: { kind: trigger.condition?.kind ?? 'condition' } };
     case 'repository-event':
-      return { key: 'console.automation.trigger.repositoryEvent', params: { eventName: trigger.eventName ?? 'repository event' } };
+      return {
+        key: 'console.automation.trigger.repositoryEvent',
+        params: { eventName: trigger.eventName ?? 'repository event' },
+      };
     case 'dependency-checkpoint':
       return { key: 'console.automation.trigger.dependencyCheckpoint' };
     case 'manual':
@@ -181,7 +212,8 @@ export function resolveOccurrenceResultKey(occurrence?: ScheduleOccurrence): str
   if (occurrence.decision === 'stopped') return 'console.automation.result.stopped';
   if (occurrence.status === 'failed') return 'console.automation.result.failed';
   if (occurrence.status === 'succeeded') return 'console.automation.result.succeeded';
-  if (occurrence.status === 'running' || occurrence.status === 'queued' || occurrence.status === 'created') return 'console.automation.result.running';
+  if (occurrence.status === 'running' || occurrence.status === 'queued' || occurrence.status === 'created')
+    return 'console.automation.result.running';
   if (occurrence.status === 'skipped') return 'console.automation.result.skipped';
   return undefined;
 }
@@ -190,27 +222,40 @@ function occurrenceReasonKey(reason?: string): string | undefined {
   const value = reason?.trim();
   if (!value) return undefined;
   if (value === 'Browser session keepalive refreshed successfully.') return 'console.automation.reason.keepaliveOk';
-  if (value === 'Browser watcher baseline recorded; no Controller wake was emitted.') return 'console.automation.reason.watcherBaseline';
-  if (value === 'Browser watcher observation is unchanged; no Controller wake was emitted.') return 'console.automation.reason.watcherUnchanged';
+  if (value === 'Browser watcher baseline recorded; no Controller wake was emitted.')
+    return 'console.automation.reason.watcherBaseline';
+  if (value === 'Browser watcher observation is unchanged; no Controller wake was emitted.')
+    return 'console.automation.reason.watcherUnchanged';
   if (value.startsWith('Browser watcher requires authentication:')) return 'console.automation.reason.authRequired';
   return undefined;
 }
 
 function observationResultKey(schedule: RepositorySchedule, fallback?: ScheduleOccurrence): string | undefined {
   switch (schedule.lastObservationStatus) {
-    case 'baseline': return 'console.automation.observation.baseline';
-    case 'unchanged': return 'console.automation.observation.unchanged';
-    case 'changed': return 'console.automation.observation.changed';
-    case 'keepalive': return 'console.automation.observation.keepalive';
-    case 'auth_required': return 'console.automation.observation.authRequired';
-    default: return resolveOccurrenceResultKey(fallback);
+    case 'baseline':
+      return 'console.automation.observation.baseline';
+    case 'unchanged':
+      return 'console.automation.observation.unchanged';
+    case 'changed':
+      return 'console.automation.observation.changed';
+    case 'keepalive':
+      return 'console.automation.observation.keepalive';
+    case 'auth_required':
+      return 'console.automation.observation.authRequired';
+    default:
+      return resolveOccurrenceResultKey(fallback);
   }
 }
 
 function pauseReasonKey(schedule: RepositorySchedule): string | undefined {
-  if (/is terminal \(completed\)/i.test(schedule.pausedReason ?? '')) return 'console.automation.pause.terminalCompleted';
+  if (/is terminal \(completed\)/i.test(schedule.pausedReason ?? ''))
+    return 'console.automation.pause.terminalCompleted';
   if (schedule.lastObservationStatus === 'auth_required') return 'console.automation.pause.authRequired';
-  if (schedule.consecutiveFailures >= schedule.policy.maxFailures || /maximum consecutive failures/i.test(schedule.pausedReason ?? '')) return 'console.automation.pause.maxFailures';
+  if (
+    schedule.consecutiveFailures >= schedule.policy.maxFailures ||
+    /maximum consecutive failures/i.test(schedule.pausedReason ?? '')
+  )
+    return 'console.automation.pause.maxFailures';
   if (/canary completed/i.test(schedule.pausedReason ?? '')) return 'console.automation.pause.canaryCompleted';
   return undefined;
 }
@@ -230,17 +275,24 @@ function occurrenceHistory(occurrences: ScheduleOccurrence[]): ConsoleAutomation
     tone: occurrenceTone(occurrence),
     reason: displayOccurrenceReason(occurrence.reason),
     reasonKey: occurrenceReasonKey(occurrence.reason),
-    trigger: occurrence.triggerContext?.source === 'manual' ? '手动' : occurrence.triggerContext?.source === 'timer' ? '定时' : occurrence.triggerContext?.source,
-    triggerKey: occurrence.triggerContext?.source === 'manual'
-      ? 'console.automation.historyTrigger.manual'
-      : occurrence.triggerContext?.source === 'timer'
-        ? 'console.automation.historyTrigger.timer'
-        : undefined,
+    trigger:
+      occurrence.triggerContext?.source === 'manual'
+        ? '手动'
+        : occurrence.triggerContext?.source === 'timer'
+          ? '定时'
+          : occurrence.triggerContext?.source,
+    triggerKey:
+      occurrence.triggerContext?.source === 'manual'
+        ? 'console.automation.historyTrigger.manual'
+        : occurrence.triggerContext?.source === 'timer'
+          ? 'console.automation.historyTrigger.timer'
+          : undefined,
   }));
 }
 
 function scheduleMode(schedule: RepositorySchedule): ConsoleAutomationMode {
-  if (schedule.action.operation === 'browser_probe') return schedule.action.arguments?.keepalive_only === true ? 'browser_keepalive' : 'browser_watch';
+  if (schedule.action.operation === 'browser_probe')
+    return schedule.action.arguments?.keepalive_only === true ? 'browser_keepalive' : 'browser_watch';
   return 'schedule';
 }
 
@@ -257,7 +309,10 @@ function scheduleSummary(mode: ConsoleAutomationMode): string {
 }
 
 function scheduleDelivery(schedule: RepositorySchedule, mode: ConsoleAutomationMode): string | undefined {
-  const controller = typeof schedule.action.arguments?.controller_type === 'string' ? schedule.action.arguments.controller_type : 'chatgpt';
+  const controller =
+    typeof schedule.action.arguments?.controller_type === 'string'
+      ? schedule.action.arguments.controller_type
+      : 'chatgpt';
   if (mode === 'browser_watch') return `变化时唤醒 ${controller === 'chatgpt' ? 'ChatGPT' : controller}`;
   if (mode === 'browser_keepalive') return `登录失效时唤醒 ${controller === 'chatgpt' ? 'ChatGPT' : controller}`;
   return undefined;
@@ -266,28 +321,41 @@ function scheduleDelivery(schedule: RepositorySchedule, mode: ConsoleAutomationM
 function scheduleTarget(schedule: RepositorySchedule, mode: ConsoleAutomationMode): string | undefined {
   const args = schedule.action.arguments ?? {};
   if (typeof args.probe_url === 'string') {
-    try { return new URL(args.probe_url).hostname; } catch { return '网页目标'; }
+    try {
+      return new URL(args.probe_url).hostname;
+    } catch {
+      return '网页目标';
+    }
   }
-  if (typeof args.probe_session_id === 'string') return mode === 'browser_keepalive' ? '已绑定登录会话' : '已绑定浏览器会话';
+  if (typeof args.probe_session_id === 'string')
+    return mode === 'browser_keepalive' ? '已绑定登录会话' : '已绑定浏览器会话';
   if (typeof args.browser_session_id === 'string') return '已绑定 ChatGPT 会话';
   return undefined;
 }
 
 function observationResult(schedule: RepositorySchedule, fallback?: ScheduleOccurrence): string | undefined {
   switch (schedule.lastObservationStatus) {
-    case 'baseline': return '已建立基线';
-    case 'unchanged': return '无变化';
-    case 'changed': return '检测到变化';
-    case 'keepalive': return '登录保持正常';
-    case 'auth_required': return '需要重新登录';
-    default: return occurrenceResult(fallback);
+    case 'baseline':
+      return '已建立基线';
+    case 'unchanged':
+      return '无变化';
+    case 'changed':
+      return '检测到变化';
+    case 'keepalive':
+      return '登录保持正常';
+    case 'auth_required':
+      return '需要重新登录';
+    default:
+      return occurrenceResult(fallback);
   }
 }
 
 function scheduleNeedsAttention(schedule: RepositorySchedule): boolean {
   if (schedule.lastObservationStatus === 'auth_required') return true;
   if (schedule.consecutiveFailures >= schedule.policy.maxFailures) return true;
-  return Boolean(schedule.pausedReason && /(?:fail|error|auth|login|block|attention|maximum)/i.test(schedule.pausedReason));
+  return Boolean(
+    schedule.pausedReason && /(?:fail|error|auth|login|block|attention|maximum)/i.test(schedule.pausedReason),
+  );
 }
 
 function scheduleStatus(schedule: RepositorySchedule): ConsoleAutomationView['status'] {
@@ -296,11 +364,15 @@ function scheduleStatus(schedule: RepositorySchedule): ConsoleAutomationView['st
   return scheduleNeedsAttention(schedule) ? 'attention' : 'paused';
 }
 
-
 function displayPauseReason(schedule: RepositorySchedule): string | undefined {
-  if (/is terminal \(completed\)/i.test(schedule.pausedReason ?? '')) return '历史 continuation 已终止，这个自动任务不会再触发。';
+  if (/is terminal \(completed\)/i.test(schedule.pausedReason ?? ''))
+    return '历史 continuation 已终止，这个自动任务不会再触发。';
   if (schedule.lastObservationStatus === 'auth_required') return '目标登录状态已失效，完成重新登录后即可恢复。';
-  if (schedule.consecutiveFailures >= schedule.policy.maxFailures || /maximum consecutive failures/i.test(schedule.pausedReason ?? '')) return '连续执行失败达到上限，已自动暂停。修复问题后可以恢复任务。';
+  if (
+    schedule.consecutiveFailures >= schedule.policy.maxFailures ||
+    /maximum consecutive failures/i.test(schedule.pausedReason ?? '')
+  )
+    return '连续执行失败达到上限，已自动暂停。修复问题后可以恢复任务。';
   if (/canary completed/i.test(schedule.pausedReason ?? '')) return '验收任务已经完成。';
   return schedule.pausedReason;
 }
@@ -315,7 +387,10 @@ function policySummary(schedule: RepositorySchedule): string {
   return `连续失败 ${schedule.consecutiveFailures}/${schedule.policy.maxFailures} · 冷却 ${schedule.policy.cooldownMinutes} 分钟 · 每日预算 ${schedule.policy.dailyBudgetMinutes} 分钟`;
 }
 
-export function listConsoleAutomations(controllerHome: string, repositories: RepositoryRecord[]): ConsoleAutomationView[] {
+export function listConsoleAutomations(
+  controllerHome: string,
+  repositories: RepositoryRecord[],
+): ConsoleAutomationView[] {
   const items: ConsoleAutomationView[] = [];
   for (const repository of repositories.filter((entry) => entry.enabled && !entry.removedAt)) {
     for (const schedule of listSchedules(controllerHome, repository.repoId)) {
@@ -353,6 +428,7 @@ export function listConsoleAutomations(controllerHome: string, repositories: Rep
           maxFailures: schedule.policy.maxFailures,
           cooldownMinutes: schedule.policy.cooldownMinutes,
           dailyBudgetMinutes: schedule.policy.dailyBudgetMinutes,
+          shadowMode: schedule.policy.shadowMode ? 'on' : 'off',
         },
         lastRunAt: last?.updatedAt ?? schedule.lastTriggeredAt,
         lastResult: observationResult(schedule, last),
@@ -366,7 +442,6 @@ export function listConsoleAutomations(controllerHome: string, repositories: Rep
         actions: scheduleStatus(schedule) === 'completed' ? [] : schedule.enabled ? ['run', 'pause'] : ['resume'],
       });
     }
-
   }
   return items.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -395,8 +470,17 @@ export async function applyConsoleAutomationAction(
     const schedule = getSchedule(controllerHome, repoId, id);
     const retirementReason = retiredScheduleReason(schedule);
     if (retirementReason) throw new Error(retirementReason);
-    if (action === 'pause') return saveSchedule(controllerHome, { ...schedule, enabled: false, pausedReason: undefined });
-    if (action === 'resume') return saveSchedule(controllerHome, { ...schedule, enabled: true, pausedReason: undefined, consecutiveFailures: 0, consecutiveNoops: 0, nextEligibleAt: undefined });
+    if (action === 'pause')
+      return saveSchedule(controllerHome, { ...schedule, enabled: false, pausedReason: undefined });
+    if (action === 'resume')
+      return saveSchedule(controllerHome, {
+        ...schedule,
+        enabled: true,
+        pausedReason: undefined,
+        consecutiveFailures: 0,
+        consecutiveNoops: 0,
+        nextEligibleAt: undefined,
+      });
     if (action === 'run') return evaluateSchedule(controllerHome, schedule, true, { source: 'manual' });
     throw new Error(`AUTOMATION_ACTION_UNSUPPORTED: schedule/${action}`);
   }

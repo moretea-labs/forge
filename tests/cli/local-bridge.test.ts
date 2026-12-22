@@ -1023,20 +1023,21 @@ describe('Local Execution Bridge', () => {
       mode: 'browser_watch',
       modeLabel: '网页变更监听',
       status: 'enabled',
-      schedule: '每天 20:00',
+      schedule: 'Daily at 20:00',
       delivery: '变化时唤醒 ChatGPT',
       live: true,
       targetLabel: '已绑定浏览器会话',
       observationStatus: 'baseline',
-      lastResult: '已建立基线',
+      lastResult: 'Baseline recorded',
+      policySummary: 'Failures 0/3 · Cooldown 60 min · Shadow: off',
     });
     expect(projectedWatcher.boundWorkId).toBeUndefined();
     expect(projectedWatcher.history).toHaveLength(1);
     expect(projectedWatcher.history[0]).toMatchObject({
-      result: '无变化',
-      trigger: '手动',
+      result: 'No change',
+      trigger: 'Manual',
       tone: 'gray',
-      reason: '已建立观察基线；没有唤醒 ChatGPT。',
+      reason: 'Baseline recorded; no wake emitted.',
     });
 
     const failedWorkflow = createSchedule(controllerHome, {
@@ -1696,7 +1697,7 @@ describe('Local Execution Bridge', () => {
     expect(Array.isArray(plugins.plugins)).toBe(true);
     expect(plugins.summary).toBeTruthy();
     expect(typeof plugins.summary.total).toBe('number');
-    expect(plugins.plugins.some((entry: { id?: string }) => entry.id === 'browser')).toBe(false);
+    expect(plugins.plugins.some((entry: { id?: string }) => entry.id === 'browser')).toBe(true);
     expect(plugins.plugins.some((entry: { id?: string }) => entry.id === 'desktop')).toBe(false);
   });
 });

@@ -29,7 +29,7 @@ describe('console-automations i18n protocol', () => {
     });
     expect(resolveAutomationTriggerI18n(mockSchedule({ type: 'cron', cronExpression: '30 9 * * *' }))).toEqual({
       key: 'console.automation.trigger.cronDaily',
-      params: { hour: 9, minute: 30 },
+      params: { hour: '09', minute: '30' },
     });
     expect(resolveAutomationTriggerI18n(mockSchedule({ type: 'cron', cronExpression: '0 * * * *' }))).toEqual({
       key: 'console.automation.trigger.cronHourlyTop',
