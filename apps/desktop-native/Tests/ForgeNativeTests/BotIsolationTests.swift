@@ -48,4 +48,39 @@ final class BotIsolationTests: XCTestCase {
     XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .needsMe, .ended])
     XCTAssertEqual(DetaillessDestination.primaryCases, [.bot, .requirements, .workflows])
   }
+
+  func testSwitchingAndUpdatingBotsDoesNotMutateGlobalMascotStore() {
+    let originalGlobalStyle = ForgeMascotStore.shared.style
+    defer { ForgeMascotStore.shared.style = originalGlobalStyle }
+
+    let sentinelStyle: ForgeBotMascotStyle =
+      originalGlobalStyle == .orbitAtom ? .cloudSprite : .orbitAtom
+    ForgeMascotStore.shared.style = sentinelStyle
+
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-bot-mascot-isolation-\(UUID().uuidString)", isDirectory: true)
+    let storeURL = dir.appendingPathComponent("conversations.json")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let workspace = NativeWorkspace(store: storeURL)
+    XCTAssertEqual(ForgeMascotStore.shared.style, sentinelStyle)
+
+    guard let workBot = workspace.createBot(name: "工作", mascotStyle: .prismStar) else {
+      return XCTFail("Expected createBot to succeed")
+    }
+    let workThreadId = workspace.selectedThreadId!
+    XCTAssertEqual(workspace.activeBotMascotStyle, .prismStar)
+    XCTAssertEqual(ForgeMascotStore.shared.style, sentinelStyle)
+
+    workspace.updateBotMascot(workBot.id, style: .flameCore)
+    XCTAssertEqual(workspace.activeBotMascotStyle, .flameCore)
+    XCTAssertEqual(ForgeMascotStore.shared.style, sentinelStyle)
+
+    workspace.selectBot(ForgeBotProfile.defaultId)
+    XCTAssertEqual(ForgeMascotStore.shared.style, sentinelStyle)
+
+    workspace.selectThread(workThreadId)
+    XCTAssertEqual(workspace.activeBotMascotStyle, .flameCore)
+    XCTAssertEqual(ForgeMascotStore.shared.style, sentinelStyle)
+  }
 }

@@ -258,7 +258,9 @@ extension NativeWorkspace {
     guard !executionRegistry.isRunning(threadId: id),
       let source = threads.first(where: { $0.id == id })
     else {
-      if executionRegistry.isRunning(threadId: id) { error = L10n.t("workspace.composer.stopRunningSessionFirst") }
+      if executionRegistry.isRunning(threadId: id) {
+        error = L10n.t("workspace.composer.stopRunningSessionFirst")
+      }
       return nil
     }
     guard source.pendingClientTurn == nil else {
@@ -321,7 +323,6 @@ extension NativeWorkspace {
       syncActiveComposerDraftToSelectedThread()
       draftsByBotId[selectedBotId] = composerState.text
       selectedBotId = threadBotId
-      ForgeMascotStore.shared.style = activeBotMascotStyle
     }
     if page != .agent { pushNavigationOrigin() }
     activateThreadContext(

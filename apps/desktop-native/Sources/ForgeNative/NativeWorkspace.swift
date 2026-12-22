@@ -200,7 +200,8 @@ final class NativeWorkspace: ObservableObject {
       self.store = FileManager.default.temporaryDirectory
         .appendingPathComponent("forge-native-test-\(UUID().uuidString)/conversations.json")
     } else {
-      self.store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      self.store = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ForgeNative/conversations.json")
     }
     hydrateExtensionCatalogCacheIfAvailable()
@@ -266,7 +267,6 @@ final class NativeWorkspace: ObservableObject {
     if let startupRecoveryError {
       self.error = startupRecoveryError
     }
-    ForgeMascotStore.shared.style = activeBotMascotStyle
     composerState.text = threads.first(where: { $0.id == selectedThreadId })?.pendingDraft ?? ""
     // 1A: empty/bootstrap store opens Agent with the draft thread selected.
     page = .agent

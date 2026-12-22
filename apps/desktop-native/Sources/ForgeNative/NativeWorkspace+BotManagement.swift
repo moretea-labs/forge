@@ -40,7 +40,6 @@ extension NativeWorkspace {
     draftsByBotId[selectedBotId] = composerState.text
     bots.append(newBot)
     selectedBotId = newBot.id
-    ForgeMascotStore.shared.style = mascotStyle
     newThread(botId: newBot.id, switchToAgentPage: false)
     if let idx = threads.firstIndex(where: { $0.id == selectedThreadId }) {
       threads[idx].title = botName
@@ -99,9 +98,6 @@ extension NativeWorkspace {
     }
     if let mascotStyle {
       bots[idx].mascotStyleRaw = mascotStyle.rawValue
-      if botId == selectedBotId {
-        ForgeMascotStore.shared.style = mascotStyle
-      }
     }
     if let roleSummary {
       let clean = roleSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -197,7 +193,6 @@ extension NativeWorkspace {
       draftsByBotId[previousBotId] = composerState.text
     }
     selectedBotId = botId
-    ForgeMascotStore.shared.style = activeBotMascotStyle
 
     if let existing =
       threads.first(where: {
@@ -232,9 +227,6 @@ extension NativeWorkspace {
     guard let idx = bots.firstIndex(where: { $0.id == botId }) else { return }
     bots[idx].mascotStyleRaw = style.rawValue
     bots[idx].updatedAt = Date()
-    if botId == selectedBotId {
-      ForgeMascotStore.shared.style = style
-    }
     persist()
   }
 
