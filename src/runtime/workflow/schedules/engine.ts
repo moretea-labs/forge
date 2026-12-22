@@ -26,13 +26,13 @@ import {
 } from '../../../../packages/kernel/scheduler/api/index';
 export { cronDue };
 import { listUserRequests } from '../../../../packages/kernel/identity/api/index';
-
 import { classifyScheduledBrowserObservation, executeScheduledBrowserProbe } from './browser-probe';
 import { executeSupervisorHealthcheck } from './supervisor-health';
 import { executeScheduledGithubIssueWatch } from './github-issue-watch';
 import { executeScheduledMailWatchPoll, MAIL_WATCH_POLL_OPERATION } from './mail-watch-poll';
 import { executeScheduledWorkflowOccurrence } from '../../workflows/schedule-runtime';
 import { isWorkflowSchedule } from '../../workflows/schedule-invocation';
+import { resumeDueWorkflowGraphWaits } from '../../workflows/timeout-resume';
 import {
   githubIssueWatchEventPayload,
   normalizeGithubIssueWatchObservation,
@@ -64,9 +64,8 @@ function isDeterministicSchedule(schedule: RepositorySchedule): boolean {
 }
 
 export function retiredScheduleReason(schedule: RepositorySchedule): string | undefined {
-  if (RETIRED_AUTONOMOUS_CONTINUATION_OPERATIONS.has(schedule.action.operation)) {
+  if (RETIRED_AUTONOMOUS_CONTINUATION_OPERATIONS.has(schedule.action.operation))
     return 'RETIRED_AUTONOMOUS_CONTINUATION_SCHEDULE';
-  }
   if (schedule.action.operation === 'chatgpt_browser_prompt') return 'RETIRED_WORK_FREE_PROMPT_SCHEDULE';
   if (schedule.action.operation === 'assistant_routine_execute') return 'RETIRED_PERSONAL_ASSISTANT_SCHEDULE';
   if ((schedule.trigger.condition as { kind?: string } | undefined)?.kind === 'candidate_observation_threshold') {
@@ -559,11 +558,7 @@ export async function evaluateSchedule(
         schedule.scheduleId,
         schedule.repoId,
         occurrence.occurrenceId,
-        {
-          outcome: 'failed',
-          decision: 'execute',
-          reason,
-        },
+        { outcome: 'failed', decision: 'execute', reason },
       );
       return failed.occurrence ?? occurrence;
     }
@@ -625,11 +620,7 @@ export async function evaluateSchedule(
         schedule.scheduleId,
         schedule.repoId,
         occurrence.occurrenceId,
-        {
-          outcome: 'failed',
-          decision: 'execute',
-          reason,
-        },
+        { outcome: 'failed', decision: 'execute', reason },
       );
       return failed.occurrence ?? occurrence;
     }
@@ -722,11 +713,7 @@ export async function evaluateSchedule(
         schedule.scheduleId,
         schedule.repoId,
         occurrence.occurrenceId,
-        {
-          outcome: 'failed',
-          decision: 'execute',
-          reason,
-        },
+        { outcome: 'failed', decision: 'execute', reason },
       );
       return failed.occurrence ?? occurrence;
     }
@@ -836,11 +823,7 @@ export async function evaluateSchedule(
         schedule.scheduleId,
         schedule.repoId,
         occurrence.occurrenceId,
-        {
-          outcome: 'failed',
-          decision: 'execute',
-          reason,
-        },
+        { outcome: 'failed', decision: 'execute', reason },
       );
       updateSchedule(controllerHome, schedule.repoId, schedule.scheduleId, () => ({
         lastTriggeredAt: timestamp,
@@ -934,6 +917,9 @@ export async function tickSchedules(controllerHome: string, repoIds: string[]): 
       if (occurrence) occurrences.push(occurrence);
     }
   }
+  await resumeDueWorkflowGraphWaits(controllerHome, new Date()).catch((err) =>
+    console.error('[forge scheduler] Workflow due-wait resume deferred:', err),
+  );
   return occurrences;
 }
 
