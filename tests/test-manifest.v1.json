@@ -878,6 +878,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/durable-outcome-reconciliation.test.ts": {
+      "module": "process-runtime",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/event-action-plan.test.ts": {
       "module": "core",
       "resource": "pure"
