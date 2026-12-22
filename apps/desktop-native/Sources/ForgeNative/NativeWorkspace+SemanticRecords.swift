@@ -24,7 +24,9 @@ extension NativeWorkspace {
       goal: value["goal"] as? String ?? id,
       items: items,
       resolvedDecisions: value["resolvedDecisions"] as? [String] ?? [],
-      nonGoals: value["nonGoals"] as? [String] ?? []
+      nonGoals: value["nonGoals"] as? [String] ?? [],
+      requirementBasisSpecRevision: value["requirementBasisSpecRevision"] as? Int
+        ?? (value["semanticContext"] as? [String: Any])?["requirementBasisSpecRevision"] as? Int
     )
   }
 

@@ -1636,6 +1636,7 @@ final class NativeWorkspaceTests: XCTestCase {
         "plan": [
           "planId": "PLAN-a", "revision": 8, "requirementId": "REQ-a", "parentPlanId": "PLAN-root",
           "requirementBasisRevision": 7,
+          "requirementBasisSpecRevision": 3,
           "sourceBasisRevision": "abcdef123456", "goal": "Ship client",
           "items": [["id": "p1", "objective": "Polish UI"]],
           "resolvedDecisions": ["One native app"], "nonGoals": ["No Work lifecycle"],
@@ -1646,7 +1647,19 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(plan?.requirementId, "REQ-a")
     XCTAssertEqual(plan?.parentPlanId, "PLAN-root")
     XCTAssertEqual(plan?.requirementBasisRevision, 7)
+    XCTAssertEqual(plan?.requirementBasisSpecRevision, 3)
     XCTAssertEqual(plan?.items.first?.objective, "Polish UI")
+
+    let planFromSemantic = NativeWorkspace.planDetail([
+      "data": [
+        "plan": [
+          "planId": "PLAN-b", "revision": 2, "requirementId": "REQ-a",
+          "goal": "Align spec",
+          "semanticContext": ["requirementBasisSpecRevision": 5],
+        ]
+      ]
+    ])
+    XCTAssertEqual(planFromSemantic?.requirementBasisSpecRevision, 5)
     XCTAssertEqual(plan?.resolvedDecisions, ["One native app"])
     XCTAssertEqual(plan?.nonGoals, ["No Work lifecycle"])
 

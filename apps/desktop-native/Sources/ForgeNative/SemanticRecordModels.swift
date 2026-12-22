@@ -224,6 +224,7 @@ struct PlanRecordDetail {
   let items: [PlanRecordItem]
   let resolvedDecisions: [String]
   let nonGoals: [String]
+  var requirementBasisSpecRevision: Int? = nil
 }
 
 enum SemanticRecordDetail {
