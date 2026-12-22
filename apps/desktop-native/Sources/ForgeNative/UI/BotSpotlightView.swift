@@ -265,6 +265,7 @@ struct BotSpotlightView: View {
           ForgeCompactBotMenuPopover(
             bots: workspace.bots,
             selectedBotId: workspace.selectedBotId,
+            runningBotIds: workspace.runningBotIds,
             onSelectBot: { workspace.selectBot($0) },
             manageTitle: L10n.t("botSpotlight.manageBots"),
             onManageBots: {

@@ -403,6 +403,7 @@ struct ForgeBotQuickComposerOverlay: View {
     ForgeCompactBotMenuPopover(
       bots: bots,
       selectedBotId: selectedBot.id,
+      runningBotIds: runningBotIds,
       onSelectBot: { id in
         selectedBotId = id
         botSwitcherPresented = false
