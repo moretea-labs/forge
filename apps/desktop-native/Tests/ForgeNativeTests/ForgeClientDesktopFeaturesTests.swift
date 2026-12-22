@@ -417,4 +417,49 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertFalse(browserView.contains("BrowserDownloadsToolbarButton("))
     XCTAssertTrue(browserTools.contains("browser.header.overflowMenu"))
   }
+
+  func testBotSpotlightPanelPolicySeparatesTransientFromPinnedAndScopesEscape() {
+    // Resign-key policy: transient hides, pinned Mini Bot stays visible
+    XCTAssertTrue(
+      BotSpotlightPanelPolicy.shouldHideOnResignKey(
+        mode: .transientSpotlight, hasChildWindows: false, isPopoverKeyWindow: false))
+    XCTAssertFalse(
+      BotSpotlightPanelPolicy.shouldHideOnResignKey(
+        mode: .transientSpotlight, hasChildWindows: true, isPopoverKeyWindow: false))
+    XCTAssertFalse(
+      BotSpotlightPanelPolicy.shouldHideOnResignKey(
+        mode: .transientSpotlight, hasChildWindows: false, isPopoverKeyWindow: true))
+    XCTAssertFalse(
+      BotSpotlightPanelPolicy.shouldHideOnResignKey(
+        mode: .pinnedMini, hasChildWindows: false, isPopoverKeyWindow: false))
+
+    // Escape key must only be consumed when the Spotlight panel itself is key and targeted
+    XCTAssertTrue(
+      BotSpotlightPanelPolicy.shouldConsumeEscapeEvent(
+        isPanelKeyWindow: true, eventMatchesPanel: true))
+    XCTAssertFalse(
+      BotSpotlightPanelPolicy.shouldConsumeEscapeEvent(
+        isPanelKeyWindow: true, eventMatchesPanel: false))
+    XCTAssertFalse(
+      BotSpotlightPanelPolicy.shouldConsumeEscapeEvent(
+        isPanelKeyWindow: false, eventMatchesPanel: true))
+
+    // Multi-screen / off-screen bounds clamping
+    let visible = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+    let offRightTop = NSRect(x: 5000, y: 2000, width: 640, height: 420)
+    let clampedRT = BotSpotlightPanelPolicy.clampedFrame(offRightTop, within: visible, margin: 16)
+    XCTAssertEqual(clampedRT.maxX, visible.maxX - 16)
+    XCTAssertEqual(clampedRT.maxY, visible.maxY - 16)
+
+    let offLeftBottom = NSRect(x: 0, y: -500, width: 640, height: 420)
+    let clampedLB = BotSpotlightPanelPolicy.clampedFrame(offLeftBottom, within: visible, margin: 16)
+    XCTAssertEqual(clampedLB.minX, visible.minX + 16)
+    XCTAssertEqual(clampedLB.minY, visible.minY + 16)
+
+    // Collection behavior drops .transient when pinned
+    XCTAssertTrue(
+      BotSpotlightPanelPolicy.collectionBehavior(for: .transientSpotlight).contains(.transient))
+    XCTAssertFalse(
+      BotSpotlightPanelPolicy.collectionBehavior(for: .pinnedMini).contains(.transient))
+  }
 }

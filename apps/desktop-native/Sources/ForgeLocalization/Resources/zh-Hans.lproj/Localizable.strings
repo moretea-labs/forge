@@ -2659,3 +2659,6 @@
 "userRequest.actionRequired.approveScope" = "确认范围";
 "userRequest.actionRequired.authorizeRun" = "授权执行";
 "botComposer.togglePermissionModeTooltip" = "点击切换「每次确认」与「完全访问」权限模式";
+
+"botSpotlight.pinMini" = "固定为 Mini Bot（置顶且失焦不收起）";
+"botSpotlight.unpinMini" = "取消固定（恢复失焦收起）";

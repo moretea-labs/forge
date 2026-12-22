@@ -2659,3 +2659,6 @@
 "userRequest.actionRequired.approveScope" = "Approve Scope";
 "userRequest.actionRequired.authorizeRun" = "Authorize Execution";
 "botComposer.togglePermissionModeTooltip" = "Click to switch between Ask Confirmation and Full Access";
+
+"botSpotlight.pinMini" = "Pin as Mini Bot (Stay on top)";
+"botSpotlight.unpinMini" = "Unpin (Return to Spotlight mode)";

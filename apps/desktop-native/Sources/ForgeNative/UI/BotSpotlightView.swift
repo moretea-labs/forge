@@ -14,6 +14,8 @@ struct BotSpotlightView: View {
   @FocusState private var inputFocused: Bool
   @State private var botSwitcherPresented = false
 
+  let isPinned: Bool
+  let onTogglePin: () -> Void
   let onFocusChange: (Bool) -> Void
   let onClose: () -> Void
   let onExpandToMain: () -> Void
@@ -22,6 +24,8 @@ struct BotSpotlightView: View {
   init(
     workspace: NativeWorkspace,
     focusTrigger: PassthroughSubject<Void, Never> = PassthroughSubject(),
+    isPinned: Bool = false,
+    onTogglePin: @escaping () -> Void = {},
     onFocusChange: @escaping (Bool) -> Void = { _ in },
     onClose: @escaping () -> Void,
     onExpandToMain: @escaping () -> Void,
@@ -31,6 +35,8 @@ struct BotSpotlightView: View {
     self.focusTrigger = focusTrigger
     self._executionRegistry = ObservedObject(wrappedValue: workspace.executionRegistry)
     self._composerState = ObservedObject(wrappedValue: workspace.composerState)
+    self.isPinned = isPinned
+    self.onTogglePin = onTogglePin
     self.onFocusChange = onFocusChange
     self.onClose = onClose
     self.onExpandToMain = onExpandToMain
@@ -106,6 +112,22 @@ struct BotSpotlightView: View {
         .buttonStyle(.plain)
         .disabled(!canSend)
         .help(workspace.busy ? L10n.t("botSpotlight.appendMessage") : L10n.t("botSpotlight.sendEnter"))
+
+        Button {
+          onTogglePin()
+        } label: {
+          ForgeIcon(systemName: isPinned ? "pin.fill" : "pin", size: ForgeRhythm.toolbarIconSize - 1)
+            .foregroundStyle(isPinned ? theme.semantic.accent.color : theme.ink.secondary.color)
+            .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
+            .background(
+              isPinned ? theme.semantic.accent.color.opacity(0.14) : Color.clear,
+              in: Circle()
+            )
+            .forgeHoverFill(cornerRadius: 14)
+        }
+        .buttonStyle(.plain)
+        .help(isPinned ? L10n.t("botSpotlight.unpinMini") : L10n.t("botSpotlight.pinMini"))
+        .accessibilityLabel(isPinned ? L10n.t("botSpotlight.unpinMini") : L10n.t("botSpotlight.pinMini"))
 
         Button {
           onExpandToMain()

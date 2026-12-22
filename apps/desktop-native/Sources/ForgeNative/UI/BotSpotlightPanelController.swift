@@ -9,6 +9,53 @@ private final class BotSpotlightPanel: NSPanel {
   override var canBecomeMain: Bool { false }
 }
 
+enum BotSpotlightPresentationMode: String, Equatable, Sendable {
+  case transientSpotlight
+  case pinnedMini
+}
+
+enum BotSpotlightPanelPolicy {
+  static func shouldHideOnResignKey(
+    mode: BotSpotlightPresentationMode,
+    hasChildWindows: Bool,
+    isPopoverKeyWindow: Bool
+  ) -> Bool {
+    if mode == .pinnedMini { return false }
+    if hasChildWindows || isPopoverKeyWindow { return false }
+    return true
+  }
+
+  static func shouldConsumeEscapeEvent(
+    isPanelKeyWindow: Bool,
+    eventMatchesPanel: Bool
+  ) -> Bool {
+    isPanelKeyWindow && eventMatchesPanel
+  }
+
+  static func clampedFrame(
+    _ desired: NSRect,
+    within visible: NSRect,
+    margin: CGFloat = 16
+  ) -> NSRect {
+    let minX = visible.minX + margin
+    let maxX = max(minX, visible.maxX - desired.width - margin)
+    let minY = visible.minY + margin
+    let maxY = max(minY, visible.maxY - desired.height - margin)
+    let x = min(max(desired.origin.x, minX), maxX)
+    let y = min(max(desired.origin.y, minY), maxY)
+    return NSRect(x: x, y: y, width: desired.width, height: desired.height)
+  }
+
+  static func collectionBehavior(for mode: BotSpotlightPresentationMode) -> NSWindow.CollectionBehavior {
+    switch mode {
+    case .transientSpotlight:
+      return [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    case .pinnedMini:
+      return [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
+  }
+}
+
 @MainActor
 final class BotSpotlightPanelController: NSObject {
   private let workspace: NativeWorkspace
@@ -18,8 +65,14 @@ final class BotSpotlightPanelController: NSObject {
   private var hotKeyHandlerRef: EventHandlerRef?
   private var localKeyMonitor: Any?
   private var resignObserver: NSObjectProtocol?
+  private var moveObserver: NSObjectProtocol?
   private var spotlightCancellable: AnyCancellable?
   private let focusTrigger = PassthroughSubject<Void, Never>()
+  private let pinnedState = BotSpotlightPinState()
+  private var pinnedOriginsByBot: [String: NSPoint] = [:]
+  private let pinnedDefaultsKeyPrefix = "forge.botSpotlight.pinnedOrigin."
+
+  private(set) var presentationMode: BotSpotlightPresentationMode = .transientSpotlight
 
   private static weak var sharedActiveController: BotSpotlightPanelController?
 
@@ -42,6 +95,7 @@ final class BotSpotlightPanelController: NSObject {
     if let hotKeyHandlerRef { RemoveEventHandler(hotKeyHandlerRef) }
     if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
     if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+    if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
     spotlightCancellable?.cancel()
   }
 
@@ -111,6 +165,45 @@ final class BotSpotlightPanelController: NSObject {
     panel?.orderOut(nil)
   }
 
+  func setPinned(_ pinned: Bool) {
+    presentationMode = pinned ? .pinnedMini : .transientSpotlight
+    pinnedState.isPinned = pinned
+    if let panel {
+      panel.collectionBehavior = BotSpotlightPanelPolicy.collectionBehavior(for: presentationMode)
+      if pinned {
+        savePinnedOrigin(panel.frame.origin, forBot: workspace.selectedBotId)
+      }
+    }
+  }
+
+  func togglePinned() {
+    setPinned(presentationMode != .pinnedMini)
+  }
+
+  private func pinnedOriginKey(forBot botId: String) -> String {
+    let normalized = botId.trimmingCharacters(in: .whitespacesAndNewlines)
+    return "\(pinnedDefaultsKeyPrefix)\(normalized.isEmpty ? "default" : normalized)"
+  }
+
+  private func savePinnedOrigin(_ origin: NSPoint, forBot botId: String) {
+    pinnedOriginsByBot[botId] = origin
+    UserDefaults.standard.set([Double(origin.x), Double(origin.y)], forKey: pinnedOriginKey(forBot: botId))
+  }
+
+  private func loadPinnedOrigin(forBot botId: String) -> NSPoint? {
+    if let cached = pinnedOriginsByBot[botId] {
+      return cached
+    }
+    guard let coords = UserDefaults.standard.array(forKey: pinnedOriginKey(forBot: botId)) as? [Double],
+          coords.count == 2
+    else {
+      return nil
+    }
+    let point = NSPoint(x: coords[0], y: coords[1])
+    pinnedOriginsByBot[botId] = point
+    return point
+  }
+
   func expandToMainWindow() {
     hide()
     ForgeWindowRouter.shared.navigate(to: DetaillessDestination.bot)
@@ -133,7 +226,7 @@ final class BotSpotlightPanelController: NSObject {
       defer: false
     )
     created.level = .floating
-    created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    created.collectionBehavior = BotSpotlightPanelPolicy.collectionBehavior(for: presentationMode)
     created.isMovableByWindowBackground = true
     created.backgroundColor = .clear
     created.isOpaque = false
@@ -143,7 +236,9 @@ final class BotSpotlightPanelController: NSObject {
     let rootView = BotSpotlightHostView(
       workspace: workspace,
       appearanceStore: appearanceStore,
+      pinState: pinnedState,
       focusTrigger: focusTrigger,
+      onTogglePin: { [weak self] in self?.togglePinned() },
       onClose: { [weak self] in self?.hide() },
       onExpandToMain: { [weak self] in self?.expandToMainWindow() },
       onLayoutHeightChange: { [weak self] hasExpandedContent in
@@ -162,13 +257,29 @@ final class BotSpotlightPanelController: NSObject {
     ) { [weak self] _ in
       Task { @MainActor in
         guard let self, let panel = self.panel else { return }
-        if let children = panel.childWindows, !children.isEmpty { return }
-        if let keyWin = NSApp.keyWindow,
-          keyWin.parent === panel || String(describing: type(of: keyWin)).contains("Popover")
-        {
+        let hasChildren = !(panel.childWindows?.isEmpty ?? true)
+        let isPopoverKey = NSApp.keyWindow.map {
+          $0.parent === panel || String(describing: type(of: $0)).contains("Popover")
+        } ?? false
+        guard BotSpotlightPanelPolicy.shouldHideOnResignKey(
+          mode: self.presentationMode,
+          hasChildWindows: hasChildren,
+          isPopoverKeyWindow: isPopoverKey
+        ) else {
           return
         }
         self.hide()
+      }
+    }
+
+    moveObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.didMoveNotification,
+      object: created,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor in
+        guard let self, let panel = self.panel, self.presentationMode == .pinnedMini else { return }
+        self.savePinnedOrigin(panel.frame.origin, forBot: self.workspace.selectedBotId)
       }
     }
 
@@ -184,34 +295,60 @@ final class BotSpotlightPanelController: NSObject {
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
     let topY = panel.frame.maxY
     let nextY = max(visible.minY + 40, topY - targetHeight)
-    let nextFrame = NSRect(x: panel.frame.origin.x, y: nextY, width: panel.frame.width, height: targetHeight)
+    let nextFrame = BotSpotlightPanelPolicy.clampedFrame(
+      NSRect(x: panel.frame.origin.x, y: nextY, width: panel.frame.width, height: targetHeight),
+      within: visible,
+      margin: 16
+    )
     panel.setFrame(nextFrame, display: true, animate: true)
   }
 
   private func positionPanel(_ panel: BotSpotlightPanel) {
+    let width: CGFloat = 640
+    let hasHistory = !(workspace.thread?.messages.isEmpty ?? true) || workspace.isActiveThreadBusy
+    let height: CGFloat = hasHistory ? 420 : 108
+    if presentationMode == .pinnedMini, let savedOrigin = loadPinnedOrigin(forBot: workspace.selectedBotId) {
+      let matchingScreen =
+        NSScreen.screens.first(where: { $0.frame.contains(savedOrigin) }) ?? NSScreen.main
+      let visible = matchingScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+      let clamped = BotSpotlightPanelPolicy.clampedFrame(
+        NSRect(origin: savedOrigin, size: NSSize(width: width, height: height)),
+        within: visible,
+        margin: 16
+      )
+      panel.setFrame(clamped, display: true)
+      return
+    }
     let mouse = NSEvent.mouseLocation
     let screen =
       NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-    let width: CGFloat = 640
-    let hasHistory = !(workspace.thread?.messages.isEmpty ?? true) || workspace.isActiveThreadBusy
-    let height: CGFloat = hasHistory ? 420 : 108
     let x = visible.midX - width / 2
     let y = visible.maxY - min(visible.height * 0.22, 180) - height
-    panel.setFrame(
-      NSRect(x: x, y: max(visible.minY + 40, y), width: width, height: height), display: true)
+    let clamped = BotSpotlightPanelPolicy.clampedFrame(
+      NSRect(x: x, y: y, width: width, height: height),
+      within: visible,
+      margin: 16
+    )
+    panel.setFrame(clamped, display: true)
   }
 
   private func installLocalKeyMonitor() {
     removeLocalKeyMonitor()
     localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      if event.keyCode == 53 {  // Escape
-        Task { @MainActor in
-          self?.hide()
-        }
-        return nil
+      guard event.keyCode == 53 else { return event }
+      guard let self, let panel = self.panel,
+        BotSpotlightPanelPolicy.shouldConsumeEscapeEvent(
+          isPanelKeyWindow: panel.isKeyWindow,
+          eventMatchesPanel: event.window === panel
+        )
+      else {
+        return event
       }
-      return event
+      Task { @MainActor in
+        self.hide()
+      }
+      return nil
     }
   }
 
@@ -223,13 +360,20 @@ final class BotSpotlightPanelController: NSObject {
   }
 }
 
+@MainActor
+private final class BotSpotlightPinState: ObservableObject {
+  @Published var isPinned = false
+}
+
 private struct BotSpotlightHostView: View {
   let workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
+  @ObservedObject var pinState: BotSpotlightPinState
   @ObservedObject private var languageStore: ForgeLanguageStore = .shared
   let focusTrigger: PassthroughSubject<Void, Never>
   @Environment(\.colorScheme) private var systemColorScheme
   @State private var isInputFocused = false
+  let onTogglePin: () -> Void
   let onClose: () -> Void
   let onExpandToMain: () -> Void
   let onLayoutHeightChange: (Bool) -> Void
@@ -242,6 +386,8 @@ private struct BotSpotlightHostView: View {
     BotSpotlightView(
       workspace: workspace,
       focusTrigger: focusTrigger,
+      isPinned: pinState.isPinned,
+      onTogglePin: onTogglePin,
       onFocusChange: { isInputFocused = $0 },
       onClose: onClose,
       onExpandToMain: onExpandToMain,
