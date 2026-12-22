@@ -449,6 +449,7 @@ pub(crate) async fn local_readonly_workspace_fingerprint<H: LocalApiHost + Sync>
     summarize_readonly_workspace_status(&receipt)
 }
 
+#[cfg(test)]
 pub(crate) fn local_api_process_pause(process_id: &str, total_calls: usize, events: &[Value]) -> Value {
     local_api_process_pause_with_workspace(process_id, total_calls, events, None)
 }

@@ -23,6 +23,19 @@ export type ConnectivityComponentKey =
   | 'controller_daemon'
   | 'scheduler';
 export type ConnectivityComponentState = 'ready' | 'degraded' | 'failed' | 'unknown';
+export type ConnectivityAttributionSummaryCode =
+  | 'controller_or_scheduler_issue'
+  | 'local_bridge_unstable'
+  | 'local_mcp_gateway_issue'
+  | 'public_mcp_path_unstable'
+  | 'connector_signal_degraded'
+  | 'connector_signal_observing'
+  | 'public_mcp_issue_ambiguous'
+  | 'anomaly_insufficient_evidence'
+  | 'insufficient_evidence'
+  | 'no_anomaly_detected'
+  | 'no_probe_recorded';
+export type ConnectivityJobStageCode = 'queued' | 'dispatched' | 'running' | 'terminal';
 
 export interface ConnectivityComponentObservation {
   component: ConnectivityComponentKey;
@@ -42,6 +55,7 @@ export interface ConnectivityAttribution {
   tone: ConnectivityTone;
   confidence: ConnectivityConfidence;
   confidenceLabel: string;
+  summaryCode?: ConnectivityAttributionSummaryCode;
   summary: string;
   evidence: string[];
 }
@@ -51,6 +65,7 @@ export interface ConnectivityJobTiming {
   operation: string;
   status: ExecutionJobStatus;
   statusLabel: string;
+  stageCode?: ConnectivityJobStageCode;
   stageLabel: string;
   queuedDelayMs?: number;
   dispatchToStartMs?: number;
@@ -173,6 +188,13 @@ function statusLabelForJob(status: ExecutionJobStatus): string {
   }
 }
 
+function stageCodeForJob(status: ExecutionJobStatus): ConnectivityJobStageCode {
+  if (status === 'queued' || status.startsWith('waiting_for_')) return 'queued';
+  if (status === 'dispatched') return 'dispatched';
+  if (status === 'running') return 'running';
+  return 'terminal';
+}
+
 function stageLabelForJob(status: ExecutionJobStatus): string {
   if (status === 'queued' || status.startsWith('waiting_for_')) return '排队阶段';
   if (status === 'dispatched') return '已派发待启动';
@@ -222,6 +244,7 @@ function buildAttribution(
   category: ConnectivityAttributionCategory,
   overallStatus: ConnectivityOverallStatus,
   confidence: ConnectivityConfidence,
+  summaryCode: ConnectivityAttributionSummaryCode,
   summary: string,
   evidence: string[],
 ): ConnectivityAttribution {
@@ -233,6 +256,7 @@ function buildAttribution(
     tone: toneForOverallStatus(overallStatus),
     confidence,
     confidenceLabel: labelForConfidence(confidence),
+    summaryCode,
     summary,
     evidence: evidence.filter(Boolean).slice(0, 8),
   };
@@ -271,6 +295,7 @@ export function classifyConnectivityAttribution(input: ConnectivityAttributionIn
       'controller',
       hasHardFailure(controller) || hasHardFailure(scheduler) ? 'failed' : 'degraded',
       hasHardFailure(controller) || hasHardFailure(scheduler) ? 'high' : 'medium',
+      'controller_or_scheduler_issue',
       'Forge Runtime 或调度器存在异常，优先定位根进程与调度心跳。',
       [...issueEvidence(controller), ...issueEvidence(scheduler)],
     );
@@ -281,6 +306,7 @@ export function classifyConnectivityAttribution(input: ConnectivityAttributionIn
       'local_bridge',
       hasHardFailure(localBridge) ? 'failed' : 'degraded',
       hasHardFailure(localBridge) ? 'high' : 'medium',
+      'local_bridge_unstable',
       'Local Bridge 本地入口不稳定，优先排查本地控制台进程与监听状态。',
       issueEvidence(localBridge),
     );
@@ -291,6 +317,7 @@ export function classifyConnectivityAttribution(input: ConnectivityAttributionIn
       'gateway',
       hasHardFailure(localMcp) ? 'failed' : 'degraded',
       hasHardFailure(localMcp) ? 'high' : 'medium',
+      'local_mcp_gateway_issue',
       '本地 MCP Gateway 响应或暴露面异常，问题更接近本机 MCP 路径。',
       issueEvidence(localMcp),
     );
@@ -301,6 +328,7 @@ export function classifyConnectivityAttribution(input: ConnectivityAttributionIn
       'public_path',
       hasHardFailure(publicMcp) ? 'failed' : 'degraded',
       'high',
+      'public_mcp_path_unstable',
       '本地 MCP 与控制平面正常，但公网 MCP 入口不稳定，优先排查 tunnel / public endpoint。',
       issueEvidence(publicMcp),
     );
@@ -311,6 +339,7 @@ export function classifyConnectivityAttribution(input: ConnectivityAttributionIn
       'connector_or_unknown',
       anyIssue ? 'degraded' : 'observing',
       anyIssue ? 'medium' : 'low',
+      anyIssue ? 'connector_signal_degraded' : 'connector_signal_observing',
       anyIssue
         ? '观测到连接器层信号，但没有足够证据把问题唯一归到本地入口、Gateway 或公网路径。'
         : '连接器当前有待确认信号，但探测尚未复现明确故障层。',
@@ -323,6 +352,7 @@ export function classifyConnectivityAttribution(input: ConnectivityAttributionIn
       'public_path',
       hasHardFailure(publicMcp) ? 'failed' : 'degraded',
       'medium',
+      'public_mcp_issue_ambiguous',
       '公网 MCP 入口存在异常，但本地上下文不足以完全排除相邻层影响。',
       issueEvidence(publicMcp),
     );
@@ -333,6 +363,7 @@ export function classifyConnectivityAttribution(input: ConnectivityAttributionIn
       'connector_or_unknown',
       'degraded',
       'low',
+      'anomaly_insufficient_evidence',
       '探测到连接异常，但现有证据不足以明确唯一故障层。',
       input.observations.flatMap((observation) => issueEvidence(observation)).slice(0, 6),
     );
@@ -342,6 +373,9 @@ export function classifyConnectivityAttribution(input: ConnectivityAttributionIn
     'insufficient_evidence',
     input.observations.some((observation) => observation.state === 'unknown') ? 'observing' : 'stable',
     input.observations.some((observation) => observation.state === 'unknown') ? 'low' : 'medium',
+    input.observations.some((observation) => observation.state === 'unknown')
+      ? 'insufficient_evidence'
+      : 'no_anomaly_detected',
     input.observations.some((observation) => observation.state === 'unknown')
       ? '当前没有足够证据对连接责任层做归因。'
       : '最近一次探测未发现明显连接异常。',
@@ -378,6 +412,7 @@ export function deriveExecutionJobTimingSnapshot(
     operation: String(job.payload.operation ?? 'unknown'),
     status: job.status,
     statusLabel: statusLabelForJob(job.status),
+    stageCode: stageCodeForJob(job.status),
     stageLabel: stageLabelForJob(job.status),
     queuedDelayMs,
     dispatchToStartMs,
@@ -428,6 +463,7 @@ function buildSummary(events: ConnectivityProbeEvent[]): ConnectivityProbeSummar
     'insufficient_evidence',
     'observing',
     'low',
+    'no_probe_recorded',
     '尚未记录连接探测。',
     [],
   );
