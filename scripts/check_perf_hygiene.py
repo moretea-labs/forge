@@ -43,7 +43,7 @@ RULES = (
 
 RE_GIANT_WORKSPACE = re.compile(r"@(?:ObservedObject|EnvironmentObject)\b[^\n]*\bNativeWorkspace\b")
 RE_ANIMATION_OPEN = re.compile(r"\.animation\s*\(")
-RE_ANIMATION_BOUND = re.compile(r"\b(?:value|body)\s*:")
+RE_ANIMATION_BOUND = re.compile(r"^\s*(?:value|body)\s*:")
 RE_FOREACH_INDICES = re.compile(r"\bForEach\s*\([^)\n]*\.indices\b")
 RE_TASK_SPAWN = re.compile(r"\bTask\s*(?:\.detached)?\s*\{")
 RE_ACTION_CONTEXT = re.compile(
@@ -58,8 +58,70 @@ RE_TS_SYNC_SPAWN = re.compile(r"\b(?:execFileSync|execSync|spawnSync)\s*\(")
 
 
 def strip_comment(line: str) -> str:
-    idx = line.find("//")
-    return line[:idx] if idx >= 0 else line
+    """Strip // line comments outside double-quoted string literals."""
+    in_string = False
+    escaped = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            return line[:i]
+        i += 1
+    return line
+
+
+def has_top_level_animation_binding(inner: str) -> bool:
+    """Return True only when inner contains a top-level `value:` or `body:` label."""
+    paren_depth = 0
+    bracket_depth = 0
+    brace_depth = 0
+    in_string = False
+    escaped = False
+    arg_start = 0
+
+    for i, ch in enumerate(inner):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+        elif ch == "{":
+            brace_depth += 1
+        elif ch == "}":
+            brace_depth = max(0, brace_depth - 1)
+        elif ch == "," and paren_depth == 0 and bracket_depth == 0 and brace_depth == 0:
+            if RE_ANIMATION_BOUND.match(inner[arg_start:i]):
+                return True
+            arg_start = i + 1
+
+    return bool(RE_ANIMATION_BOUND.match(inner[arg_start:]))
 
 
 def extract_animation_args(lines: list[str], start_idx: int, col: int) -> str | None:
@@ -133,7 +195,7 @@ def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
             inner = extract_animation_args(lines, idx, m.end())
             if inner is None:
                 continue
-            if not RE_ANIMATION_BOUND.search(inner) and inner.strip():
+            if inner.strip() and not has_top_level_animation_binding(inner):
                 findings.append(("UNBOUNDED_ANIMATION_MODIFIER", lineno, line.strip()[:100]))
 
         if RE_FOREACH_INDICES.search(line):
