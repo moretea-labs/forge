@@ -177,11 +177,7 @@ extension RequirementsWorkspaceView {
         ForgeWindowRouter.shared.openActivityPanel(itemId: activityId)
       },
       onContinueInBot: { picked in
-        onContinueInBot(
-          L10n.t(
-            "requirements.action.continueTask", "\(picked.record.title)",
-            "\(picked.activity?.taskRef ?? picked.record.recordId)")
-        )
+        summonBotForRequirement(picked)
       }
     )
   }
@@ -242,11 +238,7 @@ extension RequirementsWorkspaceView {
         },
         onContinueInBot: { picked in
           canvasFocusItem.wrappedValue = nil
-          onContinueInBot(
-            L10n.t(
-              "requirements.action.continueTask", "\(picked.record.title)",
-              "\(picked.activity?.taskRef ?? picked.record.recordId)")
-          )
+          summonBotForRequirement(picked)
         }
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -254,5 +246,46 @@ extension RequirementsWorkspaceView {
     }
     .frame(minWidth: 760, minHeight: 540)
     .background(theme.surfaces.canvasOpaque.color)
+  }
+
+  func summonBotForRequirement(_ picked: RequirementDisplayItem) {
+    let prompt = L10n.t(
+      "requirements.action.continueTask", "\(picked.record.title)",
+      "\(picked.activity?.taskRef ?? picked.record.recordId)")
+    let repoKey: String? = {
+      if let pid = picked.activity?.projectId,
+        let matched = projectOptions.first(where: { $0.id == pid })?.repoId,
+        !matched.isEmpty
+      {
+        return matched
+      }
+      return model.repoId
+    }()
+    let originBotId: String? = {
+      guard let repoKey, !repoKey.isEmpty else { return nil }
+      return model.threads
+        .filter { $0.botId != nil && $0.repoId == repoKey }
+        .sorted { $0.updatedAt > $1.updatedAt }
+        .first?
+        .botId
+    }()
+    if let onSummonBot,
+      let originBotId,
+      originBotId != model.selectedBotId,
+      let originBot = model.bots.first(where: { $0.id == originBotId })
+    {
+      onSummonBot(
+        ForgeBotSummonRequest(
+          prompt: prompt,
+          contextTitle: L10n.t("requirements.handoff.contextTag", originBot.name),
+          preferredBotId: originBot.id,
+          assistantPrompt: L10n.t(
+            "requirements.handoff.assistantPrompt",
+            originBot.name, model.activeBot.name, originBot.name)
+        )
+      )
+    } else {
+      onContinueInBot(prompt)
+    }
   }
 }

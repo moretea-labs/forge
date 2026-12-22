@@ -304,9 +304,7 @@ struct RequirementsWorkspaceView: View {
         item: item,
         onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: $0) },
         onContinueInBot: { target in
-          onContinueInBot(
-            L10n.t("requirements.action.continueTask", "\(target.record.title)", "\(target.activity?.taskRef ?? target.record.recordId)")
-          )
+          summonBotForRequirement(target)
         },
         loadDetail: { try await model.readGlobalRequirementDetail(item.record.recordId) },
         onRevise: { rev, title, outcome, criteria, priority, remaining in
@@ -489,9 +487,7 @@ struct RequirementsWorkspaceView: View {
         },
         onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: $0) },
         onContinueInBot: { item in
-          onContinueInBot(
-            L10n.t("requirements.action.continueTask", "\(item.record.title)", "\(item.activity?.taskRef ?? item.record.recordId)")
-          )
+          summonBotForRequirement(item)
         }
       )
     case .canvas:
@@ -520,7 +516,7 @@ struct RequirementsWorkspaceView: View {
       },
       onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: activity.id) },
       onContinueInChat: {
-        onContinueInBot(L10n.t("requirements.action.continueTask", "\(item.record.title)", "\(activity.taskRef)"))
+        summonBotForRequirement(item)
       },
       onHandleDecision: {
         let req = makeDecisionSummonRequest(

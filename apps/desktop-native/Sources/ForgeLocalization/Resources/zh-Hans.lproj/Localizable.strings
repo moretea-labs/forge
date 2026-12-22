@@ -1580,6 +1580,8 @@
 "requirements.action.statusUpdateFailed" = "更新任务状态失败，请刷新后重试。";
 "requirements.action.standaloneTask" = "独立任务";
 "requirements.action.continueTask" = "继续处理任务：%@ (%@)";
+"requirements.handoff.contextTag" = "原负责 · %@";
+"requirements.handoff.assistantPrompt" = "该任务最近由 %@ 处理，你当前选中 %@。直接发送会以 %@ 上下文继续，也可点击头像切换由当前 Bot 接管。";
 "requirements.filter.allTasksChecked" = "✓ 全部任务";
 "requirements.filter.standaloneTasksChecked" = "✓ 独立任务";
 "requirements.filter.taskDependencyTree" = "任务关系树";

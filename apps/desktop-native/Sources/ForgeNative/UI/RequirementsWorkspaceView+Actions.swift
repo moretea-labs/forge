@@ -301,7 +301,7 @@ extension RequirementsWorkspaceView {
     case .verifyStatus:
       onRefreshScope()
     default:
-      onContinueInBot(L10n.t("requirements.action.continueTask", "\(item.record.title)", "\(activity.taskRef)"))
+      summonBotForRequirement(item)
     }
   }
 

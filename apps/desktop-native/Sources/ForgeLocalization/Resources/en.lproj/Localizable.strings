@@ -1580,6 +1580,8 @@
 "requirements.action.statusUpdateFailed" = "Failed to update task status. Please refresh and try again.";
 "requirements.action.standaloneTask" = "Standalone Task";
 "requirements.action.continueTask" = "Continue working on task: %@ (%@)";
+"requirements.handoff.contextTag" = "Owner · %@";
+"requirements.handoff.assistantPrompt" = "This task was last handled by %@. You're currently on %@. Send to continue in %@'s context, or click the avatar to switch and take over.";
 "requirements.filter.allTasksChecked" = "✓ All Tasks";
 "requirements.filter.standaloneTasksChecked" = "✓ Standalone Tasks";
 "requirements.filter.taskDependencyTree" = "Task Relationship Tree";
