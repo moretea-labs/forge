@@ -58,14 +58,30 @@ RE_TS_SYNC_SPAWN = re.compile(r"\b(?:execFileSync|execSync|spawnSync)\s*\(")
 
 
 def strip_comment(line: str) -> str:
-    """Strip // line comments outside double-quoted string literals."""
+    """Strip // line comments and /* ... */ block comments outside string literals."""
+    out: list[str] = []
     in_string = False
     escaped = False
+    block_depth = 0
     i = 0
     n = len(line)
     while i < n:
         ch = line[i]
+        nxt = line[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            if ch == "/" and nxt == "*":
+                block_depth += 1
+                i += 2
+            elif ch == "*" and nxt == "/":
+                block_depth -= 1
+                if block_depth == 0:
+                    out.append(" ")
+                i += 2
+            else:
+                i += 1
+            continue
         if in_string:
+            out.append(ch)
             if escaped:
                 escaped = False
             elif ch == "\\":
@@ -76,12 +92,18 @@ def strip_comment(line: str) -> str:
             continue
         if ch == '"':
             in_string = True
+            out.append(ch)
             i += 1
             continue
-        if ch == "/" and i + 1 < n and line[i + 1] == "/":
-            return line[:i]
+        if ch == "/" and nxt == "/":
+            break
+        if ch == "/" and nxt == "*":
+            block_depth = 1
+            i += 2
+            continue
+        out.append(ch)
         i += 1
-    return line
+    return "".join(out)
 
 
 def has_top_level_animation_binding(inner: str) -> bool:
