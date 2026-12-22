@@ -445,19 +445,19 @@ function propagateSpecReconcileWithinTransaction(
   if (changedSpecFields.length === 0) return { impactedIds: [] };
   const sourceId = source.requirementId;
   const sourceSpecRevision = currentRequirementSpecRevision(source);
-  const directChildIds = listDirectChildRequirementIdsWithinTransaction(database, sourceId);
-  const impactedIds = new Set<string>(directChildIds);
-
+  const directChildIdSet = new Set(listDirectChildRequirementIdsWithinTransaction(database, sourceId));
+  const impactedIds = new Set<string>();
   const all = listAllControlPlaneRecordsWithinTransaction<Requirement>(database, {
     namespace: NAMESPACE,
     scope: SCOPE,
   });
   for (const record of all) {
-    if (record.value.requirementId === sourceId) continue;
-    if ((record.value.dependsOnRequirementIds ?? []).includes(sourceId)) {
-      impactedIds.add(record.value.requirementId);
+    const req = record.value;
+    if (req.requirementId === sourceId || req.state === 'done' || req.state === 'cancelled') continue;
+    if (directChildIdSet.has(req.requirementId) || (req.dependsOnRequirementIds ?? []).includes(sourceId)) {
+      impactedIds.add(req.requirementId);
+      if (impactedIds.size >= MAX_SPEC_RECONCILE_PROPAGATION) break;
     }
-    if (impactedIds.size >= MAX_SPEC_RECONCILE_PROPAGATION) break;
   }
 
   const reason = `Upstream ${sourceId} spec r${sourceSpecRevision} changed: ${changedSpecFields.join(', ')}`;

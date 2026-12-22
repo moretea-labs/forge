@@ -1126,3 +1126,59 @@ test('substantive spec change on a project-scoped Requirement emits an idempoten
   expect(envelope.provenance.source).toBe('requirement_spec_change');
   expect(envelope.summary).toContain('REQ-BCAST-CHILD');
 });
+
+test('propagateSpecReconcile filters terminal direct children and dependents before MAX_SPEC_RECONCILE_PROPAGATION cap', () => {
+  const home = mkdtempSync(join('/tmp', 'forge-req-reconcile-cap-'));
+  homes.push(home);
+  const options = { controllerHome: home, now: () => '2026-12-22T09:20:00.000Z' };
+  const root = createRequirement(options, {
+    requirementId: 'REQ-CAP-ROOT',
+    title: 'Cap root',
+    outcomeStatement: 'Initial outcome.',
+    acceptanceCriteria: ['AC-1'],
+  });
+  for (let i = 0; i < 205; i += 1) {
+    const child = createRequirement(options, {
+      requirementId: `REQ-CAP-DONE-CHILD-${String(i).padStart(3, '0')}`,
+      parentRequirementId: root.requirementId,
+      title: `Terminal child ${i}`,
+      outcomeStatement: 'Historical child.',
+    });
+    reviseRequirementSemantic(options, child.requirementId, {
+      expectedRevision: 1,
+      state: i % 2 === 0 ? 'completed' : 'cancelled',
+      ...(i % 2 === 0 ? { acceptedEvidenceRefs: [`evidence:child-${i}`] } : {}),
+    });
+    const dep = createRequirement(options, {
+      requirementId: `REQ-CAP-DONE-DEP-${String(i).padStart(3, '0')}`,
+      dependsOnRequirementIds: [root.requirementId],
+      title: `Terminal dependent ${i}`,
+      outcomeStatement: 'Historical dependent.',
+    });
+    reviseRequirementSemantic(options, dep.requirementId, {
+      expectedRevision: 1,
+      state: i % 2 === 0 ? 'completed' : 'cancelled',
+      ...(i % 2 === 0 ? { acceptedEvidenceRefs: [`evidence:dep-${i}`] } : {}),
+    });
+  }
+  const activeChild = createRequirement(options, {
+    requirementId: 'REQ-CAP-ACTIVE-CHILD',
+    parentRequirementId: root.requirementId,
+    title: 'Active child',
+    outcomeStatement: 'Must still be flagged.',
+  });
+  const activeDependent = createRequirement(options, {
+    requirementId: 'REQ-CAP-ACTIVE-DEP',
+    dependsOnRequirementIds: [root.requirementId],
+    title: 'Active dependent',
+    outcomeStatement: 'Must still be flagged.',
+  });
+  reviseRequirementSemantic(options, root.requirementId, {
+    expectedRevision: 1,
+    outcomeStatement: 'Updated outcome after >200 terminal records.',
+  });
+  expect(readRequirement(options, activeChild.requirementId)?.value.reconcileRequired).toBe(true);
+  expect(readRequirement(options, activeDependent.requirementId)?.value.reconcileRequired).toBe(true);
+  expect(readRequirement(options, 'REQ-CAP-DONE-CHILD-000')?.value.reconcileRequired).toBeUndefined();
+  expect(readRequirement(options, 'REQ-CAP-DONE-DEP-000')?.value.reconcileRequired).toBeUndefined();
+});
