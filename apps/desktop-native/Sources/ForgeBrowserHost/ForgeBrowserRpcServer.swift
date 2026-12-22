@@ -14,17 +14,25 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
     "client.settings",
   ]
 
+  public static let defaultRequestReadTimeoutSeconds: TimeInterval = 15
+
   private let store: ForgeBrowserStore
   private let manifestURL: URL
+  private let requestReadTimeoutSeconds: TimeInterval
   private let queue = DispatchQueue(label: "com.forge.browser.rpc", qos: .userInitiated)
   private var listener: NWListener?
   public private(set) var port: UInt16 = 0
   public let token: String
   public var customRpcHandler: (@Sendable (_ method: String, _ params: [String: Any]) async throws -> Any?)?
 
-  public init(store: ForgeBrowserStore, manifestURL: URL? = nil) {
+  public init(
+    store: ForgeBrowserStore,
+    manifestURL: URL? = nil,
+    requestReadTimeoutSeconds: TimeInterval = ForgeBrowserRpcServer.defaultRequestReadTimeoutSeconds
+  ) {
     self.store = store
     self.manifestURL = manifestURL ?? Self.defaultManifestURL()
+    self.requestReadTimeoutSeconds = max(0.05, requestReadTimeoutSeconds)
     self.token = Self.generateToken()
   }
 
@@ -112,18 +120,28 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
   }
 
   private func handleConnection(_ connection: NWConnection) {
+    let timeoutItem = DispatchWorkItem { [weak connection] in
+      connection?.cancel()
+    }
     connection.start(queue: queue)
-    receiveHTTPRequest(connection: connection, buffer: Data())
+    queue.asyncAfter(deadline: .now() + requestReadTimeoutSeconds, execute: timeoutItem)
+    receiveHTTPRequest(connection: connection, buffer: Data(), timeoutItem: timeoutItem)
   }
 
-  private func receiveHTTPRequest(connection: NWConnection, buffer: Data) {
+  private func receiveHTTPRequest(
+    connection: NWConnection,
+    buffer: Data,
+    timeoutItem: DispatchWorkItem
+  ) {
     connection.receive(minimumIncompleteLength: 1, maximumLength: 1_048_576) {
       [weak self] chunk, _, isComplete, error in
       guard let self else {
+        timeoutItem.cancel()
         connection.cancel()
         return
       }
       if error != nil {
+        timeoutItem.cancel()
         connection.cancel()
         return
       }
@@ -131,17 +149,20 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       if let chunk { nextBuffer.append(chunk) }
 
       if let parsed = Self.parseHTTPRequest(nextBuffer) {
+        timeoutItem.cancel()
         Task {
           let response = await self.routeHTTP(parsed)
           self.sendHTTPResponse(connection: connection, response: response)
         }
       } else if isComplete {
+        timeoutItem.cancel()
         connection.cancel()
       } else if nextBuffer.count > 4_194_304 {
+        timeoutItem.cancel()
         self.sendHTTPResponse(
           connection: connection, response: (413, ["error": "Payload Too Large"]))
       } else {
-        self.receiveHTTPRequest(connection: connection, buffer: nextBuffer)
+        self.receiveHTTPRequest(connection: connection, buffer: nextBuffer, timeoutItem: timeoutItem)
       }
     }
   }

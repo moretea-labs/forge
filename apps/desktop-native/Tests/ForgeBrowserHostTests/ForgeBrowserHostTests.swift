@@ -532,4 +532,48 @@ final class ForgeBrowserHostTests: XCTestCase {
     let zoomAfterInf = try store.adjustZoom(tabId: tab.id, delta: .infinity)
     XCTAssertEqual(zoomAfterInf, 1.0, accuracy: 0.001)
   }
+  func testRpcServerClosesStalledConnectionAfterReadTimeout() async throws {
+    let store = await MainActor.run { ForgeBrowserStore(ephemeral: true) }
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-rpc-timeout-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let manifestURL = tempDir.appendingPathComponent("manifest.json")
+    let server = ForgeBrowserRpcServer(
+      store: store,
+      manifestURL: manifestURL,
+      requestReadTimeoutSeconds: 0.25
+    )
+    _ = try await server.start()
+    defer { server.stop() }
+
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    XCTAssertGreaterThanOrEqual(fd, 0)
+    defer { close(fd) }
+
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = server.port.bigEndian
+    addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+    let connectResult = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    XCTAssertEqual(connectResult, 0)
+
+    // Send incomplete HTTP headers and stall; server must close the socket after timeout.
+    let partial = Array("GET /health HTTP/1.1\r\nHost: 127.0.0.1".utf8)
+    _ = partial.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) }
+
+    var tv = timeval(tv_sec: 2, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+    var buf = [UInt8](repeating: 0, count: 64)
+    let n = recv(fd, &buf, buf.count, 0)
+    XCTAssertLessThanOrEqual(n, 0, "Expected stalled RPC connection to be closed by read timeout")
+  }
 }

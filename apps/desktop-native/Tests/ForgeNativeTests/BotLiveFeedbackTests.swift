@@ -271,4 +271,47 @@ final class BotLiveFeedbackTests: XCTestCase {
     XCTAssertTrue(ForgeBridge.allowed.contains("runtime_process_logs"))
     XCTAssertTrue(ForgeBridge.allowed.contains("runtime_process_cancel"))
   }
+  @MainActor
+  func testBotStreamStorePersistsInlineCardsAndDecisionReceiptsAcrossReload() throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-bot-stream-persist-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let fileURL = tempDir.appendingPathComponent("bot-stream-state.json")
+    let store = BotStreamStore(storageURL: fileURL, loadFromDisk: false)
+    let card = store.appendLocalCard(
+      threadId: "thread-1",
+      afterMessageId: "msg-1",
+      userPrompt: "/theme",
+      match: BotLocalIntentMatch(
+        kind: .appearanceAndButtonColor,
+        confidence: 1.0,
+        matchedRule: "slash:/theme",
+        isExplicitSlashCommand: true
+      )
+    )
+    store.markResolved(itemId: card.id, threadId: "thread-1", summary: "Applied light theme")
+    store.recordDecisionReceipt(
+      requestId: "req-42",
+      botId: "bot-alpha",
+      title: "Approve deploy",
+      outcomeLabel: "Approved",
+      source: .activityPanel
+    )
+    store.flushPersistence()
+
+    let reloaded = BotStreamStore(storageURL: fileURL, loadFromDisk: true)
+    let items = reloaded.items(for: "thread-1")
+    XCTAssertEqual(items.count, 1)
+    XCTAssertEqual(items.first?.id, card.id)
+    XCTAssertEqual(items.first?.resolvedSummary, "Applied light theme")
+    XCTAssertEqual(items.first?.isCollapsed, true)
+
+    let receipts = reloaded.decisionReceipts(forBot: "bot-alpha")
+    XCTAssertEqual(receipts.count, 1)
+    XCTAssertEqual(receipts.first?.requestId, "req-42")
+    XCTAssertEqual(receipts.first?.source, .activityPanel)
+    XCTAssertEqual(receipts.first?.outcomeLabel, "Approved")
+  }
 }

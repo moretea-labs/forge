@@ -190,6 +190,49 @@ public enum ForgeSandboxedWebPolicy {
     // Only allow about:blank inside the sandboxed host; block file://, http://, javascript:
     return scheme == "about"
   }
+
+  /// Generates an inline JS snippet to update color scheme and sanitized `--forge-*` tokens in place.
+  public static func themeUpdateScript(
+    styleTokens: [String: String],
+    previousStyleTokens: [String: String] = [:],
+    isDark: Bool
+  ) -> String {
+    let scheme = isDark ? "dark" : "light"
+    let textColor = isDark ? "#e5e7eb" : "#111827"
+    let currentTokens = sanitizeStyleTokens(styleTokens)
+    let currentKeys = Set(currentTokens.map(\.key))
+    let removedKeys = sanitizeStyleTokens(previousStyleTokens)
+      .map(\.key)
+      .filter { !currentKeys.contains($0) }
+
+    var statements: [String] = [
+      "var root = document.documentElement;",
+      "if (root && root.style) {",
+      "root.style.colorScheme = '\(scheme)';",
+    ]
+    for key in removedKeys {
+      statements.append("root.style.removeProperty('--forge-\(key)');")
+    }
+    for token in currentTokens {
+      let encodedVal = encodeJSString(token.value)
+      statements.append("root.style.setProperty('--forge-\(token.key)', \(encodedVal));")
+    }
+    statements.append("}")
+    statements.append(
+      "if (document.body && document.body.style) { document.body.style.color = '\(textColor)'; }"
+    )
+    return "(function() { \(statements.joined(separator: " ")) })();"
+  }
+
+  private static func encodeJSString(_ value: String) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: [value]),
+      let wrapped = String(data: data, encoding: .utf8),
+      wrapped.count >= 2
+    else {
+      return "\"\""
+    }
+    return escapeJSONForInlineScript(String(wrapped.dropFirst().dropLast()))
+  }
 }
 
 public struct ForgeSandboxedWebHostView: NSViewRepresentable {
@@ -252,6 +295,11 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     ) {
       return
     }
+    let previousStyleTokens = context.coordinator.lastStyleTokens ?? [:]
+    let canApplyThemeInPlace = context.coordinator.canUpdateThemeInPlace(
+      htmlBody: htmlBody,
+      payloadJSON: payloadJSON
+    )
     context.coordinator.recordInputs(
       htmlBody: htmlBody,
       styleTokens: styleTokens,
@@ -265,9 +313,18 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
       isDark: isDark
     )
     if context.coordinator.lastLoadedHTML != html {
-      context.coordinator.cancelAllInvokeTasks()
       context.coordinator.lastLoadedHTML = html
-      webView.loadHTMLString(html, baseURL: nil)
+      if canApplyThemeInPlace {
+        let script = ForgeSandboxedWebPolicy.themeUpdateScript(
+          styleTokens: styleTokens,
+          previousStyleTokens: previousStyleTokens,
+          isDark: isDark
+        )
+        webView.evaluateJavaScript(script, completionHandler: nil)
+      } else {
+        context.coordinator.cancelAllInvokeTasks()
+        webView.loadHTMLString(html, baseURL: nil)
+      }
     }
   }
 
@@ -284,7 +341,7 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
   {
     var lastLoadedHTML: String?
     private var lastHTMLBody: String?
-    private var lastStyleTokens: [String: String]?
+    var lastStyleTokens: [String: String]?
     private var lastPayloadJSON: String?
     private var lastIsDark: Bool?
     private var activeInvokeTasks: [String: Task<Void, Never>] = [:]
@@ -294,6 +351,10 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     ) -> Bool {
       lastHTMLBody == htmlBody && lastStyleTokens == styleTokens
         && lastPayloadJSON == payloadJSON && lastIsDark == isDark
+    }
+
+    func canUpdateThemeInPlace(htmlBody: String, payloadJSON: String?) -> Bool {
+      lastLoadedHTML != nil && lastHTMLBody == htmlBody && lastPayloadJSON == payloadJSON
     }
 
     func recordInputs(

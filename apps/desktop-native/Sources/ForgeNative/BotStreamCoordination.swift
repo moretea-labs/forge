@@ -29,7 +29,7 @@ enum BotDecisionSyncSource: String, Codable, Equatable, Sendable {
   }
 }
 
-struct BotDecisionSyncReceipt: Identifiable, Equatable, Sendable {
+struct BotDecisionSyncReceipt: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let requestId: String
   let botId: String

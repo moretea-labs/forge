@@ -175,7 +175,7 @@ enum BotLocalIntentRouter {
 }
 
 /// Interactive system card item anchored into a specific Bot conversation thread.
-struct BotInlineSystemItem: Identifiable, Equatable, Sendable {
+struct BotInlineSystemItem: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let threadId: String
   let afterMessageId: String?

@@ -283,4 +283,17 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertEqual(entries.count, 3)
     XCTAssertEqual(entries.map(\.kind), [.component, .subsystem, .plugin])
   }
+  func testThemeUpdateScriptUpdatesSchemeTokensAndRemovesStaleKeys() {
+    let script = ForgeSandboxedWebPolicy.themeUpdateScript(
+      styleTokens: ["accent": "#22c55e", "bad;key": "red", "safe": "1px solid #000"],
+      previousStyleTokens: ["accent": "#000000", "old-token": "#ffffff"],
+      isDark: false
+    )
+    XCTAssertTrue(script.contains("root.style.colorScheme = 'light';"))
+    XCTAssertTrue(script.contains("document.body.style.color = '#111827';"))
+    XCTAssertTrue(script.contains("root.style.removeProperty('--forge-old-token');"))
+    XCTAssertTrue(script.contains("root.style.setProperty('--forge-accent', \"#22c55e\");"))
+    XCTAssertTrue(script.contains("root.style.setProperty('--forge-safe', \"1px solid #000\");"))
+    XCTAssertFalse(script.contains("bad;key"))
+  }
 }

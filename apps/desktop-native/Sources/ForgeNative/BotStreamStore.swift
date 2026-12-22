@@ -7,9 +7,37 @@ import Foundation
 final class BotStreamStore: ObservableObject {
   static let shared = BotStreamStore()
 
+  private static let maxInlineItemsPerThread = 20
+
   @Published private(set) var inlineItemsByThread: [String: [BotInlineSystemItem]] = [:]
   @Published private(set) var decisionReceiptsByBot: [String: [BotDecisionSyncReceipt]] = [:]
   @Published var heroTransitionedThreadIds: Set<String> = []
+
+  private let persistence: BotStreamPersistence
+
+  nonisolated static func defaultStorageURL() -> URL {
+    BotStreamPersistence.defaultStorageURL()
+  }
+
+  init(storageURL: URL? = BotStreamStore.defaultStorageURL(), loadFromDisk: Bool = true) {
+    self.persistence = BotStreamPersistence(storageURL: storageURL)
+    guard loadFromDisk, let decoded = persistence.loadSnapshot() else { return }
+    self.inlineItemsByThread = decoded.inlineItemsByThread
+    self.decisionReceiptsByBot = decoded.decisionReceiptsByBot
+  }
+
+  private func scheduleSave() {
+    persistence.scheduleSave(
+      BotStreamPersistedSnapshot(
+        inlineItemsByThread: inlineItemsByThread,
+        decisionReceiptsByBot: decisionReceiptsByBot
+      )
+    )
+  }
+
+  func flushPersistence() {
+    persistence.flush()
+  }
 
   func items(for threadId: String?) -> [BotInlineSystemItem] {
     guard let threadId, !threadId.isEmpty else { return [] }
@@ -44,12 +72,14 @@ final class BotStreamStore: ObservableObject {
       list.removeFirst(list.count - 4)
     }
     decisionReceiptsByBot[botId] = list
+    scheduleSave()
   }
 
   func dismissDecisionReceipt(id: String, botId: String) {
     guard var list = decisionReceiptsByBot[botId] else { return }
     list.removeAll { $0.id == id }
     decisionReceiptsByBot[botId] = list
+    scheduleSave()
   }
 
   @discardableResult
@@ -82,8 +112,12 @@ final class BotStreamStore: ObservableObject {
       $0.kind == match.kind && $0.resolvedSummary == nil && !$0.isBypassedToLLM
     }
     existing.append(item)
+    if existing.count > Self.maxInlineItemsPerThread {
+      existing.removeFirst(existing.count - Self.maxInlineItemsPerThread)
+    }
     inlineItemsByThread[threadId] = existing
     heroTransitionedThreadIds.insert(threadId)
+    scheduleSave()
     return item
   }
 
@@ -91,6 +125,7 @@ final class BotStreamStore: ObservableObject {
     guard var list = inlineItemsByThread[threadId] else { return }
     list.removeAll { $0.id == itemId }
     inlineItemsByThread[threadId] = list
+    scheduleSave()
   }
 
   func markBypassed(itemId: String, threadId: String) {
@@ -100,6 +135,7 @@ final class BotStreamStore: ObservableObject {
     list[idx].isBypassedToLLM = true
     list[idx].isCollapsed = true
     inlineItemsByThread[threadId] = list
+    scheduleSave()
   }
 
   func markResolved(itemId: String, threadId: String, summary: String, collapse: Bool = true) {
@@ -111,6 +147,7 @@ final class BotStreamStore: ObservableObject {
       list[idx].isCollapsed = true
     }
     inlineItemsByThread[threadId] = list
+    scheduleSave()
   }
 
   func reopenCard(itemId: String, threadId: String) {
@@ -119,6 +156,7 @@ final class BotStreamStore: ObservableObject {
     else { return }
     list[idx].isCollapsed = false
     inlineItemsByThread[threadId] = list
+    scheduleSave()
   }
 
   func collapseCard(itemId: String, threadId: String) {
@@ -127,5 +165,6 @@ final class BotStreamStore: ObservableObject {
     else { return }
     list[idx].isCollapsed = true
     inlineItemsByThread[threadId] = list
+    scheduleSave()
   }
 }
