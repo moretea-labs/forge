@@ -10,7 +10,7 @@ import type { ProcessHandle } from '../execution/process-runtime/types';
 import { readAutopilotRun, updateAutopilotRun } from './store';
 import type { AutopilotDecision, AutopilotModelUsage, AutopilotRun } from './types';
 import { appendRecentToolName, collectAutopilotGitDeliveryRefs, normalizeAutopilotCommand } from './delivery-evidence';
-import { readAutopilotProviderApiKey } from './provider-config';
+import { readAutopilotProviderApiKeyAsync } from './provider-config';
 
 const ALLOWED_REPOSITORY_TOOLS = new Set([
   'read_repository_file',
@@ -330,7 +330,7 @@ async function requestApi(
   signal: AbortSignal,
   dependencies: AutopilotRunnerDependencies,
 ): Promise<ModelResponse> {
-  const apiKey = dependencies.apiKey ?? readAutopilotProviderApiKey(run.policy.endpoint);
+  const apiKey = dependencies.apiKey ?? (await readAutopilotProviderApiKeyAsync(run.policy.endpoint));
   if (!apiKey?.trim()) throw new Error('AUTOPILOT_API_KEY_MISSING');
   const fetchImpl = dependencies.fetchImpl ?? fetch;
   const timeoutMs = Math.max(500, dependencies.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
