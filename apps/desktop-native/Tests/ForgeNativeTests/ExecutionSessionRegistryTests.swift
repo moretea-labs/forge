@@ -277,4 +277,36 @@ final class ExecutionSessionRegistryTests: XCTestCase {
     XCTAssertTrue(registry.isRunning(threadId: "thread-b"))
     XCTAssertFalse(registry.isRunning(threadId: "thread-a"))
   }
+  func testDeleteThreadClearsPendingFollowUpsForDeletedThread() throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-exec-del-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let workspace = NativeWorkspace(store: tempDir.appendingPathComponent("conversations.json"))
+    workspace.newThread(botId: workspace.selectedBotId, switchToAgentPage: false)
+    guard let threadA = workspace.selectedThreadId else {
+      return XCTFail("Expected threadA")
+    }
+    workspace.newThread(botId: workspace.selectedBotId, switchToAgentPage: false)
+    guard let threadB = workspace.selectedThreadId else {
+      return XCTFail("Expected threadB")
+    }
+    XCTAssertNotEqual(threadA, threadB)
+
+    workspace.executionRegistry.enqueueFollowUp(
+      botId: workspace.selectedBotId, threadId: threadA, text: "Queued for A")
+    workspace.executionRegistry.enqueueFollowUp(
+      botId: workspace.selectedBotId, threadId: threadB, text: "Queued for B")
+
+    workspace.deleteThread(threadA)
+    XCTAssertTrue(
+      workspace.executionRegistry.pendingFollowUps(forBot: workspace.selectedBotId, threadId: threadA)
+        .isEmpty
+    )
+    XCTAssertEqual(
+      workspace.executionRegistry.pendingFollowUps(forBot: workspace.selectedBotId, threadId: threadB)
+        .map(\.text),
+      ["Queued for B"]
+    )
+  }
 }

@@ -436,6 +436,7 @@ extension NativeWorkspace {
     loadedThreadIds.remove(id)
     dirtyThreadIds.remove(id)
     deletedThreadIds.insert(id)
+    executionRegistry.clearPendingFollowUps(forThread: id)
     executionRegistry.removeIdleStreamState(for: id)
     if threads.isEmpty {
       newThread(botId: selectedBotId, switchToAgentPage: false)
