@@ -397,7 +397,14 @@ extension NativeWorkspace {
     let params = response["pauseParams"] as? [String: Any] ?? [:]
     if pauseCode == "process_terminal_unconfirmed" {
       let processId = (params["processId"] as? String) ?? "unknown"
-      return L10n.t("workspace.turn.pause.processTerminalUnconfirmed", language: language, processId)
+      var message = L10n.t("workspace.turn.pause.processTerminalUnconfirmed", language: language, processId)
+      if let rawFingerprint = params["workspaceFingerprint"] as? String {
+        let fingerprint = rawFingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !fingerprint.isEmpty {
+          message += "\nWorkspace snapshot (read-only): \(fingerprint)"
+        }
+      }
+      return message
     }
     let reasonKey = "workspace.turn.pause.reason.\(pauseCode)"
     guard let localizedReason = L10n.tIfExists(reasonKey, language: language) else {

@@ -61,4 +61,40 @@ final class ClientTurnRecoveryTests: XCTestCase {
     XCTAssertFalse(dismissedContent.contains("Prior incomplete run_command Process IDs"))
     XCTAssertTrue(dismissedContent.contains("Latest read-only workspace baseline after dismissed/unconfirmed command: branch=main head=4ed384046 dirty (modified=1: a.rs)"))
   }
+
+  func testLocalizedTurnOutputPreservesWorkspaceFingerprintIntoApiTurnMessages() throws {
+    let pid = "proc_xyz_789"
+    let fingerprint = "branch=main head=2b3497b75 dirty (modified=1: foo.swift)"
+    let response: [String: Any] = [
+      "pauseCode": "process_terminal_unconfirmed",
+      "pauseParams": [
+        "processId": pid,
+        "totalCalls": 1,
+        "workspaceFingerprint": fingerprint,
+      ],
+      "output": "Process ID: \(pid).\nWorkspace snapshot (read-only): \(fingerprint)",
+    ]
+
+    for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+      let rendered = NativeWorkspace.localizedTurnOutput(from: response, language: language)
+      XCTAssertTrue(rendered.contains(pid))
+      XCTAssertTrue(rendered.contains("Workspace snapshot (read-only): \(fingerprint)"))
+
+      var thread = ChatThread(requirementId: "req")
+      thread.messages = [
+        ChatMessage(role: "user", text: "run check"),
+        ChatMessage(role: "assistant", text: rendered, incomplete: true),
+      ]
+      let activePrompt = NativeWorkspace.apiTurnMessages(thread, prompt: "continue", contextPaths: [])
+      let activeContent = try XCTUnwrap(activePrompt.last?["content"])
+      XCTAssertTrue(activeContent.contains("Prior incomplete run_command Process IDs"))
+      XCTAssertTrue(activeContent.contains("Workspace snapshot (read-only): \(fingerprint)"))
+
+      thread.dismissedProcessIds = [pid]
+      let dismissedPrompt = NativeWorkspace.apiTurnMessages(thread, prompt: "continue", contextPaths: [])
+      let dismissedContent = try XCTUnwrap(dismissedPrompt.last?["content"])
+      XCTAssertFalse(dismissedContent.contains("Prior incomplete run_command Process IDs"))
+      XCTAssertTrue(dismissedContent.contains("Latest read-only workspace baseline after dismissed/unconfirmed command: \(fingerprint)"))
+    }
+  }
 }
