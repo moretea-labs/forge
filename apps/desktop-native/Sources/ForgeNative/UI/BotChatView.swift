@@ -258,7 +258,7 @@ struct BotChatView: View {
                         threadID: model.selectedThreadId,
                         showAvatar: showAvatar,
                         isLatestAssistant: isLastMsg,
-                        isBusy: model.busy,
+                        isBusy: model.isActiveThreadBusy,
                         isLastMessageInThread: currentMessages.last?.id == message.id,
                         hasPendingDecision: isLastMsg && !currentPendingDecisionCards.isEmpty,
                         onPreviewComponent: { previewingComponent = $0 }

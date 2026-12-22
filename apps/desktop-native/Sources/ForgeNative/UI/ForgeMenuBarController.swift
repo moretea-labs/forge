@@ -179,6 +179,10 @@ final class ForgeMenuBarController: NSObject, NSPopoverDelegate {
 
   private func startAnimationIfNeeded() {
     guard animationTimer == nil else { return }
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+      animationFrame = 0
+      return
+    }
     let timer = Timer(timeInterval: 0.22, repeats: true) { [weak self] _ in
       Task { @MainActor in
         guard let self else { return }

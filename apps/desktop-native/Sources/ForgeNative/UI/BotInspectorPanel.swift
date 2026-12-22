@@ -213,7 +213,7 @@ struct BotInspectorPanel: View {
       ForgeSectionHeader(L10n.t("activityCorner.currentChatExecution"), count: live.events?.count ?? live.toolActivityCount)
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 6) {
-          if model.busy {
+          if model.isActiveThreadBusy {
             ProgressView().controlSize(.small)
           } else {
             ForgeStatusDot(status: .delivered)
@@ -287,8 +287,8 @@ struct BotInspectorPanel: View {
       VStack(spacing: 8) {
         progressTreeNode(
           title: model.thread?.sidebarDisplayTitle ?? L10n.t("botInspector.currentSession"),
-          subtitle: model.busy ? L10n.t("botInspector.runningLive") : L10n.t("plugin.service.ready"),
-          tone: model.busy ? .caution : .accent
+          subtitle: model.isActiveThreadBusy ? L10n.t("botInspector.runningLive") : L10n.t("plugin.service.ready"),
+          tone: model.isActiveThreadBusy ? .caution : .accent
         )
         if !liveEvents.isEmpty {
           Rectangle()

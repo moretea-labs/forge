@@ -111,7 +111,7 @@ struct BotSpotlightView: View {
         }
         .buttonStyle(.plain)
         .disabled(!canSend)
-        .help(workspace.busy ? L10n.t("botSpotlight.appendMessage") : L10n.t("botSpotlight.sendEnter"))
+        .help(workspace.isActiveThreadBusy ? L10n.t("botSpotlight.appendMessage") : L10n.t("botSpotlight.sendEnter"))
 
         Button {
           onTogglePin()
