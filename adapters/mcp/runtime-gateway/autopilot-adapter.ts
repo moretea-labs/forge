@@ -55,9 +55,14 @@ function buildAutopilotStatusPayload(
           model: provider.profile.model,
         })
       : undefined);
+  const runSpecMismatch =
+    current.run !== undefined &&
+    (current.run.requirementSpecRevision !== undefined && current.requirementSpecRevision !== undefined
+      ? current.run.requirementSpecRevision !== current.requirementSpecRevision
+      : current.run.requirementRevision !== current.requirementRevision);
   const requiresReapproval =
     current.requiresReapproval ||
-    Boolean(current.run && current.run.requirementRevision !== current.requirementRevision) ||
+    runSpecMismatch ||
     Boolean(current.run && current.run.checkoutId !== activeCheckoutId) ||
     Boolean(current.run && (!current.grant || current.run.grantId !== current.grant.grantId)) ||
     Boolean(current.grant && String(current.grant.constraints?.checkoutId ?? '') !== activeCheckoutId);
@@ -75,7 +80,7 @@ function buildAutopilotStatusPayload(
       approval: 'canonical-authorization-grant',
       execution: 'runtime-autopilot',
       semantic: 'requirement-plan',
-      sourceProgress: 'github-project-issue',
+      sourceProgress: 'canonical-requirement',
     },
   };
 }
