@@ -937,3 +937,94 @@ test('multi-root project-less Requirement trees support explicit CAS reparenting
   expect(readRequirement(options, grandchild.requirementId)?.value.rootRequirementId).toBe(child.requirementId);
   expect(readRequirement(options, grandchild.requirementId)?.value.parentRequirementId).toBe(child.requirementId);
 });
+
+test('separates specRevision from semantic/progress revisions and propagates reconcile flags only on substantive spec changes', () => {
+  const home = mkdtempSync(join('/tmp', 'forge-requirement-m4-'));
+  homes.push(home);
+  const options = { controllerHome: home, now: () => '2026-12-22T04:30:00.000Z' };
+
+  const root = createRequirement(options, {
+    requirementId: 'REQ-M4-ROOT',
+    isRoot: true,
+    title: 'M4 root',
+    outcomeStatement: 'Initial outcome.',
+    acceptanceCriteria: ['AC-1'],
+  });
+  const child = createRequirement(options, {
+    requirementId: 'REQ-M4-CHILD',
+    parentRequirementId: root.requirementId,
+    title: 'M4 child',
+    outcomeStatement: 'Child keeps its own goal.',
+    acceptanceCriteria: ['CHILD-AC-1'],
+  });
+  const dependent = createRequirement(options, {
+    requirementId: 'REQ-M4-DEP',
+    isRoot: true,
+    dependsOnRequirementIds: [root.requirementId],
+    title: 'M4 dependent',
+    outcomeStatement: 'Dependent keeps its own goal.',
+  });
+  const doneChild = createRequirement(options, {
+    requirementId: 'REQ-M4-DONE-CHILD',
+    parentRequirementId: root.requirementId,
+    title: 'M4 completed child',
+    outcomeStatement: 'Completed child must not be flagged.',
+  });
+  reviseRequirementSemantic(options, doneChild.requirementId, {
+    expectedRevision: 1,
+    state: 'completed',
+    acceptedEvidenceRefs: ['evidence:done'],
+  });
+
+  expect(root.specRevision).toBe(1);
+
+  // Non-substantive progress/metadata update does not bump specRevision or flag downstream items.
+  const progressUpdate = reviseRequirementSemantic(options, root.requirementId, {
+    expectedRevision: 1,
+    progressSummary: 'Making progress on AC-1.',
+    priority: 'high',
+    assignee: 'agent:codex',
+  });
+  expect(progressUpdate.semanticRevision).toBe(2);
+  expect(progressUpdate.specRevision).toBe(1);
+  expect(readRequirement(options, child.requirementId)?.value.reconcileRequired).toBeUndefined();
+  expect(readRequirement(options, dependent.requirementId)?.value.reconcileRequired).toBeUndefined();
+
+  // Substantive spec change bumps specRevision and flags open direct child + dependent only.
+  const specUpdate = reviseRequirementSemantic(options, root.requirementId, {
+    expectedRevision: 2,
+    outcomeStatement: 'Updated outcome with new constraint.',
+    acceptanceCriteria: ['AC-1', 'AC-2'],
+  });
+  expect(specUpdate.semanticRevision).toBe(3);
+  expect(specUpdate.specRevision).toBe(2);
+
+  for (const impactedId of [child.requirementId, dependent.requirementId]) {
+    const impacted = readRequirement(options, impactedId)!.value;
+    expect(impacted.reconcileRequired).toBe(true);
+    expect(impacted.needsAttention).toBe(true);
+    expect(impacted.reconcileSourceRequirementId).toBe(root.requirementId);
+    expect(impacted.reconcileSourceSpecRevision).toBe(2);
+    expect(impacted.reconcileReason).toContain('outcomeStatement');
+    expect(impacted.reconcileReason).toContain('acceptanceCriteria');
+    // Downstream goals and spec/semantic revisions are never rewritten automatically.
+    expect(impacted.specRevision).toBe(1);
+    expect(impacted.semanticRevision).toBe(1);
+  }
+  expect(readRequirement(options, child.requirementId)?.value.outcomeStatement).toBe('Child keeps its own goal.');
+  expect(readRequirement(options, dependent.requirementId)?.value.outcomeStatement).toBe('Dependent keeps its own goal.');
+  expect(readRequirement(options, doneChild.requirementId)?.value.reconcileRequired).toBeUndefined();
+
+  // Explicit reconciliation clears the flag.
+  const reconciled = reviseRequirementSemantic(options, child.requirementId, {
+    expectedRevision: 1,
+    reconcileRequired: false,
+    progressSummary: 'Verified child remains aligned with root spec r2.',
+  });
+  expect(reconciled.reconcileRequired).toBe(false);
+  expect(reconciled.needsAttention).toBe(false);
+  expect(reconciled.reconcileReason).toBeUndefined();
+  expect(reconciled.reconcileSourceRequirementId).toBeUndefined();
+  expect(reconciled.reconcileSourceSpecRevision).toBeUndefined();
+  expect(reconciled.specRevision).toBe(1);
+});

@@ -32,8 +32,15 @@ export interface Requirement {
   attentionSummary?: string;
   /** Semantic authored-context revision. Legacy rows normalize to semantic revision 1 until first thin semantic write. */
   semanticRevision?: number;
+  /** Substantive specification revision. Increments only when goal/constraints/acceptance/dependencies/hierarchy change; never on progress or metadata updates. */
+  specRevision?: number;
   /** Timestamp of the authored semantic content; mechanical Requirement updates must not change it. */
   semanticUpdatedAt?: string;
+  /** Set when a parent or dependency underwent a substantive spec change and this item awaits explicit model/user reconciliation. */
+  reconcileRequired?: boolean;
+  reconcileReason?: string;
+  reconcileSourceRequirementId?: string;
+  reconcileSourceSpecRevision?: number;
   revision: number;
   createdAt: string;
   updatedAt: string;

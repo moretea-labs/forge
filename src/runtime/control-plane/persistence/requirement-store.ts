@@ -37,6 +37,7 @@ import {
 } from './requirement-hierarchy';
 import {
   findRequirementIdByAuditRefWithinTransaction,
+  listDirectChildRequirementIdsWithinTransaction,
   syncRequirementIndexesWithinTransaction,
 } from './requirement-indexes';
 import { RequirementAlreadyExistsError } from './requirement-errors';
@@ -58,7 +59,9 @@ import type { Requirement, RequirementStoreOptions } from './requirement-types';
 export type { Requirement, RequirementStoreOptions };
 import {
   boundedRequirementStrings as bounded,
+  classifyRequirementSpecChange,
   currentRequirementSemanticRevision,
+  currentRequirementSpecRevision,
   isLegacyMachineRequirementWait,
   normalizeRequirementDependencies,
   normalizeRequirementId as id,
@@ -70,18 +73,22 @@ import {
   semanticRequirementState,
   type RequirementRevisionRecord,
   type RequirementSemanticView,
+  type RequirementSpecChangeClassification,
   type CreateRequirementInput,
   type ReviseRequirementSemanticInput,
   type SemanticRequirementState,
 } from './requirement-semantics';
 export {
+  classifyRequirementSpecChange,
   currentRequirementSemanticRevision,
+  currentRequirementSpecRevision,
   isLegacyMachineRequirementWait,
   normalizeRequirementDependencies,
   requirementSemanticView,
   semanticRequirementState,
   type RequirementRevisionRecord,
   type RequirementSemanticView,
+  type RequirementSpecChangeClassification,
   type CreateRequirementInput,
   type ReviseRequirementSemanticInput,
   type SemanticRequirementState,
@@ -421,6 +428,70 @@ function writeRequirementSemanticRevisionWithinTransaction(
   return written;
 }
 
+const MAX_SPEC_RECONCILE_PROPAGATION = 200;
+
+/**
+ * Mark open direct children and direct dependents for explicit reconciliation
+ * after a substantive spec change. Never rewrites downstream goals, criteria,
+ * semanticRevision, or specRevision.
+ */
+function propagateSpecReconcileWithinTransaction(
+  database: SqliteDatabase,
+  source: Requirement,
+  changedSpecFields: readonly string[],
+  at: string,
+): number {
+  if (changedSpecFields.length === 0) return 0;
+  const sourceId = source.requirementId;
+  const sourceSpecRevision = currentRequirementSpecRevision(source);
+  const directChildIds = listDirectChildRequirementIdsWithinTransaction(database, sourceId);
+  const impactedIds = new Set<string>(directChildIds);
+
+  const all = listAllControlPlaneRecordsWithinTransaction<Requirement>(database, {
+    namespace: NAMESPACE,
+    scope: SCOPE,
+  });
+  for (const record of all) {
+    if (record.value.requirementId === sourceId) continue;
+    if ((record.value.dependsOnRequirementIds ?? []).includes(sourceId)) {
+      impactedIds.add(record.value.requirementId);
+    }
+    if (impactedIds.size >= MAX_SPEC_RECONCILE_PROPAGATION) break;
+  }
+
+  const reason = `Upstream ${sourceId} spec r${sourceSpecRevision} changed: ${changedSpecFields.join(', ')}`;
+  let flagged = 0;
+  for (const targetId of impactedIds) {
+    if (targetId === sourceId) continue;
+    if (flagged >= MAX_SPEC_RECONCILE_PROPAGATION) break;
+    const target = readWithin(database, targetId);
+    if (!target) continue;
+    if (target.value.state === 'done' || target.value.state === 'cancelled') continue;
+    const updated: Requirement = {
+      ...target.value,
+      needsAttention: true,
+      reconcileRequired: true,
+      reconcileReason: reason.slice(0, 500),
+      reconcileSourceRequirementId: sourceId,
+      reconcileSourceSpecRevision: sourceSpecRevision,
+      revision: target.value.revision + 1,
+      updatedAt: at,
+    };
+    writeControlPlaneRecordWithinTransaction(database, {
+      namespace: NAMESPACE,
+      scope: SCOPE,
+      key: targetId,
+      schemaVersion: SCHEMA_VERSION,
+      value: updated,
+      action: 'requirement_spec_change_propagated',
+      expectedRevision: target.revision,
+    });
+    syncRequirementIndexesWithinTransaction(database, updated);
+    flagged += 1;
+  }
+  return flagged;
+}
+
 export function reviseRequirementSemantic(
   options: RequirementStoreOptions,
   requirementIdInput: string,
@@ -517,16 +588,26 @@ export function reviseRequirementSemantic(
     if (hierarchyOnlyAttachment) {
       if (!hierarchyChanged) return current.value;
       const at = nowIso(options);
+      const isTerminal = current.value.state === 'done' || current.value.state === 'cancelled';
       const updated: Requirement = {
         ...current.value,
         parentRequirementId: nextParentRequirementId,
         rootRequirementId: nextRootRequirementId,
         semanticRevision: semanticRevision + 1,
+        specRevision: isTerminal
+          ? currentRequirementSpecRevision(current.value)
+          : currentRequirementSpecRevision(current.value) + 1,
         semanticUpdatedAt: at,
         revision: current.value.revision + 1,
         updatedAt: at,
       };
+      const specDiff = isTerminal
+        ? { isSubstantive: false, changedSpecFields: [] as string[] }
+        : classifyRequirementSpecChange(current.value, updated);
       const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at).value;
+      if (specDiff.isSubstantive) {
+        propagateSpecReconcileWithinTransaction(database, written, specDiff.changedSpecFields, at);
+      }
       if (nextRootRequirementId) {
         collectDescendantRootUpdatesWithinTransaction(
           database,
@@ -660,13 +741,33 @@ export function reviseRequirementSemantic(
         ? { parentRequirementId: nextParentRequirementId, rootRequirementId: nextRootRequirementId }
         : {}),
       state: legacyState,
-      ...(requestedState ? { needsAttention: false, attentionSummary: undefined } : {}),
+      ...(requestedState ? { needsAttention: false } : {}),
       semanticRevision: semanticRevision + 1,
       semanticUpdatedAt: at,
       revision: current.value.revision + 1,
       updatedAt: at,
     };
+    if (requestedState) delete updated.attentionSummary;
+    const specDiff = classifyRequirementSpecChange(current.value, updated);
+    if (specDiff.isSubstantive) {
+      updated.specRevision = currentRequirementSpecRevision(current.value) + 1;
+    } else if (updated.specRevision === undefined) {
+      updated.specRevision = currentRequirementSpecRevision(current.value);
+    }
+    if (input.reconcileRequired === false) {
+      updated.reconcileRequired = false;
+      updated.reconcileReason = undefined;
+      updated.reconcileSourceRequirementId = undefined;
+      updated.reconcileSourceSpecRevision = undefined;
+      updated.needsAttention = false;
+      updated.attentionSummary = undefined;
+    } else if (input.reconcileRequired === true) {
+      updated.reconcileRequired = true;
+    }
     const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at);
+    if (specDiff.isSubstantive) {
+      propagateSpecReconcileWithinTransaction(database, written.value, specDiff.changedSpecFields, at);
+    }
     if (hierarchyChanged && nextRootRequirementId) {
       collectDescendantRootUpdatesWithinTransaction(
         database,
@@ -737,6 +838,7 @@ export function createRequirement(options: RequirementStoreOptions, input: Creat
     state: initialStatus,
     needsAttention: false,
     semanticRevision: 1,
+    specRevision: 1,
     semanticUpdatedAt: at,
     revision: 1,
     createdAt: at,

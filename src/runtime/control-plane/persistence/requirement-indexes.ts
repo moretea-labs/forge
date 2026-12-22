@@ -137,6 +137,19 @@ export function findRequirementIdByAuditRefWithinTransaction(
   return typeof row?.requirement_id === 'string' && row.requirement_id.length > 0 ? row.requirement_id : undefined;
 }
 
+export function listDirectChildRequirementIdsWithinTransaction(
+  database: SqliteDatabase,
+  parentRequirementId: string,
+): string[] {
+  ensureRequirementIndexes(database);
+  const stmt = database.prepare(
+    'SELECT requirement_id FROM requirement_hierarchy_index WHERE parent_requirement_id = ?',
+  );
+  const rows = stmt.all(parentRequirementId) as Array<{ requirement_id?: string }>;
+  stmt.finalize?.();
+  return rows.map((row) => row.requirement_id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+}
+
 export function listDescendantRequirementIdsWithinTransaction(
   database: SqliteDatabase,
   ancestorRequirementId: string,

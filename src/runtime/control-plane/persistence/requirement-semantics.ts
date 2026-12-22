@@ -27,6 +27,8 @@ export interface RequirementSemanticView {
   status: RequirementState;
   priority?: RequirementPriority;
   assignee?: string;
+  specRevision?: number;
+  reconcileRequired?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -59,6 +61,45 @@ export function currentRequirementSemanticRevision(requirement: Requirement): nu
   return Number.isInteger(semantic) && semantic > 0 ? semantic : 1;
 }
 
+export function currentRequirementSpecRevision(requirement: Pick<Requirement, 'specRevision'>): number {
+  const spec = Number(requirement.specRevision);
+  return Number.isInteger(spec) && spec > 0 ? spec : 1;
+}
+
+const SUBSTANTIVE_SPEC_FIELDS = [
+  'title',
+  'outcomeStatement',
+  'acceptanceCriteria',
+  'requiredDeliveryReferences',
+  'dependsOnRequirementIds',
+  'parentRequirementId',
+  'rootRequirementId',
+] as const;
+
+export interface RequirementSpecChangeClassification {
+  isSubstantive: boolean;
+  changedSpecFields: string[];
+}
+
+export function classifyRequirementSpecChange(
+  previous: Partial<Requirement>,
+  next: Partial<Requirement>,
+): RequirementSpecChangeClassification {
+  const changedSpecFields: string[] = [];
+  for (const field of SUBSTANTIVE_SPEC_FIELDS) {
+    const prevValue =
+      field === 'acceptanceCriteria' || field === 'requiredDeliveryReferences' || field === 'dependsOnRequirementIds'
+        ? JSON.stringify(previous[field] ?? [])
+        : JSON.stringify(previous[field] ?? null);
+    const nextValue =
+      field === 'acceptanceCriteria' || field === 'requiredDeliveryReferences' || field === 'dependsOnRequirementIds'
+        ? JSON.stringify(next[field] ?? [])
+        : JSON.stringify(next[field] ?? null);
+    if (prevValue !== nextValue) changedSpecFields.push(field);
+  }
+  return { isSubstantive: changedSpecFields.length > 0, changedSpecFields };
+}
+
 export function semanticRequirementState(requirement: Pick<Requirement, 'state'>): SemanticRequirementState {
   if (requirement.state === 'done') return 'completed';
   if (requirement.state === 'cancelled') return 'cancelled';
@@ -69,6 +110,8 @@ export function requirementSemanticView(requirement: Requirement): RequirementSe
   return {
     requirementId: requirement.requirementId,
     revision: currentRequirementSemanticRevision(requirement),
+    ...(requirement.specRevision !== undefined ? { specRevision: currentRequirementSpecRevision(requirement) } : {}),
+    ...(requirement.reconcileRequired ? { reconcileRequired: true } : {}),
     semanticScope: { schemaVersion: 1, kind: 'requirement', id: requirement.requirementId },
     ...(requirement.repoId ? { repoId: requirement.repoId } : {}),
     ...(requirement.projectId ? { projectId: requirement.projectId } : {}),
@@ -185,5 +228,7 @@ export interface ReviseRequirementSemanticInput {
   isProjectRoot?: boolean;
   /** Promote this Requirement to an independent root tree (multi-root supported). */
   isRoot?: boolean;
+  /** Explicitly clear or set a reconcile flag after reviewing an upstream spec change. */
+  reconcileRequired?: boolean;
   state?: SemanticRequirementState;
 }
