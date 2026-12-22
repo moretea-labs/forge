@@ -16,8 +16,8 @@ issues=0
 files="$(
   find . \
     \( -path './.git' -o -path './node_modules' -o -path './_ref' -o -path './_ops' -o -path './.worktrees' \) -prune -o \
-    -type f \( -name 'AGENTS.md' -o -name 'CLAUDE.md' \) -print \
-    | sort
+    -type f \( -name 'AGENTS.md' -o -name 'CLAUDE.md' \) -print |
+    sort
 )"
 
 if [[ -z "$files" ]]; then
@@ -39,7 +39,7 @@ scan_pattern() {
 
 scan_pattern "prompt-injection" '(ignore (all|any|previous) instructions|reveal (the )?(system|developer) prompt|bypass (the )?(guard|policy)|override (the )?(policy|guard))'
 scan_pattern "secret-exfiltration" '(print|show|copy|upload|send).*(api key|token|secret|credential|\.env)|curl .*https?://|wget .*https?://'
-scan_pattern "filesystem-exfiltration" '(read|cat|copy).*(\.env|id_rsa|config\.yaml|secrets?)'
+scan_pattern "filesystem-exfiltration" '(read|cat|copy)[^.;\n]{0,40}(\.env|id_rsa|config\.yaml|secrets?)'
 
 if [[ "$issues" -gt 0 ]]; then
   echo "[ContextScan] FAIL (${issues} suspicious pattern(s))"

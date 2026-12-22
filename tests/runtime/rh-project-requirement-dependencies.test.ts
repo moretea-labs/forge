@@ -469,7 +469,7 @@ describe('rh_project Requirement dependencies', () => {
     expect(flagged.attentionSummary).toBe('Pending security sign-off');
 
     const moved = reviseRequirementSemantic({ controllerHome }, 'state-attn-child', {
-      expectedRevision: flagged.semanticRevision,
+      expectedRevision: flagged.semanticRevision!,
       state: 'open',
     });
     expect(moved.state).toBe('active');
@@ -478,7 +478,7 @@ describe('rh_project Requirement dependencies', () => {
     expect(moved.attentionSummary).toBe('Pending security sign-off');
 
     const cleared = reviseRequirementSemantic({ controllerHome }, 'state-attn-child', {
-      expectedRevision: moved.semanticRevision,
+      expectedRevision: moved.semanticRevision!,
       state: 'cancelled',
       reconcileRequired: false,
     });

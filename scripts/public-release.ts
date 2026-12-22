@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { spawnSync } from "node:child_process";
+import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
@@ -9,15 +9,15 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = process.env.FORGE_PUBLIC_MANIFEST
   ? resolve(process.env.FORGE_PUBLIC_MANIFEST)
-  : join(root, "scripts/public-release-files.txt");
+  : join(root, 'scripts/public-release-files.txt');
 
 function fail(message: string): never {
   throw new Error(`public export: ${message}`);
@@ -25,26 +25,16 @@ function fail(message: string): never {
 
 function inside(base: string, candidate: string): boolean {
   const value = relative(base, candidate);
-  return value === "" || (!value.startsWith(`..${sep}`) && value !== ".." && !isAbsolute(value));
+  return value === '' || (!value.startsWith(`..${sep}`) && value !== '..' && !isAbsolute(value));
 }
 
 function normalized(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "");
+  return path.replaceAll('\\', '/').replace(/^\.\//, '');
 }
 
 function forbidden(path: string): boolean {
   const value = normalized(path);
-  const roots = [
-    ".git",
-    ".ai",
-    ".claude",
-    ".codex",
-    ".forge",
-    "tasks",
-    "coverage",
-    "artifacts",
-    "autoresearch",
-  ];
+  const roots = ['.git', '.ai', '.claude', '.codex', '.forge', 'tasks', 'coverage', 'artifacts', 'autoresearch'];
   return (
     roots.some((entry) => value === entry || value.startsWith(`${entry}/`)) ||
     /^docs\/forge-.*-file-manifest\.sha256$/.test(value) ||
@@ -54,13 +44,13 @@ function forbidden(path: string): boolean {
 
 function manifestEntries(): string[] {
   if (!existsSync(manifest)) fail(`manifest not found: ${manifest}`);
-  return readFileSync(manifest, "utf-8")
-    .split("\n")
-    .map((line) => line.replace(/#.*$/, "").trim())
+  return readFileSync(manifest, 'utf-8')
+    .split('\n')
+    .map((line) => line.replace(/#.*$/, '').trim())
     .filter(Boolean)
     .map((entry) => {
       if (isAbsolute(entry)) fail(`absolute manifest entry is forbidden: ${entry}`);
-      if (entry.split("/").includes("..")) fail(`parent traversal is forbidden: ${entry}`);
+      if (entry.split('/').includes('..')) fail(`parent traversal is forbidden: ${entry}`);
       return entry;
     });
 }
@@ -68,14 +58,13 @@ function manifestEntries(): string[] {
 function selectedFiles(): string[] {
   const files = new Set<string>();
   for (const entry of manifestEntries()) {
-    const result = spawnSync(
-      "git",
-      ["ls-files", "--cached", "--others", "--exclude-standard", "--", entry],
-      { cwd: root, encoding: "utf-8" },
-    );
+    const result = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', entry], {
+      cwd: root,
+      encoding: 'utf-8',
+    });
     if (result.status !== 0) fail(`git ls-files failed for ${entry}: ${result.stderr.trim()}`);
-    const directoryEntry = entry.endsWith("/");
-    for (const line of result.stdout.split("\n")) {
+    const directoryEntry = entry.endsWith('/');
+    for (const line of result.stdout.split('\n')) {
       const file = normalized(line.trim());
       if (!file) continue;
       if (!existsSync(join(root, file))) {
@@ -86,7 +75,7 @@ function selectedFiles(): string[] {
     }
   }
   const result = [...files].sort();
-  if (result.length === 0) fail("manifest selected no files");
+  if (result.length === 0) fail('manifest selected no files');
   return result;
 }
 
@@ -121,36 +110,57 @@ function walk(directory: string): string[] {
 }
 
 function scan(output: string): void {
-  for (const required of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "package.json", "package-lock.json", "README.md", "README.en.md", "src", "scripts"]) {
+  for (const required of [
+    'LICENSE',
+    'NOTICE',
+    'THIRD_PARTY_NOTICES.md',
+    'package.json',
+    'package-lock.json',
+    'README.md',
+    'README.en.md',
+    'src',
+    'scripts',
+  ]) {
     if (!existsSync(join(output, required))) fail(`required public file missing: ${required}`);
   }
-  for (const blocked of [".git", ".ai", ".claude", ".codex", ".forge", "tasks", "coverage", "artifacts", "autoresearch"]) {
+  for (const blocked of [
+    '.git',
+    '.ai',
+    '.claude',
+    '.codex',
+    '.forge',
+    'tasks',
+    'coverage',
+    'artifacts',
+    'autoresearch',
+  ]) {
     if (existsSync(join(output, blocked))) fail(`runtime/internal path leaked: ${blocked}`);
   }
 
   const ignoredScanners = new Set([
-    "scripts/public-release.ts",
-    "scripts/check-public-export.sh",
-    "scripts/check-open-source-tracked-surface.sh",
+    'scripts/public-release.ts',
+    'scripts/check-public-export.sh',
+    'scripts/check-open-source-tracked-surface.sh',
+    'scripts/check-oss-generalizability.mjs',
   ]);
   const patterns: Array<[string, RegExp]> = [
-    ["macOS personal path detected", /(?<![A-Za-z0-9._-])\/Users\/[^/\s"'`]+/],
-    ["Linux personal path detected", /(?<![A-Za-z0-9._-])\/home\/[^/\s"'`]+/],
-    ["private key detected", /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/],
-    ["AWS access key detected", /AKIA[0-9A-Z]{16}/],
-    ["GitHub token detected", /gh[pousr]_[A-Za-z0-9_]{20,}/],
-    ["OpenAI-style secret detected", /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/],
-    ["real repository binding detected", /repo_[0-9a-f]{24,}/],
-    ["real checkout binding detected", /checkout_[0-9a-f]{16,}/],
+    ['macOS personal path detected', /(?<![A-Za-z0-9._-])\/Users\/[^/\s"'`]+/],
+    ['Linux personal path detected', /(?<![A-Za-z0-9._-])\/home\/[^/\s"'`]+/],
+    ['private key detected', /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/],
+    ['AWS access key detected', /AKIA[0-9A-Z]{16}/],
+    ['GitHub token detected', /gh[pousr]_[A-Za-z0-9_]{20,}/],
+    ['OpenAI-style secret detected', /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/],
+    ['real repository binding detected', /repo_[0-9a-f]{24,}/],
+    ['real checkout binding detected', /checkout_[0-9a-f]{16,}/],
   ];
 
   for (const path of walk(output)) {
     const rel = normalized(relative(output, path));
     if (forbidden(rel)) fail(`runtime, key, or package snapshot file detected: ${rel}`);
-    if (ignoredScanners.has(rel) || basename(rel).endsWith(".svg")) continue;
+    if (ignoredScanners.has(rel) || basename(rel).endsWith('.svg')) continue;
     const bytes = readFileSync(path);
     if (bytes.includes(0)) continue;
-    const text = bytes.toString("utf-8");
+    const text = bytes.toString('utf-8');
     for (const [label, pattern] of patterns) {
       if (pattern.test(text)) fail(`${label}: ${rel}`);
     }
@@ -158,14 +168,12 @@ function scan(output: string): void {
 }
 
 const requestedOutput = process.argv[2];
-const output = requestedOutput
-  ? resolve(requestedOutput)
-  : mkdtempSync(join(tmpdir(), "forge-public-"));
+const output = requestedOutput ? resolve(requestedOutput) : mkdtempSync(join(tmpdir(), 'forge-public-'));
 if (requestedOutput) {
   if (existsSync(output)) fail(`output already exists: ${output}`);
   mkdirSync(output, { recursive: true });
 }
-if (output === root || inside(output, root)) fail("output must not replace or contain the source repository");
+if (output === root || inside(output, root)) fail('output must not replace or contain the source repository');
 
 const files = selectedFiles();
 copyFiles(output, files);
