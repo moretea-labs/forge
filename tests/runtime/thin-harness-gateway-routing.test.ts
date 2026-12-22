@@ -1635,7 +1635,7 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
     expect(MCP_SERVER_INSTRUCTIONS).toContain('never re-execute merely because observation is incomplete');
     expect(MCP_SERVER_INSTRUCTIONS).toContain('never claim completion without terminal evidence');
     expect(MCP_SERVER_INSTRUCTIONS).toContain(
-      'Requirement/Plan are optional semantic snapshots and never gate edits or replace the repo tracker.',
+      'Track durable requirements in Forge Requirements (never per-edit gates); Plan is optional.',
     );
     expect(MCP_SERVER_INSTRUCTIONS).toContain(
       'do not mandatorily preflight rh_status, plan_list, or context lists',
