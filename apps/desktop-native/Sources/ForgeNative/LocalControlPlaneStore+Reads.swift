@@ -124,8 +124,9 @@ extension LocalControlPlaneStore {
       let autopilot = autopilotByReqId[reqId]
       let runStatus = (autopilot?["status"] as? String)?.lowercased()
       let needsAttention = (obj["needsAttention"] as? Bool) ?? false
+      let reconcileRequired = (obj["reconcileRequired"] as? Bool) ?? false
       let isRunning = runStatus == "running" || runStatus == "active_run"
-      let isNeedsMe = needsAttention || rawStatus == "waiting_for_user"
+      let isNeedsMe = needsAttention || reconcileRequired || rawStatus == "waiting_for_user"
         || runStatus == "waiting_decision" || runStatus == "waiting_approval"
       let isAttentionOther = runStatus == "paused" || runStatus == "blocked" || runStatus == "failed"
 
@@ -183,6 +184,14 @@ extension LocalControlPlaneStore {
         "revision": obj["revision"] as? Int ?? revision,
         "updatedAt": (obj["updatedAt"] as? String) ?? rowUpdatedAt,
       ]
+      if let specRevision = obj["specRevision"] as? Int { row["specRevision"] = specRevision }
+      if reconcileRequired { row["reconcileRequired"] = true }
+      if let srcReq = obj["reconcileSourceRequirementId"] as? String {
+        row["reconcileSourceRequirementId"] = srcReq
+      }
+      if let srcSpec = obj["reconcileSourceSpecRevision"] as? Int {
+        row["reconcileSourceSpecRevision"] = srcSpec
+      }
       if let priority = obj["priority"] as? String { row["priority"] = priority }
       if let assignee = obj["assignee"] as? String { row["assignee"] = assignee }
       if let projectId { row["projectId"] = projectId }
@@ -268,6 +277,16 @@ extension LocalControlPlaneStore {
       "acceptedEvidenceRefs": (obj["acceptedEvidenceRefs"] as? [String]) ?? [],
       "dependsOnRequirementIds": (obj["dependsOnRequirementIds"] as? [String]) ?? [],
     ]
+    if let specRevision = obj["specRevision"] as? Int { req["specRevision"] = specRevision }
+    if let reconcileRequired = obj["reconcileRequired"] as? Bool, reconcileRequired {
+      req["reconcileRequired"] = true
+    }
+    if let srcReq = obj["reconcileSourceRequirementId"] as? String {
+      req["reconcileSourceRequirementId"] = srcReq
+    }
+    if let srcSpec = obj["reconcileSourceSpecRevision"] as? Int {
+      req["reconcileSourceSpecRevision"] = srcSpec
+    }
     if let priority = obj["priority"] as? String { req["priority"] = priority }
     if let assignee = obj["assignee"] as? String { req["assignee"] = assignee }
     if let archivedAt = obj["archivedAt"] as? String { req["archivedAt"] = archivedAt }
@@ -328,6 +347,9 @@ extension LocalControlPlaneStore {
       }
       if let parentId = (semCtx?["parentPlanId"] as? String) ?? (obj["parentPlanId"] as? String) {
         row["parentPlanId"] = parentId
+      }
+      if let basisSpec = semCtx?["requirementBasisSpecRevision"] as? Int {
+        row["requirementBasisSpecRevision"] = basisSpec
       }
       matched.append(row)
     }
