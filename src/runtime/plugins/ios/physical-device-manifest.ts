@@ -23,6 +23,14 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
   const stateClaim = [{ resource: 'repo-state' as const, mode: 'write' as const }];
   const mutationClaims = [{ resource: 'repo-state' as const, mode: 'write' as const }];
   const interactionProperty = { interaction_id: { type: 'string' } };
+  const rotationProperty = {
+    rotation: {
+      type: 'string',
+      enum: ['none', 'cw90', 'ccw90', '180'],
+      description:
+        'Optional coordinate rotation from display pixels to native HID digitizer orientation (for example cw90 or ccw90 on landscape iPad screens).',
+    },
+  };
   const actions: AssistantPluginActionDescriptor[] = [
     {
       actionId: 'physical_device_status',
@@ -199,6 +207,7 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
           capture_after: { type: 'boolean' },
           x: { type: 'number', minimum: 0 },
           y: { type: 'number', minimum: 0 },
+          ...rotationProperty,
         },
         required: ['interaction_id', 'observation_id', 'x', 'y'],
         additionalProperties: false,
@@ -228,6 +237,7 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
           to_x: { type: 'number', minimum: 0 },
           to_y: { type: 'number', minimum: 0 },
           duration_ms: { type: 'number', minimum: 80, maximum: 3000 },
+          ...rotationProperty,
         },
         required: ['interaction_id', 'observation_id', 'x', 'y', 'to_x', 'to_y'],
         additionalProperties: false,
@@ -252,6 +262,7 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
           ...interactionProperty,
           observation_id: { type: 'string' },
           capture_after: { type: 'boolean' },
+          ...rotationProperty,
           steps: {
             type: 'array',
             minItems: 1,
@@ -293,7 +304,12 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
       resourceClaims: mutationClaims,
       argumentsSchema: {
         type: 'object',
-        properties: { ...interactionProperty, x: { type: 'number', minimum: 0 }, y: { type: 'number', minimum: 0 } },
+        properties: {
+          ...interactionProperty,
+          x: { type: 'number', minimum: 0 },
+          y: { type: 'number', minimum: 0 },
+          ...rotationProperty,
+        },
         required: ['interaction_id', 'x', 'y'],
         additionalProperties: false,
       },
@@ -320,6 +336,7 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
           to_x: { type: 'number', minimum: 0 },
           to_y: { type: 'number', minimum: 0 },
           duration_ms: { type: 'number', minimum: 80, maximum: 3000 },
+          ...rotationProperty,
         },
         required: ['interaction_id', 'x', 'y', 'to_x', 'to_y'],
         additionalProperties: false,

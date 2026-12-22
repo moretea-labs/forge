@@ -6,6 +6,7 @@ import { join } from 'path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import {
   executeRemoteXpcHidInput,
+  normalizeRemoteXpcHidPoint,
   parseMacOSTrustedRsdEndpoints,
   remoteXpcHidDaemonSocketPathForTest,
   remoteXpcHidDiscoveryWindowsForTest,
@@ -553,5 +554,38 @@ describe('RemoteXPC HID backend', () => {
     } finally {
       rmSync(controllerHome, { recursive: true, force: true });
     }
+  });
+
+  it('rotates display pixel coordinates across portrait and landscape digitizer orientations', () => {
+    // Portrait iPhone default (no rotation)
+    expect(normalizeRemoteXpcHidPoint(2228, 133, 2360, 1640, 'none')).toEqual([61895, 5317]);
+    // Landscape iPad Air 4 (2360x1640) verified against hardware cw90 digitizer mapping
+    expect(normalizeRemoteXpcHidPoint(2228, 133, 2360, 1640, 'cw90')).toEqual([60217, 61895]);
+    expect(normalizeRemoteXpcHidPoint(1000, 1500, 2360, 1640, 'cw90')).toEqual([5557, 27780]);
+    // ccw90 and 180 symmetry checks
+    expect(normalizeRemoteXpcHidPoint(0, 0, 2360, 1640, 'ccw90')).toEqual([0, 65535]);
+    expect(normalizeRemoteXpcHidPoint(2359, 0, 2360, 1640, 'ccw90')).toEqual([0, 0]);
+    expect(normalizeRemoteXpcHidPoint(0, 0, 2360, 1640, '180')).toEqual([65535, 65535]);
+    expect(normalizeRemoteXpcHidPoint(2359, 1639, 2360, 1640, '180')).toEqual([0, 0]);
+    // Embedded Python worker carries the same rotation logic and landscape warning
+    const worker = remoteXpcHidWorkerSourceForTest();
+    expect(worker).toContain("def normalized_point(x, y, width, height, rotation='none'):");
+    expect(worker).toContain("landscape_rotation_unset");
+  });
+
+  it('rejects unsupported rotation values before dispatching RemoteXPC HID input', async () => {
+    await expect(
+      executeRemoteXpcHidInput({
+        controllerHome: tmpdir(),
+        deviceIdentifier: 'test-device',
+        udid: '00008101-000565C03A46001E',
+        width: 2360,
+        height: 1640,
+        action: 'tap',
+        x: 100,
+        y: 100,
+        rotation: 'diagonal' as never,
+      }),
+    ).rejects.toThrow('Unsupported RemoteXPC HID rotation');
   });
 });

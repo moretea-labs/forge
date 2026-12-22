@@ -28,12 +28,48 @@ const MAX_STDERR = 8 * 1024;
 const TOOLCHAIN_PROBE_TTL_MS = 60_000;
 const TOOLCHAIN_PROBE_TIMEOUT_MS = 5_000;
 
+export type RemoteXpcHidRotation = 'none' | 'cw90' | 'ccw90' | '180';
+
+export const REMOTE_XPC_HID_ROTATIONS: readonly RemoteXpcHidRotation[] = ['none', 'cw90', 'ccw90', '180'] as const;
+
+export function normalizeRemoteXpcHidPoint(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  rotation: RemoteXpcHidRotation = 'none',
+): [number, number] {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) {
+    throw new Error('display dimensions must be > 1');
+  }
+  const u = Math.max(0, Math.min(1, x / (width - 1)));
+  const v = Math.max(0, Math.min(1, y / (height - 1)));
+  let nu = u;
+  let nv = v;
+  if (rotation === 'cw90') {
+    nu = 1 - v;
+    nv = u;
+  } else if (rotation === 'ccw90') {
+    nu = v;
+    nv = 1 - u;
+  } else if (rotation === '180') {
+    nu = 1 - u;
+    nv = 1 - v;
+  } else if (rotation !== 'none') {
+    throw new Error(`unsupported rotation: ${String(rotation)}`);
+  }
+  const nx = Math.max(0, Math.min(65535, Math.trunc(nu * 65535)));
+  const ny = Math.max(0, Math.min(65535, Math.trunc(nv * 65535)));
+  return [nx, ny];
+}
+
 export interface RemoteXpcHidInput {
   controllerHome: string;
   deviceIdentifier: string;
   udid: string;
   width?: number;
   height?: number;
+  rotation?: RemoteXpcHidRotation;
   action: 'tap' | 'swipe' | 'type';
   textMode?: 'auto' | 'keys' | 'pasteboard';
   replaceExisting?: boolean;
@@ -312,11 +348,23 @@ async def send_keyboard_chord(hid, service_id, usage_codes, hold_s=0.040, settle
     await asyncio.sleep(settle_s)
 
 
-def normalized_point(x, y, width, height):
+def normalized_point(x, y, width, height, rotation='none'):
     if width <= 1 or height <= 1:
         raise ValueError('display dimensions must be > 1')
-    nx = max(0, min(65535, int(x * 65535 / (width - 1))))
-    ny = max(0, min(65535, int(y * 65535 / (height - 1))))
+    u = max(0.0, min(1.0, x / (width - 1)))
+    v = max(0.0, min(1.0, y / (height - 1)))
+    if rotation == 'cw90':
+        nu, nv = 1.0 - v, u
+    elif rotation == 'ccw90':
+        nu, nv = v, 1.0 - u
+    elif rotation == '180':
+        nu, nv = 1.0 - u, 1.0 - v
+    elif rotation in ('none', '', None):
+        nu, nv = u, v
+    else:
+        raise ValueError(f'unsupported rotation: {rotation}')
+    nx = max(0, min(65535, int(nu * 65535)))
+    ny = max(0, min(65535, int(nv * 65535)))
     return nx, ny
 
 
@@ -477,17 +525,22 @@ async def run_worker(args):
                         return build_response(request_id, True, result)
                     if action == 'tap':
                         phase = 'hid_prepare_tap'
-                        nx, ny = normalized_point(int(request['x']), int(request['y']), int(request['width']), int(request['height']))
+                        width, height = int(request['width']), int(request['height'])
+                        rotation = str(request.get('rotation', 'none') or 'none')
+                        nx, ny = normalized_point(int(request['x']), int(request['y']), width, height, rotation)
                         phase = 'hid_tap_contact'
                         mutation_dispatched = True
                         await hid.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, nx, ny, DIGITIZER_SURFACE_MAIN_TOUCHSCREEN)
                         await asyncio.sleep(0.055)
                         await hid.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, nx, ny, DIGITIZER_SURFACE_MAIN_TOUCHSCREEN)
-                        result = {'action': 'tap', 'hid': [nx, ny]}
+                        result = {'action': 'tap', 'hid': [nx, ny], 'rotation': rotation}
+                        if width > height and rotation == 'none':
+                            result['warning'] = 'landscape_rotation_unset'
                     elif action == 'swipe':
                         x, y = int(request['x']), int(request['y'])
                         x2, y2 = int(request['x2']), int(request['y2'])
                         width, height = int(request['width']), int(request['height'])
+                        rotation = str(request.get('rotation', 'none') or 'none')
                         duration_ms = max(80, min(int(request.get('durationMs', 250)), 3000))
                         duration = duration_ms / 1000.0
                         steps = max(4, min(60, round(duration * 60)))
@@ -497,12 +550,14 @@ async def run_worker(args):
                             ratio = index / steps
                             px = round(x + (x2 - x) * ratio)
                             py = round(y + (y2 - y) * ratio)
-                            nx, ny = normalized_point(px, py, width, height)
+                            nx, ny = normalized_point(px, py, width, height, rotation)
                             await hid.send_touchscreen(TOUCHSCREEN_STATE_CONTACT, nx, ny, DIGITIZER_SURFACE_MAIN_TOUCHSCREEN)
                             await asyncio.sleep(duration / steps)
-                        nx2, ny2 = normalized_point(x2, y2, width, height)
+                        nx2, ny2 = normalized_point(x2, y2, width, height, rotation)
                         await hid.send_touchscreen(TOUCHSCREEN_STATE_RELEASE, nx2, ny2, DIGITIZER_SURFACE_MAIN_TOUCHSCREEN)
-                        result = {'action': 'swipe', 'durationMs': duration_ms}
+                        result = {'action': 'swipe', 'durationMs': duration_ms, 'rotation': rotation}
+                        if width > height and rotation == 'none':
+                            result['warning'] = 'landscape_rotation_unset'
                     elif action == 'type':
                         text = str(request.get('text', ''))
                         text_mode = str(request.get('textMode', 'auto'))
@@ -1472,6 +1527,13 @@ function validateInput(input: RemoteXpcHidInput): void {
       );
     }
   }
+  if (input.rotation !== undefined && !REMOTE_XPC_HID_ROTATIONS.includes(input.rotation)) {
+    throw new AssistantPluginError(
+      'PLUGIN_ACTION_ARGUMENT_INVALID',
+      `Unsupported RemoteXPC HID rotation: ${String(input.rotation)}. Expected one of ${REMOTE_XPC_HID_ROTATIONS.join(', ')}.`,
+      { retryable: false },
+    );
+  }
   if (input.action === 'type') {
     const text = input.text ?? '';
     if (text.length > MAX_TEXT_LENGTH)
@@ -1688,6 +1750,7 @@ function buildWorkerPayload(input: RemoteXpcHidInput, id: string): Record<string
   const payload: Record<string, unknown> = { id, action: input.action };
   if (input.width !== undefined) payload.width = input.width;
   if (input.height !== undefined) payload.height = input.height;
+  if (input.rotation !== undefined) payload.rotation = input.rotation;
   if (input.x !== undefined) payload.x = input.x;
   if (input.y !== undefined) payload.y = input.y;
   if (input.x2 !== undefined) payload.x2 = input.x2;

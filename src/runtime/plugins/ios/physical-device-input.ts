@@ -2,7 +2,19 @@ import { performance } from 'perf_hooks';
 import { AssistantPluginError, toAssistantPluginError } from '../errors';
 import type { InteractionSessionRecord } from '../interaction-session';
 import type { AssistantPluginActionExecutionInput } from '../types';
-import { executeRemoteXpcHidInput } from './remote-xpc-hid';
+import { executeRemoteXpcHidInput, REMOTE_XPC_HID_ROTATIONS, type RemoteXpcHidRotation } from './remote-xpc-hid';
+
+function optionalHidRotation(value: unknown): RemoteXpcHidRotation | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value === 'string' && (REMOTE_XPC_HID_ROTATIONS as readonly string[]).includes(value)) {
+    return value as RemoteXpcHidRotation;
+  }
+  throw new AssistantPluginError(
+    'PLUGIN_ACTION_ARGUMENT_INVALID',
+    `Unsupported rotation: ${String(value)}. Expected one of ${REMOTE_XPC_HID_ROTATIONS.join(', ')}.`,
+    { retryable: false },
+  );
+}
 import {
   bounded,
   type DisplayGeometry,
@@ -61,6 +73,7 @@ export async function executePhysicalDeviceObservedInput(
   const x2 = swipe ? requireFiniteNumber(input.args.to_x, 'to_x') : undefined;
   const y2 = swipe ? requireFiniteNumber(input.args.to_y, 'to_y') : undefined;
   const durationMs = swipe && typeof input.args.duration_ms === 'number' ? Math.trunc(input.args.duration_ms) : 250;
+  const rotation = optionalHidRotation(input.args.rotation);
   consumePhysicalScreenObservation(input, state);
   const hidStartedAt = performance.now();
   const result = await executeRemoteXpcHidInput({
@@ -69,6 +82,7 @@ export async function executePhysicalDeviceObservedInput(
     udid: state.device.udid,
     width: display.width,
     height: display.height,
+    ...(rotation ? { rotation } : {}),
     action: swipe ? 'swipe' : 'tap',
     x,
     y,
@@ -120,6 +134,7 @@ export async function executePhysicalDeviceBatch(
       'The selected iPhone does not expose a hardware UDID for RemoteXPC HID.',
       { retryable: false },
     );
+  const rotation = optionalHidRotation(input.args.rotation);
   const steps = physicalInputBatchSteps(input.args.steps);
   let display: DisplayGeometry | undefined;
   if (steps.some((step) => step.kind === 'tap' || step.kind === 'swipe')) {
@@ -155,6 +170,7 @@ export async function executePhysicalDeviceBatch(
           udid: state.device.udid,
           width: display?.width,
           height: display?.height,
+          ...(rotation ? { rotation } : {}),
           action: 'tap',
           x: step.x,
           y: step.y,
@@ -166,6 +182,7 @@ export async function executePhysicalDeviceBatch(
           udid: state.device.udid,
           width: display?.width,
           height: display?.height,
+          ...(rotation ? { rotation } : {}),
           action: 'swipe',
           x: step.x,
           y: step.y,
@@ -304,6 +321,7 @@ export async function executePhysicalDeviceTap(
   const display = geometry.display;
   const x = requireFiniteNumber(input.args.x, 'x');
   const y = requireFiniteNumber(input.args.y, 'y');
+  const rotation = optionalHidRotation(input.args.rotation);
   const foregroundStartedAt = performance.now();
   const foregroundObservation = requireObservedPhysicalTargetForeground(state);
   recordTiming(timingStages, 'foregroundObservation', foregroundStartedAt, true);
@@ -315,6 +333,7 @@ export async function executePhysicalDeviceTap(
     udid: state.device.udid,
     width: display.width,
     height: display.height,
+    ...(rotation ? { rotation } : {}),
     action: 'tap',
     x,
     y,
@@ -370,6 +389,7 @@ export async function executePhysicalDeviceSwipe(
   const x2 = requireFiniteNumber(input.args.to_x, 'to_x');
   const y2 = requireFiniteNumber(input.args.to_y, 'to_y');
   const durationMs = typeof input.args.duration_ms === 'number' ? Math.trunc(input.args.duration_ms) : 250;
+  const rotation = optionalHidRotation(input.args.rotation);
   const foregroundStartedAt = performance.now();
   const foregroundObservation = requireObservedPhysicalTargetForeground(state);
   recordTiming(timingStages, 'foregroundObservation', foregroundStartedAt, true);
@@ -381,6 +401,7 @@ export async function executePhysicalDeviceSwipe(
     udid: state.device.udid,
     width: display.width,
     height: display.height,
+    ...(rotation ? { rotation } : {}),
     action: 'swipe',
     x,
     y,
