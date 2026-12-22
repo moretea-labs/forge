@@ -128,10 +128,9 @@ export function sealExactDispatchWork(
         plan.id !== work.plan.id ||
         plan.revision !== work.plan.revision ||
         plan.requirementId !== current.id ||
-        plan.requirementRevision !== current.revision ||
-        (plan.requirementBasisSpecRevision !== undefined &&
-          current.specRevision !== undefined &&
-          plan.requirementBasisSpecRevision !== current.specRevision)
+        (plan.requirementBasisSpecRevision !== undefined && current.specRevision !== undefined
+          ? plan.requirementBasisSpecRevision !== current.specRevision
+          : plan.requirementRevision !== current.revision)
       )
         return undefined;
     }

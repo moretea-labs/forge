@@ -147,4 +147,30 @@ describe('exact dispatch work sealing', () => {
     });
     expect(plan.semanticContext?.requirementBasisSpecRevision).toBe(1);
   });
+
+  test('allows sealing approved Plan after progress-only semanticRevision bump when specRevision matches', () => {
+    const sealed = sealExactDispatchWork(
+      {
+        projectId: 'project-1',
+        requirement: { id: 'REQ-1', revision: 3 },
+        plan: { id: 'PLAN-1', revision: 1 },
+        action: 'Continue execution',
+        deliverable: 'Green checks',
+      },
+      { id: 'project-1' },
+      {
+        requirement: () => ({ id: 'REQ-1', revision: 3, specRevision: 1, projectId: 'project-1', ready: true }),
+        plan: () => ({
+          id: 'PLAN-1',
+          revision: 1,
+          requirementId: 'REQ-1',
+          requirementRevision: 1,
+          requirementBasisSpecRevision: 1,
+          current: true,
+        }),
+      },
+    );
+    expect(sealed?.work.plan).toEqual({ id: 'PLAN-1', revision: 1 });
+    expect(sealed?.work.requirement).toEqual({ id: 'REQ-1', revision: 3 });
+  });
 });
