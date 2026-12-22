@@ -439,7 +439,7 @@ pub(crate) async fn local_readonly_workspace_fingerprint<H: LocalApiHost + Sync>
             checkout_id.map(str::to_owned),
             conversation_id.to_string(),
             "git_status".to_string(),
-            json!({ "refresh": true }),
+            json!({}),
             false,
         ),
     )
