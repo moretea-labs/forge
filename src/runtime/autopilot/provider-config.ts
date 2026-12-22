@@ -20,7 +20,6 @@ export interface AutopilotProviderProfile {
 
 export type AutopilotProviderBlocker =
   | 'profile_missing'
-  | 'codex_transport_unsupported'
   | 'desktop_provider_unsupported'
   | 'desktop_profile_invalid'
   | 'endpoint_credential_missing';

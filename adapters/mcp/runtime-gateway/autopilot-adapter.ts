@@ -140,11 +140,7 @@ export async function callAutopilotAdapter(
       case 'authorize': {
         const provider = autopilotProviderReadiness();
         if (!provider.profile) {
-          throw new Error(
-            provider.blocker === 'codex_transport_unsupported'
-              ? 'AUTOPILOT_CODEX_TRANSPORT_UNSUPPORTED'
-              : 'AUTOPILOT_API_PROFILE_REQUIRED',
-          );
+          throw new Error('AUTOPILOT_API_PROFILE_REQUIRED');
         }
         const expectedRequirementRevision = args.expected_requirement_revision;
         if (
