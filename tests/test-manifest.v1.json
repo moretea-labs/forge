@@ -26,147 +26,232 @@
   "pathModuleRules": [
     {
       "prefix": "src/runtime/repositories/",
-      "modules": ["repository"]
+      "modules": [
+        "repository"
+      ]
     },
     {
       "prefix": "src/core/repository/",
-      "modules": ["core", "repository"]
+      "modules": [
+        "core",
+        "repository"
+      ]
     },
     {
       "prefix": "packages/kernel/events/",
-      "modules": ["core"]
+      "modules": [
+        "core"
+      ]
     },
     {
       "prefix": "src/effects/controller-locks.ts",
-      "modules": ["controller", "process-runtime", "repository"]
+      "modules": [
+        "controller",
+        "process-runtime",
+        "repository"
+      ]
     },
     {
       "prefix": "src/cli/controller/",
-      "modules": ["controller"]
+      "modules": [
+        "controller"
+      ]
     },
     {
       "prefix": "adapters/mcp/",
-      "modules": ["controller", "workflow"]
+      "modules": [
+        "controller",
+        "workflow"
+      ]
     },
     {
       "prefix": "src/cli/commands/computer.ts",
-      "modules": ["core"]
+      "modules": [
+        "core"
+      ]
     },
     {
       "prefix": "src/cli/commands/plugin.ts",
-      "modules": ["core"]
+      "modules": [
+        "core"
+      ]
     },
     {
       "prefix": "src/runtime/plugins/ios",
-      "modules": ["ios"]
+      "modules": [
+        "ios"
+      ]
     },
     {
       "prefix": "src/runtime/plugins/browser",
-      "modules": ["browser"]
+      "modules": [
+        "browser"
+      ]
     },
     {
       "prefix": "src/runtime/process",
-      "modules": ["process-runtime"]
+      "modules": [
+        "process-runtime"
+      ]
     },
     {
       "prefix": "src/runtime/",
-      "modules": ["process-runtime", "controller"]
+      "modules": [
+        "process-runtime",
+        "controller"
+      ]
     },
     {
       "prefix": "src/cli/repositories/",
-      "modules": ["repository"]
+      "modules": [
+        "repository"
+      ]
     },
     {
       "prefix": "src/cli/repository",
-      "modules": ["repository"]
+      "modules": [
+        "repository"
+      ]
     },
     {
       "prefix": "scripts/run-bun-test-file.ts",
-      "modules": ["runner"]
+      "modules": [
+        "runner"
+      ]
     },
     {
       "prefix": "scripts/run-supervised-command.ts",
-      "modules": ["runner", "process-runtime"]
+      "modules": [
+        "runner",
+        "process-runtime"
+      ]
     },
     {
       "prefix": "scripts/test-governance.ts",
-      "modules": ["runner"]
+      "modules": [
+        "runner"
+      ]
     },
     {
       "prefix": "scripts/testing/",
-      "modules": ["runner"]
+      "modules": [
+        "runner"
+      ]
     },
     {
       "prefix": "src/runtime/shared/bounded-child-supervisor.ts",
-      "modules": ["runner", "process-runtime"]
+      "modules": [
+        "runner",
+        "process-runtime"
+      ]
     },
     {
       "prefix": "src/runtime/shared/process-tree.ts",
-      "modules": ["runner", "process-runtime"]
+      "modules": [
+        "runner",
+        "process-runtime"
+      ]
     },
     {
       "prefix": "scripts/",
-      "modules": ["workflow"]
+      "modules": [
+        "workflow"
+      ]
     },
     {
       "prefix": "assets/",
-      "modules": ["workflow"]
+      "modules": [
+        "workflow"
+      ]
     },
     {
       "prefix": ".github/",
-      "modules": ["workflow", "release"]
+      "modules": [
+        "workflow",
+        "release"
+      ]
     },
     {
       "prefix": "docs/",
-      "modules": ["workflow"]
+      "modules": [
+        "workflow"
+      ]
     },
     {
       "prefix": "package.json",
-      "modules": ["core", "workflow", "runner", "release"]
+      "modules": [
+        "core",
+        "workflow",
+        "runner",
+        "release"
+      ]
     },
     {
       "prefix": "bun.lock",
-      "modules": ["core", "runner"]
+      "modules": [
+        "core",
+        "runner"
+      ]
     },
     {
       "prefix": "scripts/lib/architecture-health",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "scripts/lib/durable-mutation-ownership",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "scripts/lib/semantic-symbol-guard",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "scripts/lib/dependency-boundary-guard",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "scripts/lib/typescript-source-graph",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "scripts/check-runtime-architecture.mjs",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "scripts/check-module-boundaries.mjs",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "scripts/check-candidate-architecture.ts",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "scripts/architecture-health-report.ts",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     },
     {
       "prefix": "tests/test-manifest.v1.json",
-      "modules": ["architecture"]
+      "modules": [
+        "architecture"
+      ]
     }
   ],
   "tests": {
@@ -210,6 +295,18 @@
     "tests/cli/computer-command.test.ts": {
       "module": "core",
       "resource": "controller-home-isolated"
+    },
+    "tests/cli/console-automations-i18n.test.ts": {
+      "module": "core",
+      "resource": "pure"
+    },
+    "tests/cli/console-i18n-catalog.test.ts": {
+      "module": "core",
+      "resource": "pure"
+    },
+    "tests/cli/console-i18n-protocol.test.ts": {
+      "module": "core",
+      "resource": "pure"
     },
     "tests/cli/controller-check-runner.test.ts": {
       "module": "process-runtime",
@@ -433,10 +530,6 @@
       "resource": "temp-isolated",
       "smoke": true
     },
-    "tests/runtime/autonomous-convergence.test.ts": {
-      "module": "workflow",
-      "resource": "controller-home-isolated"
-    },
     "tests/runtime/asc-workflows-744.test.ts": {
       "module": "ios",
       "resource": "pure"
@@ -453,7 +546,19 @@
       "module": "controller",
       "resource": "pure"
     },
+    "tests/runtime/autonomous-convergence.test.ts": {
+      "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/autopilot-codex-model-round.test.ts": {
+      "module": "controller",
+      "resource": "pure"
+    },
     "tests/runtime/autopilot-cross-project-dispatch.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/autopilot-long-execution.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
     },
@@ -477,7 +582,15 @@
       "module": "controller",
       "resource": "temp-isolated"
     },
+    "tests/runtime/autopilot-result-writeback.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/autopilot-runtime.test.ts": {
+      "module": "controller",
+      "resource": "process-tree"
+    },
+    "tests/runtime/autopilot-spec-revision.test.ts": {
       "module": "controller",
       "resource": "process-tree"
     },
@@ -493,7 +606,27 @@
       "module": "controller",
       "resource": "pure"
     },
+    "tests/runtime/bot-control.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/bot-deterministic-dispatch-743.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/bot-hierarchy-v2.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-mcp-session-enforcement.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-multi-collaboration.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-nonblocking-backfill.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
     },
@@ -613,7 +746,19 @@
       "module": "core",
       "resource": "temp-isolated"
     },
+    "tests/runtime/cognitive-attention-multisignal.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/cognitive-memory.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/cognitive-phase2-learning.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/cognitive-phase3-synthesis.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
     },
@@ -644,6 +789,10 @@
     "tests/runtime/concurrency-arbitration-725.test.ts": {
       "module": "core",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/connectivity-observability-i18n.test.ts": {
+      "module": "core",
+      "resource": "pure"
     },
     "tests/runtime/connector-restart-timeout-752.test.ts": {
       "module": "process-runtime",
@@ -725,6 +874,10 @@
       "module": "process-runtime",
       "resource": "temp-isolated"
     },
+    "tests/runtime/dispatch-exact-work.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/event-action-plan.test.ts": {
       "module": "core",
       "resource": "pure"
@@ -789,6 +942,10 @@
       "module": "core",
       "resource": "pure"
     },
+    "tests/runtime/event-source-registry.test.ts": {
+      "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/evidence-store-754.test.ts": {
       "module": "core",
       "resource": "controller-home-isolated"
@@ -807,6 +964,10 @@
     },
     "tests/runtime/execution-router-patch-paths.test.ts": {
       "module": "process-runtime",
+      "resource": "pure"
+    },
+    "tests/runtime/executor-dispatch-i18n.test.ts": {
+      "module": "core",
       "resource": "pure"
     },
     "tests/runtime/executor-dispatch.test.ts": {
@@ -877,13 +1038,13 @@
       "module": "process-runtime",
       "resource": "temp-isolated"
     },
-    "tests/runtime/git-executable-and-workspace.test.ts": {
-      "module": "repository",
-      "resource": "git-worktree"
-    },
     "tests/runtime/git-delivery-closure.test.ts": {
       "module": "repository",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/git-executable-and-workspace.test.ts": {
+      "module": "repository",
+      "resource": "git-worktree"
     },
     "tests/runtime/git-status-sampler.test.ts": {
       "module": "process-runtime",
@@ -997,9 +1158,21 @@
       "module": "browser",
       "resource": "temp-isolated"
     },
+    "tests/runtime/mail-inbox-attention-loop.test.ts": {
+      "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/mail-plugin-adapter.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/mail-unified-744.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/mail-watch-poll-schedule.test.ts": {
+      "module": "workflow",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/managed-process-plugin.test.ts": {
       "module": "controller",
@@ -1056,6 +1229,10 @@
     "tests/runtime/native-agent-runtime-639.test.ts": {
       "module": "runner",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/operation-digest-i18n.test.ts": {
+      "module": "core",
+      "resource": "pure"
     },
     "tests/runtime/operational-prior-shadow.test.ts": {
       "module": "controller",
@@ -1184,6 +1361,14 @@
     "tests/runtime/repository-git-facade-contract.test.ts": {
       "module": "repository",
       "resource": "pure"
+    },
+    "tests/runtime/repository-source-policy-capability.test.ts": {
+      "module": "repository",
+      "resource": "process-tree"
+    },
+    "tests/runtime/requirement-m6-acceptance.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/requirement-portfolio-migration.test.ts": {
       "module": "workflow",
