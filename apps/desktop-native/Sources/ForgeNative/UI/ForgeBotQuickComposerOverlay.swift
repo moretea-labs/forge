@@ -15,6 +15,7 @@ struct ForgeBotQuickComposerOverlay: View {
   let bots: [ForgeBotProfile]
   let initialBotId: String
   let runningBotIds: Set<String>
+  var pendingDecisionCountByBot: [String: Int] = [:]
   var rightRailReservedWidth: CGFloat = 0
   let request: ForgeBotSummonRequest
   let onSend: (_ botId: String, _ prompt: String) -> Void
@@ -404,6 +405,7 @@ struct ForgeBotQuickComposerOverlay: View {
       bots: bots,
       selectedBotId: selectedBot.id,
       runningBotIds: runningBotIds,
+      pendingDecisionCountByBot: pendingDecisionCountByBot,
       onSelectBot: { id in
         selectedBotId = id
         botSwitcherPresented = false

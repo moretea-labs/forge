@@ -403,6 +403,12 @@ struct ForgeShellView: View {
           bots: model.bots,
           initialBotId: model.selectedBotId,
           runningBotIds: model.runningBotIds,
+          pendingDecisionCountByBot: Dictionary(
+            uniqueKeysWithValues: model.bots.compactMap { bot in
+              let count = model.cachedPendingDecisionCards(forBot: bot.id).count
+              return count > 0 ? (bot.id, count) : nil
+            }
+          ),
           rightRailReservedWidth: rightRailReservedWidth,
           request: req,
           onSend: { botId, trimmed in

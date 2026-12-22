@@ -266,6 +266,12 @@ struct BotSpotlightView: View {
             bots: workspace.bots,
             selectedBotId: workspace.selectedBotId,
             runningBotIds: workspace.runningBotIds,
+            pendingDecisionCountByBot: Dictionary(
+              uniqueKeysWithValues: workspace.bots.compactMap { bot in
+                let count = workspace.cachedPendingDecisionCards(forBot: bot.id).count
+                return count > 0 ? (bot.id, count) : nil
+              }
+            ),
             onSelectBot: { workspace.selectBot($0) },
             manageTitle: L10n.t("botSpotlight.manageBots"),
             onManageBots: {
