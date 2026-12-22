@@ -316,6 +316,48 @@ extension NativeWorkspace {
     return L10n.t("workspace.turn.incompleteReplyAppend", "\(partial)", "\(failure)")
   }
 
+  nonisolated static func readableModelFailureReason(_ raw: String) -> String? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if trimmed.hasPrefix("FORGE_DESKTOP_API_HTTP_") {
+      let code = String(trimmed.dropFirst("FORGE_DESKTOP_API_HTTP_".count))
+      if code.allSatisfy(\.isNumber), !code.isEmpty {
+        return "HTTP \(code)"
+      }
+    }
+    switch trimmed {
+    case "FORGE_DESKTOP_API_STREAM_INTERRUPTED":
+      return "模型流中断"
+    case "FORGE_DESKTOP_API_STREAM_INCOMPLETE":
+      return "模型流未完整结束"
+    case "FORGE_DESKTOP_API_REQUEST_FAILED":
+      return "模型连接失败"
+    case "FORGE_DESKTOP_API_STREAM_UNSUPPORTED":
+      return "服务端不支持流式响应"
+    case "FORGE_DESKTOP_API_STREAM_PROVIDER_ERROR":
+      return "上游模型返回错误"
+    case "FORGE_DESKTOP_API_RESPONSE_MISSING":
+      return "模型返回空内容"
+    case "FORGE_DESKTOP_API_RESPONSE_INVALID":
+      return "模型响应格式异常"
+    case "FORGE_DESKTOP_API_TOOL_CALL_ID_INVALID":
+      return "工具调用 ID 无效"
+    case "FORGE_DESKTOP_API_TOOL_ARGUMENTS_INVALID":
+      return "工具参数 JSON 无效"
+    case "FORGE_DESKTOP_API_TOOL_NOT_AUTHORIZED":
+      return "工具未获授权"
+    case "FORGE_DESKTOP_API_TOOL_BUDGET_EXCEEDED":
+      return "单轮工具调用超限"
+    case "FORGE_DESKTOP_CODEX_DISCONNECTED":
+      return "Codex 服务连接断开"
+    default:
+      if let localized = ForgeBridgeErrorLocalizer.localize(trimmed) {
+        return localized
+      }
+      return nil
+    }
+  }
+
   nonisolated static func agentTurnFailure(
     _ raw: String,
     toolName: String? = nil
@@ -332,10 +374,13 @@ extension NativeWorkspace {
     }
     let failedAfterTool = "FORGE_DESKTOP_API_TURN_FAILED_AFTER_TOOL:"
     if raw.hasPrefix(failedAfterTool) {
-      let requestId =
-        String(raw.dropFirst(failedAfterTool.count)).split(separator: ":", maxSplits: 1).first.map(
-          String.init) ?? "unknown"
-      return (L10n.t("workspace.turn.incompleteAfterWrite", "\(requestId)"), true)
+      let parts = String(raw.dropFirst(failedAfterTool.count)).split(separator: ":", maxSplits: 1)
+      let requestId = parts.first.map(String.init) ?? "unknown"
+      let base = L10n.t("workspace.turn.incompleteAfterWrite", "\(requestId)")
+      if parts.count > 1, let reason = Self.readableModelFailureReason(String(parts[1])) {
+        return ("\(base)（\(reason)）", true)
+      }
+      return (base, true)
     }
     let reconciliation = "FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:"
     if raw.hasPrefix(reconciliation) {
@@ -369,12 +414,14 @@ extension NativeWorkspace {
     default:
       let usagePrefix = "FORGE_DESKTOP_CODEX_USAGE_LIMIT_EXCEEDED:"
       if raw.hasPrefix(usagePrefix) {
-        let detail = String(raw.dropFirst(usagePrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = String(raw.dropFirst(usagePrefix.count))
+          .trimmingCharacters(in: .whitespacesAndNewlines)
         return (L10n.t("workspace.turn.codexUsageLimitExceeded", detail), false)
       }
       let turnFailedPrefix = "FORGE_DESKTOP_CODEX_TURN_FAILED:"
       if raw.hasPrefix(turnFailedPrefix) {
-        let detail = String(raw.dropFirst(turnFailedPrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = String(raw.dropFirst(turnFailedPrefix.count))
+          .trimmingCharacters(in: .whitespacesAndNewlines)
         return (L10n.t("workspace.turn.codexTurnFailed", detail), true)
       }
       if let localized = ForgeBridgeErrorLocalizer.localize(raw) {
@@ -397,7 +444,11 @@ extension NativeWorkspace {
     let params = response["pauseParams"] as? [String: Any] ?? [:]
     if pauseCode == "process_terminal_unconfirmed" {
       let processId = (params["processId"] as? String) ?? "unknown"
-      var message = L10n.t("workspace.turn.pause.processTerminalUnconfirmed", language: language, processId)
+      var message = L10n.t(
+        "workspace.turn.pause.processTerminalUnconfirmed",
+        language: language,
+        processId
+      )
       if let rawFingerprint = params["workspaceFingerprint"] as? String {
         let fingerprint = rawFingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
         if !fingerprint.isEmpty {

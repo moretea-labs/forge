@@ -15,6 +15,7 @@ mod git_tools;
 mod bot_tasks;
 mod local_tool_harness;
 mod llm_stream;
+mod llm_stream_receipts;
 mod codex_turn;
 #[cfg(test)]
 mod codex_turn_tests;
@@ -26,6 +27,7 @@ pub(crate) use brokered_credentials::*;
 pub(crate) use codex_turn::*;
 pub(crate) use git_tools::*;
 pub(crate) use llm_stream::*;
+pub(crate) use llm_stream_receipts::*;
 pub(crate) use local_api_config::*;
 pub(crate) use local_api_turn::*;
 pub(crate) use local_tool_harness::*;
