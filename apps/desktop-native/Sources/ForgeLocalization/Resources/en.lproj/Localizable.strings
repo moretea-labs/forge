@@ -2662,3 +2662,7 @@
 
 "botSpotlight.pinMini" = "Pin as Mini Bot (Stay on top)";
 "botSpotlight.unpinMini" = "Unpin (Return to Spotlight mode)";
+
+"requirementDetail.specBadge" = "spec %@";
+"requirementDetail.reconcileBadge" = "RECONCILE";
+"requirementDetail.reconcileRequiredBanner" = "Reconcile required — upstream spec changed: %@";

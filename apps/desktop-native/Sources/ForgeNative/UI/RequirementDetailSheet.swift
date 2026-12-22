@@ -125,10 +125,10 @@ struct RequirementDetailSheet: View {
             ForgeMetaBadge(text: "rev \(rev)", tone: .neutral)
           }
           if let specRev = detail?.specRevision ?? item.record.specRevision {
-            ForgeMetaBadge(text: "spec \(specRev)", tone: .neutral)
+            ForgeMetaBadge(text: L10n.t("requirementDetail.specBadge", "\(specRev)"), tone: .neutral)
           }
           if detail?.reconcileRequired == true || item.record.reconcileRequired {
-            ForgeMetaBadge(text: "RECONCILE", tone: .caution)
+            ForgeMetaBadge(text: L10n.t("requirementDetail.reconcileBadge"), tone: .caution)
           }
           Button {
             NSPasteboard.general.clearContents()
@@ -197,7 +197,7 @@ struct RequirementDetailSheet: View {
           Image(systemName: "arrow.triangle.2.circlepath")
             .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(theme.semantic.decision.color)
-          Text("Reconcile required — upstream spec changed: \(sourceDesc)")
+          Text(L10n.t("requirementDetail.reconcileRequiredBanner", "\(sourceDesc)"))
             .font(.system(size: 12))
             .foregroundStyle(theme.semantic.decision.color)
             .fixedSize(horizontal: false, vertical: true)

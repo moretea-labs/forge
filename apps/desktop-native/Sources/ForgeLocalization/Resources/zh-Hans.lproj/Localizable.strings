@@ -2662,3 +2662,7 @@
 
 "botSpotlight.pinMini" = "固定为 Mini Bot（置顶且失焦不收起）";
 "botSpotlight.unpinMini" = "取消固定（恢复失焦收起）";
+
+"requirementDetail.specBadge" = "spec %@";
+"requirementDetail.reconcileBadge" = "需对账";
+"requirementDetail.reconcileRequiredBanner" = "需要重新对账——上游规范已变更：%@";
