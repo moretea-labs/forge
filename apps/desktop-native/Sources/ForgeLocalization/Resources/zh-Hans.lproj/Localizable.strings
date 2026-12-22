@@ -2570,10 +2570,10 @@
 "task.runtime.applyPolicyReauthorize" = "更新策略并授权";
 
 "projectAutopilot.buttonLabel" = "Autopilot";
-"projectAutopilot.buttonEnabled" = "Autopilot 已启用";
+"projectAutopilot.buttonEnabled" = "默认策略已开";
 "projectAutopilot.tooltip" = "配置「%@」的项目级 Autopilot 默认策略";
 "projectAutopilot.title" = "%@ · 自动推进";
-"projectAutopilot.description" = "启用后，本项目下未单独覆盖的需求在启动时将自动继承此默认模型与预算策略。";
+"projectAutopilot.description" = "设置本项目任务的默认模型与预算；开启后会在启动任务或点击“立即推进待办”时继承此策略。";
 "projectAutopilot.minPriority" = "优先级";
 "projectAutopilot.priorityAll" = "全部";
 "projectAutopilot.priorityHigh" = "高+";
@@ -2583,6 +2583,15 @@
 "projectAutopilot.advanceNowButton" = "立即推进待办";
 "projectAutopilot.dispatching" = "推进中…";
 "projectAutopilot.advanceSummary" = "已启动 %d 个需求，跳过 %d 个";
+"projectAutopilot.buttonRunning" = "自动推进 · %d";
+"projectAutopilot.statusRunning" = "运行中 %d";
+"projectAutopilot.statusPaused" = "已暂停 %d";
+"projectAutopilot.statusBlocked" = "受阻 %d";
+"projectAutopilot.reasonRunning" = "运行中跳过 %d";
+"projectAutopilot.reasonPriority" = "优先级过滤 %d";
+"projectAutopilot.reasonBlocked" = "模型未就绪 %d";
+"projectAutopilot.reasonFailed" = "启动失败 %d";
+"projectAutopilot.codexBlocker" = "Codex 登录态暂不支持 Autopilot，请前往模型设置切换至 API 供应商。";
 
 "projectAutopilot.inheritedBadge" = "继承项目默认";
 

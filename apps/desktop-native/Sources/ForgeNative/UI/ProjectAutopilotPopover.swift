@@ -37,20 +37,54 @@ struct ProjectAutopilotPopover: View {
     policyStore.policy(for: policyKey)
   }
 
+  private var liveSummary: (running: Int, paused: Int, blocked: Int, codexBlocked: Bool) {
+    var running = 0
+    var paused = 0
+    var blocked = 0
+    var codexBlocked = false
+    for item in openRequirementItems {
+      guard let status = autopilotStatuses[item.record.recordId] else { continue }
+      if status.runtimeActive {
+        running += 1
+      } else if status.runStatus == "paused" || status.requiresReapproval || status.checkpointPlanId != nil {
+        paused += 1
+      } else if !status.providerReady {
+        blocked += 1
+        if status.providerBlocker == "codex_transport_unsupported" {
+          codexBlocked = true
+        }
+      }
+    }
+    return (running, paused, blocked, codexBlocked)
+  }
+
   var body: some View {
     let isEnabled = activePolicy?.enabled == true
+    let summary = liveSummary
+    let dotColor: Color = {
+      if summary.running > 0 { return theme.semantic.delivered.color }
+      if summary.blocked > 0 && isEnabled { return theme.semantic.decision.color }
+      if isEnabled { return theme.semantic.accent.color }
+      return theme.ink.tertiary.color.opacity(0.6)
+    }()
+    let triggerText: String = {
+      if summary.running > 0 {
+        return L10n.t("projectAutopilot.buttonRunning", summary.running)
+      }
+      return isEnabled ? L10n.t("projectAutopilot.buttonEnabled") : L10n.t("projectAutopilot.buttonLabel")
+    }()
     Button {
       loadDraft()
       isPresented.toggle()
     } label: {
       HStack(spacing: 5) {
         Circle()
-          .fill(isEnabled ? theme.semantic.delivered.color : theme.ink.tertiary.color.opacity(0.6))
+          .fill(dotColor)
           .frame(width: 6, height: 6)
-        Text(isEnabled ? L10n.t("projectAutopilot.buttonEnabled") : L10n.t("projectAutopilot.buttonLabel"))
+        Text(triggerText)
           .font(.system(size: 11.5, weight: .medium))
       }
-      .foregroundStyle(isEnabled ? theme.ink.primary.color : theme.ink.secondary.color)
+      .foregroundStyle((isEnabled || summary.running > 0) ? theme.ink.primary.color : theme.ink.secondary.color)
       .padding(.horizontal, 9)
       .frame(height: 24)
       .background(
@@ -80,6 +114,49 @@ struct ProjectAutopilotPopover: View {
           .labelsHidden()
           .toggleStyle(.switch)
           .controlSize(.small)
+      }
+
+      let summary = liveSummary
+      if summary.running > 0 || summary.paused > 0 || summary.blocked > 0 {
+        HStack(spacing: 6) {
+          if summary.running > 0 {
+            ForgeMetaBadge(text: L10n.t("projectAutopilot.statusRunning", summary.running), tone: .positive, showDot: true)
+          }
+          if summary.paused > 0 {
+            ForgeMetaBadge(text: L10n.t("projectAutopilot.statusPaused", summary.paused), tone: .caution, showDot: true)
+          }
+          if summary.blocked > 0 {
+            ForgeMetaBadge(text: L10n.t("projectAutopilot.statusBlocked", summary.blocked), tone: .caution, showDot: true)
+          }
+          Spacer()
+        }
+      }
+
+      if summary.blocked > 0 {
+        HStack(alignment: .center, spacing: 8) {
+          ForgeIcon(systemName: "exclamationmark.triangle", size: 11.5)
+            .foregroundStyle(theme.semantic.decision.color)
+          Text(
+            summary.codexBlocked
+              ? L10n.t("projectAutopilot.codexBlocker")
+              : L10n.t("runtime.observation.modelServiceNotReady")
+          )
+          .font(.system(size: 11))
+          .foregroundStyle(theme.ink.primary.color)
+          .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 4)
+          Button(L10n.t("task.runtime.openModelSettings")) {
+            isPresented = false
+            ForgeWindowRouter.shared.openSettings(SettingsTab.models)
+          }
+          .buttonStyle(.forgeGhost)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(
+          theme.semantic.decision.color.opacity(0.08),
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
       }
 
       Text(L10n.t("projectAutopilot.description"))
@@ -273,22 +350,35 @@ struct ProjectAutopilotPopover: View {
     defer { dispatching = false }
     let override = policy.toPolicyOverride()
     var started = 0
-    var skipped = 0
+    var runningSkipped = 0
+    var prioritySkipped = 0
+    var blockedSkipped = 0
+    var failed = 0
     for item in openRequirementItems {
       let reqId = item.record.recordId
       let status = autopilotStatuses[reqId]
       let effectivePriority = item.record.priority ?? defaultRequirementPriority
-      if status?.runtimeActive == true || !policy.matchesPriority(effectivePriority) {
-        skipped += 1
+      if status?.runtimeActive == true {
+        runningSkipped += 1
+        continue
+      }
+      if !policy.matchesPriority(effectivePriority) {
+        prioritySkipped += 1
         continue
       }
       if let status, !status.providerReady {
-        skipped += 1
+        blockedSkipped += 1
         continue
       }
       let ok = await onAdvanceRequirement(reqId, override)
-      if ok { started += 1 } else { skipped += 1 }
+      if ok { started += 1 } else { failed += 1 }
     }
-    feedbackText = L10n.t("projectAutopilot.advanceSummary", started, skipped)
+    let totalSkipped = runningSkipped + prioritySkipped + blockedSkipped + failed
+    var parts = [L10n.t("projectAutopilot.advanceSummary", started, totalSkipped)]
+    if runningSkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonRunning", runningSkipped)) }
+    if prioritySkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonPriority", prioritySkipped)) }
+    if blockedSkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonBlocked", blockedSkipped)) }
+    if failed > 0 { parts.append(L10n.t("projectAutopilot.reasonFailed", failed)) }
+    feedbackText = parts.joined(separator: " · ")
   }
 }

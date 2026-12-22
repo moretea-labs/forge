@@ -2570,10 +2570,10 @@
 "task.runtime.applyPolicyReauthorize" = "Update Policy & Authorize";
 
 "projectAutopilot.buttonLabel" = "Autopilot";
-"projectAutopilot.buttonEnabled" = "Autopilot On";
+"projectAutopilot.buttonEnabled" = "Policy On";
 "projectAutopilot.tooltip" = "Configure project-level Autopilot default policy for %@";
 "projectAutopilot.title" = "%@ · Autopilot";
-"projectAutopilot.description" = "When enabled, requirements in this project without an explicit override inherit this default model and budget.";
+"projectAutopilot.description" = "Sets the default model and budget inherited when starting tasks in this project or clicking Advance Open Tasks.";
 "projectAutopilot.minPriority" = "Priority";
 "projectAutopilot.priorityAll" = "All";
 "projectAutopilot.priorityHigh" = "High+";
@@ -2583,6 +2583,15 @@
 "projectAutopilot.advanceNowButton" = "Advance Open Tasks";
 "projectAutopilot.dispatching" = "Advancing…";
 "projectAutopilot.advanceSummary" = "Started %d, skipped %d";
+"projectAutopilot.buttonRunning" = "Autopilot · %d";
+"projectAutopilot.statusRunning" = "Running %d";
+"projectAutopilot.statusPaused" = "Paused %d";
+"projectAutopilot.statusBlocked" = "Blocked %d";
+"projectAutopilot.reasonRunning" = "%d running";
+"projectAutopilot.reasonPriority" = "%d filtered";
+"projectAutopilot.reasonBlocked" = "%d provider blocked";
+"projectAutopilot.reasonFailed" = "%d failed";
+"projectAutopilot.codexBlocker" = "Codex sign-in cannot run Autopilot yet. Switch to an API provider in Model Settings.";
 
 "projectAutopilot.inheritedBadge" = "Project Default";
 
