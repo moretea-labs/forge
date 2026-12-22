@@ -1599,7 +1599,7 @@ describe('Local Execution Bridge', () => {
     expect(removed.repository.repoId).toBe(registered.repository.repoId);
     expect(typeof removed.repository.removedAt).toBe('string');
     expect(removed.repository.enabled).toBe(false);
-    expect(removed.summary).toContain('已删除仓库注册');
+    expect(removed.summary).toContain('Removed repository registration');
     expect(Array.isArray(removed.repositories)).toBe(true);
     expect(removed.repositories.some((entry: { id: string }) => entry.id === registered.repository.repoId)).toBe(false);
 
