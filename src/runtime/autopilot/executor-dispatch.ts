@@ -74,12 +74,20 @@ export interface DispatchLease {
   forgeConnectorName?: string;
 }
 
+export type DispatchPromptCode = 'continue_project_handoff' | 'start_project';
+export type DispatchCheckpointSummaryCode =
+  | 'lease_released_waiting_takeover'
+  | 'lease_released'
+  | 'stage_completed';
+
 export interface DispatchAssignment {
   leaseId: string;
   projectId: string;
   projectName: string;
   accountId: string;
   authUserIndex: number;
+  promptCode?: DispatchPromptCode;
+  promptParams?: Record<string, string | number>;
   prompt: string;
   exactWork?: ExactDispatchWork;
   requireForge: boolean;
@@ -90,6 +98,8 @@ export interface DispatchAssignment {
 export interface DispatchCheckpoint {
   projectId: string;
   projectName: string;
+  summaryCode?: DispatchCheckpointSummaryCode;
+  summaryParams?: Record<string, string | number>;
   summary: string;
   conversationUrl?: string;
   updatedAt: number;
@@ -882,6 +892,15 @@ export class ForgeExecutorDispatcher {
         this.checkpoints[lease.projectId] = {
           projectId: lease.projectId,
           projectName: lease.projectName,
+          ...(existingCp?.summary
+            ? {
+                ...(existingCp.summaryCode ? { summaryCode: existingCp.summaryCode } : {}),
+                ...(existingCp.summaryParams ? { summaryParams: existingCp.summaryParams } : {}),
+              }
+            : {
+                summaryCode: 'lease_released_waiting_takeover' as DispatchCheckpointSummaryCode,
+                summaryParams: { accountId: lease.accountId, releaseReason },
+              }),
           summary: existingCp?.summary || `上一执行账号（${lease.accountId}）已释放租约，等待接管继续推进。`,
           conversationUrl: existingCp?.conversationUrl ?? lease.conversationUrl,
           updatedAt: now,
@@ -1006,6 +1025,17 @@ export class ForgeExecutorDispatcher {
         projectName: project.name,
         accountId: worker.accountId,
         authUserIndex: worker.authUserIndex,
+        ...(exactWork
+          ? {}
+          : {
+              promptCode: (checkpoint?.summary ? 'continue_project_handoff' : 'start_project') as DispatchPromptCode,
+              promptParams: {
+                projectId: project.id,
+                projectName: project.name || project.id,
+                ...(project.rootPath ? { rootPath: project.rootPath } : {}),
+                ...(checkpoint?.releaseReason ? { releaseReason: checkpoint.releaseReason } : {}),
+              },
+            }),
         prompt: exactWork?.prompt ?? buildAssignmentPrompt(project, checkpoint),
         ...(exactWork ? { exactWork: exactWork.work } : {}),
         requireForge: true,
@@ -1075,6 +1105,16 @@ export class ForgeExecutorDispatcher {
       this.checkpoints[lease.projectId] = {
         projectId: lease.projectId,
         projectName: lease.projectName,
+        ...(!String(request.checkpointSummary || '').trim() && !existingCp?.summary
+          ? {
+              summaryCode: 'lease_released' as DispatchCheckpointSummaryCode,
+              summaryParams: {
+                accountId: lease.accountId,
+                projectName: lease.projectName,
+                releaseReason: String(request.reason || 'released'),
+              },
+            }
+          : {}),
         summary:
           String(request.checkpointSummary || '').trim() ||
           existingCp?.summary ||
@@ -1152,6 +1192,12 @@ export class ForgeExecutorDispatcher {
       this.checkpoints[resolvedProjectId] = {
         projectId: resolvedProjectId,
         projectName: resolvedProjectName,
+        ...(!String(request.summary || '').trim()
+          ? {
+              summaryCode: 'stage_completed' as DispatchCheckpointSummaryCode,
+              summaryParams: { projectId: resolvedProjectId, projectName: resolvedProjectName },
+            }
+          : {}),
         summary: String(request.summary || '').trim() || '本阶段推进已完成。',
         conversationUrl: String(request.conversationUrl || '').trim() || undefined,
         updatedAt: now,
