@@ -64,3 +64,9 @@ export interface AutopilotModelUsage {
   completionTokens: number;
   totalTokens: number;
 }
+
+export const CODEX_AUTOPILOT_ENDPOINT = 'local:codex-chatgpt';
+
+export interface AutopilotModelRoundInput {
+  body: Record<string, unknown>;
+}

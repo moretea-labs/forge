@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCodexTurn } from '../agents/codex-app-server';
-import type { AutopilotModelRoundInput } from './runner';
+import type { AutopilotModelRoundInput } from './types';
 
-export const CODEX_AUTOPILOT_ENDPOINT = 'local:codex-chatgpt';
+export { CODEX_AUTOPILOT_ENDPOINT } from './types';
 
 type AutopilotToolCall = {
   id: string;

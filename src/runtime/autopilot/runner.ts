@@ -12,7 +12,8 @@ import {
 } from '../execution/process-runtime/command-facade';
 import type { ProcessHandle } from '../execution/process-runtime/types';
 import { readAutopilotRun, updateAutopilotRun } from './store';
-import type { AutopilotDecision, AutopilotModelUsage, AutopilotRun } from './types';
+import type { AutopilotDecision, AutopilotModelRoundInput, AutopilotModelUsage, AutopilotRun } from './types';
+export type { AutopilotModelRoundInput } from './types';
 import { appendRecentToolName, collectAutopilotGitDeliveryRefs, normalizeAutopilotCommand } from './delivery-evidence';
 import { readAutopilotProviderApiKeyAsync } from './provider-config';
 
@@ -56,9 +57,6 @@ export interface AutopilotToolDefinition {
   inputSchema: Record<string, unknown>;
 }
 
-export interface AutopilotModelRoundInput {
-  body: Record<string, unknown>;
-}
 
 export interface AutopilotRunnerDependencies {
   fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

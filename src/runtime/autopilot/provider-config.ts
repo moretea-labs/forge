@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
-import { CODEX_AUTOPILOT_ENDPOINT } from './codex-model-round';
+import { CODEX_AUTOPILOT_ENDPOINT } from './types';
 
 const execFileAsync = promisify(execFile);
 
