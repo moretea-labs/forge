@@ -348,7 +348,9 @@ extension LocalControlPlaneStore {
       if let parentId = (semCtx?["parentPlanId"] as? String) ?? (obj["parentPlanId"] as? String) {
         row["parentPlanId"] = parentId
       }
-      if let basisSpec = semCtx?["requirementBasisSpecRevision"] as? Int {
+      if let basisSpec = (semCtx?["requirementBasisSpecRevision"] as? Int)
+        ?? (obj["requirementBasisSpecRevision"] as? Int)
+      {
         row["requirementBasisSpecRevision"] = basisSpec
       }
       matched.append(row)
