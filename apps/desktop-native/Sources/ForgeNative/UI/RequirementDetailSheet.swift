@@ -194,8 +194,7 @@ struct RequirementDetailSheet: View {
           return detail.requirementId
         }()
         HStack(alignment: .top, spacing: 8) {
-          Image(systemName: "arrow.triangle.2.circlepath")
-            .font(.system(size: 11.5, weight: .semibold))
+          ForgeIcon(.rotateCw, size: 12)
             .foregroundStyle(theme.semantic.decision.color)
           Text(L10n.t("requirementDetail.reconcileRequiredBanner", "\(sourceDesc)"))
             .font(.system(size: 12))
