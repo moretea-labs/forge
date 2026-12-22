@@ -356,6 +356,9 @@ struct RequirementSpatialCanvasView: View {
           .foregroundStyle(theme.ink.primary.color)
           .lineLimit(1)
         Spacer(minLength: 2)
+        if node.item.record.reconcileRequired {
+          ForgeMetaBadge(text: L10n.t("requirementDetail.reconcileBadge"), tone: .caution)
+        }
         ForgeStatusPill(status: node.item.status)
       }
 
@@ -368,12 +371,24 @@ struct RequirementSpatialCanvasView: View {
 
       HStack(spacing: 6) {
         if !node.linkedPlans.isEmpty {
+          let driftedPlan = node.item.record.specRevision.flatMap { reqSpec in
+            node.linkedPlans.first { plan in
+              if let basis = plan.requirementBasisSpecRevision { return basis < reqSpec }
+              return false
+            }.map { ($0.requirementBasisSpecRevision!, reqSpec) }
+          }
           HStack(spacing: 3) {
             ForgeIcon(.fileText, size: 10.5)
             Text(L10n.t("requirementBoard.plansCount", "\(node.linkedPlans.count)"))
               .font(.system(size: 10.5))
           }
           .foregroundStyle(theme.ink.tertiary.color)
+          if let (basis, reqSpec) = driftedPlan {
+            ForgeMetaBadge(
+              text: L10n.t("requirementDetail.planDriftBadge", "\(basis)", "\(reqSpec)"),
+              tone: .caution
+            )
+          }
         }
         if node.item.childCount > 0 {
           Button {
