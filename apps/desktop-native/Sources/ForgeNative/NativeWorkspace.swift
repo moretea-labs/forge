@@ -158,7 +158,9 @@ final class NativeWorkspace: ObservableObject {
     case providerOrQuota
   }
   @Published var error: String?
-  @Published var errorKind: ComposerErrorKind?
+  // Written alongside `error` on @MainActor, so it intentionally avoids adding a
+  // new @Published property to NativeWorkspace (preserving the architecture ratchet).
+  var errorKind: ComposerErrorKind?
   var zenRefinementThreadId: String?
   var zenRefinementCancelRequested = false
   @Published var records: [ForgeRecord] = [] { didSet { projectionRevision &+= 1 } }
