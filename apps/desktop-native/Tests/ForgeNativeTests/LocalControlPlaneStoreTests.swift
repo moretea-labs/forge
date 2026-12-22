@@ -119,6 +119,29 @@ final class LocalControlPlaneStoreTests: XCTestCase {
     }
   }
 
+  func testEndedFilterRunsBeforePagination() throws {
+    let key = TaskWorkspaceFilter.ended.rawValue
+    func page(_ offset: Int, limit: Int) throws -> [String: Any] {
+      try XCTUnwrap(
+        LocalControlPlaneStore.readGlobalRequirements(
+          ["statusFilter": key, "offset": offset, "limit": limit], dbPath: dbURL.path))
+    }
+
+    let first = try page(0, limit: 30)
+    let rows = try XCTUnwrap(first["requirements"] as? [[String: Any]])
+    XCTAssertEqual(rows.count, 5)
+    XCTAssertTrue(rows.allSatisfy { $0["state"] as? String == "completed" })
+    XCTAssertEqual(first["totalCount"] as? Int, 5)
+    XCTAssertEqual((first["statusCounts"] as? [String: Int])?[key], 5)
+    XCTAssertEqual(first["hasMore"] as? Bool, false)
+
+    let partial = try page(0, limit: 3)
+    let last = try page(XCTUnwrap(partial["nextOffset"] as? Int), limit: 3)
+    XCTAssertEqual((last["requirements"] as? [[String: Any]])?.count, 2)
+    XCTAssertEqual(last["totalCount"] as? Int, 5)
+    XCTAssertEqual(last["hasMore"] as? Bool, false)
+  }
+
   func testDirectSQLitePaginationAndLifecycle() throws {
     // Page 1: 30 of 45
     let page1 = try XCTUnwrap(

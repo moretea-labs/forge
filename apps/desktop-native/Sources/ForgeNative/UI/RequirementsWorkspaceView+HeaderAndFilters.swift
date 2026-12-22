@@ -3,7 +3,8 @@ import SwiftUI
 extension RequirementsWorkspaceView {
   func scopePickerMenu(
     scope: Binding<TaskScope>,
-    onSelectProjectScope: @escaping (_ projectId: String, _ repoId: String?, _ label: String) -> Void,
+    onSelectProjectScope:
+      @escaping (_ projectId: String, _ repoId: String?, _ label: String) -> Void,
     onRefreshScope: @escaping () -> Void
   ) -> some View {
     ForgeFlatMenuTrigger(
@@ -15,13 +16,18 @@ extension RequirementsWorkspaceView {
         scope.wrappedValue = .allTasks
         onRefreshScope()
       } label: {
-        Text(scope.wrappedValue == .allTasks ? L10n.t("requirements.filter.allTasksChecked") : L10n.t("activityCorner.allTasks"))
+        Text(
+          scope.wrappedValue == .allTasks
+            ? L10n.t("requirements.filter.allTasksChecked") : L10n.t("activityCorner.allTasks"))
       }
       Button {
         scope.wrappedValue = .standalone
         onRefreshScope()
       } label: {
-        Text(scope.wrappedValue == .standalone ? L10n.t("requirements.filter.standaloneTasksChecked") : L10n.t("requirements.action.standaloneTask"))
+        Text(
+          scope.wrappedValue == .standalone
+            ? L10n.t("requirements.filter.standaloneTasksChecked")
+            : L10n.t("requirements.action.standaloneTask"))
       }
       if !projectOptions.isEmpty {
         Divider()
@@ -53,13 +59,11 @@ extension RequirementsWorkspaceView {
         selection: statusFilter,
         title: { filter in
           switch filter {
-          case .needsMe, .running:
-            let count = useGlobalCounts
+          case .needsMe, .running, .ended:
+            let count =
+              useGlobalCounts
               ? (globalActivityStore.statusCounts[filter.rawValue] ?? counts[filter] ?? 0)
               : (counts[filter] ?? 0)
-            return count > 0 ? "\(filter.title) \(count)" : filter.title
-          case .ended:
-            let count = counts[filter] ?? 0
             return count > 0 ? "\(filter.title) \(count)" : filter.title
           default:
             return filter.title
@@ -100,7 +104,9 @@ extension RequirementsWorkspaceView {
         primaryActionTitle: L10n.t("task.action.retry"),
         primaryAction: { onRefreshScope() }
       )
-    } else if hasAnyInScope && (statusFilter.wrappedValue != .all || !searchQuery.wrappedValue.isEmpty) {
+    } else if hasAnyInScope
+      && (statusFilter.wrappedValue != .all || !searchQuery.wrappedValue.isEmpty)
+    {
       ForgeTruthfulEmptyStateView(
         icon: .search,
         title: L10n.t("requirements.filter.noMatchingTasks"),
@@ -114,7 +120,8 @@ extension RequirementsWorkspaceView {
     } else {
       ForgeTruthfulEmptyStateView(
         icon: .layers,
-        title: scope == .standalone ? L10n.t("requirements.filter.noStandaloneTasks") : L10n.t("requirements.filter.noTasks"),
+        title: scope == .standalone
+          ? L10n.t("requirements.filter.noStandaloneTasks") : L10n.t("requirements.filter.noTasks"),
         message: L10n.t("requirements.filter.standaloneGoalHint"),
         primaryActionTitle: L10n.t("createRequirement.sheetTitle"),
         primaryAction: { createSheetShown.wrappedValue = true }
@@ -171,7 +178,9 @@ extension RequirementsWorkspaceView {
       },
       onContinueInBot: { picked in
         onContinueInBot(
-          L10n.t("requirements.action.continueTask", "\(picked.record.title)", "\(picked.activity?.taskRef ?? picked.record.recordId)")
+          L10n.t(
+            "requirements.action.continueTask", "\(picked.record.title)",
+            "\(picked.activity?.taskRef ?? picked.record.recordId)")
         )
       }
     )
@@ -234,7 +243,9 @@ extension RequirementsWorkspaceView {
         onContinueInBot: { picked in
           canvasFocusItem.wrappedValue = nil
           onContinueInBot(
-            L10n.t("requirements.action.continueTask", "\(picked.record.title)", "\(picked.activity?.taskRef ?? picked.record.recordId)")
+            L10n.t(
+              "requirements.action.continueTask", "\(picked.record.title)",
+              "\(picked.activity?.taskRef ?? picked.record.recordId)")
           )
         }
       )

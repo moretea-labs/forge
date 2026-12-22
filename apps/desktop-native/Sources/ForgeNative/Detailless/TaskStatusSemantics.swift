@@ -215,57 +215,79 @@ struct TaskActionPlan: Equatable, Sendable {
     switch dims.goalLifecycle {
     case .completed:
       return TaskActionPlan(
-        primary: TaskActionSpec(kind: .reviewDeliverables, title: L10n.t("task.action.viewDeliverables"), icon: .checkCircle),
-        secondary: TaskActionSpec(kind: .reopenTask, title: L10n.t("task.action.reopen"), icon: .rotateCw)
+        primary: TaskActionSpec(
+          kind: .reviewDeliverables, title: L10n.t("task.action.viewDeliverables"),
+          icon: .checkCircle),
+        secondary: TaskActionSpec(
+          kind: .reopenTask, title: L10n.t("task.action.reopen"), icon: .rotateCw)
       )
     case .cancelled:
       return TaskActionPlan(
-        primary: TaskActionSpec(kind: .viewContext, title: L10n.t("task.action.viewHistory"), icon: .fileText),
-        secondary: TaskActionSpec(kind: .reopenTask, title: L10n.t("task.action.reopen"), icon: .rotateCw)
+        primary: TaskActionSpec(
+          kind: .viewContext, title: L10n.t("task.action.viewHistory"), icon: .fileText),
+        secondary: TaskActionSpec(
+          kind: .reopenTask, title: L10n.t("task.action.reopen"), icon: .rotateCw)
       )
     case .active:
       switch dims.userResponsibility {
       case .waitingAcceptance:
         return TaskActionPlan(
-          primary: TaskActionSpec(kind: .reviewDeliverables, title: L10n.t("task.action.viewResult"), icon: .checkCircle),
-          secondary: TaskActionSpec(kind: .requestChanges, title: L10n.t("task.action.addRequirements"), icon: .pencil)
+          primary: TaskActionSpec(
+            kind: .reviewDeliverables, title: L10n.t("task.action.viewResult"), icon: .checkCircle),
+          secondary: TaskActionSpec(
+            kind: .requestChanges, title: L10n.t("task.action.addRequirements"), icon: .pencil)
         )
       case .needsDecision, .needsMoreInfo:
         return TaskActionPlan(
-          primary: TaskActionSpec(kind: .handleDecision, title: L10n.t("task.action.handleDecision"), icon: .inbox),
-          secondary: TaskActionSpec(kind: .viewContext, title: L10n.t("task.action.viewContext"), icon: .bubble)
+          primary: TaskActionSpec(
+            kind: .handleDecision, title: L10n.t("task.action.handleDecision"), icon: .inbox),
+          secondary: TaskActionSpec(
+            kind: .viewContext, title: L10n.t("task.action.viewContext"), icon: .bubble)
         )
       case .none:
         switch dims.executionState {
         case .running:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .viewProgress, title: L10n.t("task.action.viewProgress"), icon: .activity),
-            secondary: TaskActionSpec(kind: .pauseExecution, title: L10n.t("task.action.pause"), icon: .square)
+            primary: TaskActionSpec(
+              kind: .viewProgress, title: L10n.t("task.action.viewProgress"), icon: .activity),
+            secondary: TaskActionSpec(
+              kind: .pauseExecution, title: L10n.t("task.action.pause"), icon: .square)
           )
         case .failed:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .retryExecution, title: L10n.t("task.action.retry"), icon: .rotateCw),
-            secondary: TaskActionSpec(kind: .viewFailureReason, title: L10n.t("task.action.viewCause"), icon: .alertTriangle)
+            primary: TaskActionSpec(
+              kind: .retryExecution, title: L10n.t("task.action.retry"), icon: .rotateCw),
+            secondary: TaskActionSpec(
+              kind: .viewFailureReason, title: L10n.t("task.action.viewCause"), icon: .alertTriangle
+            )
           )
         case .paused:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .resumeExecution, title: L10n.t("task.action.resumeExecution"), icon: .play),
-            secondary: TaskActionSpec(kind: .editGoal, title: L10n.t("task.action.modifyGoal"), icon: .pencil)
+            primary: TaskActionSpec(
+              kind: .resumeExecution, title: L10n.t("task.action.resumeExecution"), icon: .play),
+            secondary: TaskActionSpec(
+              kind: .editGoal, title: L10n.t("task.action.modifyGoal"), icon: .pencil)
           )
         case .blocked:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .viewContext, title: L10n.t("task.action.viewBlocker"), icon: .alertTriangle),
-            secondary: TaskActionSpec(kind: .editGoal, title: L10n.t("task.action.adjustGoal"), icon: .pencil)
+            primary: TaskActionSpec(
+              kind: .viewContext, title: L10n.t("task.action.viewBlocker"), icon: .alertTriangle),
+            secondary: TaskActionSpec(
+              kind: .editGoal, title: L10n.t("task.action.adjustGoal"), icon: .pencil)
           )
         case .unknown:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .verifyStatus, title: L10n.t("task.action.verifyStatus"), icon: .rotateCw),
-            secondary: TaskActionSpec(kind: .viewDiagnostics, title: L10n.t("task.action.viewDiagnostics"), icon: .code2)
+            primary: TaskActionSpec(
+              kind: .verifyStatus, title: L10n.t("task.action.verifyStatus"), icon: .rotateCw),
+            secondary: TaskActionSpec(
+              kind: .viewDiagnostics, title: L10n.t("task.action.viewDiagnostics"), icon: .code2)
           )
         case .waiting, .queued, .settled:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .startExecution, title: L10n.t("task.action.startExecution"), icon: .play),
-            secondary: TaskActionSpec(kind: .editGoal, title: L10n.t("task.action.editGoal"), icon: .pencil)
+            primary: TaskActionSpec(
+              kind: .startExecution, title: L10n.t("task.action.startExecution"), icon: .play),
+            secondary: TaskActionSpec(
+              kind: .editGoal, title: L10n.t("task.action.editGoal"), icon: .pencil)
           )
         }
       }
@@ -279,7 +301,7 @@ enum TaskWorkspaceFilter: String, CaseIterable, Identifiable, Sendable {
   case needsMe
   case running
   case waiting
-  case ended
+  case ended = "completed"
 
   var id: String { rawValue }
 
