@@ -11,6 +11,9 @@ import {
 } from '../../src/runtime/execution/thin-harness/request-ledger';
 import { repositoryControllerRoot } from '../../src/effects/controller-home';
 import { createHash } from 'node:crypto';
+import { readSchedulerWakeSignal } from '../../src/runtime/control-plane/global-scheduler/wake-signal';
+import { createProcessRecord, tryCompleteProcessRecord } from '../../src/runtime/execution/process-runtime/store';
+import type { ManagedProcessRecord } from '../../src/runtime/execution/process-runtime/types';
 
 const roots: string[] = [];
 
@@ -165,5 +168,58 @@ describe('Durable outcome reconciliation across interrupted streams', () => {
     expect(breakdown.receiptMs).toBe(5);
     expect(breakdown.operationExecutionMs).toBe(120);
     expect(harnessOverheadMs({ ...breakdown, totalMs: 160 })).toBe(40);
+  });
+});
+
+describe('Process terminal scheduler wake signal', () => {
+  test('wakes the scheduler wake signal once when a check Process reaches terminal state', () => {
+    const controllerHome = tempControllerHome();
+    const repoId = 'repo-durable-wake';
+    const now = new Date().toISOString();
+    const makeRecord = (processId: string, surface: 'check' | 'command'): ManagedProcessRecord => ({
+      schemaVersion: 1,
+      processId,
+      repoId,
+      controllerHome,
+      status: 'running',
+      route: 'managed',
+      command: { kind: 'argv', executable: 'echo', args: ['ok'], cwd: controllerHome },
+      resourceClaims: [],
+      interactiveWaitMs: 250,
+      timeoutMs: 30_000,
+      maxOutputBytes: 64 * 1024,
+      startedAt: now,
+      updatedAt: now,
+      terminalFenceToken: 1,
+      origin: { surface, ...(surface === 'check' ? { checkId: 'check:type' } : {}) },
+    });
+
+    const initialWake = readSchedulerWakeSignal(controllerHome);
+    createProcessRecord(makeRecord('proc-non-check-1', 'command'));
+    const nonCheckDone = tryCompleteProcessRecord(controllerHome, repoId, 'proc-non-check-1', 1, {
+      status: 'succeeded',
+      exitCode: 0,
+    });
+    expect(nonCheckDone.ok).toBe(true);
+    expect(readSchedulerWakeSignal(controllerHome).revision).toBe(initialWake.revision);
+
+    createProcessRecord(makeRecord('proc-check-1', 'check'));
+    const checkDone = tryCompleteProcessRecord(controllerHome, repoId, 'proc-check-1', 1, {
+      status: 'succeeded',
+      exitCode: 0,
+    });
+    expect(checkDone.ok).toBe(true);
+    const woken = readSchedulerWakeSignal(controllerHome);
+    expect(woken.revision).toBe(initialWake.revision + 1);
+    expect(woken.reason).toBe('check-process-terminal:proc-check-1');
+
+    // Duplicate terminal CAS must not re-bump the scheduler wake revision.
+    const duplicate = tryCompleteProcessRecord(controllerHome, repoId, 'proc-check-1', 1, {
+      status: 'failed',
+      exitCode: 1,
+    });
+    expect(duplicate.ok).toBe(false);
+    expect(duplicate.reason).toBe('already_terminal');
+    expect(readSchedulerWakeSignal(controllerHome).revision).toBe(woken.revision);
   });
 });
