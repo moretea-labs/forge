@@ -589,36 +589,22 @@ struct RequirementsWorkspaceView: View {
         }
       },
       onReopen: {
-        guard let detail = selectedDetail, detail.requirementId == item.id else { return }
+        guard let d = selectedDetail, d.requirementId == item.id else { return }
         Task {
           _ = await submitTransition(
-            item: item,
-            rev: detail.revision,
-            title: detail.title,
-            outcome: detail.outcomeStatement,
-            criteria: detail.acceptanceCriteria,
-            state: "open",
-            refs: detail.acceptedEvidenceRefs,
-            remaining: detail.remainingWork,
-            scope: scope,
-            onRefreshScope: refreshScope
+            item: item, rev: d.revision, title: d.title, outcome: d.outcomeStatement,
+            criteria: d.acceptanceCriteria, state: "open", refs: d.acceptedEvidenceRefs,
+            remaining: d.remainingWork, scope: scope, onRefreshScope: refreshScope
           )
           loadDetail(item.id)
         }
       },
-      onMarkReconciled: { detail in
+      onMarkReconciled: { d in
         Task {
           _ = await submitRevision(
-            item: item,
-            rev: detail.revision,
-            title: detail.title,
-            outcome: detail.outcomeStatement,
-            criteria: detail.acceptanceCriteria,
-            priority: detail.priority,
-            remaining: detail.remainingWork,
-            reconcileRequired: false,
-            scope: scope,
-            onRefreshScope: refreshScope
+            item: item, rev: d.revision, title: d.title, outcome: d.outcomeStatement,
+            criteria: d.acceptanceCriteria, priority: d.priority, remaining: d.remainingWork,
+            reconcileRequired: false, scope: scope, onRefreshScope: refreshScope
           )
           loadDetail(item.id)
         }
