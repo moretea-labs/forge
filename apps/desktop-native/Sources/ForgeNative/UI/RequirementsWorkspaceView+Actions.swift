@@ -266,7 +266,13 @@ extension RequirementsWorkspaceView {
       }
       return L10n.t("task.decision.botPromptFallback", title)
     }()
-    let replyStarter = L10n.t("task.decision.replyStarter", title, activity.taskRef)
+    let baseStarter = L10n.t("task.decision.replyStarter", title, activity.taskRef)
+    let replyStarter: String = {
+      if let req = pendingRequest, !req.requestId.isEmpty {
+        return "\(baseStarter) [\(req.requestId)]"
+      }
+      return baseStarter
+    }()
     return ForgeBotSummonRequest(
       prompt: replyStarter,
       contextTitle: L10n.t("task.decision.contextBadge"),

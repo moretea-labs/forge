@@ -394,24 +394,49 @@ pub(crate) fn build_bot_extension_capability_envelope(
             let Some(map) = arguments.as_object_mut() else {
                 return Err("FORGE_DESKTOP_AUTOPILOT_ARGUMENT_REQUIRED".to_string());
             };
-            let op = map.remove("operation").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-            if !matches!(op.as_str(), "status" | "authorize" | "start" | "pause" | "resume" | "revoke") {
+            let op = map
+                .remove("operation")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            if !matches!(
+                op.as_str(),
+                "status" | "authorize" | "start" | "pause" | "resume" | "revoke"
+            ) {
                 return Err("FORGE_DESKTOP_AUTOPILOT_OPERATION_UNSUPPORTED".to_string());
             }
-            let non_empty = |key: &str| map.get(key).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+            let non_empty = |key: &str| {
+                map.get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+            };
             if !non_empty("repo_id") || !non_empty("checkout_id") || !non_empty("requirement_id") {
                 return Err("FORGE_DESKTOP_AUTOPILOT_ARGUMENT_REQUIRED".to_string());
             }
-            if op == "authorize" && !map.get("expected_requirement_revision").and_then(Value::as_u64).is_some_and(|r| r > 0) {
-                return Err("FORGE_DESKTOP_AUTOPILOT_EXPECTED_REQUIREMENT_REVISION_REQUIRED".to_string());
+            if op == "authorize"
+                && !map
+                    .get("expected_requirement_revision")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|r| r > 0)
+            {
+                return Err(
+                    "FORGE_DESKTOP_AUTOPILOT_EXPECTED_REQUIREMENT_REVISION_REQUIRED".to_string(),
+                );
             }
             let repo_id = map.remove("repo_id");
             let checkout_id = map.remove("checkout_id");
             map.retain(|_, v| !v.is_null());
-            let req_id = caller_request_id.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| request_id("bot-autopilot"));
+            let req_id = caller_request_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| request_id("bot-autopilot"));
             let mut env = json!({ "capability_id": "controller.project_semantics", "action": format!("autopilot_{op}"), "arguments": arguments, "request_id": req_id });
-            if let Some(v) = repo_id { env["repo_id"] = v; }
-            if let Some(v) = checkout_id { env["checkout_id"] = v; }
+            if let Some(v) = repo_id {
+                env["repo_id"] = v;
+            }
+            if let Some(v) = checkout_id {
+                env["checkout_id"] = v;
+            }
             return Ok(env);
         }
         _ => return Err("FORGE_DESKTOP_LOCAL_TOOL_UNSUPPORTED".to_string()),
@@ -435,16 +460,27 @@ pub(crate) async fn run_bot_extension_tool(
     allow_effects: bool,
 ) -> Result<Value, String> {
     if !allow_effects && is_mutating_bot_extension_tool(tool_name) {
-        return Ok(bot_extension_error_result("LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL"));
+        return Ok(bot_extension_error_result(
+            "LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL",
+        ));
     }
     if tool_name == "forge_autopilot_control"
         && !allow_effects
-        && arguments.get("operation").and_then(Value::as_str).map(str::trim) != Some("status")
+        && arguments
+            .get("operation")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            != Some("status")
     {
-        return Ok(bot_extension_error_result("LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL"));
+        return Ok(bot_extension_error_result(
+            "LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL",
+        ));
     }
     let caller_request_id = take_caller_request_id(&mut arguments);
-    if matches!(tool_name, "forge_task_list" | "forge_task_admit" | "forge_task_revise") {
+    if matches!(
+        tool_name,
+        "forge_task_list" | "forge_task_admit" | "forge_task_revise"
+    ) {
         return run_bot_task_tool(tool_name, arguments, caller_request_id.as_deref()).await;
     }
     let envelope = match build_bot_extension_capability_envelope(
@@ -471,8 +507,15 @@ mod tests {
 
     #[test]
     fn bot_extension_catalog_exposes_external_mcp_passthrough_tools() {
-        for name in ["forge_mcp_servers", "forge_mcp_list_tools", "forge_mcp_call_tool"] {
-            assert!(is_bot_extension_tool(name), "expected {name} to be a bot extension tool");
+        for name in [
+            "forge_mcp_servers",
+            "forge_mcp_list_tools",
+            "forge_mcp_call_tool",
+        ] {
+            assert!(
+                is_bot_extension_tool(name),
+                "expected {name} to be a bot extension tool"
+            );
         }
         let catalog = bot_extension_tool_catalog(true);
         let find = |tool_name: &str| {
@@ -483,19 +526,33 @@ mod tests {
         };
 
         let servers = find("forge_mcp_servers");
-        assert_eq!(servers["function"]["parameters"]["properties"]["enabledOnly"]["type"], "boolean");
+        assert_eq!(
+            servers["function"]["parameters"]["properties"]["enabledOnly"]["type"],
+            "boolean"
+        );
 
         let list_tools = find("forge_mcp_list_tools");
-        assert_eq!(list_tools["function"]["parameters"]["required"], json!(["id"]));
-        assert_eq!(list_tools["function"]["parameters"]["properties"]["timeoutMs"]["type"], "integer");
+        assert_eq!(
+            list_tools["function"]["parameters"]["required"],
+            json!(["id"])
+        );
+        assert_eq!(
+            list_tools["function"]["parameters"]["properties"]["timeoutMs"]["type"],
+            "integer"
+        );
 
         let call_tool = find("forge_mcp_call_tool");
-        assert_eq!(call_tool["function"]["parameters"]["required"], json!(["id", "toolName"]));
+        assert_eq!(
+            call_tool["function"]["parameters"]["required"],
+            json!(["id", "toolName"])
+        );
         assert_eq!(
             call_tool["function"]["parameters"]["properties"]["humanApprovalConfirmed"]["type"],
             "boolean"
         );
-        assert_eq!(call_tool["function"]["parameters"]["properties"]["timeoutMs"]["type"], "integer");
+        assert_eq!(
+            call_tool["function"]["parameters"]["properties"]["timeoutMs"]["type"],
+            "integer"
+        );
     }
 }
-

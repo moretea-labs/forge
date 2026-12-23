@@ -420,18 +420,32 @@ extension NativeWorkspace {
     set { navigationStore.showSearch = newValue }
   }
 
+  private var botDecisionRoutingRevision: UInt64 {
+    var hasher = Hasher()
+    hasher.combine(projectionRevision)
+    hasher.combine(threads.count)
+    for thread in threads {
+      hasher.combine(thread.id)
+      hasher.combine(thread.botId)
+      hasher.combine(thread.requirementId)
+      hasher.combine(thread.repoId)
+      hasher.combine(thread.updatedAt.timeIntervalSinceReferenceDate)
+    }
+    return UInt64(bitPattern: Int64(hasher.finalize()))
+  }
+
   func cachedPendingDecisionCards(forBot botId: String) -> [DetaillessInboxDedupeItem] {
-    if cachedBotDecisionCardsRevision != projectionRevision {
+    let revision = botDecisionRoutingRevision
+    if cachedBotDecisionCardsRevision != revision {
       cachedBotDecisionCardsByBotId.removeAll(keepingCapacity: true)
-      cachedBotDecisionCardsRevision = projectionRevision
+      cachedBotDecisionCardsRevision = revision
     }
     if let cached = cachedBotDecisionCardsByBotId[botId] {
       return cached
     }
-    let built = DetaillessInboxProjectionEngine.build(
-      from: userRequests(forBot: botId),
-      includeResolved: false
-    )
+    let built = cachedPendingDecisionCards.filter {
+      bot(for: $0.primaryRequest).id == botId
+    }
     cachedBotDecisionCardsByBotId[botId] = built
     return built
   }

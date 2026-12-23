@@ -97,4 +97,46 @@ final class ClientTurnRecoveryTests: XCTestCase {
       XCTAssertTrue(dismissedContent.contains("Latest read-only workspace baseline after dismissed/unconfirmed command: \(fingerprint)"))
     }
   }
+
+  func testMultipleTimedOutTurnsRecoverIndependentlyAfterSingleReply() throws {
+    var threadA = ChatThread(
+      repoId: "repo-1", checkoutId: "checkout-1", projectId: "project-1", requirementId: "req-a")
+    threadA.pendingDraft = "draft-a"
+    threadA.messages = [ChatMessage(role: "user", text: "question A", clientTurnId: "turn-a")]
+    threadA.pendingClientTurn = PendingClientTurn(id: "turn-a", thread: threadA)
+
+    var threadB = ChatThread(
+      repoId: "repo-1", checkoutId: "checkout-1", projectId: "project-1", requirementId: "req-b")
+    threadB.pendingDraft = "draft-b"
+    threadB.messages = [ChatMessage(role: "user", text: "question B", clientTurnId: "turn-b")]
+    threadB.pendingClientTurn = PendingClientTurn(id: "turn-b", thread: threadB)
+
+    let recovered = NativeWorkspace.recoverPendingClientTurns([threadA, threadB])
+    XCTAssertEqual(recovered.count, 2)
+
+    let recA = recovered[0]
+    let recB = recovered[1]
+    XCTAssertNil(recA.pendingClientTurn)
+    XCTAssertNil(recB.pendingClientTurn)
+    XCTAssertEqual(recA.pendingDraft, "draft-a")
+    XCTAssertEqual(recB.pendingDraft, "draft-b")
+    XCTAssertEqual(recA.messages.last?.clientTurnId, "turn-a")
+    XCTAssertEqual(recB.messages.last?.clientTurnId, "turn-b")
+    XCTAssertEqual(recA.messages.last?.requirementId, "req-a")
+    XCTAssertEqual(recB.messages.last?.requirementId, "req-b")
+    XCTAssertTrue(recA.messages.last?.effectOutcomeUnknown == true)
+    XCTAssertTrue(recB.messages.last?.effectOutcomeUnknown == true)
+
+    // Reply only to threadA with a terminal receipt; threadB must remain unconfirmed.
+    var recAReplied = recA
+    recAReplied.messages.append(
+      ChatMessage(role: "assistant", text: "resolved A", clientTurnId: "turn-a"))
+    let afterSingleReply = NativeWorkspace.recoverPendingClientTurns([recAReplied, recB])
+    XCTAssertEqual(afterSingleReply[0].messages.last?.text, "resolved A")
+    XCTAssertTrue(afterSingleReply[1].messages.last?.effectOutcomeUnknown == true)
+    XCTAssertEqual(afterSingleReply[1].messages.count, 2)
+    let promptB = NativeWorkspace.apiTurnMessages(afterSingleReply[1], prompt: "核对 B", contextPaths: [])
+    XCTAssertTrue(promptB.last?["content"]?.contains("Prior client turn turn-b") == true)
+    XCTAssertFalse(promptB.last?["content"]?.contains("Prior client turn turn-a") == true)
+  }
 }

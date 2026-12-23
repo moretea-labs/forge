@@ -176,4 +176,103 @@ final class MultiBotIsolationTests: XCTestCase {
     )
     XCTAssertEqual(workspace.pendingDecisionCount(forBot: defaultId), 2)
   }
+
+  @MainActor
+  func testSameRepoTwoBotsIsolateDecisionCardsByRequirementAndInvalidateOnThreadRebind() {
+    let tempStore = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-multibot-samerepo-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: tempStore) }
+
+    let workspace = NativeWorkspace(store: tempStore)
+    let sharedRepo = "repo-shared"
+
+    guard
+      let botA = workspace.createBot(
+        name: "Bot A", mascotStyle: .auraOrb, defaultRepoId: sharedRepo),
+      let threadAId = workspace.selectedThreadId,
+      let botB = workspace.createBot(
+        name: "Bot B", mascotStyle: .prismStar, defaultRepoId: sharedRepo),
+      let threadBId = workspace.selectedThreadId
+    else {
+      return XCTFail("Expected two bots on the same repo")
+    }
+
+    let now = Date()
+    if let idxA = workspace.threads.firstIndex(where: { $0.id == threadAId }) {
+      workspace.threads[idxA].repoId = sharedRepo
+      workspace.threads[idxA].requirementId = "req-a"
+      workspace.threads[idxA].updatedAt = now.addingTimeInterval(-60)
+    }
+    if let idxB = workspace.threads.firstIndex(where: { $0.id == threadBId }) {
+      workspace.threads[idxB].repoId = sharedRepo
+      workspace.threads[idxB].requirementId = "req-b"
+      workspace.threads[idxB].updatedAt = now
+    }
+
+    workspace.userRequests = [
+      UserRequestDetail(
+        requestId: "ur-a",
+        kind: "user_decision_request",
+        title: "Question A",
+        summary: "For req-a",
+        actionRequired: "product_decision",
+        status: "pending",
+        targetRepoId: sharedRepo,
+        targetScopeKind: "repository",
+        updatedAt: "2026-12-22T09:00:00Z",
+        targetRequirementId: "req-a"
+      ),
+      UserRequestDetail(
+        requestId: "ur-b",
+        kind: "user_decision_request",
+        title: "Question B",
+        summary: "For req-b",
+        actionRequired: "product_decision",
+        status: "pending",
+        targetRepoId: sharedRepo,
+        targetScopeKind: "repository",
+        updatedAt: "2026-12-22T09:01:00Z",
+        targetRequirementId: "req-b"
+      ),
+      UserRequestDetail(
+        requestId: "ur-repo-only",
+        kind: "user_decision_request",
+        title: "Repo question",
+        summary: "No requirement bound",
+        actionRequired: "product_decision",
+        status: "pending",
+        targetRepoId: sharedRepo,
+        targetScopeKind: "repository",
+        updatedAt: "2026-12-22T09:02:00Z"
+      ),
+    ]
+
+    // Requirement-bound questions stay strictly isolated per Bot; repo-only goes to most recent thread (botB)
+    XCTAssertEqual(
+      Set(workspace.cachedPendingDecisionCards(forBot: botA.id).map(\.primaryRequest.requestId)),
+      Set(["ur-a"])
+    )
+    XCTAssertEqual(
+      Set(workspace.cachedPendingDecisionCards(forBot: botB.id).map(\.primaryRequest.requestId)),
+      Set(["ur-b", "ur-repo-only"])
+    )
+
+    // Rebinding threadB's requirementId to req-a without touching userRequests/bots/repoId must invalidate cache
+    if let idxA = workspace.threads.firstIndex(where: { $0.id == threadAId }),
+      let idxB = workspace.threads.firstIndex(where: { $0.id == threadBId })
+    {
+      workspace.threads[idxA].requirementId = "req-b"
+      workspace.threads[idxB].requirementId = "req-a"
+      workspace.threads[idxB].updatedAt = now.addingTimeInterval(30)
+    }
+
+    XCTAssertEqual(
+      Set(workspace.cachedPendingDecisionCards(forBot: botA.id).map(\.primaryRequest.requestId)),
+      Set(["ur-b"])
+    )
+    XCTAssertEqual(
+      Set(workspace.cachedPendingDecisionCards(forBot: botB.id).map(\.primaryRequest.requestId)),
+      Set(["ur-a", "ur-repo-only"])
+    )
+  }
 }

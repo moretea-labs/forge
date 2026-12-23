@@ -1,0 +1,51 @@
+import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { readGitDirtySummary } from '../../adapters/mcp/runtime-gateway/context-git-dirty';
+
+describe('readGitDirtySummary', () => {
+  test('returns undefined for missing or non-git directories', () => {
+    expect(readGitDirtySummary(undefined)).toBeUndefined();
+    const dir = mkdtempSync(join(tmpdir(), 'forge-git-dirty-nogit-'));
+    try {
+      expect(readGitDirtySummary(dir)).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('reports clean repo and bounds dirty file previews to 20 entries', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'forge-git-dirty-repo-'));
+    try {
+      execFileSync('git', ['init', '-b', 'main'], { cwd: dir });
+      execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+      writeFileSync(join(dir, 'tracked.txt'), 'init\n');
+      execFileSync('git', ['add', 'tracked.txt'], { cwd: dir });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: dir });
+
+      expect(readGitDirtySummary(dir)).toEqual({
+        dirty: false,
+        count: 0,
+        files: [],
+        truncated: false,
+      });
+
+      writeFileSync(join(dir, 'tracked.txt'), 'modified\n');
+      for (let i = 0; i < 24; i += 1) {
+        writeFileSync(join(dir, `untracked-${i}.txt`), `${i}\n`);
+      }
+
+      const summary = readGitDirtySummary(dir);
+      expect(summary?.dirty).toBe(true);
+      expect(summary?.count).toBe(25);
+      expect(summary?.files).toHaveLength(20);
+      expect(summary?.truncated).toBe(true);
+      expect(summary?.files).toContain('tracked.txt');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

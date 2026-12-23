@@ -6,7 +6,11 @@ fn bot_extension_catalog_gates_mutating_tools_when_allow_effects_false() {
     let readonly = bot_extension_tool_catalog(false);
     let names = |list: &[Value]| -> Vec<String> {
         list.iter()
-            .filter_map(|item| item.pointer("/function/name").and_then(Value::as_str).map(str::to_string))
+            .filter_map(|item| {
+                item.pointer("/function/name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .collect()
     };
     let full_names = names(&full);
@@ -33,15 +37,27 @@ fn bot_extension_catalog_gates_mutating_tools_when_allow_effects_false() {
     for name in mutating {
         assert!(is_mutating_bot_extension_tool(name));
         assert!(is_effectful_local_tool(name));
-        assert_eq!(local_tool_timeout_error(name), "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN");
-        assert!(full_names.iter().any(|n| n == name), "expected {name} in full catalog");
-        assert!(!readonly_names.iter().any(|n| n == name), "expected {name} omitted when allow_effects=false");
+        assert_eq!(
+            local_tool_timeout_error(name),
+            "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN"
+        );
+        assert!(
+            full_names.iter().any(|n| n == name),
+            "expected {name} in full catalog"
+        );
+        assert!(
+            !readonly_names.iter().any(|n| n == name),
+            "expected {name} omitted when allow_effects=false"
+        );
     }
     for name in read_only {
         assert!(!is_mutating_bot_extension_tool(name));
         assert!(!is_effectful_local_tool(name));
         assert!(full_names.iter().any(|n| n == name));
-        assert!(readonly_names.iter().any(|n| n == name), "expected read-only {name} preserved");
+        assert!(
+            readonly_names.iter().any(|n| n == name),
+            "expected read-only {name} preserved"
+        );
     }
 }
 
@@ -87,12 +103,30 @@ fn bot_extension_error_classification_separates_recoverable_and_transport_errors
         );
     }
 
-    assert_eq!(local_tool_failure_phase("FORGE_DESKTOP_RUNTIME_TIMEOUT"), "unknown");
-    assert_eq!(local_tool_failure_phase("FORGE_DESKTOP_RUNTIME_RESPONSE_INVALID"), "unknown");
-    assert_eq!(local_tool_failure_phase("FORGE_DESKTOP_BOT_TASK_ADMIT_NOT_CONFIRMED"), "unknown");
-    assert_eq!(local_tool_failure_phase("FORGE_DESKTOP_BOT_TASK_REVISE_NOT_CONFIRMED"), "unknown");
-    assert_eq!(local_tool_failure_phase("FORGE_DESKTOP_RUNTIME_UNREACHABLE"), "failed");
-    assert_eq!(local_tool_failure_phase("FORGE_DESKTOP_RUNTIME_HTTP_500"), "failed");
+    assert_eq!(
+        local_tool_failure_phase("FORGE_DESKTOP_RUNTIME_TIMEOUT"),
+        "unknown"
+    );
+    assert_eq!(
+        local_tool_failure_phase("FORGE_DESKTOP_RUNTIME_RESPONSE_INVALID"),
+        "unknown"
+    );
+    assert_eq!(
+        local_tool_failure_phase("FORGE_DESKTOP_BOT_TASK_ADMIT_NOT_CONFIRMED"),
+        "unknown"
+    );
+    assert_eq!(
+        local_tool_failure_phase("FORGE_DESKTOP_BOT_TASK_REVISE_NOT_CONFIRMED"),
+        "unknown"
+    );
+    assert_eq!(
+        local_tool_failure_phase("FORGE_DESKTOP_RUNTIME_UNREACHABLE"),
+        "failed"
+    );
+    assert_eq!(
+        local_tool_failure_phase("FORGE_DESKTOP_RUNTIME_HTTP_500"),
+        "failed"
+    );
 }
 
 #[test]
@@ -105,7 +139,10 @@ fn bot_extension_envelope_propagates_request_id_without_leaking_and_maps_outcome
     });
     let caller_req_id = take_caller_request_id(&mut args);
     assert_eq!(caller_req_id.as_deref(), Some("forge-desktop-api-77-999"));
-    assert!(args.get("request_id").is_none(), "request_id must be stripped from action arguments");
+    assert!(
+        args.get("request_id").is_none(),
+        "request_id must be stripped from action arguments"
+    );
 
     let envelope = build_bot_extension_capability_envelope(
         "forge_mcp_call_tool",
@@ -119,7 +156,10 @@ fn bot_extension_envelope_propagates_request_id_without_leaking_and_maps_outcome
     assert!(envelope["arguments"].get("request_id").is_none());
 
     assert_eq!(
-        local_effect_outcome("forge_mcp_call_tool", &json!({ "ok": true, "result": { "data": 1 } })),
+        local_effect_outcome(
+            "forge_mcp_call_tool",
+            &json!({ "ok": true, "result": { "data": 1 } })
+        ),
         LocalEffectOutcome::Succeeded
     );
     assert_eq!(
@@ -136,7 +176,10 @@ fn bot_extension_envelope_propagates_request_id_without_leaking_and_maps_outcome
         false,
     ))
     .expect("allow_effects=false should block without runtime call");
-    assert_eq!(blocked, json!({ "ok": false, "error": "LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL" }));
+    assert_eq!(
+        blocked,
+        json!({ "ok": false, "error": "LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL" })
+    );
 
     let bad_wf = tauri::async_runtime::block_on(run_bot_extension_tool(
         "forge_workflow_lifecycle",
@@ -144,7 +187,10 @@ fn bot_extension_envelope_propagates_request_id_without_leaking_and_maps_outcome
         true,
     ))
     .expect("invalid workflow action should return recoverable tool error");
-    assert_eq!(bad_wf, json!({ "ok": false, "error": "FORGE_DESKTOP_WORKFLOW_ACTION_UNSUPPORTED" }));
+    assert_eq!(
+        bad_wf,
+        json!({ "ok": false, "error": "FORGE_DESKTOP_WORKFLOW_ACTION_UNSUPPORTED" })
+    );
 
     let bad_task = tauri::async_runtime::block_on(run_bot_extension_tool(
         "forge_task_admit",
@@ -152,7 +198,10 @@ fn bot_extension_envelope_propagates_request_id_without_leaking_and_maps_outcome
         true,
     ))
     .expect("invalid bot task args should return recoverable tool error");
-    assert_eq!(bad_task, json!({ "ok": false, "error": "FORGE_DESKTOP_BOT_TASK_TITLE_REQUIRED" }));
+    assert_eq!(
+        bad_task,
+        json!({ "ok": false, "error": "FORGE_DESKTOP_BOT_TASK_TITLE_REQUIRED" })
+    );
 
     assert!(is_bot_extension_tool("forge_autopilot_control"));
     let autopilot_env = build_bot_extension_capability_envelope(
@@ -166,7 +215,10 @@ fn bot_extension_envelope_propagates_request_id_without_leaking_and_maps_outcome
         Some("req-ap-1"),
     )
     .expect("valid autopilot status envelope");
-    assert_eq!(autopilot_env["capability_id"], "controller.project_semantics");
+    assert_eq!(
+        autopilot_env["capability_id"],
+        "controller.project_semantics"
+    );
     assert_eq!(autopilot_env["action"], "autopilot_status");
     assert_eq!(autopilot_env["repo_id"], "repo_1");
     assert_eq!(autopilot_env["checkout_id"], "chk_1");
@@ -184,7 +236,10 @@ fn bot_extension_envelope_propagates_request_id_without_leaking_and_maps_outcome
         false,
     ))
     .expect("mutating autopilot operation should be blocked when allow_effects=false");
-    assert_eq!(autopilot_blocked, json!({ "ok": false, "error": "LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL" }));
+    assert_eq!(
+        autopilot_blocked,
+        json!({ "ok": false, "error": "LOCAL_FORGE_TOOL_REQUIRES_USER_APPROVAL" })
+    );
 
     let autopilot_auth_missing_rev = tauri::async_runtime::block_on(run_bot_extension_tool(
         "forge_autopilot_control",
@@ -240,7 +295,9 @@ fn local_api_turn_bot_ext_recoverable_error_transport_reconciliation_and_allow_e
             let mut seen = Vec::new();
             for frames in rounds {
                 let (mut socket, _) = listener.accept().unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut bytes = Vec::new();
                 let mut chunk = [0u8; 4096];
                 let header_end = loop {
@@ -265,7 +322,8 @@ fn local_api_turn_bot_ext_recoverable_error_transport_reconciliation_and_allow_e
                     assert!(n > 0);
                     bytes.extend_from_slice(&chunk[..n]);
                 }
-                let req: Value = serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
+                let req: Value =
+                    serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
                 seen.push(req);
                 let payload = frames
                     .into_iter()
@@ -308,7 +366,8 @@ fn local_api_turn_bot_ext_recoverable_error_transport_reconciliation_and_allow_e
         "[DONE]".to_string(),
     ];
     let answer_round = vec![
-        json!({ "choices": [{ "delta": { "content": "Needs your confirmation first." } }] }).to_string(),
+        json!({ "choices": [{ "delta": { "content": "Needs your confirmation first." } }] })
+            .to_string(),
         json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }).to_string(),
         "[DONE]".to_string(),
     ];
@@ -352,7 +411,9 @@ fn local_api_turn_bot_ext_recoverable_error_transport_reconciliation_and_allow_e
     let seen_requests = server.join().unwrap();
     assert_eq!(seen_requests.len(), 2);
     assert!(
-        seen_requests[1].to_string().contains("EXTERNAL_MCP_MUTATION_CONFIRMATION_REQUIRED"),
+        seen_requests[1]
+            .to_string()
+            .contains("EXTERNAL_MCP_MUTATION_CONFIRMATION_REQUIRED"),
         "second round must receive structured error tool result"
     );
     assert!(
@@ -406,7 +467,11 @@ fn local_api_turn_bot_ext_recoverable_error_transport_reconciliation_and_allow_e
 
     // 3. Explicit allow_effects=false blocks mutating bot extension tool in both Repo Mode and Bot Mode
     for (repo_id, checkout_id, conv_id) in [
-        (Some("repo_1".to_string()), Some("chk_1".to_string()), "conv-repo-ro"),
+        (
+            Some("repo_1".to_string()),
+            Some("chk_1".to_string()),
+            "conv-repo-ro",
+        ),
         (None, None, "conv-bot-ro"),
     ] {
         let (ep, srv) = spawn_openai_rounds(vec![tool_call_round.clone()]);
@@ -437,11 +502,17 @@ fn local_api_turn_bot_ext_recoverable_error_transport_reconciliation_and_allow_e
         let reqs = srv.join().unwrap();
         let advertised = reqs[0]["tools"].as_array().unwrap();
         assert!(
-            advertised.iter().any(|t| t.pointer("/function/name").and_then(Value::as_str) == Some("forge_mcp_servers")),
+            advertised
+                .iter()
+                .any(|t| t.pointer("/function/name").and_then(Value::as_str)
+                    == Some("forge_mcp_servers")),
             "read-only bot extension tools must stay available when allow_effects=false"
         );
         assert!(
-            !advertised.iter().any(|t| t.pointer("/function/name").and_then(Value::as_str) == Some("forge_mcp_call_tool")),
+            !advertised
+                .iter()
+                .any(|t| t.pointer("/function/name").and_then(Value::as_str)
+                    == Some("forge_mcp_call_tool")),
             "mutating bot extension tools must be omitted when allow_effects=false"
         );
     }
@@ -486,7 +557,9 @@ fn local_api_turn_extracts_bot_requirement_admission_across_non_codex_providers(
             let mut seen = Vec::new();
             for payload in rounds {
                 let (mut socket, _) = listener.accept().unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut bytes = Vec::new();
                 let mut chunk = [0u8; 4096];
                 let header_end = loop {
@@ -511,7 +584,8 @@ fn local_api_turn_extracts_bot_requirement_admission_across_non_codex_providers(
                     assert!(n > 0);
                     bytes.extend_from_slice(&chunk[..n]);
                 }
-                let req: Value = serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
+                let req: Value =
+                    serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
                 seen.push(req);
                 socket
                     .write_all(
@@ -601,27 +675,56 @@ fn local_api_turn_extracts_bot_requirement_admission_across_non_codex_providers(
     srv1.join().unwrap();
 
     // 2. Anthropic provider: admit -> revise keeps the latest revision admission
-    let anthropic_event = |event: &str, data: Value| -> String {
-        format!("event: {event}\r\ndata: {data}\r\n\r\n")
-    };
+    let anthropic_event =
+        |event: &str, data: Value| -> String { format!("event: {event}\r\ndata: {data}\r\n\r\n") };
     let anthropic_tool_round = |tool_id: &str, name: &str, input_json: &str| -> String {
         format!(
             "{}{}{}{}{}{}",
-            anthropic_event("message_start", json!({ "type": "message_start", "message": { "usage": { "input_tokens": 10 } } })),
-            anthropic_event("content_block_start", json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": tool_id, "name": name, "input": {} } })),
-            anthropic_event("content_block_delta", json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": input_json } })),
-            anthropic_event("content_block_stop", json!({ "type": "content_block_stop", "index": 0 })),
-            anthropic_event("message_delta", json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 5 } })),
+            anthropic_event(
+                "message_start",
+                json!({ "type": "message_start", "message": { "usage": { "input_tokens": 10 } } })
+            ),
+            anthropic_event(
+                "content_block_start",
+                json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": tool_id, "name": name, "input": {} } })
+            ),
+            anthropic_event(
+                "content_block_delta",
+                json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": input_json } })
+            ),
+            anthropic_event(
+                "content_block_stop",
+                json!({ "type": "content_block_stop", "index": 0 })
+            ),
+            anthropic_event(
+                "message_delta",
+                json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 5 } })
+            ),
             anthropic_event("message_stop", json!({ "type": "message_stop" })),
         )
     };
     let anthropic_text_round = format!(
         "{}{}{}{}{}{}",
-        anthropic_event("message_start", json!({ "type": "message_start", "message": { "usage": { "input_tokens": 12 } } })),
-        anthropic_event("content_block_start", json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })),
-        anthropic_event("content_block_delta", json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Revised requirement." } })),
-        anthropic_event("content_block_stop", json!({ "type": "content_block_stop", "index": 0 })),
-        anthropic_event("message_delta", json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 6 } })),
+        anthropic_event(
+            "message_start",
+            json!({ "type": "message_start", "message": { "usage": { "input_tokens": 12 } } })
+        ),
+        anthropic_event(
+            "content_block_start",
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })
+        ),
+        anthropic_event(
+            "content_block_delta",
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Revised requirement." } })
+        ),
+        anthropic_event(
+            "content_block_stop",
+            json!({ "type": "content_block_stop", "index": 0 })
+        ),
+        anthropic_event(
+            "message_delta",
+            json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 6 } })
+        ),
         anthropic_event("message_stop", json!({ "type": "message_stop" })),
     );
     let (ep2, srv2) = spawn_sse_rounds(vec![

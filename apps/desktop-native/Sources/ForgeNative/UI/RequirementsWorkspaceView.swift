@@ -535,8 +535,23 @@ struct RequirementsWorkspaceView: View {
         if let onSummonBot { onSummonBot(req) } else { onContinueInBot(req.prompt) }
       },
       onResolvePendingRequest: { request, decision in
-        Task { await model.resolveUserRequest(request, decision: decision, source: .taskDetail) }
+        Task {
+          let ok = await model.resolveUserRequest(request, decision: decision, source: .taskDetail)
+          if ok {
+            loadDetail(item.id)
+            await model.refreshPlanningAutopilotStatuses()
+          }
+        }
       },
+      onContinueDecisionInChat: { request in
+        let req = makeDecisionSummonRequest(
+          item: item, activity: activity, detail: currentDetail,
+          pendingRequest: request
+        )
+        if let onSummonBot { onSummonBot(req) } else { onContinueInBot(req.prompt) }
+      },
+      isResolvingDecision: userRequestsStatusStore.resolving,
+      decisionError: userRequestsStatusStore.error,
       topologySnapshot: model.cachedActivityTopology(for: activity),
       autopilotStatus: model.planningAutopilotStatuses[activity.requirementId],
       autopilotOutcomeUnknown: model.autopilotOutcomeUnknown(for: activity.requirementId),

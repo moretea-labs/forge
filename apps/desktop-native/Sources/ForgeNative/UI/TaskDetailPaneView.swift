@@ -17,6 +17,9 @@ struct TaskDetailPaneView: View {
   let onContinueInChat: () -> Void
   var onHandleDecision: (() -> Void)? = nil
   var onResolvePendingRequest: ((UserRequestDetail, String) -> Void)? = nil
+  var onContinueDecisionInChat: ((UserRequestDetail) -> Void)? = nil
+  var isResolvingDecision: Bool = false
+  var decisionError: String? = nil
   var topologySnapshot: ActivityTopologySnapshot? = nil
   var autopilotStatus: AutopilotStatusDetail? = nil
   var autopilotOutcomeUnknown: Bool = false
@@ -39,6 +42,7 @@ struct TaskDetailPaneView: View {
   @State private var showTechInfo = false
   @State private var copiedId = false
   @State private var confirmDeleteShown = false
+  @State private var selectedPendingRequestId: String?
 
   private var dimensions: TaskSemanticDimensions {
     let hasEvidence =
@@ -280,29 +284,100 @@ struct TaskDetailPaneView: View {
     )
   }
 
+  private var activePendingRequestIndex: Int {
+    if let selectedPendingRequestId,
+      let idx = pendingRequests.firstIndex(where: { $0.requestId == selectedPendingRequestId })
+    {
+      return idx
+    }
+    return 0
+  }
+
+  private var activePendingRequest: UserRequestDetail? {
+    guard !pendingRequests.isEmpty else { return nil }
+    return pendingRequests[activePendingRequestIndex]
+  }
+
   private var pendingDecisionBanner: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 10) {
+    let currentIndex = activePendingRequestIndex
+    let activeRequest = activePendingRequest
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 10) {
         ForgeIcon(.inbox, size: 14)
           .foregroundStyle(theme.semantic.decision.color)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(L10n.t("task.detail.pendingDecisionsCount", "\(pendingRequests.count)"))
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(theme.ink.primary.color)
-          if let first = pendingRequests.first {
-            Text(first.title)
-              .font(.system(size: 11.5))
-              .foregroundStyle(theme.ink.secondary.color)
-              .lineLimit(2)
+          .padding(.top, 1)
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 8) {
+            Text(L10n.t("task.detail.pendingDecisionsCount", "\(pendingRequests.count)"))
+              .font(.system(size: 12.5, weight: .semibold))
+              .foregroundStyle(theme.ink.primary.color)
+            if pendingRequests.count > 1 {
+              HStack(spacing: 4) {
+                Button {
+                  let prev = (currentIndex - 1 + pendingRequests.count) % pendingRequests.count
+                  selectedPendingRequestId = pendingRequests[prev].requestId
+                } label: {
+                  ForgeIcon(.chevronLeft, size: 11)
+                    .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.ink.secondary.color)
+                Text("\(currentIndex + 1)/\(pendingRequests.count)")
+                  .font(.system(size: 11, weight: .medium, design: .monospaced))
+                  .foregroundStyle(theme.ink.secondary.color)
+                Button {
+                  let next = (currentIndex + 1) % pendingRequests.count
+                  selectedPendingRequestId = pendingRequests[next].requestId
+                } label: {
+                  ForgeIcon(.chevronRight, size: 11)
+                    .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.ink.secondary.color)
+              }
+            }
+          }
+          if let request = activeRequest {
+            Text(request.title)
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(theme.ink.primary.color)
+              .fixedSize(horizontal: false, vertical: true)
+              .textSelection(.enabled)
+            let trimmedSummary = request.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedSummary.isEmpty && trimmedSummary != request.title.trimmingCharacters(in: .whitespacesAndNewlines) {
+              Text(trimmedSummary)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.ink.secondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            }
           }
         }
         Spacer(minLength: 8)
-        Button(L10n.t("task.detail.goToConversation"), action: onContinueInChat)
-          .buttonStyle(.forgeGhost)
+        Button(L10n.t("task.detail.goToConversation")) {
+          if let request = activeRequest, let onContinueDecisionInChat {
+            onContinueDecisionInChat(request)
+          } else {
+            onContinueInChat()
+          }
+        }
+        .buttonStyle(.forgeGhost)
       }
-      if let first = pendingRequests.first, let onResolvePendingRequest {
-        UserRequestDecisionActions(request: first, isBusy: loading) { decision in
-          onResolvePendingRequest(first, decision)
+      if let decisionError, !decisionError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        HStack(alignment: .top, spacing: 6) {
+          ForgeIcon(.alertTriangle, size: 12)
+            .foregroundStyle(theme.semantic.decision.color)
+            .padding(.top, 1)
+          Text(decisionError)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.semantic.decision.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+        }
+      }
+      if let request = activeRequest, let onResolvePendingRequest {
+        UserRequestDecisionActions(request: request, isBusy: loading || isResolvingDecision) { decision in
+          onResolvePendingRequest(request, decision)
         }
       }
     }
