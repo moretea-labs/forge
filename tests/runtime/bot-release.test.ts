@@ -9,7 +9,7 @@ import {
   openBotSession,
   shiftBotSessionPhase,
 } from '../../src/runtime/bots/cadence-engine';
-import { getBotRepoPolicy, readBotSessionRun, upsertBotProfile, writeBotSessionRun } from '../../src/runtime/bots/store';
+import { getBotProfile, getBotRepoPolicy, readBotSessionRun, upsertBotProfile, writeBotSessionRun } from '../../src/runtime/bots/store';
 import { sampleGitDirtyMtimes } from '../../src/runtime/bots/gate-telemetry';
 import { configureRelease, observed, releaseAllows, releaseScope } from '../../src/runtime/bots/release';
 import {
@@ -588,3 +588,106 @@ test('checkpointBotSessionTurn auto-shift blocks when readonly or open phase has
   expect(blockedOpen.gateViolations.some((v) => v.startsWith('DENIED_PATH_MUTATION'))).toBe(true);
 });
 
+
+test('exit-gate parity follow-ups: RELEASE_MANAGER openBotSession, non-manual shiftBotSessionPhase, and readonly time-only checkpoint', () => {
+  // 1) RELEASE_MANAGER openBotSession auto-shift blocks on unmet exit gate for non-time-only shift reason.
+  configureRelease(home, policy);
+  const t0 = new Date('2026-12-23T13:00:00.000Z');
+  const t1 = new Date('2026-12-23T13:00:10.000Z');
+  const tExpired = new Date('2026-12-23T13:05:00.000Z');
+  const rmOpened = openBotSession(home, {
+    repoId,
+    botId: 'release-manager',
+    requirementId: rc,
+    now: t0,
+  });
+  const rmProfile = getBotProfile(home, 'release-manager')!;
+  upsertBotProfile(home, {
+    ...rmProfile,
+    cadencePolicy: {
+      ...rmProfile.cadencePolicy!,
+      phases: rmProfile.cadencePolicy!.phases.map((p, idx) => (idx === 0 ? { ...p, maxTurns: 1 } : p)),
+    },
+  });
+  const rmRun = readBotSessionRun(home, rmOpened.run.runId)!;
+  rmRun.phaseTurns = 1;
+  writeBotSessionRun(home, rmRun);
+  const rmResumed = openBotSession(home, {
+    repoId,
+    botId: 'release-manager',
+    requirementId: rc,
+    now: t1,
+  });
+  expect(rmResumed.autoShifted).toBe(false);
+  expect(rmResumed.run.activePhaseIndex).toBe(rmRun.activePhaseIndex);
+  expect(rmResumed.run.blockedReason).toBe('turn_budget_exhausted');
+
+  // 2) shiftBotSessionPhase non-manual reasons still enforce exit gate for scoped phase and recorded mutations.
+  upsertBotProfile(home, {
+    botId: 'nonmanual-shift-parity-bot',
+    name: 'Non-Manual Shift Parity Bot',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        {
+          id: 'audit',
+          title: 'Audit',
+          objective: 'readonly audit',
+          writePolicy: 'readonly',
+          maxMinutes: 1,
+          exitGate: { requiredArtifactKeys: ['auditSummary'] },
+        },
+        {
+          id: 'implement',
+          title: 'Implement',
+          objective: 'scoped implement',
+          writePolicy: 'scoped',
+          maxTurns: 1,
+          exitGate: { requiredArtifactKeys: ['changeSummary'] },
+        },
+        { id: 'done', title: 'Done', objective: 'done', writePolicy: 'readonly' },
+      ],
+    },
+  });
+  const runId = openBotSession(home, {
+    repoId,
+    botId: 'nonmanual-shift-parity-bot',
+    requirementId: rc,
+    now: t0,
+  }).run.runId;
+
+  // Readonly phase with 0 recorded mutations + time_budget_exhausted in checkpointBotSessionTurn resets window instead of shifting.
+  const resetCp = checkpointBotSessionTurn(home, {
+    runId,
+    summary: 'time elapsed during readonly audit without mutations',
+    now: tExpired,
+  });
+  expect(resetCp.shifted).toBe(false);
+  expect(resetCp.blocked).toBe(false);
+  expect(resetCp.run.activePhaseId).toBe('audit');
+  expect(resetCp.run.phaseStartedAt).toBe(tExpired.toISOString());
+  expect(resetCp.run.lastShiftAt).toBe(tExpired.toISOString());
+  expect(resetCp.run.blockedReason).toBeNull();
+
+  // Readonly phase with recorded mutation blocks non-manual shiftBotSessionPhase.
+  const readonlyMutRun = readBotSessionRun(home, runId)!;
+  readonlyMutRun.recordedMutations = [
+    { path: 'src/index.ts', recordedAt: tExpired.toISOString(), operation: 'direct_edit' },
+  ];
+  writeBotSessionRun(home, readonlyMutRun);
+  expect(() =>
+    shiftBotSessionPhase(home, { runId, reason: 'turn_budget_exhausted', now: tExpired }),
+  ).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+
+  // Scoped phase with missing required artifact blocks non-manual shiftBotSessionPhase.
+  const scopedRun = readBotSessionRun(home, runId)!;
+  scopedRun.activePhaseIndex = 1;
+  scopedRun.activePhaseId = 'implement';
+  scopedRun.phaseStartedAt = tExpired.toISOString();
+  scopedRun.recordedMutations = [];
+  writeBotSessionRun(home, scopedRun);
+  expect(() =>
+    shiftBotSessionPhase(home, { runId, reason: 'time_budget_exhausted', now: tExpired }),
+  ).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+});

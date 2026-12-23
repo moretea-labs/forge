@@ -364,7 +364,10 @@ export function openBotSession(
         run.lastShiftAt = nowIso;
         run.updatedAt = nowIso;
         writeBotSessionRun(controllerHome, run);
-      } else if ((currentPhase.writePolicy === 'scoped' || recordedMutationPaths.length > 0) && gateFailed) {
+      } else if (
+        (currentPhase.writePolicy === 'scoped' || recordedMutationPaths.length > 0 || bot.botId === RELEASE_MANAGER) &&
+        gateFailed
+      ) {
         run.blockedReason = preDirective.shiftReason;
         run.updatedAt = nowIso;
         writeBotSessionRun(controllerHome, run);
@@ -734,7 +737,23 @@ export function checkpointBotSessionTurn(
       shiftReason = preShiftDirective.shiftReason;
 
     if (shiftReason) {
-      if (!wantsManualExit && !gateEval.passed && (currentPhase?.writePolicy === 'scoped' || recordedMutationPaths.length > 0 || bot.botId === RELEASE_MANAGER)) {
+      const isTimeOnlyShift =
+        shiftReason === 'time_budget_exhausted' || shiftReason === 'cadence_interval_elapsed';
+      if (
+        !wantsManualExit &&
+        isTimeOnlyShift &&
+        currentPhase?.writePolicy === 'readonly' &&
+        !gateEval.passed &&
+        recordedMutationPaths.length === 0
+      ) {
+        run.phaseStartedAt = nowIso;
+        run.lastShiftAt = nowIso;
+        run.blockedReason = null;
+      } else if (
+        !wantsManualExit &&
+        !gateEval.passed &&
+        (currentPhase?.writePolicy === 'scoped' || recordedMutationPaths.length > 0 || bot.botId === RELEASE_MANAGER)
+      ) {
         blocked = true;
         run.blockedReason = shiftReason;
       } else {
@@ -804,11 +823,16 @@ export function shiftBotSessionPhase(
 
   const now = input.now ?? new Date();
   const reason: BotShiftReason = input.reason ?? 'manual';
-  if (reason === 'manual' || bot.botId === RELEASE_MANAGER) {
-    const currentPhase = resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase;
+  const currentPhase = resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase;
+  const recordedMutationPaths = phaseRecordedPaths(run);
+  if (
+    reason === 'manual' ||
+    bot.botId === RELEASE_MANAGER ||
+    currentPhase.writePolicy === 'scoped' ||
+    recordedMutationPaths.length > 0
+  ) {
     const phaseKey = currentPhase.id;
     const priorEvidence = collectPhaseEvidence(run.turns, phaseKey, run.phaseStartedAt, run.activeRequirementId);
-    const recordedMutationPaths = phaseRecordedPaths(run);
     const gateEval = evaluatePhaseExitGate({
       phase: currentPhase, run, mergedArtifacts: run.phaseArtifacts?.[phaseKey] ?? {},
       effectiveTargets: recordedMutationPaths, newlyModifiedGitTargets: [], recordedMutationPaths,
