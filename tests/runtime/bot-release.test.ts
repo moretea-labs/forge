@@ -304,3 +304,56 @@ test('phase evidence refs do not pool across requirements in checkpoint or shift
   expect(shifted.run.activePhaseId).toBe('done');
 });
 
+test('phaseArtifacts reset on mid-phase requirement switch without leaking across requirements', () => {
+  upsertBotProfile(home, {
+    botId: 'artifact-bot',
+    name: 'Artifact Bot',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        {
+          id: 'implement',
+          title: 'Implement',
+          objective: 'implement requirement',
+          writePolicy: 'scoped',
+          exitGate: { requireSelectedRequirement: true, requiredArtifactKeys: ['changeSummary'] },
+        },
+        { id: 'verify', title: 'Verify', objective: 'verify', writePolicy: 'open' },
+      ],
+    },
+  });
+  const runId = openBotSession(home, { repoId, botId: 'artifact-bot', requirementId: 'REQ-RC' }).run.runId;
+  checkpointBotSessionTurn(home, {
+    runId,
+    summary: 'recorded artifact for REQ-RC',
+    artifacts: { changeSummary: 'REQ-RC patch' },
+  });
+  // Switching to REQ-OTHER without its own changeSummary must fail exit gate on forceShift.
+  expect(() =>
+    checkpointBotSessionTurn(home, {
+      runId,
+      selectedRequirementId: 'REQ-OTHER',
+      summary: 'switch without artifact',
+      forceShift: true,
+    }),
+  ).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+  // Persisting the requirement switch clears stale REQ-RC phase artifacts.
+  const switched = checkpointBotSessionTurn(home, {
+    runId,
+    selectedRequirementId: 'REQ-OTHER',
+    summary: 'switch requirement only',
+  });
+  expect(switched.run.activeRequirementId).toBe('REQ-OTHER');
+  expect(switched.run.phaseArtifacts?.implement).toBeUndefined();
+  expect(switched.directive?.missingArtifactKeys).toEqual(['changeSummary']);
+  expect(() => shiftBotSessionPhase(home, { runId })).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+  // Providing REQ-OTHER's own artifact satisfies the exit gate and shifts.
+  const shifted = checkpointBotSessionTurn(home, {
+    runId,
+    summary: 'recorded artifact for REQ-OTHER',
+    artifacts: { changeSummary: 'REQ-OTHER patch' },
+    forceShift: true,
+  });
+  expect(shifted.run.activePhaseId).toBe('verify');
+});

@@ -626,7 +626,14 @@ export function checkpointBotSessionTurn(
       : verifyEvidenceRefs(evidenceRefs, repoRoot).verifiedRefs;
 
   const phaseKey = currentPhase?.id ?? previousPhaseId ?? 'unphased';
-  const mergedArtifacts = { ...(run.phaseArtifacts?.[phaseKey] ?? {}), ...newArtifacts };
+  const previousRequirementId = run.activeRequirementId?.trim() || null;
+  const incomingRequirementId = selectedRequirementId?.trim() || null;
+  const requirementSwitched = Boolean(
+    previousRequirementId && incomingRequirementId && incomingRequirementId !== previousRequirementId,
+  );
+  const mergedArtifacts = requirementSwitched
+    ? { ...newArtifacts }
+    : { ...(run.phaseArtifacts?.[phaseKey] ?? {}), ...newArtifacts };
   const priorEvidence = collectPhaseEvidence(run.turns, phaseKey, run.phaseStartedAt, effectiveRequirementId);
   const phaseEvidenceRefs = Array.from(new Set([...priorEvidence.phaseEvidenceRefs, ...evidenceRefs]));
   const phaseVerifiedEvidenceRefs = Array.from(
@@ -660,7 +667,12 @@ export function checkpointBotSessionTurn(
 
   if (selectedRequirementId) run.activeRequirementId = selectedRequirementId;
   if (allowedPathsInput.length > 0) run.allowedPaths = allowedPathsInput;
-  if (Object.keys(mergedArtifacts).length > 0) {
+  if (requirementSwitched) {
+    const nextPhaseArtifacts = { ...(run.phaseArtifacts ?? {}) };
+    if (Object.keys(mergedArtifacts).length > 0) nextPhaseArtifacts[phaseKey] = mergedArtifacts;
+    else delete nextPhaseArtifacts[phaseKey];
+    run.phaseArtifacts = nextPhaseArtifacts;
+  } else if (Object.keys(mergedArtifacts).length > 0) {
     run.phaseArtifacts = { ...(run.phaseArtifacts ?? {}), [phaseKey]: mergedArtifacts };
   }
   if (currentGitMtimes) run.lastGitMtimes = currentGitMtimes;
