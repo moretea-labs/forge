@@ -517,6 +517,10 @@
       "module": "ios",
       "resource": "temp-isolated"
     },
+    "tests/runtime/app-store-connect-growth-actions.test.ts": {
+      "module": "ios",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/app-store-connect-plugin.test.ts": {
       "module": "ios",
       "resource": "temp-isolated"
