@@ -91,6 +91,11 @@ test('policy targets one repo and follows canonical readiness, preserving explic
   });
   expect(releaseScope(home, repoId)?.mode).toBe('maintenance');
   expect(dispatch()).toHaveLength(0);
+  const state = new ForgeExecutorDispatcher({
+    controllerHome: home,
+    loadProjects: () => [{ id: 'sample', name: 'Sample', repositoryId: repoId, status: 'ready', priority: 1 }],
+  }).getState();
+  expect(state.projects[0]?.releaseMode).toBe('maintenance');
   expect(releaseAllows(home, repoId, 'REQ-BUG')).toBe(true);
   expect(completeBotSessionRun(home, { runId: run.runId }).completed).toBe(true);
   configureRelease(home, { ...policy, releaseRequirementId: null, expectedReleaseRequirementId: rc });

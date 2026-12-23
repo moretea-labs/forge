@@ -26,6 +26,7 @@ export interface DispatchProject {
   status: 'ready' | 'running' | 'queued' | 'completed';
   priority: number;
   repositoryId?: string;
+  releaseMode?: string;
   rootPath?: string;
   lastSummary?: string;
   lastUpdatedAt?: number;
@@ -715,12 +716,15 @@ export class ForgeExecutorDispatcher {
     );
     return projects.map((proj) => {
       const checkpoint = this.findCheckpointForProject(proj);
+      const release =
+        this.controllerHome && proj.repositoryId ? releaseScope(this.controllerHome, proj.repositoryId) : undefined;
       let status: DispatchProject['status'] = 'ready';
       if (activeProjectIds.has(proj.id)) status = 'running';
       else if (completedCanonicalIds.has(proj.id)) status = 'completed';
       else status = 'queued';
       return {
         ...proj,
+        ...(release ? { releaseMode: release.mode } : {}),
         status,
         lastSummary: checkpoint?.summary ?? proj.lastSummary,
         lastUpdatedAt: checkpoint?.updatedAt ?? proj.lastUpdatedAt,
