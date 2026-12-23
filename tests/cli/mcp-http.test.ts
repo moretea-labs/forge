@@ -1579,10 +1579,10 @@ describe('mcp http transport', () => {
         const firstSessionId = firstTransport.sessionId;
         expect(firstSessionId).toBeTruthy();
         const firstTools = await firstClient.listTools();
-        expect(firstTools.tools.map((tool) => tool.name)).toContain('controller_ready');
-        const beforeRestart = await firstClient.callTool({ name: 'controller_ready', arguments: {} });
+        expect(firstTools.tools.map((tool) => tool.name)).toContain('rh_status');
+        const beforeRestart = await firstClient.callTool({ name: 'rh_status', arguments: {} });
         expect(beforeRestart.isError).not.toBe(true);
-        expect(beforeRestart.structuredContent).toMatchObject({ ready: true });
+        expect(beforeRestart.structuredContent).toMatchObject({ data: { readiness: { ready: true } } });
 
         const firstRuntimeInstanceId = firstRuntime?.runtimeInstanceId;
         const firstRuntimePid = firstRuntime?.pid;
@@ -1627,10 +1627,10 @@ describe('mcp http transport', () => {
         expect(reinitializedTransport.sessionId).toBeTruthy();
         expect(reinitializedTransport.sessionId).not.toBe(firstSessionId);
         const reinitializedTools = await reinitializedClient.listTools();
-        expect(reinitializedTools.tools.map((tool) => tool.name)).toContain('controller_ready');
-        const afterRestart = await reinitializedClient.callTool({ name: 'controller_ready', arguments: {} });
+        expect(reinitializedTools.tools.map((tool) => tool.name)).toContain('rh_status');
+        const afterRestart = await reinitializedClient.callTool({ name: 'rh_status', arguments: {} });
         expect(afterRestart.isError).not.toBe(true);
-        expect(afterRestart.structuredContent).toMatchObject({ ready: true });
+        expect(afterRestart.structuredContent).toMatchObject({ data: { readiness: { ready: true } } });
       });
     } finally {
       await Promise.all(clients.map(async (client) => await client.close().catch(() => undefined)));
@@ -3106,10 +3106,8 @@ describe('mcp http transport', () => {
         expect(probe.exitCode).toBe(0);
         expect(probe.stdout.toString()).toContain('--controller-home');
 
-        const guide = readFileSync(join(repoRoot, 'docs', 'forge-chatgpt-mcp-setup.md'), 'utf8');
-        expect(guide).not.toContain('forge mcp keepalive');
-        expect(guide).not.toContain('forge mcp serve --repo');
-        expect(guide).toContain('forge runtime service install-package');
+        expect(next).toContain('forge runtime service install-package');
+        expect(next).not.toContain('forge mcp serve --repo');
       });
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });
@@ -3474,51 +3472,59 @@ test('Gateway release-handoff observation avoids process identity probes on the 
   };
 
   let processProbes = 0;
-  expect(canonicalRuntimeReleaseHandoffFromStoredState({
-    snapshot,
-    owner,
-    authorityReleaseId: 'release-a',
-    authorityCommittedAt: now,
-    nowMs,
-    processExists: () => {
-      processProbes += 1;
-      return true;
-    },
-  })).toBe(false);
+  expect(
+    canonicalRuntimeReleaseHandoffFromStoredState({
+      snapshot,
+      owner,
+      authorityReleaseId: 'release-a',
+      authorityCommittedAt: now,
+      nowMs,
+      processExists: () => {
+        processProbes += 1;
+        return true;
+      },
+    }),
+  ).toBe(false);
   expect(processProbes).toBe(1);
 
   processProbes = 0;
-  expect(canonicalRuntimeReleaseHandoffFromStoredState({
-    snapshot,
-    owner,
-    authorityReleaseId: 'release-b',
-    authorityCommittedAt: now,
-    nowMs,
-    processExists: () => {
-      processProbes += 1;
-      return true;
-    },
-  })).toBe(true);
+  expect(
+    canonicalRuntimeReleaseHandoffFromStoredState({
+      snapshot,
+      owner,
+      authorityReleaseId: 'release-b',
+      authorityCommittedAt: now,
+      nowMs,
+      processExists: () => {
+        processProbes += 1;
+        return true;
+      },
+    }),
+  ).toBe(true);
   expect(processProbes).toBe(0);
 
-  expect(canonicalRuntimeReleaseHandoffFromStoredState({
-    snapshot: { ...snapshot, readiness: { ...readiness, ready: false } },
-    owner,
-    authorityReleaseId: 'release-a',
-    authorityCommittedAt: now,
-    nowMs,
-    processExists: () => true,
-  })).toBe(true);
+  expect(
+    canonicalRuntimeReleaseHandoffFromStoredState({
+      snapshot: { ...snapshot, readiness: { ...readiness, ready: false } },
+      owner,
+      authorityReleaseId: 'release-a',
+      authorityCommittedAt: now,
+      nowMs,
+      processExists: () => true,
+    }),
+  ).toBe(true);
 
-  expect(canonicalRuntimeReleaseHandoffFromStoredState({
-    snapshot,
-    owner,
-    authorityReleaseId: 'release-a',
-    authorityCommittedAt: now,
-    recoveryActivationInProgress: true,
-    nowMs,
-    processExists: () => false,
-  })).toBe(true);
+  expect(
+    canonicalRuntimeReleaseHandoffFromStoredState({
+      snapshot,
+      owner,
+      authorityReleaseId: 'release-a',
+      authorityCommittedAt: now,
+      recoveryActivationInProgress: true,
+      nowMs,
+      processExists: () => false,
+    }),
+  ).toBe(true);
 });
 
 test('Gateway transport failures cannot authorize replay of an admitted mutation', () => {

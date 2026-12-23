@@ -124,7 +124,7 @@ async function callRepositoryList(endpoint: string, token: string): Promise<Reco
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name);
     expect(names).toContain('repository_list');
-    expect(names).toContain('controller_ready');
+    expect(names).toContain('rh_status');
     const result = await client.callTool({ name: 'repository_list', arguments: {} });
     expect(result.isError).not.toBe(true);
     return result.structuredContent as Record<string, unknown>;
@@ -446,7 +446,7 @@ describe('canonical single Runtime', () => {
     const endpoint = runtime.endpoint();
     expect(endpoint).toBeTruthy();
     const repositoryList = await callRepositoryList(endpoint!, fixture.config.authToken);
-    expect(Array.isArray(repositoryList.repositories)).toBe(true);
+    expect(Array.isArray(repositoryList.sources)).toBe(true);
 
     const unauthorized = await fetch(endpoint!, {
       method: 'POST',

@@ -54,9 +54,19 @@ export function resolveOfficialPluginPackageRoot(
   return resolve(dirname(fileURLToPath(moduleUrl)), '../../..');
 }
 
-const packageRoot = resolveOfficialPluginPackageRoot();
-const registryPath = join(packageRoot, 'assets', 'plugin-registry.v1.json');
-const trustPolicyPath = join(packageRoot, 'assets', 'plugin-trust-policy.v1.json');
+let cachedPackagePaths: { packageRoot: string; registryPath: string; trustPolicyPath: string } | undefined;
+
+function officialPluginPackagePaths() {
+  if (!cachedPackagePaths) {
+    const packageRoot = resolveOfficialPluginPackageRoot();
+    cachedPackagePaths = {
+      packageRoot,
+      registryPath: join(packageRoot, 'assets', 'plugin-registry.v1.json'),
+      trustPolicyPath: join(packageRoot, 'assets', 'plugin-trust-policy.v1.json'),
+    };
+  }
+  return cachedPackagePaths;
+}
 
 function registryFromPath(path: string, trustRepository: (repository: string) => string): Registry {
   const value = JSON.parse(readFileSync(path, 'utf8')) as Registry;
@@ -94,6 +104,7 @@ function registryFromPath(path: string, trustRepository: (repository: string) =>
   return value;
 }
 function registry(): Registry {
+  const { registryPath, trustPolicyPath } = officialPluginPackagePaths();
   return registryFromPath(registryPath, (repository) =>
     assertFirstPartyPluginRepositoryTrusted(repository, trustPolicyPath),
   );
