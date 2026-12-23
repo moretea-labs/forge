@@ -1367,7 +1367,11 @@
 "createRequirement.moreOptions" = "More Options (Goal, Acceptance Criteria, Priority)";
 "createRequirement.expectedOutcomePlaceholder" = "Expected outcome (optional; defaults to title)";
 "createRequirement.acceptanceCriteriaPlaceholder" = "Acceptance criteria (one per line, optional)";
+"createRequirement.priorityUrgent" = "Urgent";
 "createRequirement.priorityHigh" = "High";
+"createRequirement.criteriaTooMany" = "Acceptance criteria are limited to 50 items (currently %@). Please trim before creating.";
+"createRequirement.criteriaLineTooLong" = "Each acceptance criterion must be 500 characters or fewer (line %@).";
+"requirements.action.projectContextMismatch" = "Could not switch to the selected project; the task was not created. Wait for the current operation to finish and try again.";
 "dataLoadStatus.lastUpdated" = "Last updated %@";
 "dataLoadStatus.showingCachedWithTime" = "Last updated %@. Showing the most recently loaded data.";
 "dataLoadStatus.showingCached" = "Showing the most recently loaded data.";

@@ -246,7 +246,9 @@ extension RequirementsWorkspaceView {
     let title = detail?.title ?? item.record.title
     let assistantPrompt: String = {
       if let req = pendingRequest {
-        return L10n.t("task.decision.botPromptWithRequest", req.title, req.summary.isEmpty ? req.localizedActionRequired : req.summary)
+        return L10n.t(
+          "task.decision.botPromptWithRequest", req.title,
+          req.summary.isEmpty ? req.localizedActionRequired : req.summary)
       }
       let summaryCandidate: String = {
         if let blocker = activity.blocker?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -314,11 +316,13 @@ extension RequirementsWorkspaceView {
   func submitCreateTask(
     projectId: String?, repoId: String?, title: String, outcome: String,
     criteria: [String], priority: String,
+    requirementId: String? = nil,
     onRefreshScope: () -> Void
   ) async -> String? {
     if projectId == nil {
       let createdId = await model.createStandaloneRequirement(
-        title: title, outcome: outcome, acceptanceCriteria: criteria, priority: priority
+        title: title, outcome: outcome, acceptanceCriteria: criteria, priority: priority,
+        requirementId: requirementId
       )
       if let createdId {
         selectedTaskId = createdId
@@ -334,8 +338,14 @@ extension RequirementsWorkspaceView {
         projectId, repositoryId: repoId, projectScope: repoId == nil
       )
     }
+    if model.selectedProjectId != projectId
+      || (repoId != nil && model.projectRepositoryId != repoId)
+    {
+      return L10n.t("requirements.action.projectContextMismatch")
+    }
     let createdId = await model.createRequirement(
-      title: title, outcome: outcome, acceptanceCriteria: criteria, priority: priority
+      title: title, outcome: outcome, acceptanceCriteria: criteria, priority: priority,
+      expectedProjectId: projectId, expectedRepoId: repoId, requirementId: requirementId
     )
     if let createdId {
       onRefreshScope()

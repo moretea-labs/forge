@@ -1367,7 +1367,11 @@
 "createRequirement.moreOptions" = "更多选项（目标说明、验收标准、优先级）";
 "createRequirement.expectedOutcomePlaceholder" = "预期结果（可选，留空默认与标题一致）";
 "createRequirement.acceptanceCriteriaPlaceholder" = "验收标准（每行一条，可选）";
+"createRequirement.priorityUrgent" = "紧急";
 "createRequirement.priorityHigh" = "高";
+"createRequirement.criteriaTooMany" = "验收标准最多 50 条（当前 %@ 条），请精简后再创建。";
+"createRequirement.criteriaLineTooLong" = "单条验收标准不能超过 500 个字符（第 %@ 条）。";
+"requirements.action.projectContextMismatch" = "未能切换到目标项目，任务尚未创建。请等待当前操作完成后重试。";
 "dataLoadStatus.lastUpdated" = "上次更新于 %@";
 "dataLoadStatus.showingCachedWithTime" = "上次更新于 %@，当前显示的是上次成功读取的数据。";
 "dataLoadStatus.showingCached" = "当前显示的是上次成功读取的数据。";

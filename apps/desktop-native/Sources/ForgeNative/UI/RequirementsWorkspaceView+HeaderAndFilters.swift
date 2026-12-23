@@ -1,6 +1,29 @@
 import SwiftUI
 
 extension RequirementsWorkspaceView {
+  static func resolveHeaderCount(
+    scope: TaskScope,
+    statusFilter: TaskWorkspaceFilter,
+    searchQuery: String,
+    currentItemsCount: Int,
+    globalTotalCount: Int,
+    globalStatusCounts: [String: Int]
+  ) -> Int {
+    if scope == .allTasks && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if statusFilter == .all {
+        return max(currentItemsCount, globalTotalCount)
+      }
+      return globalStatusCounts[statusFilter.rawValue] ?? currentItemsCount
+    }
+    return currentItemsCount
+  }
+
+  static func shouldShowGlobalPagination(scope: TaskScope, hasMore: Bool) -> Bool {
+    guard hasMore else { return false }
+    if case .project = scope { return false }
+    return true
+  }
+
   func scopePickerMenu(
     scope: Binding<TaskScope>,
     onSelectProjectScope:

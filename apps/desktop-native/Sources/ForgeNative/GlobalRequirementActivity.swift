@@ -365,7 +365,8 @@ extension NativeWorkspace {
     title: String,
     outcome: String,
     acceptanceCriteria: [String] = [],
-    priority: String? = nil
+    priority: String? = nil,
+    requirementId: String? = nil
   ) async -> String? {
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -373,7 +374,10 @@ extension NativeWorkspace {
       error = L10n.t("requirement.activity.titleAndGoalRequired")
       return nil
     }
-    let id = Self.semanticRecordId(prefix: "REQ")
+    let id =
+      requirementId.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .flatMap { $0.isEmpty ? nil : $0 }
+      ?? Self.semanticRecordId(prefix: "REQ")
     var arguments: [String: Any] = [
       "requirementId": id,
       "title": cleanTitle,

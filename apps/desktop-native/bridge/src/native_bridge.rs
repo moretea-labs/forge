@@ -309,17 +309,22 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                 required_bounded(args, "requirementId", 160)?,
                 required_bounded(args, "title", 240)?,
                 required_bounded(args, "outcome", 4000)?,
-                args.get("acceptanceCriteria")
-                    .and_then(Value::as_array)
-                    .map(|values| {
-                        values
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .take(32)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                match args.get("acceptanceCriteria") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(value) => value
+                        .as_array()
+                        .filter(|items| {
+                            items.len() <= 50
+                                && items
+                                    .iter()
+                                    .all(|item| item.as_str().is_some_and(|text| text.len() <= 500))
+                        })
+                        .ok_or("FORGE_NATIVE_BRIDGE_ACCEPTANCE_CRITERIA_INVALID")?
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                },
                 args.get("dependencyRequirementIds")
                     .map(|value| {
                         value
@@ -661,9 +666,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                     .map(str::to_owned),
                 args.get("limit").and_then(Value::as_u64),
                 args.get("offset").and_then(Value::as_u64),
-                args.get("layer")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                args.get("layer").and_then(Value::as_str).map(str::to_owned),
                 args.get("collapseDerived").and_then(Value::as_bool),
             )
             .await
@@ -828,11 +831,21 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         }
         "list_provider_models" => {
             list_provider_models(
-                args.get("providerId").and_then(Value::as_str).map(str::to_owned),
-                args.get("endpoint").and_then(Value::as_str).map(str::to_owned),
-                args.get("apiProtocol").and_then(Value::as_str).map(str::to_owned),
-                args.get("credentialRef").and_then(Value::as_str).map(str::to_owned),
-                args.get("apiKey").and_then(Value::as_str).map(str::to_owned),
+                args.get("providerId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                args.get("endpoint")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                args.get("apiProtocol")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                args.get("credentialRef")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                args.get("apiKey")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 args.get("authOptional").and_then(Value::as_bool),
             )
             .await
@@ -848,7 +861,9 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                     .map(str::to_owned),
                 args.get("label").and_then(Value::as_str).map(str::to_owned),
                 args.get("confirmAuthorization").and_then(Value::as_bool),
-                args.get("secret").and_then(Value::as_str).map(str::to_owned),
+                args.get("secret")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
             )
             .await
         }
@@ -984,9 +999,16 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             let action = required_bounded(args, "action", 64)?;
             if !matches!(
                 action.as_str(),
-                "list" | "get" | "upsert" | "set_governance" | "delete"
-                    | "rollback_profile" | "gc_specialists"
-                    | "get_repo_policy" | "set_repo_policy" | "project_bots"
+                "list"
+                    | "get"
+                    | "upsert"
+                    | "set_governance"
+                    | "delete"
+                    | "rollback_profile"
+                    | "gc_specialists"
+                    | "get_repo_policy"
+                    | "set_repo_policy"
+                    | "project_bots"
             ) {
                 return Err("FORGE_NATIVE_BRIDGE_BOT_CONTROL_ACTION_UNSUPPORTED".to_string());
             }

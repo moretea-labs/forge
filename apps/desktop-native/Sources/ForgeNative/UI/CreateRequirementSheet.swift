@@ -13,6 +13,9 @@ struct CreateRequirementSheet: View {
   let projectOptions: [ProjectOption]
   let initialProjectId: String?
   let onDismiss: () -> Void
+  static let maxAcceptanceCriteriaCount = 50
+  static let maxAcceptanceCriteriaLength = 500
+
   let onSubmit:
     (
       _ projectId: String?,
@@ -20,7 +23,8 @@ struct CreateRequirementSheet: View {
       _ title: String,
       _ outcome: String,
       _ criteria: [String],
-      _ priority: String
+      _ priority: String,
+      _ requirementId: String
     ) async -> String?
 
   @State private var selectedProjectId: String
@@ -31,10 +35,12 @@ struct CreateRequirementSheet: View {
   @State private var showMoreOptions = false
   @State private var creating = false
   @State private var createError: String?
+  @State private var pendingRequirementId = NativeWorkspace.semanticRecordId(prefix: "REQ")
   @FocusState private var titleFocused: Bool
   @Environment(\.forgeTheme) private var theme
 
   private let priorities: [(id: String, label: String)] = [
+    ("urgent", L10n.t("createRequirement.priorityUrgent")),
     ("high", L10n.t("createRequirement.priorityHigh")),
     ("normal", L10n.t("createRequirement.priorityMedium")),
     ("low", L10n.t("createRequirement.priorityLow")),
@@ -51,7 +57,8 @@ struct CreateRequirementSheet: View {
         _ title: String,
         _ outcome: String,
         _ criteria: [String],
-        _ priority: String
+        _ priority: String,
+        _ requirementId: String
       ) async -> String?
   ) {
     self.projectOptions = projectOptions
@@ -74,6 +81,7 @@ struct CreateRequirementSheet: View {
         Button(L10n.t("browser.tab.cancel")) { onDismiss() }
           .buttonStyle(.forgeGhost)
           .keyboardShortcut(.cancelAction)
+          .disabled(creating)
       }
 
       VStack(alignment: .leading, spacing: 6) {
@@ -197,7 +205,9 @@ struct CreateRequirementSheet: View {
 
       HStack {
         Spacer()
-        Button(creating ? L10n.t("createRequirement.creating") : L10n.t("createRequirement.createTask")) {
+        Button(
+          creating ? L10n.t("createRequirement.creating") : L10n.t("createRequirement.createTask")
+        ) {
           submit()
         }
         .buttonStyle(.forgePrimary(size: .md))
@@ -208,14 +218,23 @@ struct CreateRequirementSheet: View {
     }
     .padding(22)
     .frame(width: 480)
+    .interactiveDismissDisabled(creating)
     .onAppear {
       titleFocused = true
     }
   }
 
+  static func validateCriteria(_ criteria: [String]) -> String? {
+    if criteria.count > maxAcceptanceCriteriaCount {
+      return L10n.t("createRequirement.criteriaTooMany", "\(criteria.count)")
+    }
+    if let idx = criteria.firstIndex(where: { $0.utf8.count > maxAcceptanceCriteriaLength }) {
+      return L10n.t("createRequirement.criteriaLineTooLong", "\(idx + 1)")
+    }
+    return nil
+  }
+
   private func submit() {
-    creating = true
-    createError = nil
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
     let resolvedOutcome = trimmedOutcome.isEmpty ? trimmedTitle : trimmedOutcome
@@ -224,13 +243,20 @@ struct CreateRequirementSheet: View {
       .components(separatedBy: .newlines)
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty }
+    if let validationError = Self.validateCriteria(criteria) {
+      createError = validationError
+      return
+    }
+    creating = true
+    createError = nil
     let matchedProject = projectOptions.first(where: { $0.id == selectedProjectId })
     let projectId: String? = selectedProjectId.isEmpty ? nil : selectedProjectId
     let repoId: String? = matchedProject?.repoId
     let reqPriority = priority
+    let reqId = pendingRequirementId
     Task {
       let errorMsg = await onSubmit(
-        projectId, repoId, trimmedTitle, resolvedOutcome, criteria, reqPriority)
+        projectId, repoId, trimmedTitle, resolvedOutcome, criteria, reqPriority, reqId)
       creating = false
       if let errorMsg {
         createError = errorMsg

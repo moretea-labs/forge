@@ -10,6 +10,7 @@ struct RequirementDetailEditForm: View {
   @Environment(\.forgeTheme) private var theme
 
   private let priorities: [(id: String, label: String)] = [
+    ("urgent", L10n.t("createRequirement.priorityUrgent")),
     ("high", L10n.t("createRequirement.priorityHigh")),
     ("normal", L10n.t("createRequirement.priorityMedium")),
     ("low", L10n.t("createRequirement.priorityLow")),
@@ -140,9 +141,12 @@ struct RequirementCompleteEvidenceBox: View {
         Spacer()
         Button(L10n.t("browser.tab.cancel"), action: onCancel)
           .buttonStyle(.forgeGhost)
-        Button(saving ? L10n.t("extension.sdui.submitting") : L10n.t("requirementEdit.confirmComplete"), action: onConfirm)
-          .buttonStyle(.forgePrimary)
-          .disabled(!canConfirm)
+        Button(
+          saving ? L10n.t("extension.sdui.submitting") : L10n.t("requirementEdit.confirmComplete"),
+          action: onConfirm
+        )
+        .buttonStyle(.forgePrimary)
+        .disabled(!canConfirm)
       }
     }
     .padding(12)

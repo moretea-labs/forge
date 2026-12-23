@@ -6,6 +6,7 @@ import SwiftUI
 struct TaskDetailPaneView: View {
   let item: DetaillessActivityItem
   let detail: RequirementRecordDetail?
+  var releaseRepositoryId: String? = nil
   var pendingRequests: [UserRequestDetail] = []
   let loading: Bool
   let errorMessage: String?
@@ -78,6 +79,15 @@ struct TaskDetailPaneView: View {
           }
 
           actionToolbar
+          if let repo = releaseRepositoryId, !repo.isEmpty, let detail,
+            detail.requirementId == item.requirementId, !isArchived
+          {
+            ReleaseSprintControl(
+              repo: repo, requirement: detail.requirementId,
+              canStart: (detail.taskStatus ?? detail.state) == "active" && !detail.reconcileRequired
+                && !detail.acceptanceCriteria.isEmpty
+            ).id(detail.requirementId)
+          }
           if let detail, detail.reconcileRequired {
             reconcileRequiredBanner(for: detail)
           }
@@ -344,7 +354,9 @@ struct TaskDetailPaneView: View {
               .fixedSize(horizontal: false, vertical: true)
               .textSelection(.enabled)
             let trimmedSummary = request.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedSummary.isEmpty && trimmedSummary != request.title.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if !trimmedSummary.isEmpty
+              && trimmedSummary != request.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            {
               Text(trimmedSummary)
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.ink.secondary.color)
@@ -376,7 +388,8 @@ struct TaskDetailPaneView: View {
         }
       }
       if let request = activeRequest, let onResolvePendingRequest {
-        UserRequestDecisionActions(request: request, isBusy: loading || isResolvingDecision) { decision in
+        UserRequestDecisionActions(request: request, isBusy: loading || isResolvingDecision) {
+          decision in
           onResolvePendingRequest(request, decision)
         }
       }
@@ -390,7 +403,8 @@ struct TaskDetailPaneView: View {
   }
 
   private var inferredDecisionSummary: String {
-    if let blocker = item.blocker?.trimmingCharacters(in: .whitespacesAndNewlines), !blocker.isEmpty {
+    if let blocker = item.blocker?.trimmingCharacters(in: .whitespacesAndNewlines), !blocker.isEmpty
+    {
       return blocker
     }
     if let remaining = detail?.remainingWork, !remaining.isEmpty {
@@ -517,13 +531,17 @@ struct TaskDetailPaneView: View {
     sectionCard(title: L10n.t("task.detail.executionLog")) {
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 16) {
-          metricPill(label: L10n.t("task.detail.executionStatus"), value: dimensions.executionState.label)
-          metricPill(label: L10n.t("task.detail.userResponsibility"), value: dimensions.userResponsibility.label)
+          metricPill(
+            label: L10n.t("task.detail.executionStatus"), value: dimensions.executionState.label)
+          metricPill(
+            label: L10n.t("task.detail.userResponsibility"),
+            value: dimensions.userResponsibility.label)
           if item.turns > 0 {
             metricPill(label: L10n.t("task.detail.executionTurns"), value: "\(item.turns)")
           }
           if item.evidenceCount > 0 {
-            metricPill(label: L10n.t("task.detail.producedEvidence"), value: "\(item.evidenceCount)")
+            metricPill(
+              label: L10n.t("task.detail.producedEvidence"), value: "\(item.evidenceCount)")
           }
         }
         if let model = item.model, !model.isEmpty {
@@ -536,7 +554,8 @@ struct TaskDetailPaneView: View {
   }
 
   private var collapsibleGoalSection: some View {
-    disclosureSection(title: L10n.t("task.detail.goalAndConstraints"), isExpanded: $showGoalSection) {
+    disclosureSection(title: L10n.t("task.detail.goalAndConstraints"), isExpanded: $showGoalSection)
+    {
       VStack(alignment: .leading, spacing: 8) {
         if let outcome = detail?.outcomeStatement, !outcome.isEmpty {
           Text(outcome)

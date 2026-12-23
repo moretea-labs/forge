@@ -6,7 +6,7 @@ struct ReleaseSprintControl: View {
   let canStart: Bool
   var transport: RuntimeBotControlStore.Transport = RuntimeBotControlStore.defaultTransport
   @State private var policy: ReleaseBinding?
-  @State private var busy = false
+  @State private var pendingRequirement: String?
   @State private var error: String?
   @State private var confirming = false
 
@@ -14,7 +14,7 @@ struct ReleaseSprintControl: View {
     VStack(alignment: .leading, spacing: 6) {
       if let policy, policy.target == requirement || (policy.target == nil && canStart) {
         ReleaseSprintRow(mode: policy.mode) { confirming = true }
-          .disabled(busy)
+          .disabled(pendingRequirement == requirement)
           .confirmationDialog(
             ReleaseBinding.text(policy.target == nil ? "confirmStart" : "confirmStop"),
             isPresented: $confirming, titleVisibility: .visible
@@ -36,9 +36,9 @@ struct ReleaseSprintControl: View {
   }
 
   @MainActor private func request(change: ReleaseBinding? = nil) async {
-    guard !busy else { return }
-    busy = true
-    defer { busy = false }
+    guard pendingRequirement != requirement else { return }
+    pendingRequirement = requirement
+    defer { pendingRequirement = nil }
     error = nil
     do {
       let args = change?.arguments(repo: repo, requirement: requirement) ?? ["repo_id": repo]

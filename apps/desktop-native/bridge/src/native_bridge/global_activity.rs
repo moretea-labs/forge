@@ -56,18 +56,22 @@ pub(super) async fn create(args: &Value) -> Result<Value, String> {
     let id = required_bounded(args, "requirementId", 160)?;
     let title = required_bounded(args, "title", 240)?;
     let outcome = required_bounded(args, "outcome", 4000)?;
-    let criteria: Vec<String> = args
-        .get("acceptanceCriteria")
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .take(32)
-                .collect()
-        })
-        .unwrap_or_default();
+    let criteria: Vec<String> = match args.get("acceptanceCriteria") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .filter(|items| {
+                items.len() <= 50
+                    && items
+                        .iter()
+                        .all(|item| item.as_str().is_some_and(|text| text.len() <= 500))
+            })
+            .ok_or("FORGE_NATIVE_BRIDGE_ACCEPTANCE_CRITERIA_INVALID")?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    };
     let mut action_args = json!({
         "requirement_id": id,
         "requirement_title": title,

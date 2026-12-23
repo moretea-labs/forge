@@ -126,7 +126,9 @@ extension NativeWorkspace {
       selectedProjectId == projectId, projectRepositoryId == repoId,
       checkoutId == targetCheckoutId
     else { return true }
-    let label = kind.rawValue == "requirement" ? L10n.t("nav.requirements") : L10n.t("workspace.semanticRecord.plan")
+    let label =
+      kind.rawValue == "requirement"
+      ? L10n.t("nav.requirements") : L10n.t("workspace.semanticRecord.plan")
     guard
       let record = records.first(where: {
         $0.recordId == recordId && $0.kind.rawValue == kind.rawValue
@@ -367,10 +369,21 @@ extension NativeWorkspace {
     title: String, outcome: String, acceptanceCriteria: [String],
     taskStatus: String? = nil, priority: String? = nil, assignee: String? = nil,
     dependencyRequirementIds: [String] = [], parentRequirementId: String? = nil,
-    createProjectRoot: Bool? = nil
+    createProjectRoot: Bool? = nil,
+    expectedProjectId: String? = nil,
+    expectedRepoId: String? = nil,
+    requirementId: String? = nil
   ) async -> String? {
     guard let projectId = requireWritableSemanticProjectId() else { return nil }
     let targetRepoId = projectRepositoryId
+    if let expectedProjectId, !expectedProjectId.isEmpty, projectId != expectedProjectId {
+      error = L10n.t("requirements.action.projectContextMismatch")
+      return nil
+    }
+    if let expectedRepoId, !expectedRepoId.isEmpty, targetRepoId != expectedRepoId {
+      error = L10n.t("requirements.action.projectContextMismatch")
+      return nil
+    }
     let targetPage = page
     let targetCheckoutId = checkoutId
     let targetRecordId = selectedRecord
@@ -382,7 +395,10 @@ extension NativeWorkspace {
       error = L10n.t("workspace.semanticRecord.requirementTitleAndGoalRequired")
       return nil
     }
-    let id = Self.semanticRecordId(prefix: "REQ")
+    let id =
+      requirementId.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .flatMap { $0.isEmpty ? nil : $0 }
+      ?? Self.semanticRecordId(prefix: "REQ")
     do {
       // Read canonical hierarchy immediately before mutation. The store owns
       // the atomic root CAS; a stale Client must not silently create a sibling.

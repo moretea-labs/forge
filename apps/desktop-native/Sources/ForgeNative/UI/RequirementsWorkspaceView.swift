@@ -57,29 +57,6 @@ struct RequirementsWorkspaceView: View {
     RequirementViewMode(rawValue: viewModeRaw) ?? .tree
   }
 
-  static func resolveHeaderCount(
-    scope: TaskScope,
-    statusFilter: TaskWorkspaceFilter,
-    searchQuery: String,
-    currentItemsCount: Int,
-    globalTotalCount: Int,
-    globalStatusCounts: [String: Int]
-  ) -> Int {
-    if scope == .allTasks && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      if statusFilter == .all {
-        return max(currentItemsCount, globalTotalCount)
-      }
-      return globalStatusCounts[statusFilter.rawValue] ?? currentItemsCount
-    }
-    return currentItemsCount
-  }
-
-  static func shouldShowGlobalPagination(scope: TaskScope, hasMore: Bool) -> Bool {
-    guard hasMore else { return false }
-    if case .project = scope { return false }
-    return true
-  }
-
   private func isInitialLoading(allScopeItemsEmpty: Bool) -> Bool {
     switch scope {
     case .allTasks, .standalone:
@@ -99,7 +76,8 @@ struct RequirementsWorkspaceView: View {
   }
 
   private func refreshScope() {
-    refreshCurrentScope(scope: scope, statusFilter: statusFilter, debouncedSearchQuery: debouncedSearchQuery)
+    refreshCurrentScope(
+      scope: scope, statusFilter: statusFilter, debouncedSearchQuery: debouncedSearchQuery)
   }
 
   private func loadDetail(_ requirementId: String) {
@@ -153,7 +131,9 @@ struct RequirementsWorkspaceView: View {
               projectId: projectId,
               repoId: repoId,
               projectLabel: label,
-              defaultRequirementPriority: model.semanticProjects.first(where: { $0.projectId == projectId })?.defaultRequirementPriority,
+              defaultRequirementPriority: model.semanticProjects.first(where: {
+                $0.projectId == projectId
+              })?.defaultRequirementPriority,
               availableModels: {
                 var seen = Set<String>()
                 var ordered: [String] = []
@@ -212,8 +192,8 @@ struct RequirementsWorkspaceView: View {
               debouncedSearchQuery: debouncedSearchQuery,
               statusFilter: $statusFilter
             )
-              .padding(.horizontal, 24)
-              .padding(.top, 14)
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
             DataLoadStatusBanner(
               isLoading: globalActivityStore.loading || loadingProjectScope,
               hasCachedData: !snapshot.allScopeItems.isEmpty,
@@ -236,12 +216,14 @@ struct RequirementsWorkspaceView: View {
                 createSheetShown: $createSheetShown,
                 onRefreshScope: refreshScope
               )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-              fullSizeTaskCanvas(snapshot: snapshot, canvasFocusRequirementId: $canvasFocusRequirementId)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              fullSizeTaskCanvas(
+                snapshot: snapshot, canvasFocusRequirementId: $canvasFocusRequirementId
+              )
+              .padding(.horizontal, 20)
+              .padding(.bottom, 16)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -347,10 +329,11 @@ struct RequirementsWorkspaceView: View {
         projectOptions: projectOptions,
         initialProjectId: defaultCreateProjectId(scope: scope),
         onDismiss: { createSheetShown = false },
-        onSubmit: { projectId, repoId, title, outcome, criteria, priority in
+        onSubmit: { projectId, repoId, title, outcome, criteria, priority, requirementId in
           await submitCreateTask(
             projectId: projectId, repoId: repoId, title: title,
             outcome: outcome, criteria: criteria, priority: priority,
+            requirementId: requirementId,
             onRefreshScope: refreshScope
           )
         }
@@ -395,7 +378,8 @@ struct RequirementsWorkspaceView: View {
             onRefreshScope: refreshScope
           )
         } else {
-          contentBody(currentItems: snapshot.currentItems, boardAvailableWidth: max(0, containerWidth - 40))
+          contentBody(
+            currentItems: snapshot.currentItems, boardAvailableWidth: max(0, containerWidth - 40))
         }
       }
       .frame(maxWidth: useFullWidth ? .infinity : 960, alignment: .leading)
@@ -406,7 +390,9 @@ struct RequirementsWorkspaceView: View {
   }
 
   @ViewBuilder
-  private func contentBody(currentItems: [RequirementDisplayItem], boardAvailableWidth: CGFloat) -> some View {
+  private func contentBody(currentItems: [RequirementDisplayItem], boardAvailableWidth: CGFloat)
+    -> some View
+  {
     switch viewMode {
     case .tree:
       LazyVStack(alignment: .leading, spacing: 4) {
@@ -472,7 +458,9 @@ struct RequirementsWorkspaceView: View {
                 .foregroundStyle(theme.ink.secondary.color)
             } else {
               Button(
-                L10n.t("requirements.loadMoreProgress", "\(globalActivityStore.records.count)", "\(globalActivityStore.totalCount)")
+                L10n.t(
+                  "requirements.loadMoreProgress", "\(globalActivityStore.records.count)",
+                  "\(globalActivityStore.totalCount)")
               ) {
                 Task { await model.loadMoreGlobalActivity() }
               }
@@ -513,6 +501,7 @@ struct RequirementsWorkspaceView: View {
     return TaskDetailPaneView(
       item: activity,
       detail: currentDetail,
+      releaseRepositoryId: item.record.repositoryId,
       pendingRequests: linkedPendingRequests,
       loading: detailLoading,
       errorMessage: detailError,
@@ -583,7 +572,8 @@ struct RequirementsWorkspaceView: View {
       },
       onEditGoal: { editingRequirement = item },
       onPauseOrResume: {
-        onContinueInBot(L10n.t("requirements.pauseOrAdjustTask", "\(item.record.title)", "\(activity.taskRef)"))
+        onContinueInBot(
+          L10n.t("requirements.pauseOrAdjustTask", "\(item.record.title)", "\(activity.taskRef)"))
       },
       onCompleteWithEvidence: { refs, clearRemaining in
         guard let detail = selectedDetail, detail.requirementId == item.id else { return }
