@@ -61,7 +61,7 @@ export function sampleGitDirtyMtimes(
 ): Record<string, number> | null {
   if (!repoRoot || !existsSync(repoRoot)) return null;
   try {
-    const output = execFileSync('git', ['status', '--porcelain', '-uall'], {
+    const output = execFileSync('git', ['--no-optional-locks', 'status', '--porcelain', '-z', '-uall'], {
       cwd: repoRoot,
       timeout: 2000,
       encoding: 'utf8',
@@ -70,13 +70,15 @@ export function sampleGitDirtyMtimes(
     const hasScope = Array.isArray(allowedPaths) && allowedPaths.length > 0;
     const mtimes: Record<string, number> = {};
     let count = 0;
-    for (const rawLine of output.split('\n')) {
-      if (rawLine.length < 4) continue;
-      let relPath = rawLine.slice(3).trim();
-      const renameIdx = relPath.indexOf(' -> ');
-      if (renameIdx >= 0) relPath = relPath.slice(renameIdx + 4).trim();
-      if (relPath.startsWith('"') && relPath.endsWith('"')) {
-        relPath = relPath.slice(1, -1);
+    const entries = output.split('\0');
+    for (let i = 0; i < entries.length; i += 1) {
+      const rawEntry = entries[i];
+      if (!rawEntry || rawEntry.length < 4) continue;
+      const statusX = rawEntry[0];
+      const statusY = rawEntry[1];
+      const relPath = rawEntry.slice(3);
+      if (statusX === 'R' || statusX === 'C' || statusY === 'R' || statusY === 'C') {
+        i += 1;
       }
       if (!relPath) continue;
       if (hasScope && !allowedPaths!.some((pattern) => matchPathPattern(relPath, pattern))) {

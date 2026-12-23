@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,6 +10,7 @@ import {
   shiftBotSessionPhase,
 } from '../../src/runtime/bots/cadence-engine';
 import { getBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
+import { sampleGitDirtyMtimes } from '../../src/runtime/bots/gate-telemetry';
 import { configureRelease, observed, releaseAllows, releaseScope } from '../../src/runtime/bots/release';
 import {
   createRequirement,
@@ -203,4 +205,49 @@ test('stale bot-checkpoint refs cannot close a requirement and unknown lightweig
   expect(blocked[0]?.status).toBe('failed');
   expect(blocked[0]?.reason).toBe('BOT_VERIFIED_EVIDENCE_REQUIRED');
   expect(observed(home, repoId, 'process:lightweight:00000000-0000-0000-0000-000000000000')).toBe(false);
+});
+
+test('sampleGitDirtyMtimes handles spaces, unicode, and renames with -z porcelain output', () => {
+  const repoDir = mkdtempSync(join(tmpdir(), 'forge-git-mtimes-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    writeFileSync(join(repoDir, 'orig file.txt'), 'a');
+    execFileSync('git', ['add', '.'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: repoDir });
+    execFileSync('git', ['mv', 'orig file.txt', 'renamed 中文.txt'], { cwd: repoDir });
+    writeFileSync(join(repoDir, 'untracked 空格.txt'), 'b');
+    const mtimes = sampleGitDirtyMtimes(repoDir);
+    expect(mtimes).not.toBeNull();
+    expect(Object.hasOwn(mtimes!, 'renamed 中文.txt')).toBe(true);
+    expect(Object.hasOwn(mtimes!, 'untracked 空格.txt')).toBe(true);
+    expect(Object.hasOwn(mtimes!, 'orig file.txt')).toBe(false);
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('release checkpoint prefers selectedRequirementId when verifying evidence refs', () => {
+  configureRelease(home, { ...policy, releaseTaskIds: ['REQ-OTHER'] });
+  const runId = openBotSession(home, { repoId, botId: 'release-manager' }).run.runId;
+  reviseRequirementSemantic({ controllerHome: home }, rc, {
+    expectedRevision: 1,
+    status: 'done',
+    acceptedEvidenceRefs: ['device:mobile'],
+  });
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-OTHER', {
+    expectedRevision: 1,
+    acceptedEvidenceRefs: ['device:other-target-ok'],
+  });
+  const cp = checkpointBotSessionTurn(home, {
+    runId,
+    selectedRequirementId: 'REQ-OTHER',
+    summary: 'verify selected requirement evidence',
+    evidenceRefs: ['device:other-target-ok'],
+    artifacts: { candidate: '1.0(28)' },
+    forceShift: true,
+  });
+  expect(cp.run.activeRequirementId).toBe('REQ-OTHER');
+  expect(cp.run.activePhaseId).toBe('inventory');
 });

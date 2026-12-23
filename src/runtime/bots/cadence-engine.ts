@@ -618,9 +618,10 @@ export function checkpointBotSessionTurn(
   );
   const explicitFocusTag = normalizeFocusTag(input.focusTag);
   const effectiveFocusTag = inferredFocusTag ?? explicitFocusTag;
+  const effectiveRequirementId = selectedRequirementId ?? run.activeRequirementId;
   const verifiedEvidenceRefs =
     bot.botId === RELEASE_MANAGER
-      ? releaseEvidence(controllerHome, run.repoId, run.activeRequirementId, run.activePhaseId, evidenceRefs)
+      ? releaseEvidence(controllerHome, run.repoId, effectiveRequirementId, run.activePhaseId, evidenceRefs)
       : verifyEvidenceRefs(evidenceRefs, repoRoot).verifiedRefs;
 
   const phaseKey = currentPhase?.id ?? previousPhaseId ?? 'unphased';
