@@ -13,6 +13,7 @@ import {
 } from './store';
 import { recordBotOutcomeTelemetry } from './evolution';
 import {
+  collectPhaseEvidence,
   computeGitTurnDelta,
   evaluatePhaseExitGate,
   inferFocusTagFromPaths,
@@ -626,21 +627,10 @@ export function checkpointBotSessionTurn(
 
   const phaseKey = currentPhase?.id ?? previousPhaseId ?? 'unphased';
   const mergedArtifacts = { ...(run.phaseArtifacts?.[phaseKey] ?? {}), ...newArtifacts };
-  const phaseEvidenceRefs = Array.from(
-    new Set([
-      ...run.turns
-        .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
-        .flatMap((t) => t.evidenceRefs ?? []),
-      ...evidenceRefs,
-    ]),
-  );
+  const priorEvidence = collectPhaseEvidence(run.turns, phaseKey, run.phaseStartedAt, effectiveRequirementId);
+  const phaseEvidenceRefs = Array.from(new Set([...priorEvidence.phaseEvidenceRefs, ...evidenceRefs]));
   const phaseVerifiedEvidenceRefs = Array.from(
-    new Set([
-      ...run.turns
-        .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
-        .flatMap((t) => t.verifiedEvidenceRefs ?? []),
-      ...verifiedEvidenceRefs,
-    ]),
+    new Set([...priorEvidence.verifiedEvidenceRefs, ...verifiedEvidenceRefs]),
   );
 
   const tentativeRun: BotSessionRun = {
@@ -754,7 +744,7 @@ export function checkpointBotSessionTurn(
     summary,
     ...(effectiveFocusTag ? { focusTag: effectiveFocusTag } : {}),
     ...(inferredFocusTag ? { inferredFocusTag } : {}),
-    ...(selectedRequirementId ? { selectedRequirementId } : {}),
+    ...(effectiveRequirementId ? { selectedRequirementId: effectiveRequirementId } : {}),
     touchedTargets: effectiveTargets,
     ...(observedGitTargets.length > 0 ? { observedGitTargets } : {}),
     closedRequirementIds,
@@ -807,18 +797,15 @@ export function shiftBotSessionPhase(
   if (reason === 'manual' || bot.botId === RELEASE_MANAGER) {
     const currentPhase = resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase;
     const phaseKey = currentPhase.id;
+    const priorEvidence = collectPhaseEvidence(run.turns, phaseKey, run.phaseStartedAt, run.activeRequirementId);
     const gateEval = evaluatePhaseExitGate({
       phase: currentPhase,
       run,
       mergedArtifacts: run.phaseArtifacts?.[phaseKey] ?? {},
       effectiveTargets: [],
       newlyModifiedGitTargets: [],
-      phaseEvidenceRefs: run.turns
-        .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
-        .flatMap((t) => t.evidenceRefs ?? []),
-      verifiedEvidenceRefs: run.turns
-        .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
-        .flatMap((t) => t.verifiedEvidenceRefs ?? []),
+      phaseEvidenceRefs: priorEvidence.phaseEvidenceRefs,
+      verifiedEvidenceRefs: priorEvidence.verifiedEvidenceRefs,
     });
     if (!gateEval.passed) throw new Error(`BOT_PHASE_EXIT_GATE_BLOCKED: ${gateEval.reasons.join(' | ')}`);
   }

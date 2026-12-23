@@ -251,3 +251,56 @@ test('release checkpoint prefers selectedRequirementId when verifying evidence r
   expect(cp.run.activeRequirementId).toBe('REQ-OTHER');
   expect(cp.run.activePhaseId).toBe('inventory');
 });
+
+test('phase evidence refs do not pool across requirements in checkpoint or shift', () => {
+  upsertBotProfile(home, {
+    botId: 'evidence-bot',
+    name: 'Evidence Bot',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        {
+          id: 'verify',
+          title: 'Verify',
+          objective: 'verify requirement evidence',
+          writePolicy: 'readonly',
+          exitGate: { requireEvidenceRefs: true, requireVerifiedEvidence: true },
+        },
+        { id: 'done', title: 'Done', objective: 'done', writePolicy: 'readonly' },
+      ],
+    },
+  });
+  const runId = openBotSession(home, { repoId, botId: 'evidence-bot', requirementId: 'REQ-RC' }).run.runId;
+  const first = checkpointBotSessionTurn(home, {
+    runId,
+    summary: 'verified evidence for REQ-RC',
+    evidenceRefs: ['requirement:REQ-RC'],
+  });
+  expect(first.run.turns[0]?.selectedRequirementId).toBe('REQ-RC');
+  // Switching to REQ-OTHER without its own evidence must fail the exit gate in checkpointBotSessionTurn.
+  expect(() =>
+    checkpointBotSessionTurn(home, {
+      runId,
+      selectedRequirementId: 'REQ-OTHER',
+      summary: 'switch without evidence',
+      forceShift: true,
+    }),
+  ).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+  // Persist the requirement switch without shifting, then verify shiftBotSessionPhase also rejects pooled evidence.
+  checkpointBotSessionTurn(home, {
+    runId,
+    selectedRequirementId: 'REQ-OTHER',
+    summary: 'switch requirement only',
+  });
+  expect(() => shiftBotSessionPhase(home, { runId })).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+  // Switching back to REQ-RC retains its own verified phase evidence and passes shiftBotSessionPhase.
+  checkpointBotSessionTurn(home, {
+    runId,
+    selectedRequirementId: 'REQ-RC',
+    summary: 'return to REQ-RC',
+  });
+  const shifted = shiftBotSessionPhase(home, { runId });
+  expect(shifted.run.activePhaseId).toBe('done');
+});
+

@@ -298,3 +298,22 @@ export function evaluatePhaseExitGate(input: {
     violatedPaths: Array.from(new Set(violatedPaths)),
   };
 }
+
+export function collectPhaseEvidence(
+  turns: BotSessionRun['turns'],
+  phaseKey: string,
+  phaseStartedAt: string,
+  activeRequirementId: string | null | undefined,
+): { phaseEvidenceRefs: string[]; verifiedEvidenceRefs: string[] } {
+  const scopedReqId = activeRequirementId?.trim() || null;
+  const matchingTurns = turns.filter(
+    (t) =>
+      t.phaseId === phaseKey &&
+      t.recordedAt >= phaseStartedAt &&
+      (t.selectedRequirementId?.trim() || null) === scopedReqId,
+  );
+  return {
+    phaseEvidenceRefs: Array.from(new Set(matchingTurns.flatMap((t) => t.evidenceRefs ?? []))),
+    verifiedEvidenceRefs: Array.from(new Set(matchingTurns.flatMap((t) => t.verifiedEvidenceRefs ?? []))),
+  };
+}
