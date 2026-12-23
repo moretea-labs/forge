@@ -33,11 +33,17 @@ interface McpRuntimeState {
 }
 
 function loadMcpServiceLocalConfig(controllerHome: string): LocalBridgeMcpLocalConfig | null {
-  return readJsonFile<LocalBridgeMcpLocalConfig>(join(resolveControllerHome(controllerHome), 'mcp', 'mcp.local.json'));
+  return readJsonFile<LocalBridgeMcpLocalConfig | null>(
+    join(resolveControllerHome(controllerHome), 'mcp', 'mcp.local.json'),
+    null,
+  );
 }
 
 function loadMcpServiceRuntimeState(controllerHome: string): McpRuntimeState | null {
-  return readJsonFile<McpRuntimeState>(join(resolveControllerHome(controllerHome), 'mcp', 'mcp.runtime.json'));
+  return readJsonFile<McpRuntimeState | null>(
+    join(resolveControllerHome(controllerHome), 'mcp', 'mcp.runtime.json'),
+    null,
+  );
 }
 
 export type LocalBridgeSurfaceMode = 'standalone' | 'embedded' | 'remote' | 'disabled' | 'unknown';

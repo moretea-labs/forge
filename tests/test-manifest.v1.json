@@ -614,6 +614,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/local-bridge-surface.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/bot-control.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
