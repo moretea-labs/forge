@@ -690,4 +690,54 @@ test('exit-gate parity follow-ups: RELEASE_MANAGER openBotSession, non-manual sh
   expect(() =>
     shiftBotSessionPhase(home, { runId, reason: 'time_budget_exhausted', now: tExpired }),
   ).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+
+  // Readonly phase with stale blockedReason + time_budget_exhausted in openBotSession resets window and clears blockedReason.
+  const staleBlockedRun = readBotSessionRun(home, runId)!;
+  staleBlockedRun.activePhaseIndex = 0;
+  staleBlockedRun.activePhaseId = 'audit';
+  staleBlockedRun.phaseStartedAt = t0.toISOString();
+  staleBlockedRun.lastShiftAt = t0.toISOString();
+  staleBlockedRun.recordedMutations = [];
+  staleBlockedRun.blockedReason = 'turn_budget_exhausted';
+  writeBotSessionRun(home, staleBlockedRun);
+  const resetOpened = openBotSession(home, {
+    repoId,
+    botId: 'nonmanual-shift-parity-bot',
+    runId,
+    now: tExpired,
+  });
+  expect(resetOpened.autoShifted).toBe(false);
+  expect(resetOpened.run.activePhaseId).toBe('audit');
+  expect(resetOpened.run.phaseStartedAt).toBe(tExpired.toISOString());
+  expect(resetOpened.run.lastShiftAt).toBe(tExpired.toISOString());
+  expect(resetOpened.run.blockedReason).toBeNull();
+
+  // Requirement switch in openBotSession resets phase 0, clears stale blockedReason, and updates updatedAt.
+  const staleSwitchRun = readBotSessionRun(home, runId)!;
+  staleSwitchRun.activeRequirementId = 'REQ-OLD-OUT-OF-SCOPE';
+  staleSwitchRun.activePhaseIndex = 1;
+  staleSwitchRun.activePhaseId = 'implement';
+  staleSwitchRun.phaseTurns = 1;
+  staleSwitchRun.phaseStartedAt = t0.toISOString();
+  staleSwitchRun.blockedReason = 'turn_budget_exhausted';
+  staleSwitchRun.allowedPaths = ['src/old.ts'];
+  staleSwitchRun.phaseArtifacts = { implement: { changeSummary: 'old' } };
+  writeBotSessionRun(home, staleSwitchRun);
+  const switchedOpened = openBotSession(home, {
+    repoId,
+    botId: 'nonmanual-shift-parity-bot',
+    runId,
+    requirementId: rc,
+    now: t1,
+  });
+  expect(switchedOpened.autoShifted).toBe(false);
+  expect(switchedOpened.run.activeRequirementId).toBe(rc);
+  expect(switchedOpened.run.activePhaseIndex).toBe(0);
+  expect(switchedOpened.run.activePhaseId).toBe('audit');
+  expect(switchedOpened.run.phaseTurns).toBe(0);
+  expect(switchedOpened.run.phaseStartedAt).toBe(t1.toISOString());
+  expect(switchedOpened.run.updatedAt).toBe(t1.toISOString());
+  expect(switchedOpened.run.allowedPaths).toEqual([]);
+  expect(switchedOpened.run.phaseArtifacts).toEqual({});
+  expect(switchedOpened.run.blockedReason).toBeNull();
 });

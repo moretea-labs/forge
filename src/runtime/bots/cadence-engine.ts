@@ -333,12 +333,12 @@ export function openBotSession(
     !releaseAllows(controllerHome, run.repoId, run.activeRequirementId)
   ) {
     run.activeRequirementId = requestedReqId;
-    run.allowedPaths = [];
-    run.phaseArtifacts = {};
+    run.allowedPaths = []; run.phaseArtifacts = {};
     run.activePhaseIndex = 0;
     run.activePhaseId = bot.cadencePolicy?.phases[0]?.id ?? null;
-    run.phaseStartedAt = nowIso;
+    run.phaseStartedAt = run.updatedAt = nowIso;
     run.phaseTurns = 0;
+    run.blockedReason = null;
     writeBotSessionRun(controllerHome, run);
   }
   let autoShifted = false;
@@ -360,9 +360,8 @@ export function openBotSession(
           ...collectPhaseEvidence(run.turns, currentPhase.id, run.phaseStartedAt, run.activeRequirementId),
         }).passed;
       if (isTimeOnlyShift && currentPhase.writePolicy === 'readonly' && gateFailed && recordedMutationPaths.length === 0) {
-        run.phaseStartedAt = nowIso;
-        run.lastShiftAt = nowIso;
-        run.updatedAt = nowIso;
+        run.phaseStartedAt = run.lastShiftAt = run.updatedAt = nowIso;
+        run.blockedReason = null;
         writeBotSessionRun(controllerHome, run);
       } else if (
         (currentPhase.writePolicy === 'scoped' || recordedMutationPaths.length > 0 || bot.botId === RELEASE_MANAGER) &&
