@@ -1,5 +1,6 @@
 import { AssistantPluginError } from '../errors';
 import { buildAscExtraWriteRequest } from '../app-store-connect-release-extras';
+import { buildAscGrowthWriteRequest } from './growth-requests';
 import {
   type AppStoreConnectPluginConfig,
   apiRequest,
@@ -621,6 +622,8 @@ export function additionalAscWriteRequest(
   }
   const extraWrite = buildAscExtraWriteRequest(actionId, args);
   if (extraWrite) return extraWrite;
+  const growthWrite = buildAscGrowthWriteRequest(actionId, args, config);
+  if (growthWrite) return growthWrite;
   if (actionId === 'update_app_store_review_detail') {
     const id = requiredArg(args, 'review_detail_id');
     const fields: Record<string, string> = {

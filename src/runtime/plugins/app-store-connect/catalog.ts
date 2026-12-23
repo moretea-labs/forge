@@ -851,4 +851,19 @@ export const additionalAscReads: AscReadSpec[] = [
     path: '/v1/apps/:app_id/appEvents',
     required: [],
   },
+  {
+    id: 'list_in_app_event_localizations',
+    title: 'List in-app event localizations',
+    scope: 'appstoreconnect.analytics.read',
+    path: '/v1/appEvents/:app_event_id/localizations',
+    required: ['app_event_id'],
+  },
+  {
+    id: 'list_promoted_purchases',
+    title: 'List promoted in-app purchases and subscriptions',
+    scope: 'appstoreconnect.commerce.read',
+    path: '/v1/apps/:app_id/promotedPurchases',
+    required: [],
+    fixedQuery: { include: 'inAppPurchaseV2,subscription' },
+  },
 ];
