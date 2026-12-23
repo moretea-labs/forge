@@ -9,7 +9,7 @@ import {
   openBotSession,
   shiftBotSessionPhase,
 } from '../../src/runtime/bots/cadence-engine';
-import { getBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
+import { getBotRepoPolicy, readBotSessionRun, upsertBotProfile, writeBotSessionRun } from '../../src/runtime/bots/store';
 import { sampleGitDirtyMtimes } from '../../src/runtime/bots/gate-telemetry';
 import { configureRelease, observed, releaseAllows, releaseScope } from '../../src/runtime/bots/release';
 import {
@@ -422,5 +422,90 @@ test('openBotSession auto-shift evaluates collectPhaseEvidence scoped to activeR
   });
   expect(shifted.autoShifted).toBe(true);
   expect(shifted.run.activePhaseId).toBe('done');
+});
+
+test('openBotSession auto-shift and manual shift enforce recordedMutationPaths and denyPathPatterns', () => {
+  upsertBotProfile(home, {
+    botId: 'mutation-gate-bot',
+    name: 'Mutation Gate Bot',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        {
+          id: 'audit',
+          title: 'Audit',
+          objective: 'readonly audit',
+          writePolicy: 'readonly',
+          maxMinutes: 1,
+        },
+        {
+          id: 'implement',
+          title: 'Implement',
+          objective: 'scoped implement',
+          writePolicy: 'scoped',
+          maxMinutes: 1,
+          exitGate: { denyPathPatterns: ['secrets/**'] },
+        },
+        { id: 'done', title: 'Done', objective: 'done', writePolicy: 'readonly' },
+      ],
+    },
+  });
+  const t0 = new Date('2026-12-23T11:00:00.000Z');
+  const t1 = new Date('2026-12-23T11:00:10.000Z');
+  const tExpired = new Date('2026-12-23T11:05:00.000Z');
+  const runId = openBotSession(home, {
+    repoId,
+    botId: 'mutation-gate-bot',
+    requirementId: 'REQ-MUT',
+    now: t0,
+  }).run.runId;
+
+  // Inject a recorded mutation in the readonly phase (even without exitGate defined).
+  const runWithReadonlyMutation = readBotSessionRun(home, runId)!;
+  runWithReadonlyMutation.recordedMutations = [
+    { path: 'src/index.ts', recordedAt: t1.toISOString(), source: 'direct_edit' },
+  ];
+  writeBotSessionRun(home, runWithReadonlyMutation);
+
+  // Manual shift must block with READONLY_PHASE_MUTATION.
+  expect(() =>
+    shiftBotSessionPhase(home, { runId, reason: 'manual', now: t1 }),
+  ).toThrow(/READONLY_PHASE_MUTATION/);
+
+  // Expired openBotSession must block instead of auto-shifting OR resetting phaseStartedAt.
+  const blockedReadonly = openBotSession(home, {
+    repoId,
+    botId: 'mutation-gate-bot',
+    now: tExpired,
+  });
+  expect(blockedReadonly.autoShifted).toBe(false);
+  expect(blockedReadonly.run.activePhaseId).toBe('audit');
+  expect(blockedReadonly.run.blockedReason).toBe('time_budget_exhausted');
+  expect(blockedReadonly.run.phaseStartedAt).toBe(t0.toISOString());
+
+  // Move to scoped phase with denyPathPatterns and record a denied mutation.
+  const scopedRun = readBotSessionRun(home, runId)!;
+  scopedRun.activePhaseIndex = 1;
+  scopedRun.activePhaseId = 'implement';
+  scopedRun.phaseStartedAt = t1.toISOString();
+  scopedRun.blockedReason = null;
+  scopedRun.recordedMutations = [
+    { path: 'secrets/api.key', recordedAt: new Date('2026-12-23T11:00:20.000Z').toISOString(), source: 'direct_edit' },
+  ];
+  writeBotSessionRun(home, scopedRun);
+
+  expect(() =>
+    shiftBotSessionPhase(home, { runId, reason: 'manual', now: new Date('2026-12-23T11:00:30.000Z') }),
+  ).toThrow(/DENIED_PATH_MUTATION/);
+
+  const blockedDenied = openBotSession(home, {
+    repoId,
+    botId: 'mutation-gate-bot',
+    now: tExpired,
+  });
+  expect(blockedDenied.autoShifted).toBe(false);
+  expect(blockedDenied.run.activePhaseId).toBe('implement');
+  expect(blockedDenied.run.blockedReason).toBe('time_budget_exhausted');
 });
 
