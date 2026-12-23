@@ -222,7 +222,16 @@ function compactBotDirective(value: unknown): Record<string, unknown> | undefine
     : undefined;
   return {
     phaseId: dir.phaseId,
-    ...(dir.release ? { release: dir.release, objective: dir.objective } : {}),
+    ...(dir.release
+      ? {
+          release: dir.release,
+          ...(typeof dir.objective === 'string'
+            ? { objective: excerptUtf8HeadTail(dir.objective, 600) }
+            : dir.objective !== undefined
+              ? { objective: dir.objective }
+              : {}),
+        }
+      : {}),
     ...(typeof dir.phaseIndex === 'number' ? { phaseIndex: dir.phaseIndex } : {}),
     ...(typeof dir.phaseCount === 'number' ? { phaseCount: dir.phaseCount } : {}),
     ...(typeof dir.title === 'string' ? { title: dir.title } : {}),
@@ -339,10 +348,14 @@ function shrinkBotRunSlicesToBudget(
   projection: Record<string, unknown>,
   effectiveBudget: number,
 ): string | undefined {
+  const candidate: Record<string, unknown> = { ...projection };
+  const tryEncode = (): string | undefined => {
+    if (Object.keys(candidate).length === 0) return undefined;
+    const encoded = JSON.stringify({ ...baseSummary, ...candidate });
+    return Buffer.byteLength(encoded, 'utf8') <= effectiveBudget ? encoded : undefined;
+  };
   const hasRuns = Array.isArray(projection.runs);
   const hasActiveRuns = Array.isArray(projection.activeRuns);
-  if (!hasRuns && !hasActiveRuns) return undefined;
-  const candidate: Record<string, unknown> = { ...projection };
   let runs = hasRuns ? [...(projection.runs as unknown[])] : [];
   let activeRuns = hasActiveRuns ? [...(projection.activeRuns as unknown[])] : [];
   while (runs.length > 0 || activeRuns.length > 0) {
@@ -359,10 +372,31 @@ function shrinkBotRunSlicesToBudget(
       if (activeRuns.length > 0) candidate.activeRuns = activeRuns;
       else delete candidate.activeRuns;
     }
-    if (Object.keys(candidate).length === 0) break;
-    const encoded = JSON.stringify({ ...baseSummary, ...candidate });
-    if (Buffer.byteLength(encoded, 'utf8') <= effectiveBudget) {
-      return encoded;
+    const encoded = tryEncode();
+    if (encoded) return encoded;
+  }
+  // Progressively shed secondary metadata so single-directive / bot payloads survive tight budgets.
+  for (const key of ['warnings', 'reasons', 'bot', 'activePhase', 'nextPhase']) {
+    if (!(key in candidate)) continue;
+    delete candidate[key];
+    const encoded = tryEncode();
+    if (encoded) return encoded;
+  }
+  if (typeof candidate.directive === 'string') {
+    candidate.directive = excerptUtf8HeadTail(candidate.directive, 400);
+    const encoded = tryEncode();
+    if (encoded) return encoded;
+  } else {
+    const dir = asRecord(candidate.directive);
+    if (dir) {
+      const nextDir: Record<string, unknown> = { ...dir };
+      for (const key of ['allowedPaths', 'missingArtifactKeys', 'objective', 'release', 'blockedReason', 'title']) {
+        if (!(key in nextDir)) continue;
+        delete nextDir[key];
+        candidate.directive = nextDir;
+        const encoded = tryEncode();
+        if (encoded) return encoded;
+      }
     }
   }
   return undefined;

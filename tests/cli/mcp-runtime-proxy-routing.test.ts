@@ -425,6 +425,58 @@ describe('MCP text-channel response budget', () => {
     expect(shrunkActiveRuns.length).toBeLessThan(10);
   });
 
+  test('bounds oversized dir.objective inside compactBotDirective when text mirror truncates', () => {
+    const payload = {
+      repoId: 'repo-test',
+      directive: {
+        phaseId: 'verify',
+        writePolicy: 'open',
+        activeRequirementId: 'req_forge_migrated_gh_300',
+        release: { version: '1.0.0', mode: 'verify' },
+        objective: 'O'.repeat(4000),
+      },
+      padding: 'x'.repeat(20 * 1024),
+    };
+    const mirrorText = budgetMcpTextMirror(JSON.stringify(payload), payload);
+    const mirror = JSON.parse(mirrorText) as Record<string, unknown>;
+    expect(mirror.truncatedTextChannel).toBe(true);
+    const dir = mirror.directive as Record<string, unknown>;
+    expect(dir.phaseId).toBe('verify');
+    expect(dir.activeRequirementId).toBe('req_forge_migrated_gh_300');
+    expect(typeof dir.objective).toBe('string');
+    expect(Buffer.byteLength(dir.objective as string, 'utf8')).toBeLessThanOrEqual(600);
+    expect(dir.objective as string).toContain('truncated');
+  });
+
+  test('progressively shrinks single-directive bot.control projection when runs and activeRuns are absent', () => {
+    const payload = {
+      repoId: 'repo-test',
+      directive: {
+        phaseId: 'implement',
+        writePolicy: 'scoped',
+        activeRequirementId: 'req_forge_migrated_gh_300',
+        title: 'T'.repeat(200),
+        blockedReason: 'B'.repeat(200),
+        release: { version: '1.0.0', notes: 'N'.repeat(400) },
+        objective: 'O'.repeat(600),
+        allowedPaths: Array.from({ length: 12 }, (_, i) => `adapters/mcp/file-${i}-${'p'.repeat(40)}.ts`),
+        missingArtifactKeys: Array.from({ length: 12 }, (_, i) => `artifact_${i}_${'a'.repeat(30)}`),
+      },
+      warnings: Array.from({ length: 12 }, (_, i) => `warning_${i}_${'w'.repeat(60)}`),
+      reasons: Array.from({ length: 12 }, (_, i) => `reason_${i}_${'r'.repeat(60)}`),
+      padding: 'x'.repeat(20 * 1024),
+    };
+    const budget = 1400;
+    const mirrorText = budgetMcpTextMirror(JSON.stringify(payload), payload, false, budget);
+    expect(Buffer.byteLength(mirrorText, 'utf8')).toBeLessThanOrEqual(budget);
+    const mirror = JSON.parse(mirrorText) as Record<string, unknown>;
+    expect(mirror.truncatedTextChannel).toBe(true);
+    const dir = mirror.directive as Record<string, unknown>;
+    expect(dir.phaseId).toBe('implement');
+    expect(dir.writePolicy).toBe('scoped');
+    expect(dir.activeRequirementId).toBe('req_forge_migrated_gh_300');
+  });
+
   test('keeps small successful mirrors and oversized error mirrors complete', () => {
     const small = { repoId: 'repo-test', status: 'ok' };
     expect(budgetMcpTextMirror(JSON.stringify(small), small)).toBe(JSON.stringify(small));
