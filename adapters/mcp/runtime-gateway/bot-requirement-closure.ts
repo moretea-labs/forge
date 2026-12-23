@@ -63,9 +63,12 @@ export function syncBotClosedRequirementsToAuthority(
       const when = input.recordedAt ? ` 于 ${input.recordedAt}` : '';
       const progressSummary =
         `[由 Bot ${input.botId} (${input.runId})${when} 通过统一关单权威关闭] ${input.summary.trim()}`.slice(0, 1200);
-      const combinedEvidence = Array.from(new Set([...(existing.value.acceptedEvidenceRefs ?? []), ...mergedEvidence]));
+      const existingAccepted = existing.value.acceptedEvidenceRefs ?? [];
+      const combinedEvidence = Array.from(new Set([...existingAccepted, ...mergedEvidence]));
       const acceptedEvidenceRefs = combinedEvidence.filter(
-        (ref) => existing.value.acceptedEvidenceRefs?.includes(ref) || (!!repo && observed(controllerHome, repo, ref)),
+        (ref) =>
+          (existingAccepted.includes(ref) && !ref.startsWith('bot-checkpoint:')) ||
+          (!!repo && observed(controllerHome, repo, ref)),
       );
       if (!acceptedEvidenceRefs.length) throw new Error('BOT_VERIFIED_EVIDENCE_REQUIRED');
       const revised = reviseRequirementSemantic({ controllerHome }, requirementId, {

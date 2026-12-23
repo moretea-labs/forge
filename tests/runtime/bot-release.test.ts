@@ -9,7 +9,7 @@ import {
   shiftBotSessionPhase,
 } from '../../src/runtime/bots/cadence-engine';
 import { getBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
-import { configureRelease, releaseAllows, releaseScope } from '../../src/runtime/bots/release';
+import { configureRelease, observed, releaseAllows, releaseScope } from '../../src/runtime/bots/release';
 import {
   createRequirement,
   readRequirement,
@@ -185,4 +185,22 @@ test('release acceptance rejects unobserved results and rechecks after regressio
   expect(advance('blockers', 'device:observed')).toBe('package');
   expect(advance('package', 'archive:inspected')).toBe('ready');
   expect(() => advance('verdict', 'archive:inspected')).toThrow('PHASE_ORDER');
+});
+
+test('stale bot-checkpoint refs cannot close a requirement and unknown lightweight handles fail observed()', () => {
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-BUG', {
+    expectedRevision: 1,
+    acceptedEvidenceRefs: ['bot-checkpoint:run:1'],
+  });
+  const blocked = syncBotClosedRequirementsToAuthority(home, {
+    repoId,
+    requirementIds: ['REQ-BUG'],
+    botId: 'main',
+    runId: 'run-stale',
+    summary: 'attempt close with stale checkpoint ref',
+    evidenceRefs: ['process:lightweight:00000000-0000-0000-0000-000000000000'],
+  });
+  expect(blocked[0]?.status).toBe('failed');
+  expect(blocked[0]?.reason).toBe('BOT_VERIFIED_EVIDENCE_REQUIRED');
+  expect(observed(home, repoId, 'process:lightweight:00000000-0000-0000-0000-000000000000')).toBe(false);
 });

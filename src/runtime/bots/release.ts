@@ -5,14 +5,18 @@ import type { BotRepoPolicy } from './types';
 import { resolveRepoRootForBotRun, verifyEvidenceRefs } from './gate-telemetry';
 import { getExecutionJob } from '../execution/jobs/store';
 import { getProcessRecord } from '../execution/process-runtime/store';
+import { getLightweightProcessHandle, isLightweightProcessId } from '../execution/process-runtime/lightweight-managed';
 
 export function observed(home: string, repo: string, ref: string) {
-  const match = /^(commit|job|process):([a-zA-Z0-9_-]+)$/.exec(ref);
+  const match = /^(commit|job|process):([a-zA-Z0-9_:-]+)$/.exec(ref);
   if (!match) return false;
   const [, kind, id] = match;
   try {
     if (kind === 'job') return getExecutionJob(home, repo, id!).status === 'succeeded';
-    if (kind === 'process') return getProcessRecord(home, repo, id!)?.status === 'succeeded';
+    if (kind === 'process') {
+      if (isLightweightProcessId(id!)) return getLightweightProcessHandle(home, repo, id!)?.status === 'succeeded';
+      return getProcessRecord(home, repo, id!)?.status === 'succeeded';
+    }
     const root = resolveRepoRootForBotRun(home, repo);
     return !!root && /^[a-f0-9]{7,40}$/i.test(id!) && verifyEvidenceRefs([ref], root).verifiedRefs.length > 0;
   } catch {
