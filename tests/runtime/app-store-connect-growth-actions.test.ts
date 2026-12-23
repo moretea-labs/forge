@@ -223,7 +223,12 @@ describe('App Store Connect growth actions (introductory offers, promoted purcha
     const repoRoot = createRoot();
     const controllerHome = join(repoRoot, '.controller');
     await executeAppStoreConnectPluginAction(
-      actionInput(repoRoot, 'configure', { enabled: true, provider: 'mock', default_app_id: '6771288893' }, controllerHome),
+      actionInput(
+        repoRoot,
+        'configure',
+        { enabled: true, provider: 'mock', default_app_id: '6771288893' },
+        controllerHome,
+      ),
     );
 
     await expect(

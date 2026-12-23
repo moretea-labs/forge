@@ -839,11 +839,9 @@ export function additionalAscWriteRequest(
       .map((item) => (typeof item === 'string' ? item.trim() : ''))
       .filter((item) => item.length > 0);
     if (keywords.length !== rawKeywords.length) {
-      throw new AssistantPluginError(
-        'PLUGIN_ACTION_ARGUMENT_INVALID',
-        'Each keyword must be a non-empty string.',
-        { retryable: false },
-      );
+      throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Each keyword must be a non-empty string.', {
+        retryable: false,
+      });
     }
     return {
       method: actionId === 'add_custom_product_page_search_keywords' ? 'POST' : 'DELETE',
