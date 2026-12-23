@@ -6,9 +6,7 @@ export const MCP_TEXT_MIRROR_BUDGET_BYTES = 16 * 1024;
 const MCP_TEXT_MIRROR_REFRESH_HEADROOM_BYTES = 1536;
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 function sliceUtf8Head(text: string, maxBytes: number): string {
@@ -224,6 +222,7 @@ function compactBotDirective(value: unknown): Record<string, unknown> | undefine
     : undefined;
   return {
     phaseId: dir.phaseId,
+    ...(dir.release ? { release: dir.release, objective: dir.objective } : {}),
     ...(typeof dir.phaseIndex === 'number' ? { phaseIndex: dir.phaseIndex } : {}),
     ...(typeof dir.phaseCount === 'number' ? { phaseCount: dir.phaseCount } : {}),
     ...(typeof dir.title === 'string' ? { title: dir.title } : {}),
@@ -245,9 +244,7 @@ function compactBotDirective(value: unknown): Record<string, unknown> | undefine
   };
 }
 
-function compactBotControlProjection(
-  structuredContent: Record<string, unknown>,
-): Record<string, unknown> | undefined {
+function compactBotControlProjection(structuredContent: Record<string, unknown>): Record<string, unknown> | undefined {
   const projection: Record<string, unknown> = {};
   if (Array.isArray(structuredContent.runs)) {
     const runs = structuredContent.runs

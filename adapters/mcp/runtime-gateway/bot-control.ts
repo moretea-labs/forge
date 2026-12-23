@@ -1,3 +1,4 @@
+import { configureRelease, RELEASE_MANAGER, releaseScope } from '../../../src/runtime/bots/release';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { evaluateBotWriteGuard } from '../../../src/runtime/bots';
 import { classifyRepositoryCommand } from '../../../src/core/repository-command/classification';
@@ -22,7 +23,6 @@ import {
   resolveBoundWorkflowSummary,
   rollbackBotProfile,
   setBotGovernance,
-  setBotRepoPolicy,
   shiftBotSessionPhase,
   spawnSpecialist,
   upsertBotProfile,
@@ -35,10 +35,7 @@ import {
 } from '../../../src/runtime/bots';
 import { result } from './result-adapter';
 import { tryAutoBroadcastBotOutcome, type AutoBroadcastStatus } from './bot-broadcast';
-import {
-  syncBotClosedRequirementsToAuthority,
-  type BotRequirementClosureReceipt,
-} from './bot-requirement-closure';
+import { syncBotClosedRequirementsToAuthority, type BotRequirementClosureReceipt } from './bot-requirement-closure';
 
 const MAX_BOUND_MCP_SESSIONS = 512;
 const mcpSessionBotRuns = new Map<string, Map<string, string>>();
@@ -106,7 +103,9 @@ export function resolveRepoBotGovernanceContext(
   const cleanRepoId = repoId.trim();
   if (!cleanRepoId) return undefined;
   const policy = getBotRepoPolicy(controllerHome, cleanRepoId);
-  if (!policy || policy.enforcementMode === 'off') return undefined;
+  if (!policy || (policy.enforcementMode === 'off' && !policy.releaseRequirementId)) return undefined;
+  const scope = releaseScope(controllerHome, cleanRepoId);
+  const defaultBotId = scope?.mode === 'release' ? RELEASE_MANAGER : policy.defaultBotId;
   let boundRunId: string | null = resolveMcpSessionBotRunId(sessionId, cleanRepoId) ?? null;
   if (boundRunId) {
     const activeBoundRunId = boundRunId;
@@ -122,21 +121,17 @@ export function resolveRepoBotGovernanceContext(
     }
   }
   const boundBots = listBotProfiles(controllerHome, { includeArchived: false })
-    .filter(
-      (bot) =>
-        bot.defaultRepoId === cleanRepoId || Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)),
-    )
+    .filter((bot) => bot.defaultRepoId === cleanRepoId || Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)))
     .map((bot) => bot.botId);
-  const suggestedBotIds = Array.from(
-    new Set([...(policy.defaultBotId ? [policy.defaultBotId] : []), ...boundBots]),
-  );
+  const suggestedBotIds = Array.from(new Set([...(defaultBotId ? [defaultBotId] : []), ...boundBots]));
   return {
     enforcementMode: policy.enforcementMode,
-    ...(policy.defaultBotId ? { defaultBotId: policy.defaultBotId } : {}),
+    ...(defaultBotId ? { defaultBotId } : {}),
     boundRunId,
     suggestedBotIds,
-    guidance:
-      policy.enforcementMode === 'strict'
+    guidance: scope
+      ? scope.guidance + (scope.mode === 'release' ? ' 使用 release-manager 负责验收。' : '')
+      : policy.enforcementMode === 'strict'
         ? `Repository ${cleanRepoId} enforces specialist workflow governance (strict). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") before mutating files or running write commands; this MCP session will auto-bind.`
         : `Repository ${cleanRepoId} recommends specialist workflow governance (advisory). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") to bind this MCP session.`,
   };
@@ -422,6 +417,7 @@ export function executeBotControlAction(
     let requirementClosureStatus: BotRequirementClosureReceipt[] | undefined;
     if (closedRequirementIds && closedRequirementIds.length > 0) {
       requirementClosureStatus = syncBotClosedRequirementsToAuthority(controllerHome, {
+        repoId: checkpointed.run.repoId,
         requirementIds: closedRequirementIds,
         botId: checkpointed.run.botId,
         runId,
@@ -430,18 +426,17 @@ export function executeBotControlAction(
         recordedAt: latestTurn?.recordedAt,
       });
     }
+    const closed = requirementClosureStatus?.filter((r) => r.status === 'closed').map((r) => r.requirementId) ?? [];
     const hasAuditFindings = Boolean(
-      artifacts?.discoveredIssues?.trim() ||
-        artifacts?.auditScope?.trim() ||
-        (closedRequirementIds && closedRequirementIds.length > 0),
+      artifacts?.discoveredIssues?.trim() || artifacts?.auditScope?.trim() || closed.length > 0,
     );
     let broadcastStatus: AutoBroadcastStatus = { status: 'skipped', reason: 'NO_AUDIT_OR_CLOSURE_PAYLOAD' };
     if (hasAuditFindings) {
       const parts = [summary];
       if (artifacts?.discoveredIssues?.trim()) parts.push(`发现: ${artifacts.discoveredIssues.trim()}`);
       if (artifacts?.auditScope?.trim()) parts.push(`范围: ${artifacts.auditScope.trim()}`);
-      if (closedRequirementIds && closedRequirementIds.length > 0) {
-        parts.push(`关闭需求: ${closedRequirementIds.join(', ')}`);
+      if (closed.length) {
+        parts.push(`关闭需求: ${closed.join(', ')}`);
       }
       broadcastStatus = tryAutoBroadcastBotOutcome(controllerHome, {
         repoId: checkpointed.run.repoId,
@@ -484,9 +479,7 @@ export function executeBotControlAction(
     const runId = requiredString(input, 'run_id');
     const rawOutcome = optionalString(input, 'outcome');
     const outcome =
-      rawOutcome === 'clean' || rawOutcome === 'failed' || rawOutcome === 'cancelled'
-        ? rawOutcome
-        : undefined;
+      rawOutcome === 'clean' || rawOutcome === 'failed' || rawOutcome === 'cancelled' ? rawOutcome : undefined;
     const completed = completeBotSessionRun(controllerHome, {
       runId,
       summary: optionalString(input, 'summary'),
@@ -586,7 +579,12 @@ export function executeBotControlAction(
 
   if (action === 'get_repo_policy') {
     const repoId = requiredString(input, 'repo_id');
-    return result({ repoId, policy: getBotRepoPolicy(controllerHome, repoId) });
+    return result({
+      repoId,
+      supportsRelease: true,
+      policy: getBotRepoPolicy(controllerHome, repoId),
+      release: releaseScope(controllerHome, repoId),
+    });
   }
 
   if (action === 'set_repo_policy') {
@@ -598,13 +596,21 @@ export function executeBotControlAction(
         : typeof input.default_bot_id === 'string'
           ? input.default_bot_id
           : undefined;
-    const policy = setBotRepoPolicy(controllerHome, {
+    const policy = configureRelease(controllerHome, {
+      releaseRequirementId:
+        input.release_requirement_id === null ? null : optionalString(input, 'release_requirement_id'),
+      expectedReleaseRequirementId:
+        input.expected_release_requirement_id === null
+          ? null
+          : optionalString(input, 'expected_release_requirement_id'),
+      releaseTaskIds: Array.isArray(input.release_task_ids) ? (input.release_task_ids as string[]) : undefined,
+      releaseBugIds: Array.isArray(input.release_bug_ids) ? (input.release_bug_ids as string[]) : undefined,
       repoId,
       enforcementMode,
       defaultBotId,
       now: optionalDate(input.now),
     });
-    return result({ policy });
+    return result({ supportsRelease: true, policy, release: releaseScope(controllerHome, repoId) });
   }
 
   return result(
@@ -644,10 +650,7 @@ function resolveEffectiveBotRunId(
   }
 }
 
-export function attachBotGovernanceAdvisory(
-  execution: CallToolResult,
-  advisoryWarnings?: string[],
-): CallToolResult {
+export function attachBotGovernanceAdvisory(execution: CallToolResult, advisoryWarnings?: string[]): CallToolResult {
   if (!advisoryWarnings || advisoryWarnings.length === 0 || execution.isError) return execution;
   const structured = execution.structuredContent;
   if (!structured || typeof structured !== 'object' || Array.isArray(structured)) return execution;
@@ -675,10 +678,7 @@ export function guardBotDirectEditApply(
   args: Record<string, unknown>,
   input: Record<string, unknown>,
 ): BotGuardOutcome {
-  const repoId =
-    (typeof args.repo_id === 'string' && args.repo_id.trim()) ||
-    ctx.repoId?.trim() ||
-    undefined;
+  const repoId = (typeof args.repo_id === 'string' && args.repo_id.trim()) || ctx.repoId?.trim() || undefined;
   const explicitBotRunId = typeof input.bot_run_id === 'string' ? input.bot_run_id.trim() : '';
   const botRunId = resolveEffectiveBotRunId(ctx, explicitBotRunId, repoId);
   const opPaths = Array.isArray(input.operations)
@@ -736,14 +736,14 @@ export function guardBotExecuteCommand(
   args: Record<string, unknown>,
 ): BotGuardOutcome {
   if (args.dry_run === true) return {};
-  const repoId =
-    (typeof args.repo_id === 'string' && args.repo_id.trim()) ||
-    ctx.repoId?.trim() ||
-    undefined;
+  const repoId = (typeof args.repo_id === 'string' && args.repo_id.trim()) || ctx.repoId?.trim() || undefined;
   const explicitBotRunId = typeof args.bot_run_id === 'string' ? args.bot_run_id.trim() : '';
   const botRunId = resolveEffectiveBotRunId(ctx, explicitBotRunId, repoId);
   const mutationPaths = Array.isArray(args.mutation_paths)
-    ? args.mutation_paths.map(String).map((p) => p.trim()).filter(Boolean)
+    ? args.mutation_paths
+        .map(String)
+        .map((p) => p.trim())
+        .filter(Boolean)
     : [];
   const rawCmd =
     args.command !== undefined

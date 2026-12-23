@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { listAllProjectIdentities } from '../control-plane/workspace/workspace-store';
+import { releaseAllows, releaseScope } from '../bots/release';
 import { listRepositories } from '../repositories/registry';
 import {
   canonicalExactDispatchWorkAuthority,
@@ -75,10 +76,7 @@ export interface DispatchLease {
 }
 
 export type DispatchPromptCode = 'continue_project_handoff' | 'start_project';
-export type DispatchCheckpointSummaryCode =
-  | 'lease_released_waiting_takeover'
-  | 'lease_released'
-  | 'stage_completed';
+export type DispatchCheckpointSummaryCode = 'lease_released_waiting_takeover' | 'lease_released' | 'stage_completed';
 
 export interface DispatchAssignment {
   leaseId: string;
@@ -967,6 +965,18 @@ export class ForgeExecutorDispatcher {
     const assignments: DispatchAssignment[] = [];
     for (const project of assignableProjects) {
       if (leasedProjectIds.has(project.id)) continue;
+      const release =
+        this.controllerHome && project.repositoryId
+          ? releaseScope(this.controllerHome, project.repositoryId)
+          : undefined;
+      if (
+        release &&
+        this.controllerHome &&
+        (authorizedWork
+          ? !releaseAllows(this.controllerHome, project.repositoryId, authorizedWork.work.requirement.id)
+          : release.mode !== 'release')
+      )
+        continue;
       if (authorizedWork && (authorizedWork.executorId !== executorId || authorizedWork.work?.projectId !== project.id))
         continue;
       const available = eligibleWorkers
@@ -1025,7 +1035,7 @@ export class ForgeExecutorDispatcher {
         projectName: project.name,
         accountId: worker.accountId,
         authUserIndex: worker.authUserIndex,
-        ...(exactWork
+        ...(exactWork || release
           ? {}
           : {
               promptCode: (checkpoint?.summary ? 'continue_project_handoff' : 'start_project') as DispatchPromptCode,
@@ -1036,7 +1046,11 @@ export class ForgeExecutorDispatcher {
                 ...(checkpoint?.releaseReason ? { releaseReason: checkpoint.releaseReason } : {}),
               },
             }),
-        prompt: exactWork?.prompt ?? buildAssignmentPrompt(project, checkpoint),
+        prompt:
+          exactWork?.prompt ??
+          (release
+            ? `通过 Forge 继续 ${project.name.slice(0, 80)}。使用 release-manager，读取最新原生需求。${release.guidance}`
+            : buildAssignmentPrompt(project, checkpoint)),
         ...(exactWork ? { exactWork: exactWork.work } : {}),
         requireForge: true,
         forgeConnectorName: lease.forgeConnectorName,

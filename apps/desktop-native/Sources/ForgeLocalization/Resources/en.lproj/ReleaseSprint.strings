@@ -1,0 +1,10 @@
+"start" = "Start release sprint";
+"stop" = "Resume development";
+"development" = "Specialists · Development";
+"release" = "Release verification";
+"maintenance" = "Ready for release · Maintenance";
+"blocked" = "Release blocked";
+"bound" = "Release target";
+"confirmStart" = "Use this requirement as the release target? Specialists will focus on acceptance and fixes. Nothing will be published.";
+"confirmStop" = "End the scope freeze and resume development?";
+"failed" = "Could not verify release mode.";

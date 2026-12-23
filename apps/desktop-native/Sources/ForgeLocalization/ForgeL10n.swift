@@ -62,9 +62,9 @@ private struct ForgeLocaleIdKey: EnvironmentKey {
   static let defaultValue: String = L10n.activeBundleCode
 }
 
-public extension EnvironmentValues {
+extension EnvironmentValues {
   /// Propagates live language changes across SwiftUI views without resetting `@State`.
-  var forgeLocaleId: String {
+  public var forgeLocaleId: String {
     get { self[ForgeLocaleIdKey.self] }
     set { self[ForgeLocaleIdKey.self] = newValue }
   }
@@ -130,7 +130,9 @@ public enum L10n {
 
   /// Looks up a localized string for `key` and returns `nil` when no matching entry exists
   /// in either the requested language or the English (`en`) fallback bundle.
-  public static func tIfExists(_ key: String, language: ForgeAppLanguage = currentLanguage) -> String? {
+  public static func tIfExists(_ key: String, language: ForgeAppLanguage = currentLanguage)
+    -> String?
+  {
     let code = language.resolvedBundleCode
     if let bundle = localizedBundle(for: code) {
       let value = bundle.localizedString(forKey: key, value: nil, table: "Localizable")
@@ -147,6 +149,11 @@ public enum L10n {
   public static func t(_ key: String, language: ForgeAppLanguage, _ args: CVarArg...) -> String {
     let format = t(key, language: language)
     return String(format: format, locale: language.locale, arguments: args)
+  }
+
+  public static func releaseText(_ key: String) -> String {
+    localizedBundle(for: activeBundleCode)?.localizedString(
+      forKey: key, value: nil, table: "ReleaseSprint") ?? key
   }
 
   private static func localizedBundle(for code: String) -> Bundle? {

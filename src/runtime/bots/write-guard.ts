@@ -1,3 +1,4 @@
+import { releaseAllows } from './release';
 import { matchPathPattern } from './gate-telemetry';
 import {
   getBotProfile,
@@ -63,7 +64,9 @@ export function assertRequirementExclusive(
   );
   const nowMs = (input.now ?? new Date()).getTime();
   const staleMs =
-    typeof input.staleAfterMinutes === 'number' && Number.isFinite(input.staleAfterMinutes) && input.staleAfterMinutes > 0
+    typeof input.staleAfterMinutes === 'number' &&
+    Number.isFinite(input.staleAfterMinutes) &&
+    input.staleAfterMinutes > 0
       ? input.staleAfterMinutes * 60_000
       : null;
 
@@ -137,16 +140,12 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
     }
 
     const boundBots = listBotProfiles(input.controllerHome, { includeArchived: false })
-      .filter(
-        (bot) =>
-          bot.defaultRepoId === cleanRepoId || Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)),
-      )
+      .filter((bot) => bot.defaultRepoId === cleanRepoId || Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)))
       .map((bot) => bot.botId);
     const suggestedBotIds = Array.from(
       new Set([...(repoPolicy.defaultBotId ? [repoPolicy.defaultBotId] : []), ...boundBots]),
     );
-    const botHint =
-      suggestedBotIds.length > 0 ? ` Suggested bot_id(s): ${suggestedBotIds.join(', ')}.` : '';
+    const botHint = suggestedBotIds.length > 0 ? ` Suggested bot_id(s): ${suggestedBotIds.join(', ')}.` : '';
 
     if (repoPolicy.enforcementMode === 'strict') {
       return {
@@ -199,6 +198,12 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
     };
   }
 
+  if (
+    input.isMutating !== false &&
+    !releaseAllows(input.controllerHome, run.repoId ?? input.repoId, run.activeRequirementId)
+  ) {
+    return { allowed: false, reasons: ['BOT_RELEASE_OUT_OF_SCOPE'], warnings: [], violatedPaths: targetPaths };
+  }
   const bot = getBotProfile(input.controllerHome, run.botId);
   if (!bot) {
     return {
@@ -243,9 +248,7 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
 
   const denyPatterns = phase.exitGate?.denyPathPatterns;
   if (Array.isArray(denyPatterns) && denyPatterns.length > 0 && targetPaths.length > 0) {
-    const denied = targetPaths.filter((target) =>
-      denyPatterns.some((pattern) => matchPathPattern(target, pattern)),
-    );
+    const denied = targetPaths.filter((target) => denyPatterns.some((pattern) => matchPathPattern(target, pattern)));
     if (denied.length > 0) {
       for (const p of denied) violatedPaths.push(p);
       reasons.push(`DENIED_PATH_MUTATION (${phase.id}): ${denied.slice(0, 5).join(', ')}`);

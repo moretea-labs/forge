@@ -1,3 +1,4 @@
+import { releaseAllows } from './release';
 import {
   assertValidBotId,
   getBotProfile,
@@ -8,7 +9,7 @@ import {
   upsertBotProfile,
   writeBotSessionRun,
 } from './store';
-import { computeDirectiveForRun, openBotSession } from './cadence-engine';
+import { projectDirective, openBotSession } from './cadence-engine';
 import { assertRequirementExclusive } from './write-guard';
 import type {
   BotCadencePolicy,
@@ -94,6 +95,8 @@ export function spawnSpecialist(
   const effectiveCadence = input.cadencePolicy ?? specialist?.cadencePolicy;
   const incomingWritePolicy = effectiveCadence?.phases?.[0]?.writePolicy ?? 'open';
 
+  if (requirementId && !releaseAllows(controllerHome, effectiveRepoId, requirementId))
+    throw new Error('BOT_RELEASE_OUT_OF_SCOPE');
   // Validate requirement exclusivity before persisting a brand-new specialist profile.
   // Readonly specialists never conflict with active writers on the same requirement.
   assertRequirementExclusive(controllerHome, {
@@ -167,7 +170,7 @@ export function spawnSpecialist(
     specialist,
     reusedSpecialist,
     run,
-    directive: computeDirectiveForRun(specialist, run, now),
+    directive: projectDirective(controllerHome, specialist, run, now),
   };
 }
 
@@ -222,7 +225,7 @@ export function inspectProjectBots(
     list.push(run.runId);
     runsByBot.set(run.botId, list);
     const bot = profileMap.get(run.botId);
-    const directive = bot ? computeDirectiveForRun(bot, run, now) : null;
+    const directive = bot ? projectDirective(controllerHome, bot, run, now) : null;
     return {
       runId: run.runId,
       botId: run.botId,
@@ -244,11 +247,8 @@ export function inspectProjectBots(
     parentBotId: bot.parentBotId ?? null,
     lifecycle: bot.lifecycle,
     roleSummary: bot.roleSummary ?? null,
-    collaborationRole:
-      typeof bot.metadata?.collaborationRole === 'string' ? bot.metadata.collaborationRole : null,
-    boundToRepo:
-      bot.defaultRepoId === cleanRepoId ||
-      Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)),
+    collaborationRole: typeof bot.metadata?.collaborationRole === 'string' ? bot.metadata.collaborationRole : null,
+    boundToRepo: bot.defaultRepoId === cleanRepoId || Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)),
     activeRunIds: runsByBot.get(bot.botId) ?? [],
   }));
 
@@ -287,6 +287,7 @@ export function handoffBotSession(
   const nowIso = now.toISOString();
   const requirementId = input.requirementId?.trim() || sourceRun.activeRequirementId || undefined;
   if (!requirementId) throw new Error('BOT_HANDOFF_REQUIREMENT_REQUIRED');
+  if (!releaseAllows(controllerHome, sourceRun.repoId, requirementId)) throw new Error('BOT_RELEASE_OUT_OF_SCOPE');
 
   const allowedPaths = normalizeTargets(
     input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
@@ -361,7 +362,7 @@ export function handoffBotSession(
     sourceRun,
     targetBot,
     targetRun,
-    directive: computeDirectiveForRun(targetBot, targetRun, now),
+    directive: projectDirective(controllerHome, targetBot, targetRun, now),
     handedOffKeys: Object.keys(mergedArtifacts).sort(),
   };
 }

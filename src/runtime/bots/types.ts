@@ -6,6 +6,9 @@ export interface BotRepoPolicy {
   repoId: string;
   enforcementMode: BotEnforcementMode;
   defaultBotId?: string;
+  releaseRequirementId?: string;
+  releaseBugIds?: string[];
+  releaseTaskIds?: string[];
   updatedAt: string;
 }
 

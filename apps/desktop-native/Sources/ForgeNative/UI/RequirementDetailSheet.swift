@@ -126,7 +126,8 @@ struct RequirementDetailSheet: View {
             ForgeMetaBadge(text: "rev \(rev)", tone: .neutral)
           }
           if let specRev = detail?.specRevision ?? item.record.specRevision {
-            ForgeMetaBadge(text: L10n.t("requirementDetail.specBadge", "\(specRev)"), tone: .neutral)
+            ForgeMetaBadge(
+              text: L10n.t("requirementDetail.specBadge", "\(specRev)"), tone: .neutral)
           }
           if detail?.reconcileRequired == true || item.record.reconcileRequired {
             ForgeMetaBadge(text: L10n.t("requirementDetail.reconcileBadge"), tone: .caution)
@@ -184,6 +185,14 @@ struct RequirementDetailSheet: View {
     }
 
     if let detail {
+      if let repo = item.record.repositoryId, !repo.isEmpty, onRevise != nil {
+        ReleaseSprintControl(
+          repo: repo, requirement: detail.requirementId,
+          canStart: (detail.taskStatus ?? detail.state) == "active" && !detail.reconcileRequired
+            && !detail.acceptanceCriteria.isEmpty
+        )
+        .id(detail.requirementId)
+      }
       if detail.reconcileRequired {
         let sourceDesc: String = {
           if let srcId = detail.reconcileSourceRequirementId {
@@ -222,7 +231,8 @@ struct RequirementDetailSheet: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
-        .background(theme.semantic.decision.color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        .background(
+          theme.semantic.decision.color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
       }
 
       if !detail.outcomeStatement.isEmpty {
@@ -246,7 +256,9 @@ struct RequirementDetailSheet: View {
       }
 
       if !detail.acceptanceCriteria.isEmpty {
-        detailSection(L10n.t("requirementDetail.acceptanceCriteriaCount", "\(detail.acceptanceCriteria.count)")) {
+        detailSection(
+          L10n.t("requirementDetail.acceptanceCriteriaCount", "\(detail.acceptanceCriteria.count)")
+        ) {
           ForEach(Array(detail.acceptanceCriteria.enumerated()), id: \.offset) { _, criterion in
             HStack(alignment: .top, spacing: 6) {
               Text("•")
@@ -262,7 +274,9 @@ struct RequirementDetailSheet: View {
       }
 
       if !detail.remainingWork.isEmpty {
-        detailSection(L10n.t("requirementDetail.remainingWorkCount", "\(detail.remainingWork.count)")) {
+        detailSection(
+          L10n.t("requirementDetail.remainingWorkCount", "\(detail.remainingWork.count)")
+        ) {
           ForEach(Array(detail.remainingWork.enumerated()), id: \.offset) { _, work in
             HStack(alignment: .top, spacing: 6) {
               Text("◦")
@@ -278,7 +292,9 @@ struct RequirementDetailSheet: View {
       }
 
       if !detail.acceptedEvidenceRefs.isEmpty {
-        detailSection(L10n.t("requirementDetail.acceptedEvidenceCount", "\(detail.acceptedEvidenceRefs.count)")) {
+        detailSection(
+          L10n.t("requirementDetail.acceptedEvidenceCount", "\(detail.acceptedEvidenceRefs.count)")
+        ) {
           ForEach(Array(detail.acceptedEvidenceRefs.enumerated()), id: \.offset) { _, ref in
             Text(ref)
               .font(.system(size: 11.5, design: .monospaced))
@@ -323,14 +339,15 @@ struct RequirementDetailSheet: View {
         }
         .buttonStyle(.forgeGhost)
         Spacer()
-        Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("requirementDetail.saveChanges")) { saveRevision() }
-          .buttonStyle(.forgePrimary)
-          .keyboardShortcut(.return, modifiers: .command)
-          .disabled(
-            saving
-              || editTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              || editOutcome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          )
+        Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("requirementDetail.saveChanges"))
+        { saveRevision() }
+        .buttonStyle(.forgePrimary)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(
+          saving
+            || editTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || editOutcome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
       } else {
         Button(L10n.t("agentActivityStrip.viewActivity")) {
           dismiss()
@@ -356,7 +373,9 @@ struct RequirementDetailSheet: View {
               Button(L10n.t("task.action.reopen")) { submitStateTransition("open") }
             }
             if detail.state != "cancelled" {
-              Button(L10n.t("requirementDetail.cancelRequirement")) { submitStateTransition("cancelled") }
+              Button(L10n.t("requirementDetail.cancelRequirement")) {
+                submitStateTransition("cancelled")
+              }
             }
           }
           .disabled(saving)

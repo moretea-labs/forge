@@ -15,7 +15,11 @@ import {
 import { botProfilesPath } from '../../src/runtime/bots';
 import { callCoreCapabilityAdapter } from '../../adapters/mcp/runtime-gateway/core-capability-adapter';
 import { enforceBotWriteGuard, evaluateBotWriteGuard } from '../../src/runtime/bots';
-import { createRequirement, readRequirement } from '../../src/runtime/control-plane/persistence/requirement-store';
+import {
+  createRequirement,
+  readRequirement,
+  reviseRequirementSemantic,
+} from '../../src/runtime/control-plane/persistence/requirement-store';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -525,9 +529,7 @@ describe('bot.control opt-in capability', () => {
           antiSpin: {
             maxConsecutiveSameFocusTurns: 2,
             requireRequirementProgress: true,
-            autoFocusRules: [
-              { focusTag: 'i18n', pathPatterns: ['*.xcstrings', '*.strings', '*Localizable*'] },
-            ],
+            autoFocusRules: [{ focusTag: 'i18n', pathPatterns: ['*.xcstrings', '*.strings', '*Localizable*'] }],
           },
           phases: [
             {
@@ -610,9 +612,7 @@ describe('bot.control opt-in capability', () => {
       }),
     );
     expect(passedDesign.shifted).toBe(true);
-    expect((passedDesign.directive as { phaseId: string; allowedPaths: string[] }).phaseId).toBe(
-      'core_implementation',
-    );
+    expect((passedDesign.directive as { phaseId: string; allowedPaths: string[] }).phaseId).toBe('core_implementation');
     expect((passedDesign.directive as { allowedPaths: string[] }).allowedPaths).toEqual(['Features/Home/**']);
 
     // In core_implementation: unverified evidence is BLOCKED on manual exit (out-of-bounds is soft advisory)
@@ -931,7 +931,9 @@ describe('bot.control opt-in capability', () => {
         },
       }),
     );
-    expect((enteredImpl.directive as { phaseId: string; effectiveMaxTurns: number }).phaseId).toBe('core_implementation');
+    expect((enteredImpl.directive as { phaseId: string; effectiveMaxTurns: number }).phaseId).toBe(
+      'core_implementation',
+    );
     expect((enteredImpl.directive as { effectiveMaxTurns: number }).effectiveMaxTurns).toBe(3);
 
     // Verified progress turn (check:unit-tests) extends budget +1 (effective 3 -> 4) AND resets consecutiveNoProgressTurns to 0
@@ -950,7 +952,9 @@ describe('bot.control opt-in capability', () => {
       }),
     );
     expect(prog1.shifted).toBe(false);
-    expect((prog1.directive as { effectiveMaxTurns: number; consecutiveNoProgressTurns: number }).effectiveMaxTurns).toBe(4);
+    expect(
+      (prog1.directive as { effectiveMaxTurns: number; consecutiveNoProgressTurns: number }).effectiveMaxTurns,
+    ).toBe(4);
     expect((prog1.directive as { consecutiveNoProgressTurns: number }).consecutiveNoProgressTurns).toBe(0);
 
     // Out-of-bounds target emits soft scopeWarnings without penalizing Agent Loop budget (stays 4)
@@ -1063,7 +1067,7 @@ describe('bot.control opt-in capability', () => {
       }),
     );
     expect((cp2.run as { consecutiveNoProgressTurns: number }).consecutiveNoProgressTurns).toBe(0);
-    expect((cp2.shifted as boolean)).toBe(false);
+    expect(cp2.shifted as boolean).toBe(false);
 
     // Same-phase readonly shift preserves phaseArtifacts for downstream handoff
     const shifted = parseResult(
@@ -1167,6 +1171,10 @@ describe('bot.control opt-in capability', () => {
     );
     const runId = (opened.run as { runId: string }).runId;
 
+    reviseRequirementSemantic({ controllerHome: h }, 'REQ-SINGLE-CLOSE-1', {
+      expectedRevision: 1,
+      acceptedEvidenceRefs: ['artifact:approved-unit-result'],
+    });
     const cp1 = parseResult(
       await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
         capability_id: 'bot.control',
@@ -1188,15 +1196,15 @@ describe('bot.control opt-in capability', () => {
       revision?: number;
     }>;
     expect(receipts1).toEqual([
-      { requirementId: 'REQ-SINGLE-CLOSE-1', status: 'closed', state: 'done', revision: 2 },
+      { requirementId: 'REQ-SINGLE-CLOSE-1', status: 'closed', state: 'done', revision: 3 },
       { requirementId: 'REQ-DOES-NOT-EXIST', status: 'not_found' },
     ]);
 
     const stored = readRequirement({ controllerHome: h }, 'REQ-SINGLE-CLOSE-1');
     expect(stored?.value.state).toBe('done');
-    expect(stored?.value.revision).toBe(2);
+    expect(stored?.value.revision).toBe(3);
     expect(stored?.value.remainingWork).toEqual([]);
-    expect(stored?.value.acceptedEvidenceRefs).toEqual(['commit:deadbeef', 'test:bun-pass']);
+    expect(stored?.value.acceptedEvidenceRefs).toEqual(['artifact:approved-unit-result']);
 
     // Idempotent replay: closing the same requirement again reports already_closed without error or revision bump
     const cp2 = parseResult(
@@ -1219,7 +1227,7 @@ describe('bot.control opt-in capability', () => {
       revision?: number;
     }>;
     expect(receipts2).toEqual([
-      { requirementId: 'REQ-SINGLE-CLOSE-1', status: 'already_closed', state: 'done', revision: 2 },
+      { requirementId: 'REQ-SINGLE-CLOSE-1', status: 'already_closed', state: 'done', revision: 3 },
     ]);
   });
 });

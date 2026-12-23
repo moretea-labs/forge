@@ -1,4 +1,15 @@
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type {
   BotAntiSpinPolicy,
@@ -563,13 +574,22 @@ export function getBotRepoPolicy(controllerHome: string, repoId: string): BotRep
   const store = readProfilesStore(controllerHome);
   const policy = store.repoPolicies?.[cleanRepoId];
   if (!policy || !ENFORCEMENT_MODES.has(policy.enforcementMode)) return null;
+  return policyView(cleanRepoId, policy, store.updatedAt);
+}
+
+function policyView(repoId: string, policy: BotRepoPolicy, updatedAt: string): BotRepoPolicy {
   return {
-    repoId: cleanRepoId,
+    repoId,
     enforcementMode: policy.enforcementMode,
-    ...(typeof policy.defaultBotId === 'string' && policy.defaultBotId.trim()
-      ? { defaultBotId: policy.defaultBotId.trim() }
+    ...(policy.releaseRequirementId
+      ? {
+          releaseRequirementId: policy.releaseRequirementId,
+          releaseBugIds: policy.releaseBugIds ?? [],
+          releaseTaskIds: policy.releaseTaskIds ?? [],
+        }
       : {}),
-    updatedAt: typeof policy.updatedAt === 'string' ? policy.updatedAt : store.updatedAt,
+    ...(policy.defaultBotId?.trim() ? { defaultBotId: policy.defaultBotId.trim() } : {}),
+    updatedAt: policy.updatedAt ?? updatedAt,
   };
 }
 
@@ -580,14 +600,7 @@ export function listBotRepoPolicies(controllerHome: string): BotRepoPolicy[] {
   const out: BotRepoPolicy[] = [];
   for (const [repoId, policy] of Object.entries(raw)) {
     if (!policy || !ENFORCEMENT_MODES.has(policy.enforcementMode)) continue;
-    out.push({
-      repoId,
-      enforcementMode: policy.enforcementMode,
-      ...(typeof policy.defaultBotId === 'string' && policy.defaultBotId.trim()
-        ? { defaultBotId: policy.defaultBotId.trim() }
-        : {}),
-      updatedAt: typeof policy.updatedAt === 'string' ? policy.updatedAt : store.updatedAt,
-    });
+    out.push(policyView(repoId, policy, store.updatedAt));
   }
   return out.sort((a, b) => a.repoId.localeCompare(b.repoId));
 }
@@ -598,6 +611,10 @@ export function setBotRepoPolicy(
     repoId: string;
     enforcementMode: BotEnforcementMode;
     defaultBotId?: string | null;
+    releaseRequirementId?: string | null;
+    releaseBugIds?: string[];
+    releaseTaskIds?: string[];
+    expectedReleaseRequirementId?: string | null;
     now?: Date;
   },
 ): BotRepoPolicy {
@@ -608,6 +625,18 @@ export function setBotRepoPolicy(
   }
   return mutateProfilesStore(controllerHome, (store) => {
     const existing = store.repoPolicies?.[cleanRepoId];
+    if (
+      input.expectedReleaseRequirementId !== undefined &&
+      (existing?.releaseRequirementId ?? null) !== input.expectedReleaseRequirementId
+    ) {
+      throw new Error('BOT_RELEASE_BINDING_CHANGED');
+    }
+    const releaseRequirementId =
+      input.releaseRequirementId === undefined ? existing?.releaseRequirementId : input.releaseRequirementId?.trim();
+    const releaseTaskIds =
+      input.releaseTaskIds ?? (releaseRequirementId === existing?.releaseRequirementId ? existing?.releaseTaskIds : []);
+    const releaseBugIds =
+      input.releaseBugIds ?? (releaseRequirementId === existing?.releaseRequirementId ? existing?.releaseBugIds : []);
     let nextDefaultBotId: string | undefined = existing?.defaultBotId;
     if (input.defaultBotId === null || input.defaultBotId === '') {
       nextDefaultBotId = undefined;
@@ -622,6 +651,13 @@ export function setBotRepoPolicy(
     const updated: BotRepoPolicy = {
       repoId: cleanRepoId,
       enforcementMode: input.enforcementMode,
+      ...(releaseRequirementId
+        ? {
+            releaseRequirementId,
+            releaseBugIds: [...new Set(releaseBugIds)],
+            releaseTaskIds: [...new Set(releaseTaskIds)],
+          }
+        : {}),
       ...(nextDefaultBotId ? { defaultBotId: nextDefaultBotId } : {}),
       updatedAt: nowIso,
     };
@@ -643,8 +679,7 @@ function normalizeParsedRun(parsed: Partial<BotSessionRun>): BotSessionRun {
         ? parsed.activeRequirementId.trim()
         : null,
     allowedPaths: Array.isArray(parsed.allowedPaths) ? parsed.allowedPaths : [],
-    phaseArtifacts:
-      parsed.phaseArtifacts && typeof parsed.phaseArtifacts === 'object' ? parsed.phaseArtifacts : {},
+    phaseArtifacts: parsed.phaseArtifacts && typeof parsed.phaseArtifacts === 'object' ? parsed.phaseArtifacts : {},
     blockedReason: parsed.blockedReason ?? null,
     consecutiveSameTargetTurns:
       typeof parsed.consecutiveSameTargetTurns === 'number' && Number.isFinite(parsed.consecutiveSameTargetTurns)
@@ -668,7 +703,11 @@ export function readBotSessionRun(controllerHome: string, runId: string): BotSes
   const filePath = botRunPath(controllerHome, runId);
   if (!existsSync(filePath)) return null;
   const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<BotSessionRun>;
-  if (parsed?.schemaVersion !== BOT_SCHEMA_VERSION || typeof parsed.runId !== 'string' || typeof parsed.botId !== 'string') {
+  if (
+    parsed?.schemaVersion !== BOT_SCHEMA_VERSION ||
+    typeof parsed.runId !== 'string' ||
+    typeof parsed.botId !== 'string'
+  ) {
     throw new Error(`BOT_RUN_CORRUPT_OR_LEGACY_VERSION: ${runId}`);
   }
   return normalizeParsedRun(parsed);
@@ -704,7 +743,11 @@ export function listBotSessionRuns(
     if (!name.endsWith('.json')) continue;
     try {
       const parsed = JSON.parse(readFileSync(join(dir, name), 'utf8')) as Partial<BotSessionRun>;
-      if (parsed?.schemaVersion !== BOT_SCHEMA_VERSION || typeof parsed.runId !== 'string' || typeof parsed.botId !== 'string') {
+      if (
+        parsed?.schemaVersion !== BOT_SCHEMA_VERSION ||
+        typeof parsed.runId !== 'string' ||
+        typeof parsed.botId !== 'string'
+      ) {
         continue;
       }
       if (filter?.botId && parsed.botId !== filter.botId) continue;

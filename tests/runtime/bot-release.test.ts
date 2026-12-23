@@ -1,0 +1,183 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  checkpointBotSessionTurn,
+  completeBotSessionRun,
+  openBotSession,
+  shiftBotSessionPhase,
+} from '../../src/runtime/bots/cadence-engine';
+import { getBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
+import { configureRelease, releaseAllows, releaseScope } from '../../src/runtime/bots/release';
+import {
+  createRequirement,
+  readRequirement,
+  reviseRequirementSemantic,
+} from '../../src/runtime/control-plane/persistence/requirement-store';
+import { ForgeExecutorDispatcher } from '../../src/runtime/autopilot/executor-dispatch';
+import { syncBotClosedRequirementsToAuthority } from '../../adapters/mcp/runtime-gateway/bot-requirement-closure';
+import { executeBotControlAction } from '../../adapters/mcp/runtime-gateway/bot-control';
+
+let home: string;
+const repoId = 'repo_release';
+const rc = 'REQ-RC';
+const policy = { repoId, enforcementMode: 'advisory' as const, releaseRequirementId: rc };
+function dispatch() {
+  return new ForgeExecutorDispatcher({
+    controllerHome: home,
+    loadProjects: () => [{ id: 'sample', repositoryId: repoId, name: 'Sample', status: 'ready', priority: 1 }],
+  }).sync({
+    enabledProjects: ['Sample'],
+    workers: [{ workerId: 'A', accountId: 'a', email: 'a', authUserIndex: 0, status: 'idle' }],
+    now: 1000,
+  }).assignments;
+}
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'forge-release-'));
+  upsertBotProfile(home, {
+    botId: 'main',
+    name: 'main',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'audit', title: 'audit', objective: 'new features', writePolicy: 'readonly' }],
+    },
+  });
+  for (const id of [rc, 'REQ-BUG', 'REQ-OTHER'])
+    createRequirement(
+      { controllerHome: home },
+      {
+        repoId,
+        requirementId: id,
+        title: id,
+        status: 'active',
+        outcomeStatement: 'verify',
+        acceptanceCriteria: ['validate device'],
+      },
+    );
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+test('policy targets one repo and follows canonical readiness, preserving explicit fixes', () => {
+  expect(() => configureRelease(home, { ...policy, repoId: 'wrong' })).toThrow('INVALID');
+  const response = executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    release_requirement_id: rc,
+    release_bug_ids: ['REQ-BUG'],
+  });
+  expect(response.structuredContent).toMatchObject({ supportsRelease: true });
+  expect(releaseAllows(home, repoId, 'REQ-OTHER')).toBe(false);
+  expect(releaseAllows(home, 'wrong', 'REQ-OTHER')).toBe(true);
+  expect(() => configureRelease(home, { ...policy, expectedReleaseRequirementId: null })).toThrow('CHANGED');
+  const run = openBotSession(home, { repoId, botId: 'release-manager' }).run;
+  expect(run.activeRequirementId).toBe(rc);
+  expect(() => completeBotSessionRun(home, { runId: run.runId })).toThrow('NOT_ACCEPTED');
+  expect(() => shiftBotSessionPhase(home, { runId: run.runId, targetPhaseId: 'ready' })).toThrow();
+  const cp = checkpointBotSessionTurn(home, {
+    runId: run.runId,
+    summary: 'identified candidate',
+    evidenceRefs: ['requirement:REQ-RC'],
+    artifacts: { candidate: '1.0(27)' },
+    forceShift: true,
+  });
+  expect(cp.run.activePhaseId).toBe('inventory');
+  reviseRequirementSemantic({ controllerHome: home }, rc, {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['device:result-1'],
+  });
+  expect(releaseScope(home, repoId)?.mode).toBe('maintenance');
+  expect(dispatch()).toHaveLength(0);
+  expect(releaseAllows(home, repoId, 'REQ-BUG')).toBe(true);
+  expect(completeBotSessionRun(home, { runId: run.runId }).completed).toBe(true);
+  configureRelease(home, { ...policy, releaseRequirementId: null, expectedReleaseRequirementId: rc });
+  expect(getBotRepoPolicy(home, repoId)?.releaseRequirementId).toBeUndefined();
+  expect(releaseAllows(home, repoId, 'REQ-OTHER')).toBe(true);
+});
+
+test('existing specialist rebinds, retains release on wrap, generic dispatch does not resurrect features', () => {
+  const old = openBotSession(home, { repoId, botId: 'main', requirementId: 'REQ-OTHER' });
+  configureRelease(home, policy);
+  const opened = openBotSession(home, { repoId, botId: 'main' });
+  expect(opened.run.runId).toBe(old.run.runId);
+  expect(opened.directive?.objective).toContain(rc);
+  expect(shiftBotSessionPhase(home, { runId: old.run.runId }).run.activeRequirementId).toBe(rc);
+  expect(() =>
+    checkpointBotSessionTurn(home, {
+      runId: old.run.runId,
+      selectedRequirementId: 'REQ-OTHER',
+      summary: 'expand',
+    }),
+  ).toThrow('OUT_OF_SCOPE');
+  const prompt = dispatch()[0]?.prompt;
+  expect(prompt).toContain(rc);
+  expect(prompt!.length).toBeLessThan(580);
+});
+
+test('no empty or invented receipts, no closing a release via a bot checkpoint', () => {
+  for (const id of ['REQ-BUG', rc]) {
+    reviseRequirementSemantic({ controllerHome: home }, id, { expectedRevision: 1, remainingWork: ['device'] });
+    for (const evidenceRefs of [[], ['check:not-run', 'process:bogus', 'commit:deadbeef']]) {
+      if (id === rc) configureRelease(home, policy);
+      const result = syncBotClosedRequirementsToAuthority(home, {
+        repoId,
+        requirementIds: [id],
+        botId: 'main',
+        runId: 'run',
+        summary: 'pending',
+        evidenceRefs,
+      });
+      expect(result[0]?.status).toBe('failed');
+      expect(readRequirement({ controllerHome: home }, id)?.value.remainingWork).toEqual(['device']);
+    }
+  }
+});
+
+test('independent Mac target continues after mobile and blocked targets stop generic work', () => {
+  configureRelease(home, { ...policy, releaseTaskIds: ['REQ-OTHER'] });
+  const opened = openBotSession(home, { repoId, botId: 'release-manager' });
+  reviseRequirementSemantic({ controllerHome: home }, rc, {
+    expectedRevision: 1,
+    status: 'done',
+    acceptedEvidenceRefs: ['device:mobile'],
+  });
+  const resumed = openBotSession(home, { repoId, botId: 'release-manager' });
+  expect(resumed.run.runId).toBe(opened.run.runId);
+  expect(resumed.run.activeRequirementId).toBe('REQ-OTHER');
+  expect(dispatch()[0]?.prompt).toContain('REQ-OTHER');
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-OTHER', { expectedRevision: 1, status: 'waiting_for_user' });
+  expect(releaseScope(home, repoId)?.mode).toBe('blocked');
+  expect(releaseAllows(home, repoId, 'REQ-OTHER')).toBe(false);
+});
+
+test('release acceptance rejects unobserved results and rechecks after regression', () => {
+  configureRelease(home, policy);
+  const runId = openBotSession(home, { repoId, botId: 'release-manager' }).run.runId;
+  function advance(key: string, ref: string, nextPhaseId?: string) {
+    return checkpointBotSessionTurn(home, {
+      runId,
+      summary: key,
+      evidenceRefs: [ref],
+      artifacts: { [key]: 'ok' },
+      forceShift: true,
+      nextPhaseId,
+    }).run.activePhaseId;
+  }
+  expect(advance('candidate', 'requirement:REQ-RC')).toBe('inventory');
+  expect(advance('gaps', 'requirement:REQ-RC')).toBe('acceptance');
+  expect(() => advance('results', 'check:fake')).toThrow('EXIT_GATE');
+  reviseRequirementSemantic({ controllerHome: home }, rc, {
+    expectedRevision: 1,
+    acceptedEvidenceRefs: ['device:observed', 'archive:inspected'],
+  });
+  expect(advance('results', 'device:observed')).toBe('regression');
+  expect(advance('blockers', 'device:observed', 'acceptance')).toBe('acceptance');
+  expect(() => shiftBotSessionPhase(home, { runId })).toThrow('EXIT_GATE');
+  expect(advance('results', 'device:observed')).toBe('regression');
+  expect(advance('blockers', 'device:observed')).toBe('package');
+  expect(advance('package', 'archive:inspected')).toBe('ready');
+  expect(() => advance('verdict', 'archive:inspected')).toThrow('PHASE_ORDER');
+});

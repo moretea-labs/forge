@@ -606,6 +606,10 @@
       "module": "controller",
       "resource": "pure"
     },
+    "tests/runtime/bot-release.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/bot-control.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -801,6 +805,10 @@
     "tests/runtime/context-continuity-750.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/context-git-dirty.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
     },
     "tests/runtime/context-plane.test.ts": {
       "module": "controller",
