@@ -357,3 +357,70 @@ test('phaseArtifacts reset on mid-phase requirement switch without leaking acros
   });
   expect(shifted.run.activePhaseId).toBe('verify');
 });
+
+test('openBotSession auto-shift evaluates collectPhaseEvidence scoped to activeRequirementId', () => {
+  upsertBotProfile(home, {
+    botId: 'autoshift-evidence-bot',
+    name: 'AutoShift Evidence Bot',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        {
+          id: 'verify',
+          title: 'Verify',
+          objective: 'verify requirement evidence',
+          writePolicy: 'scoped',
+          maxMinutes: 1,
+          exitGate: { requireEvidenceRefs: true, requireVerifiedEvidence: true },
+        },
+        { id: 'done', title: 'Done', objective: 'done', writePolicy: 'readonly' },
+      ],
+    },
+  });
+  const t0 = new Date('2026-12-23T10:00:00.000Z');
+  const t1 = new Date('2026-12-23T10:00:10.000Z');
+  const tExpired = new Date('2026-12-23T10:05:00.000Z');
+  const runId = openBotSession(home, {
+    repoId,
+    botId: 'autoshift-evidence-bot',
+    requirementId: 'REQ-RC',
+    now: t0,
+  }).run.runId;
+  checkpointBotSessionTurn(home, {
+    runId,
+    summary: 'verified evidence for REQ-RC',
+    evidenceRefs: ['requirement:REQ-RC'],
+    now: t1,
+  });
+  // Switch to REQ-OTHER without its own evidence: expired openBotSession must stay blocked.
+  checkpointBotSessionTurn(home, {
+    runId,
+    selectedRequirementId: 'REQ-OTHER',
+    summary: 'switch without evidence',
+    now: new Date('2026-12-23T10:00:20.000Z'),
+  });
+  const blocked = openBotSession(home, {
+    repoId,
+    botId: 'autoshift-evidence-bot',
+    now: tExpired,
+  });
+  expect(blocked.autoShifted).toBe(false);
+  expect(blocked.run.activePhaseId).toBe('verify');
+  expect(blocked.run.blockedReason).toBe('time_budget_exhausted');
+  // Switch back to REQ-RC (which already has verified phase evidence): expired openBotSession must auto-shift.
+  checkpointBotSessionTurn(home, {
+    runId,
+    selectedRequirementId: 'REQ-RC',
+    summary: 'return to REQ-RC',
+    now: new Date('2026-12-23T10:00:30.000Z'),
+  });
+  const shifted = openBotSession(home, {
+    repoId,
+    botId: 'autoshift-evidence-bot',
+    now: tExpired,
+  });
+  expect(shifted.autoShifted).toBe(true);
+  expect(shifted.run.activePhaseId).toBe('done');
+});
+

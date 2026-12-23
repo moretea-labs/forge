@@ -356,8 +356,7 @@ export function openBotSession(
           mergedArtifacts: run.phaseArtifacts?.[currentPhase.id] ?? {},
           effectiveTargets: [],
           newlyModifiedGitTargets: [],
-          phaseEvidenceRefs: [],
-          verifiedEvidenceRefs: [],
+          ...collectPhaseEvidence(run.turns, currentPhase.id, run.phaseStartedAt, run.activeRequirementId),
         }).passed;
       if (isTimeOnlyShift && currentPhase.writePolicy === 'readonly' && gateFailed) {
         run.phaseStartedAt = nowIso;
