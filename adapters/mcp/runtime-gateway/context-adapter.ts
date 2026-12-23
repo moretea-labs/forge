@@ -1075,11 +1075,20 @@ export async function callContextAdapter(
     maxBytes: 3 * 1024,
   });
   const botGovernance = resolveRepoBotGovernanceContext(ctx.controllerHome, repository.repoId, ctx.sessionId);
-  const gitDirty = readGitDirtySummary(repository.canonicalRoot);
+  const gitDirty =
+    repository.repositoryType === 'git' ? readGitDirtySummary(repository.canonicalRoot) : undefined;
   const summarizeProc = (p: (typeof activeProcesses)[number]) => ({ processId: p.processId, status: p.status, route: p.route, startedAt: p.startedAt, updatedAt: p.updatedAt });
   const summaryData = {
-    operation, repoId: repository.repoId, ...(botGovernance ? { botGovernance } : {}), ...(gitDirty ? { gitDirty } : {}),
-    repository: { repoId: repository.repoId, displayName: repository.displayName, defaultBranch: repository.defaultBranch, repositoryType: repository.repositoryType },
+    operation,
+    repoId: repository.repoId,
+    ...(botGovernance ? { botGovernance } : {}),
+    ...(gitDirty ? { gitDirty } : {}),
+    repository: {
+      repoId: repository.repoId,
+      displayName: repository.displayName,
+      defaultBranch: repository.defaultBranch,
+      repositoryType: repository.repositoryType,
+    },
     checks: selectedChecks,
     selectedChecks,
     requestedCheckIds: requested,
@@ -1105,7 +1114,9 @@ export async function callContextAdapter(
       currentAttention: currentAttentionScan.length,
       repositoryAttention: currentAttentionScan.length,
       currentAttentionShown: attention.length,
-      activeProcesses: activeProcesses.length, recentProcesses: relevantProcesses.length, ...(gitDirty ? { gitDirtyFiles: gitDirty.count } : {}),
+      activeProcesses: activeProcesses.length,
+      recentProcesses: relevantProcesses.length,
+      ...(gitDirty ? { gitDirtyFiles: gitDirty.count } : {}),
       historicalProcessScanDeferred: true,
       pendingAttentionScanned: pendingAttention.length,
       historicalPendingAttention: Math.max(0, pendingAttention.length - currentAttentionScan.length),
@@ -1275,11 +1286,17 @@ export async function callContextAdapter(
         }
       : {}),
 
-    activeAttention: attention, ...(gitDirty ? { gitDirty } : {}),
+    activeAttention: attention,
+    ...(gitDirty ? { gitDirty } : {}),
     counts: {
-      availableChecks: checks.length, selectedChecks: selectedChecks.length, capabilities: capabilities.length,
-      recentExecutionJobs: recentJobs.length, activeProcesses: activeProcesses.length, recentProcesses: relevantProcesses.length,
-      activeAttention: attention.length, ...(gitDirty ? { gitDirtyFiles: gitDirty.count } : {}),
+      availableChecks: checks.length,
+      selectedChecks: selectedChecks.length,
+      capabilities: capabilities.length,
+      recentExecutionJobs: recentJobs.length,
+      activeProcesses: activeProcesses.length,
+      recentProcesses: relevantProcesses.length,
+      activeAttention: attention.length,
+      ...(gitDirty ? { gitDirtyFiles: gitDirty.count } : {}),
     },
     bounded: true,
   };
