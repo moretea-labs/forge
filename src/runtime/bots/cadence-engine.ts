@@ -734,7 +734,7 @@ export function checkpointBotSessionTurn(
       shiftReason = preShiftDirective.shiftReason;
 
     if (shiftReason) {
-      if (!wantsManualExit && currentPhase?.writePolicy === 'scoped' && !gateEval.passed) {
+      if (!wantsManualExit && !gateEval.passed && (currentPhase?.writePolicy === 'scoped' || recordedMutationPaths.length > 0 || bot.botId === RELEASE_MANAGER)) {
         blocked = true;
         run.blockedReason = shiftReason;
       } else {

@@ -464,7 +464,7 @@ test('openBotSession auto-shift and manual shift enforce recordedMutationPaths a
   // Inject a recorded mutation in the readonly phase (even without exitGate defined).
   const runWithReadonlyMutation = readBotSessionRun(home, runId)!;
   runWithReadonlyMutation.recordedMutations = [
-    { path: 'src/index.ts', recordedAt: t1.toISOString(), source: 'direct_edit' },
+    { path: 'src/index.ts', recordedAt: t1.toISOString(), operation: 'direct_edit' },
   ];
   writeBotSessionRun(home, runWithReadonlyMutation);
 
@@ -491,7 +491,7 @@ test('openBotSession auto-shift and manual shift enforce recordedMutationPaths a
   scopedRun.phaseStartedAt = t1.toISOString();
   scopedRun.blockedReason = null;
   scopedRun.recordedMutations = [
-    { path: 'secrets/api.key', recordedAt: new Date('2026-12-23T11:00:20.000Z').toISOString(), source: 'direct_edit' },
+    { path: 'secrets/api.key', recordedAt: new Date('2026-12-23T11:00:20.000Z').toISOString(), operation: 'direct_edit' },
   ];
   writeBotSessionRun(home, scopedRun);
 
@@ -507,5 +507,84 @@ test('openBotSession auto-shift and manual shift enforce recordedMutationPaths a
   expect(blockedDenied.autoShifted).toBe(false);
   expect(blockedDenied.run.activePhaseId).toBe('implement');
   expect(blockedDenied.run.blockedReason).toBe('time_budget_exhausted');
+});
+
+test('checkpointBotSessionTurn auto-shift blocks when readonly or open phase has recorded mutations violating exit gate', () => {
+  upsertBotProfile(home, {
+    botId: 'cp-autoshift-guard-bot',
+    name: 'Checkpoint Auto-Shift Guard Bot',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        {
+          id: 'audit',
+          title: 'Audit',
+          objective: 'readonly audit',
+          writePolicy: 'readonly',
+          maxTurns: 1,
+        },
+        {
+          id: 'verify',
+          title: 'Verify',
+          objective: 'open verify with denied path',
+          writePolicy: 'open',
+          maxTurns: 1,
+          exitGate: { denyPathPatterns: ['secrets/**'] },
+        },
+        { id: 'done', title: 'Done', objective: 'done', writePolicy: 'readonly' },
+      ],
+    },
+  });
+  const t0 = new Date('2026-12-23T12:00:00.000Z');
+  const t1 = new Date('2026-12-23T12:00:10.000Z');
+  const t2 = new Date('2026-12-23T12:00:20.000Z');
+  const runId = openBotSession(home, {
+    repoId,
+    botId: 'cp-autoshift-guard-bot',
+    requirementId: 'REQ-CP-GUARD',
+    now: t0,
+  }).run.runId;
+
+  // Readonly phase with recorded mutation must block auto-shift on turn budget exhaustion.
+  const readonlyRun = readBotSessionRun(home, runId)!;
+  readonlyRun.recordedMutations = [
+    { path: 'src/index.ts', recordedAt: t1.toISOString(), operation: 'direct_edit' },
+  ];
+  writeBotSessionRun(home, readonlyRun);
+
+  const blockedReadonly = checkpointBotSessionTurn(home, {
+    runId,
+    summary: 'exhaust readonly turn budget with mutation',
+    now: t1,
+  });
+  expect(blockedReadonly.shifted).toBe(false);
+  expect(blockedReadonly.blocked).toBe(true);
+  expect(blockedReadonly.run.activePhaseId).toBe('audit');
+  expect(blockedReadonly.run.blockedReason).toBe('turn_budget_exhausted');
+  expect(blockedReadonly.gateViolations.some((v) => v.startsWith('READONLY_PHASE_MUTATION'))).toBe(true);
+
+  // Open phase with denied recorded mutation must also block auto-shift on turn budget exhaustion.
+  const openRun = readBotSessionRun(home, runId)!;
+  openRun.activePhaseIndex = 1;
+  openRun.activePhaseId = 'verify';
+  openRun.phaseStartedAt = t1.toISOString();
+  openRun.phaseTurns = 0;
+  openRun.blockedReason = null;
+  openRun.recordedMutations = [
+    { path: 'secrets/token.txt', recordedAt: t2.toISOString(), operation: 'direct_edit' },
+  ];
+  writeBotSessionRun(home, openRun);
+
+  const blockedOpen = checkpointBotSessionTurn(home, {
+    runId,
+    summary: 'exhaust open turn budget with denied mutation',
+    now: t2,
+  });
+  expect(blockedOpen.shifted).toBe(false);
+  expect(blockedOpen.blocked).toBe(true);
+  expect(blockedOpen.run.activePhaseId).toBe('verify');
+  expect(blockedOpen.run.blockedReason).toBe('turn_budget_exhausted');
+  expect(blockedOpen.gateViolations.some((v) => v.startsWith('DENIED_PATH_MUTATION'))).toBe(true);
 });
 
