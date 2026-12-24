@@ -198,7 +198,7 @@ struct CreateRequirementSheet: View {
       }
 
       if let createError, !createError.isEmpty {
-        Text(createError)
+        Text(ForgeBridgeErrorLocalizer.presentableNotice(createError).message)
           .font(.system(size: 12))
           .foregroundStyle(theme.semantic.decision.color)
       }

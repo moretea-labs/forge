@@ -80,7 +80,7 @@ struct RequirementDetailSheet: View {
           }
 
           if let actionError, !actionError.isEmpty {
-            Text(actionError)
+            Text(ForgeBridgeErrorLocalizer.presentableNotice(actionError).message)
               .font(.system(size: 12))
               .foregroundStyle(theme.semantic.decision.color)
               .fixedSize(horizontal: false, vertical: true)
@@ -176,9 +176,14 @@ struct RequirementDetailSheet: View {
       .padding(.vertical, 6)
     } else if let detailError, detail == nil {
       HStack(spacing: 8) {
-        Text(L10n.t("requirementDetail.loadFailed", "\(detailError)"))
-          .font(.system(size: 12))
-          .foregroundStyle(theme.semantic.decision.color)
+        Text(
+          L10n.t(
+            "requirementDetail.loadFailed",
+            "\(ForgeBridgeErrorLocalizer.presentableNotice(detailError).message)"
+          )
+        )
+        .font(.system(size: 12))
+        .foregroundStyle(theme.semantic.decision.color)
         Spacer()
         Button(L10n.t("task.action.retry")) { Task { await refreshDetail() } }
           .buttonStyle(.forgeSecondary)

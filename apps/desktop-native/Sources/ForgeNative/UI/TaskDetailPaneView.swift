@@ -380,7 +380,7 @@ struct TaskDetailPaneView: View {
           ForgeIcon(.alertTriangle, size: 12)
             .foregroundStyle(theme.semantic.decision.color)
             .padding(.top, 1)
-          Text(decisionError)
+          Text(ForgeBridgeErrorLocalizer.presentableNotice(decisionError).message)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
             .fixedSize(horizontal: false, vertical: true)

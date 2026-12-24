@@ -113,10 +113,15 @@ struct HistoryCleanupSheet: View {
         }
         HStack(spacing: 16) {
           metricPill(
-            label: requirementAction == "archive" ? L10n.t("historyCleanup.pendingArchive") : L10n.t("historyCleanup.matchedCompleted"),
-            value: L10n.t("extension.sdui.itemCount", "\(requirementAction == "archive" ? unarchivedCompleted : matchedRequirements)")
+            label: requirementAction == "archive"
+              ? L10n.t("historyCleanup.pendingArchive") : L10n.t("historyCleanup.matchedCompleted"),
+            value: L10n.t(
+              "extension.sdui.itemCount",
+              "\(requirementAction == "archive" ? unarchivedCompleted : matchedRequirements)")
           )
-          metricPill(label: L10n.t("historyCleanup.expiredRunHistory"), value: L10n.t("extension.sdui.itemCount", "\(matchedRuntimeRows)"))
+          metricPill(
+            label: L10n.t("historyCleanup.expiredRunHistory"),
+            value: L10n.t("extension.sdui.itemCount", "\(matchedRuntimeRows)"))
           metricPill(
             label: L10n.t("historyCleanup.databaseSize"),
             value: ByteCountFormatter.string(fromByteCount: databaseBytes, countStyle: .file)
@@ -129,7 +134,7 @@ struct HistoryCleanupSheet: View {
       )
 
       if let errorMessage, !errorMessage.isEmpty {
-        Text(errorMessage)
+        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorMessage).message)
           .font(.system(size: 12))
           .foregroundStyle(theme.semantic.decision.color)
       }
@@ -149,7 +154,9 @@ struct HistoryCleanupSheet: View {
 
         Spacer()
 
-        Button(applying ? L10n.t("historyCleanup.cleaning") : L10n.t("historyCleanup.runCleanupNow")) {
+        Button(
+          applying ? L10n.t("historyCleanup.cleaning") : L10n.t("historyCleanup.runCleanupNow")
+        ) {
           if requirementAction == "delete" && matchedRequirements > 0 {
             showDeleteConfirm = true
           } else {
@@ -172,7 +179,9 @@ struct HistoryCleanupSheet: View {
         Task { await applyCleanup() }
       }
     } message: {
-      Text(L10n.t("historyCleanup.permanentDeleteWarning", "\(matchedRequirements)", "\(olderThanDays)"))
+      Text(
+        L10n.t(
+          "historyCleanup.permanentDeleteWarning", "\(matchedRequirements)", "\(olderThanDays)"))
     }
   }
 
@@ -232,9 +241,13 @@ struct HistoryCleanupSheet: View {
       let deletedRuntime = raw["deletedRuntimeRows"] as? Int ?? 0
       let reclaimed = (raw["reclaimedBytes"] as? NSNumber)?.int64Value ?? 0
       let reclaimedStr = ByteCountFormatter.string(fromByteCount: reclaimed, countStyle: .file)
-      let actionWord = requirementAction == "delete" ? L10n.t("historyCleanup.delete") : L10n.t("historyCleanup.archive")
+      let actionWord =
+        requirementAction == "delete"
+        ? L10n.t("historyCleanup.delete") : L10n.t("historyCleanup.archive")
       resultSummary =
-        L10n.t("historyCleanup.cleanupComplete", "\(actionWord)", "\(affectedReqs)", "\(deletedRuntime)", "\(reclaimedStr)")
+        L10n.t(
+          "historyCleanup.cleanupComplete", "\(actionWord)", "\(affectedReqs)", "\(deletedRuntime)",
+          "\(reclaimedStr)")
       await loadPreview()
       onCompleted()
     } catch {

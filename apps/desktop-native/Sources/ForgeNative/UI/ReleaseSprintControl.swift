@@ -28,7 +28,8 @@ struct ReleaseSprintControl: View {
           .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
       }
       if let error {
-        Text(error).font(.caption).foregroundStyle(.red)
+        Text(ForgeBridgeErrorLocalizer.presentableNotice(error).message)
+          .font(.caption).foregroundStyle(.red)
         Button(L10n.t("task.action.retry")) { Task { await request() } }
       }
     }
