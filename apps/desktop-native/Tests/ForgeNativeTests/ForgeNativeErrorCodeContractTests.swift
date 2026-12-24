@@ -437,6 +437,75 @@ final class ForgeNativeErrorCodeContractTests: XCTestCase {
     }
   }
 
+  func testExtendedPosixSocketAppleDomainsAndWordBoundaryContract() {
+    let extendedSamples: [(raw: String, token: String)] = [
+      ("ENOENT: no such file or directory", "ENOENT"),
+      ("EACCES: permission denied", "EACCES"),
+      ("EPERM: operation not permitted", "EPERM"),
+      ("ENOSPC: no space left on device", "ENOSPC"),
+      ("EROFS: read-only file system", "EROFS"),
+      ("ENOTDIR: not a directory", "ENOTDIR"),
+      ("EISDIR: is a directory", "EISDIR"),
+      ("EBUSY: resource busy", "EBUSY"),
+      ("EMFILE: too many open files", "EMFILE"),
+      ("EIO: input/output error", "EIO"),
+      ("EEXIST: file already exists", "EEXIST"),
+      ("ENOTEMPTY: directory not empty", "ENOTEMPTY"),
+      ("ENFILE: file table overflow", "ENFILE"),
+      ("EPIPE: broken pipe", "EPIPE"),
+      ("ENETUNREACH: network is unreachable", "ENETUNREACH"),
+      ("ECONNABORTED: software caused connection abort", "ECONNABORTED"),
+      ("EAGAIN: resource temporarily unavailable", "EAGAIN"),
+      ("EWOULDBLOCK: operation would block", "EWOULDBLOCK"),
+      ("EADDRNOTAVAIL: cannot assign requested address", "EADDRNOTAVAIL"),
+      ("NSOSStatusErrorDomain Code=-50", "NSOSStatusErrorDomain"),
+      ("kCFErrorDomainCFNetwork Code=-1009", "kCFErrorDomainCFNetwork"),
+      ("WKErrorDomain error 4", "WKErrorDomain"),
+      ("SQLITE_BUSY: database is locked", "SQLITE_BUSY"),
+    ]
+
+    for sample in extendedSamples {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let generic = L10n.t("bridge.error.generic", language: language)
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(sample.raw, language: language)
+        XCTAssertEqual(
+          notice.message,
+          generic,
+          "Expected generic fallback for \(sample.raw) (\(language))"
+        )
+        XCTAssertFalse(
+          notice.message.contains(sample.token),
+          "presentableNotice leaked \(sample.token) (\(language)): \(notice.message)"
+        )
+        XCTAssertEqual(notice.diagnosticDetail, sample.raw)
+
+        let wrapped = "FORGE_DESKTOP_LOCAL_SETTINGS_READ_FAILED: \(sample.raw)"
+        let localized = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(wrapped, language: language)
+        XCTAssertNotNil(localized)
+        XCTAssertFalse(
+          localized?.message.contains(sample.token) ?? true,
+          "localizeWithDiagnostics leaked \(sample.token) (\(language)): \(localized?.message ?? "")"
+        )
+        XCTAssertEqual(localized?.diagnosticDetail, wrapped)
+      }
+    }
+
+    let safeWords = [
+      "REGION sync completed.",
+      "MEIO configuration saved.",
+      "PREPIPE check succeeded.",
+      "MYEEXIST flag updated.",
+      "REAGAIN retry queued.",
+    ]
+    for msg in safeWords {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(msg, language: language)
+        XCTAssertEqual(notice.message, msg, "Unexpected false-positive on safe word: \(msg)")
+        XCTAssertNil(notice.diagnosticDetail)
+      }
+    }
+  }
+
   private func parseBridgeErrorStrings(from url: URL) throws -> [String: String] {
     let content = try String(contentsOf: url, encoding: .utf8)
     let regex = try NSRegularExpression(
