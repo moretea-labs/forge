@@ -47,7 +47,7 @@ public enum ForgeNativeKnowledgeErrorLocalizer {
       return localized
     }
     if let range = trimmed.range(
-      of: "FORGE_NATIVE_KNOWLEDGE_[A-Z0-9_]+(?::[^\\s）)]*)?",
+      of: "FORGE_NATIVE_KNOWLEDGE_[A-Za-z0-9_]+(?::[^\\s）)]*)?",
       options: .regularExpression)
     {
       let rawCode = String(trimmed[range])
@@ -58,7 +58,7 @@ public enum ForgeNativeKnowledgeErrorLocalizer {
         )
       }
     }
-    return ForgeBridgeErrorLocalizer.LocalizedNotice(message: trimmed, diagnosticDetail: nil)
+    return ForgeBridgeErrorLocalizer.presentableNotice(trimmed, language: language)
   }
 
   private static func categoryKey(forSuffix suffix: String) -> String {

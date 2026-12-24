@@ -58,6 +58,36 @@ final class ForgeNativeKnowledgeErrorLocalizerTests: XCTestCase {
     XCTAssertNil(passthrough.diagnosticDetail)
   }
 
+  func testDynamicCamelCaseKnowledgeCodeAndBareSystemTokensDekernelize() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+
+    let wrapped = "Knowledge request failed (FORGE_NATIVE_KNOWLEDGE_projectId_REQUIRED)"
+    let wrappedEn = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(wrapped, language: .en)
+    let wrappedZh = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(wrapped, language: .zhHans)
+    XCTAssertEqual(wrappedEn.message, genericEn)
+    XCTAssertEqual(wrappedEn.diagnosticDetail, wrapped)
+    XCTAssertEqual(wrappedZh.message, genericZh)
+    XCTAssertEqual(wrappedZh.diagnosticDetail, wrapped)
+
+    let bareTokens = [
+      "ENOENT: no such file or directory, open '/tmp/knowledge.db'",
+      "ECONNREFUSED 127.0.0.1:4317",
+      "EADDRINUSE: address already in use 127.0.0.1:4317",
+      "SQLITE_BUSY: database is locked",
+      "Error Domain=NSCocoaErrorDomain Code=260",
+      "FORGE_NATIVE_BRIDGE_TIMEOUT: deadline exceeded",
+    ]
+    for token in bareTokens {
+      let en = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(token, language: .en)
+      let zh = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(token, language: .zhHans)
+      XCTAssertEqual(en.message, genericEn, "en leaked \(token): \(en.message)")
+      XCTAssertEqual(en.diagnosticDetail, token)
+      XCTAssertEqual(zh.message, genericZh, "zh leaked \(token): \(zh.message)")
+      XCTAssertEqual(zh.diagnosticDetail, token)
+    }
+  }
+
   private func assertLocalized(
     _ codes: [String],
     expectedKey: String,

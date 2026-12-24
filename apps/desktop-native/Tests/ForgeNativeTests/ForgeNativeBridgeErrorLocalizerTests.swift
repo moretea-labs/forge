@@ -160,6 +160,33 @@ final class ForgeNativeBridgeErrorLocalizerTests: XCTestCase {
     XCTAssertNil(ForgeNativeBridgeErrorLocalizer.localizeWithDiagnostics("plain socket error"))
   }
 
+  func testPresentableNoticeDelegatesBareSystemTokensToBridgeLocalizer() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+
+    let bareTokens = [
+      "EACCES: permission denied",
+      "ECONNRESET: connection reset by peer",
+      "EADDRINUSE: address already in use",
+      "SQLITE_LOCKED: table is locked",
+      "NSPOSIXErrorDomain Code=13",
+      "NSURLErrorDomain Code=-1004",
+    ]
+    for token in bareTokens {
+      let en = ForgeNativeBridgeErrorLocalizer.presentableNotice(token, language: .en)
+      let zh = ForgeNativeBridgeErrorLocalizer.presentableNotice(token, language: .zhHans)
+      XCTAssertEqual(en.message, genericEn, "en leaked \(token): \(en.message)")
+      XCTAssertEqual(en.diagnosticDetail, token)
+      XCTAssertEqual(zh.message, genericZh, "zh leaked \(token): \(zh.message)")
+      XCTAssertEqual(zh.diagnosticDetail, token)
+    }
+
+    let friendly = "Please retry after reconnecting."
+    let passthrough = ForgeNativeBridgeErrorLocalizer.presentableNotice(friendly, language: .en)
+    XCTAssertEqual(passthrough.message, friendly)
+    XCTAssertNil(passthrough.diagnosticDetail)
+  }
+
   private func assertLocalized(
     _ codes: [String],
     expectedKey: String,

@@ -73,7 +73,7 @@ public enum ForgeNativeBridgeErrorLocalizer {
         )
       }
     }
-    return ForgeBridgeErrorLocalizer.LocalizedNotice(message: trimmed, diagnosticDetail: nil)
+    return ForgeBridgeErrorLocalizer.presentableNotice(trimmed, language: language)
   }
 
   private static func categoryKey(forPrefix prefix: String, suffix: String) -> String {
