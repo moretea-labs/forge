@@ -85,23 +85,16 @@ extension RequirementsWorkspaceView {
   ) -> TaskWorkspaceSnapshot {
     let allItems = computeScopeItems(scope: scope)
     let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    var counts: [TaskWorkspaceFilter: Int] = [.all: allItems.count]
+    var counts: [TaskWorkspaceFilter: Int] = [:]
     var filtered: [RequirementDisplayItem] = []
     filtered.reserveCapacity(allItems.count)
     var selectedInFiltered: RequirementDisplayItem?
     var selectedInAll: RequirementDisplayItem?
 
     for item in allItems {
-      let dims = item.activity?.dimensions ?? TaskSemanticDimensions.derive(status: item.status)
-      if TaskWorkspaceFilter.needsMe.matches(dims) { counts[.needsMe, default: 0] += 1 }
-      if TaskWorkspaceFilter.running.matches(dims) { counts[.running, default: 0] += 1 }
-      if TaskWorkspaceFilter.waiting.matches(dims) { counts[.waiting, default: 0] += 1 }
-      if TaskWorkspaceFilter.ended.matches(dims) { counts[.ended, default: 0] += 1 }
-
       if let selectedTaskId, item.id == selectedTaskId {
         selectedInAll = item
       }
-      guard statusFilter.matches(dims) else { continue }
       if !query.isEmpty {
         let matched =
           item.record.title.localizedCaseInsensitiveContains(query)
@@ -110,6 +103,13 @@ extension RequirementsWorkspaceView {
           || (item.activity?.projectName?.localizedCaseInsensitiveContains(query) ?? false)
         guard matched else { continue }
       }
+      let dims = item.activity?.dimensions ?? TaskSemanticDimensions.derive(status: item.status)
+      counts[.all, default: 0] += 1
+      if TaskWorkspaceFilter.needsMe.matches(dims) { counts[.needsMe, default: 0] += 1 }
+      if TaskWorkspaceFilter.running.matches(dims) { counts[.running, default: 0] += 1 }
+      if TaskWorkspaceFilter.waiting.matches(dims) { counts[.waiting, default: 0] += 1 }
+      if TaskWorkspaceFilter.ended.matches(dims) { counts[.ended, default: 0] += 1 }
+      guard statusFilter.matches(dims) else { continue }
       filtered.append(item)
       if let selectedTaskId, item.id == selectedTaskId {
         selectedInFiltered = item
