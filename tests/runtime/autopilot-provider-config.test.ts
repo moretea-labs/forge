@@ -252,8 +252,18 @@ test('isLocalOrPrivateHost enforces strict IPv4 octet and .local host boundaries
   expect(isLocalOrPrivateHost('172.16.5.4')).toBe(true);
   expect(isLocalOrPrivateHost('100.88.1.2')).toBe(true);
 
+  expect(isLocalOrPrivateHost('')).toBe(false);
+  expect(isLocalOrPrivateHost('   ')).toBe(false);
   expect(isLocalOrPrivateHost('.local')).toBe(false);
   expect(isLocalOrPrivateHost('..local')).toBe(false);
+  expect(isLocalOrPrivateHost('.mac.local')).toBe(false);
+  expect(isLocalOrPrivateHost('mac..local')).toBe(false);
+  expect(isLocalOrPrivateHost('a..b.local')).toBe(false);
+  expect(isLocalOrPrivateHost('fe80::1')).toBe(false);
+  expect(isLocalOrPrivateHost('ff02::1')).toBe(false);
+  expect(isLocalOrPrivateHost('::')).toBe(false);
+  expect(isLocalOrPrivateHost('0.0.0.0')).toBe(false);
+  expect(isLocalOrPrivateHost('::ffff:127.0.0.1')).toBe(false);
   expect(isLocalOrPrivateHost('10.0.0.1.attacker.example')).toBe(false);
   expect(isLocalOrPrivateHost('192.168.1.1.nip.io')).toBe(false);
   expect(isLocalOrPrivateHost('172.16.0.1.evil.com')).toBe(false);

@@ -46,12 +46,13 @@ function profilePath(homeDir: string): string {
 }
 
 export function isLocalOrPrivateHost(host: string): boolean {
-  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+  const h = host.trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!h || h.startsWith('.') || h.includes('..')) return false;
   if (
     h === 'localhost' ||
     h === '127.0.0.1' ||
     h === '::1' ||
-    (h.length > 6 && !h.startsWith('.') && h.endsWith('.local'))
+    (h.length > 6 && h.endsWith('.local'))
   ) {
     return true;
   }
