@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { callCoreCapabilityAdapter } from '../../adapters/mcp/runtime-gateway/core-capability-adapter';
-import { evaluateBotWriteGuard } from '../../src/runtime/bots';
+import { completeBotSessionRun, evaluateBotWriteGuard, readBotSessionRun } from '../../src/runtime/bots';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -236,5 +236,94 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect(bots.every((b) => b.boundToRepo)).toBe(true);
     expect(activeRuns.length).toBe(4);
     expect(activeRuns.some((r) => r.runId === 'run-builder-audio' && r.handoffFromRunId === 'run-planner-1')).toBe(true);
+  });
+
+  test('handoffBotSession rejects mismatched or completed targetRunId without releasing sourceRun lock', async () => {
+    const h = tempHome();
+    const repoId = 'repo_handoff_guard';
+
+    for (const botId of ['writer-a', 'writer-b']) {
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'upsert',
+        request_id: `upsert-${botId}`,
+        arguments: {
+          bot_id: botId,
+          name: botId,
+          bound_workspace_ids: [repoId],
+          cadence_policy: {
+            schemaVersion: 2,
+            phases: [{ id: 'impl', title: 'Impl', objective: 'impl', writePolicy: 'scoped' }],
+          },
+        },
+      });
+    }
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-src',
+      arguments: { bot_id: 'writer-a', run_id: 'run-src', repo_id: repoId, requirement_id: 'REQ-LOCK-1' },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-other-owner',
+      arguments: { bot_id: 'writer-a', run_id: 'run-other-owner', repo_id: repoId, requirement_id: 'REQ-OTHER' },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-other-repo',
+      arguments: { bot_id: 'writer-b', run_id: 'run-other-repo', repo_id: 'repo_different', requirement_id: 'REQ-DIFF' },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-completed',
+      arguments: { bot_id: 'writer-b', run_id: 'run-completed', repo_id: repoId, requirement_id: 'REQ-DONE' },
+    });
+    completeBotSessionRun(h, { runId: 'run-completed', outcome: 'clean', summary: 'finished' });
+
+    const beforeCompleted = structuredClone(readBotSessionRun(h, 'run-completed')!);
+
+    // 1. Owner mismatch must fail without clearing sourceRun.activeRequirementId
+    const ownerErr = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-owner-mismatch',
+      arguments: { from_run_id: 'run-src', target_bot_id: 'writer-b', target_run_id: 'run-other-owner' },
+    });
+    expect(ownerErr?.isError).toBe(true);
+    expect(JSON.stringify(ownerErr)).toContain('BOT_RUN_OWNER_MISMATCH');
+    expect(readBotSessionRun(h, 'run-src')?.activeRequirementId).toBe('REQ-LOCK-1');
+
+    // 2. Repo mismatch must fail without clearing sourceRun.activeRequirementId
+    const repoErr = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-repo-mismatch',
+      arguments: { from_run_id: 'run-src', target_bot_id: 'writer-b', target_run_id: 'run-other-repo' },
+    });
+    expect(repoErr?.isError).toBe(true);
+    expect(JSON.stringify(repoErr)).toContain('BOT_RUN_REPO_MISMATCH');
+    expect(readBotSessionRun(h, 'run-src')?.activeRequirementId).toBe('REQ-LOCK-1');
+
+    // 3. Completed targetRunId must fail without releasing sourceRun or mutating completed targetRun
+    const completedErr = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-completed',
+      arguments: {
+        from_run_id: 'run-src',
+        target_bot_id: 'writer-b',
+        target_run_id: 'run-completed',
+        artifacts: { leaked: 'should-not-write' },
+      },
+    });
+    expect(completedErr?.isError).toBe(true);
+    expect(JSON.stringify(completedErr)).toContain('BOT_RUN_ALREADY_COMPLETED');
+    expect(readBotSessionRun(h, 'run-src')?.activeRequirementId).toBe('REQ-LOCK-1');
+    expect(readBotSessionRun(h, 'run-completed')).toEqual(beforeCompleted);
   });
 });

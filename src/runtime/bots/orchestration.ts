@@ -1,6 +1,7 @@
 import { releaseAllows } from './release';
 import {
   assertValidBotId,
+  assertValidRunId,
   getBotProfile,
   getBotRepoPolicy,
   listBotProfiles,
@@ -293,6 +294,21 @@ export function handoffBotSession(
     input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
   );
   const targetFirstWritePolicy = targetBot.cadencePolicy?.phases[0]?.writePolicy ?? 'open';
+  if (input.targetRunId) {
+    const explicitTargetRunId = assertValidRunId(input.targetRunId);
+    const existingTargetRun = readBotSessionRun(controllerHome, explicitTargetRunId);
+    if (existingTargetRun) {
+      if (sourceRun.repoId && existingTargetRun.repoId !== sourceRun.repoId) {
+        throw new Error('BOT_RUN_REPO_MISMATCH');
+      }
+      if (existingTargetRun.botId !== targetBotId) {
+        throw new Error(`BOT_RUN_OWNER_MISMATCH: ${explicitTargetRunId}`);
+      }
+      if (existingTargetRun.status === 'completed') {
+        throw new Error(`BOT_RUN_ALREADY_COMPLETED: ${explicitTargetRunId}`);
+      }
+    }
+  }
   assertRequirementExclusive(controllerHome, {
     repoId: sourceRun.repoId,
     requirementId,
