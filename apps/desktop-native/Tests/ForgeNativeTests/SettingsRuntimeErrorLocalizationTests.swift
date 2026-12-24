@@ -80,6 +80,14 @@ final class SettingsRuntimeErrorLocalizationTests: XCTestCase {
       "Error Domain=NSCocoaErrorDomain Code=260 \"The file couldn't be opened.\"",
       "Error Domain=NSPOSIXErrorDomain Code=13 \"Permission denied\"",
       "NSURLErrorDomain error -1004",
+      "write EPIPE broken pipe",
+      "connect ENETUNREACH 192.0.2.1",
+      "socket ECONNABORTED during cleanup",
+      "resource temporarily unavailable (EWOULDBLOCK)",
+      "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "Error Domain=NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork error -1001",
+      "WKErrorDomain error 102",
       "Request failed (FORGE_DESKTOP_INTERNAL_FAKE_CODE_909)",
       "   \n\t  ",
     ] {
@@ -111,5 +119,31 @@ final class SettingsRuntimeErrorLocalizationTests: XCTestCase {
         "Expected generic ZH for: \(raw)"
       )
     }
+  }
+
+  func testCleanupErrorMessageFallsBackOnUnmappedPlainStringWhilePresentableNoticePreservesWordBoundary() {
+    let message = "PREPIPE check completed."
+    XCTAssertEqual(
+      SettingsRuntimeSection.cleanupErrorMessage(
+        for: message,
+        unavailableKey: "settings.runtime.cleanupScanUnavailable",
+        failedTemplateKey: "historyCleanup.scanFailed",
+        language: .en
+      ),
+      L10n.t("historyCleanup.scanFailed", language: .en, L10n.t("bridge.error.generic", language: .en))
+    )
+    XCTAssertEqual(
+      SettingsRuntimeSection.cleanupErrorMessage(
+        for: message,
+        unavailableKey: "settings.runtime.cleanupExecuteUnavailable",
+        failedTemplateKey: "settings.runtime.cleanupFailed",
+        language: .zhHans
+      ),
+      L10n.t("settings.runtime.cleanupFailed", language: .zhHans, L10n.t("bridge.error.generic", language: .zhHans))
+    )
+    XCTAssertEqual(
+      ForgeBridgeErrorLocalizer.presentableNotice(message, language: .en).message,
+      message
+    )
   }
 }

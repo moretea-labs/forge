@@ -91,6 +91,14 @@ final class WorkflowGovernanceErrorLocalizationTests: XCTestCase {
       "Error Domain=NSCocoaErrorDomain Code=260 \"The file couldn't be opened.\"",
       "Error Domain=NSPOSIXErrorDomain Code=13 \"Permission denied\"",
       "NSURLErrorDomain error -1004",
+      "write EPIPE broken pipe",
+      "connect ENETUNREACH 192.0.2.1",
+      "socket ECONNABORTED during governance request",
+      "resource temporarily unavailable (EWOULDBLOCK)",
+      "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "Error Domain=NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork error -1001",
+      "WKErrorDomain error 102",
       "Request failed (FORGE_DESKTOP_INTERNAL_FAKE_CODE_909)",
       "   \n\t  ",
     ] {
@@ -120,5 +128,30 @@ final class WorkflowGovernanceErrorLocalizationTests: XCTestCase {
         "Expected generic ZH for: \(raw)"
       )
     }
+  }
+
+  func testLocalizedOperationErrorFallsBackOnUnmappedPlainStringWhilePresentableNoticePreservesWordBoundary() {
+    let message = "PREPIPE check completed."
+    let err = makeError(message)
+    XCTAssertEqual(
+      WorkflowGovernanceStore.localizedOperationError(
+        err,
+        templateKey: "workflow.governance.eventRulesUnavailable",
+        language: .en
+      ),
+      L10n.t("workflow.governance.eventRulesUnavailable", language: .en, L10n.t("bridge.error.generic", language: .en))
+    )
+    XCTAssertEqual(
+      WorkflowGovernanceStore.localizedOperationError(
+        err,
+        templateKey: "workflow.governance.executionFailed",
+        language: .zhHans
+      ),
+      L10n.t("workflow.governance.executionFailed", language: .zhHans, L10n.t("bridge.error.generic", language: .zhHans))
+    )
+    XCTAssertEqual(
+      ForgeBridgeErrorLocalizer.presentableNotice(message, language: .en).message,
+      message
+    )
   }
 }

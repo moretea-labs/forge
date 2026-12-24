@@ -53,6 +53,14 @@ final class BrowserDownloadErrorLocalizationTests: XCTestCase {
       "Error Domain=NSCocoaErrorDomain Code=260 \"The file couldn't be opened.\"",
       "Error Domain=NSPOSIXErrorDomain Code=13 \"Permission denied\"",
       "NSURLErrorDomain error -1004",
+      "write EPIPE broken pipe",
+      "connect ENETUNREACH 192.0.2.1",
+      "socket ECONNABORTED during download",
+      "resource temporarily unavailable (EWOULDBLOCK)",
+      "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "Error Domain=NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork error -1001",
+      "WKErrorDomain error 102",
     ] {
       let en = BrowserDownloadsPopoverContent.failureSubtitle(for: raw, language: .en)
       XCTAssertEqual(en, enFallback, "Expected EN fallback for: \(raw)")
@@ -78,5 +86,21 @@ final class BrowserDownloadErrorLocalizationTests: XCTestCase {
     )
     XCTAssertEqual(wrappedUnknownZh, L10n.t("bridge.error.generic", language: .zhHans))
     XCTAssertFalse(wrappedUnknownZh.contains("FORGE_DESKTOP_INTERNAL_FAKE_CODE_909"))
+  }
+
+  func testFailureSubtitleHidesUnmappedPlainStringWhilePresentableNoticePreservesWordBoundary() {
+    let message = "PREPIPE check completed."
+    XCTAssertEqual(
+      BrowserDownloadsPopoverContent.failureSubtitle(for: message, language: .en),
+      L10n.t("extension.renderer.downloadFailed", language: .en)
+    )
+    XCTAssertEqual(
+      BrowserDownloadsPopoverContent.failureSubtitle(for: message, language: .zhHans),
+      L10n.t("extension.renderer.downloadFailed", language: .zhHans)
+    )
+    XCTAssertEqual(
+      ForgeBridgeErrorLocalizer.presentableNotice(message, language: .en).message,
+      message
+    )
   }
 }

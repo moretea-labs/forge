@@ -51,6 +51,14 @@ final class SettingsBackupErrorLocalizationTests: XCTestCase {
       "Error Domain=NSCocoaErrorDomain Code=260 \"The file couldn't be opened.\"",
       "Error Domain=NSPOSIXErrorDomain Code=13 \"Permission denied\"",
       "NSURLErrorDomain error -1004",
+      "write EPIPE broken pipe",
+      "connect ENETUNREACH 192.0.2.1",
+      "socket ECONNABORTED during verification",
+      "resource temporarily unavailable (EWOULDBLOCK)",
+      "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "Error Domain=NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork error -1001",
+      "WKErrorDomain error 102",
     ]
     let unknownBridgeCode = "Request failed (FORGE_DESKTOP_INTERNAL_FAKE_CODE_909)"
 
@@ -86,5 +94,21 @@ final class SettingsBackupErrorLocalizationTests: XCTestCase {
     let unknownZh = SettingsBackupSection.presentablePreviewErrors([unknownBridgeCode], language: .zhHans)
     XCTAssertEqual(unknownZh, [genericZh])
     XCTAssertFalse(unknownZh.joined().contains("FORGE_DESKTOP_INTERNAL_FAKE_CODE_909"))
+  }
+
+  func testPresentablePreviewErrorsFallsBackOnUnmappedPlainStringWhilePresentableNoticePreservesWordBoundary() {
+    let message = "PREPIPE check completed."
+    XCTAssertEqual(
+      SettingsBackupSection.presentablePreviewErrors([message], language: .en),
+      [L10n.t("settings.backup.verificationFailed", language: .en)]
+    )
+    XCTAssertEqual(
+      SettingsBackupSection.presentablePreviewErrors([message], language: .zhHans),
+      [L10n.t("settings.backup.verificationFailed", language: .zhHans)]
+    )
+    XCTAssertEqual(
+      ForgeBridgeErrorLocalizer.presentableNotice(message, language: .en).message,
+      message
+    )
   }
 }
