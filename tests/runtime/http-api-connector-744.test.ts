@@ -54,6 +54,17 @@ describe('HTTP API Connector (#744 item 12)', () => {
       'https://mac-mini.local./api',
       'https://service.internal./api',
       'https://sub.localhost./api',
+      'https://[fe90::1]/api',
+      'https://[febf::1]/api',
+      'https://[ff02::1]/api',
+      'https://[0:0:0:0:0:0:0:1]/api',
+      'https://[0:0:0:0:0:0:0:0]/api',
+      'https://[0:0:0:0:0:ffff:127.0.0.1]/api',
+      'https://.local/api',
+      'https://..local/api',
+      'https://sub..local/api',
+      'https://.example.com/api',
+      'https://a..b.example.com/api',
     ]) {
       const origin = new URL(url).origin;
       expect(() => validateHttpConnectorTargetUrl(url, [origin])).toThrow(/SSRF/);

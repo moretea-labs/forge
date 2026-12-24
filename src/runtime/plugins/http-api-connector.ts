@@ -120,7 +120,15 @@ export class HttpApiConnectorError extends Error {
 const BLOCKED_EXACT_HOSTS = new Set(['localhost', '0.0.0.0', '::1', '::', 'metadata.google.internal', 'metadata']);
 
 function isBlockedIpv6(host: string): boolean {
-  return host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:');
+  if (host === '::' || host === '::1') return true;
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true; // fe80::/10 link-local
+  return (
+    host.startsWith('fc') ||
+    host.startsWith('fd') ||
+    host.startsWith('ff') || // ff00::/8 multicast
+    host.startsWith('::ffff:') ||
+    host.startsWith('0:0:0:0:0:ffff:')
+  );
 }
 
 function isBlockedIpv4(host: string): boolean {
@@ -142,7 +150,7 @@ function isBlockedPrivateHost(hostname: string): boolean {
     .toLowerCase()
     .replace(/^\[|\]$/g, '')
     .replace(/\.+$/, '');
-  if (!host) return true;
+  if (!host || host.startsWith('.') || host.includes('..')) return true;
   if (
     BLOCKED_EXACT_HOSTS.has(host) ||
     host.endsWith('.local') ||
