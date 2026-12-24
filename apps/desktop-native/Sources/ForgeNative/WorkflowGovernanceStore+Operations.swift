@@ -177,6 +177,20 @@ extension WorkflowGovernanceStore {
     return order.compactMap { byId[$0] }
   }
 
+  nonisolated static func localizedOperationError(
+    _ error: Error,
+    templateKey: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+    let reason = ForgeBridgeErrorLocalizer.contextualNotice(
+      raw,
+      fallbackKey: "bridge.error.generic",
+      language: language
+    ).message
+    return L10n.t(templateKey, language: language, reason)
+  }
+
   private func scopeProjectIdForWorkflow(_ workflowId: String) -> String? {
     if let item = workflowCatalog.first(where: { $0.workflowId == workflowId }) {
       return item.scopeKind == "project" ? item.scopeProjectId : nil
@@ -219,14 +233,19 @@ extension WorkflowGovernanceStore {
       workflowCatalog = Self.mergeWorkflowCatalogs(
         controller: controllerItems, project: projectItems)
     case .failure(let error):
-      errors.append(L10n.t("workflow.governance.catalogUnavailable", "\(error.localizedDescription)"))
+      errors.append(
+        Self.localizedOperationError(error, templateKey: "workflow.governance.catalogUnavailable"))
     }
 
     switch rulesOutcome {
     case .success(let dict):
       eventRules = Self.eventAutomationRules(dict)
     case .failure(let error):
-      if errors.isEmpty { errors.append(L10n.t("workflow.governance.eventRulesUnavailable", "\(error.localizedDescription)")) }
+      if errors.isEmpty {
+        errors.append(
+          Self.localizedOperationError(
+            error, templateKey: "workflow.governance.eventRulesUnavailable"))
+      }
     }
 
     error = errors.isEmpty ? nil : errors.joined(separator: " · ")
@@ -250,7 +269,8 @@ extension WorkflowGovernanceStore {
       error = nil
       await loadWorkflowGovernance(projectId: projectId)
     } catch {
-      self.error = L10n.t("workflow.governance.toggleStatusFailed", "\(error.localizedDescription)")
+      self.error = Self.localizedOperationError(
+        error, templateKey: "workflow.governance.toggleStatusFailed")
     }
   }
 
@@ -272,7 +292,8 @@ extension WorkflowGovernanceStore {
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = L10n.t("workflow.governance.uninstallFailed", "\(error.localizedDescription)")
+      self.error = Self.localizedOperationError(
+        error, templateKey: "workflow.governance.uninstallFailed")
       return false
     }
   }
@@ -288,7 +309,8 @@ extension WorkflowGovernanceStore {
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = L10n.t("workflow.governance.installPackageFailed", "\(error.localizedDescription)")
+      self.error = Self.localizedOperationError(
+        error, templateKey: "workflow.governance.installPackageFailed")
       return false
     }
   }
@@ -313,7 +335,8 @@ extension WorkflowGovernanceStore {
         config: config
       )
     } catch {
-      self.error = L10n.t("workflow.governance.loadConfigFailed", "\(error.localizedDescription)")
+      self.error = Self.localizedOperationError(
+        error, templateKey: "workflow.governance.loadConfigFailed")
       return nil
     }
   }
@@ -332,10 +355,16 @@ extension WorkflowGovernanceStore {
       let run = dict["run"] as? [String: Any]
       let status = (run?["status"] as? String) ?? (dict["status"] as? String) ?? "completed"
       let runId = (run?["runId"] as? String) ?? (dict["runId"] as? String) ?? ""
-      let detail = runId.isEmpty ? L10n.t("requirementDetail.statusValue", "\(status)") : L10n.t("workflow.governance.runStatusSummary", "\(runId)", "\(status)")
+      let detail =
+        runId.isEmpty
+        ? L10n.t("requirementDetail.statusValue", "\(status)")
+        : L10n.t("workflow.governance.runStatusSummary", "\(runId)", "\(status)")
       return (true, detail)
     } catch {
-      return (false, L10n.t("workflow.governance.executionFailed", "\(error.localizedDescription)"))
+      return (
+        false,
+        Self.localizedOperationError(error, templateKey: "workflow.governance.executionFailed")
+      )
     }
   }
 
@@ -359,7 +388,8 @@ extension WorkflowGovernanceStore {
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = L10n.t("workflow.governance.saveConfigFailed", "\(error.localizedDescription)")
+      self.error = Self.localizedOperationError(
+        error, templateKey: "workflow.governance.saveConfigFailed")
       return false
     }
   }

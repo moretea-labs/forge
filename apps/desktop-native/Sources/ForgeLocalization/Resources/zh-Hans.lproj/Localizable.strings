@@ -2641,8 +2641,8 @@
 "securityScan.rule.vscode-folder-open-task.detail" = "检测到 runOptions.runOn = folderOpen，打开仓库时可能自动执行命令。";
 
 /* Turn Pause & Codex Errors */
-"workspace.turn.pause.budgetTemplate" = "本轮达到%@，任务尚未确认完成。已收到 %@ 次工具调用回执。\n%@\n可点击「继续执行」：先重新读取 Git 状态和必要源码，不盲目重放此前的写操作。";
-"workspace.turn.pause.processTerminalUnconfirmed" = "Forge 命令已受理，但尚未确认终态：可能仍在执行，也可能已经结束而查询未成功。Process ID: %@。不要重复执行该命令；先用 process_status 检查同一 Process。不要仅因观察中断就取消，只有用户明确要求停止或继续执行存在具体安全风险时才使用 process_cancel。";
+"workspace.turn.pause.budgetTemplate" = "本轮达到%@，任务尚未确认完成。已收到 %@ 次工具调用回执。\n%@\n可点击「继续执行」：先核对当前项目状态与必要文件，避免盲目重复先前的修改。";
+"workspace.turn.pause.processTerminalUnconfirmed" = "命令已受理，但尚未确认终态：可能仍在执行，也可能已经结束而状态查询中断。Process ID: %@。请勿重复执行同一命令；先核对原执行状态后再决定是否继续或停止。";
 "workspace.turn.pause.reason.tool_call_budget_limit" = "工具调用预算上限";
 "workspace.turn.pause.reason.missing_verification_receipt" = "修改后仍未取得成功的验证命令回执";
 "workspace.turn.pause.reason.model_round_limit_unverified_edits" = "模型轮次上限且修改尚未验证";
@@ -2654,21 +2654,33 @@
 "workspace.turn.codexTurnFailed" = "ChatGPT Codex 请求失败：%@";
 
 /* Bridge Error Localizer */
+"bridge.error.generic" = "本地服务执行时遇到异常，请稍后重试；如需排查可展开技术详情。";
 "bridge.error.apiHttpStatus" = "API 请求失败（HTTP %@）。";
 "bridge.error.apiModelsHttpStatus" = "获取模型列表失败（HTTP %@）。";
-"bridge.error.category.apiModels" = "模型配置或列表获取失败（%@）。";
-"bridge.error.category.apiEndpoint" = "API 接口地址无效或已被拦截（%@）。";
-"bridge.error.category.apiStream" = "模型流式响应中断（%@）。";
-"bridge.error.category.apiProfile" = "API 配置文件无效（%@）。";
-"bridge.error.category.apiTool" = "API 工具调用失败（%@）。";
-"bridge.error.category.localVault" = "本地安全保险库操作失败（%@）。";
-"bridge.error.category.credentials" = "凭据读取或授权失败（%@）。";
-"bridge.error.category.gitCommit" = "Git 提交操作失败（%@）。";
-"bridge.error.category.localSettings" = "本地设置更新失败（%@）。";
-"bridge.error.category.botTask" = "Bot 任务执行失败（%@）。";
-"bridge.error.category.requirementCreate" = "需求创建校验失败（%@）。";
-"bridge.error.category.workflowPolicies" = "工作流策略校验失败（%@）。";
-"bridge.error.category.agent" = "Agent 参数或执行校验失败（%@）。";
+"bridge.error.category.apiModels" = "模型配置或列表获取失败，请检查模型服务设置后重试。";
+"bridge.error.category.apiEndpoint" = "API 接口地址无效或已被拦截，请检查服务地址配置。";
+"bridge.error.category.apiStream" = "模型流式响应中断，请稍后重试。";
+"bridge.error.category.apiProfile" = "API 配置文件无效，请检查服务地址与模型设置。";
+"bridge.error.category.apiTool" = "API 工具调用失败，请稍后重试。";
+"bridge.error.category.localVault" = "本地安全保险库操作失败，请确认已解锁后重试。";
+"bridge.error.category.credentials" = "凭据读取或授权失败，请前往连接与凭据检查授权状态。";
+"bridge.error.category.gitCommit" = "Git 提交操作失败，请刷新改动状态后重试。";
+"bridge.error.category.localSettings" = "本地设置更新失败，请稍后重试。";
+"bridge.error.category.botTask" = "Bot 任务执行失败，请稍后重试。";
+"bridge.error.category.requirementCreate" = "需求创建校验失败，请检查标题与目标内容后重试。";
+"bridge.error.category.workflowPolicies" = "工作流策略校验失败，请检查权限与策略配置。";
+"bridge.error.category.agent" = "Agent 参数或执行校验失败，请稍后重试。";
+"notice.technicalDetails" = "技术详情";
+"notice.copyDiagnostics" = "复制诊断";
+"notice.copied" = "已复制";
+"browser.error.invalidURL" = "网址格式无效或已被安全策略拦截：%@";
+"browser.error.tabNotFound" = "未找到对应的浏览器标签页，请刷新或重新打开。";
+"browser.error.scriptFailed" = "页面脚本执行异常，请重试或交给助手排查。";
+"browser.error.navigationTimeout" = "页面加载超时：%@";
+"browser.error.unsupportedAction" = "当前页面暂不支持此操作：%@";
+"browser.notice.askBot" = "让助手排查";
+"browser.notice.askBotPrompt" = "内置浏览器遇到异常，请帮我排查：\n页面：%@\n错误：%@";
+"browser.handoff.resolvedReceipt" = "已将「%@」交回 Forge 继续处理。";
 "userRequest.actionRequired.grantPermission" = "授予权限";
 "userRequest.actionRequired.login" = "需要登录授权";
 "userRequest.actionRequired.confirmDestructive" = "确认高风险操作";
@@ -2685,3 +2697,8 @@
 "requirementDetail.planDriftBadge" = "规范 v%@ → v%@";
 "requirementDetail.reconcileRequiredBanner" = "需要重新对账——上游规范已变更：%@";
 "requirementDetail.markReconciled" = "标记已对账";
+/* Client Error Dekernelization */
+"workspace.inbox.loadFailed" = "无法加载收件箱请求，请刷新重试。";
+"workspace.inbox.resultUnconfirmedGeneric" = "无法确认请求结果，请刷新核对后再操作。";
+"settings.runtime.mcp.loadFailed" = "无法读取 MCP 服务状态，请重试或展开技术详情。";
+"settings.runtime.mcp.toggleFailed" = "无法更新 MCP 服务状态，请重试或展开技术详情。";

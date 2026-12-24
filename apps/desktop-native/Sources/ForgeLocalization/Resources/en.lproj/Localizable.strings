@@ -2641,8 +2641,8 @@
 "securityScan.rule.vscode-folder-open-task.detail" = "Detected runOptions.runOn = folderOpen, which may run commands automatically when opening the repository.";
 
 /* Turn Pause & Codex Errors */
-"workspace.turn.pause.budgetTemplate" = "Turn paused after reaching %@; task completion is not confirmed yet. Received %@ tool receipts.\n%@\nSelect Resume Execution to inspect current Git status and required source files before deciding—do not blindly replay earlier write operations.";
-"workspace.turn.pause.processTerminalUnconfirmed" = "Forge command was accepted, but its terminal state is not confirmed yet: it may still be running, or it may have finished while status observation failed. Process ID: %@. Do not replay this command; inspect the same Process with process_status first. Do not cancel solely because observation was interrupted—use process_cancel only if the user explicitly asks to stop or continuing poses a concrete safety risk.";
+"workspace.turn.pause.budgetTemplate" = "Turn paused after reaching %@; task completion is not confirmed yet. Received %@ tool receipts.\n%@\nSelect Resume Execution to check current project status and files before continuing—avoid blindly repeating earlier edits.";
+"workspace.turn.pause.processTerminalUnconfirmed" = "Command was accepted, but its terminal state is not confirmed yet: it may still be running, or status observation was interrupted after completion. Process ID: %@. Do not re-run this command; check its existing status before deciding whether to continue or stop.";
 "workspace.turn.pause.reason.tool_call_budget_limit" = "tool call budget limit";
 "workspace.turn.pause.reason.missing_verification_receipt" = "missing successful verification receipt after edits";
 "workspace.turn.pause.reason.model_round_limit_unverified_edits" = "model round limit with unverified edits";
@@ -2654,21 +2654,33 @@
 "workspace.turn.codexTurnFailed" = "ChatGPT Codex request failed: %@";
 
 /* Bridge Error Localizer */
+"bridge.error.generic" = "The local service hit an unexpected error. Try again, or expand technical details to troubleshoot.";
 "bridge.error.apiHttpStatus" = "API request failed with HTTP %@.";
 "bridge.error.apiModelsHttpStatus" = "Failed to fetch model list (HTTP %@).";
-"bridge.error.category.apiModels" = "Model configuration or list fetch failed (%@).";
-"bridge.error.category.apiEndpoint" = "API endpoint URL is invalid or blocked (%@).";
-"bridge.error.category.apiStream" = "Model response stream interrupted (%@).";
-"bridge.error.category.apiProfile" = "API profile configuration is invalid (%@).";
-"bridge.error.category.apiTool" = "API tool invocation failed (%@).";
-"bridge.error.category.localVault" = "Local secure vault operation failed (%@).";
-"bridge.error.category.credentials" = "Credential lookup or authorization failed (%@).";
-"bridge.error.category.gitCommit" = "Git commit operation failed (%@).";
-"bridge.error.category.localSettings" = "Local settings update failed (%@).";
-"bridge.error.category.botTask" = "Bot task execution failed (%@).";
-"bridge.error.category.requirementCreate" = "Requirement creation validation failed (%@).";
-"bridge.error.category.workflowPolicies" = "Workflow policy check failed (%@).";
-"bridge.error.category.agent" = "Agent argument or execution validation failed (%@).";
+"bridge.error.category.apiModels" = "Model configuration or list fetch failed. Check your model service settings and try again.";
+"bridge.error.category.apiEndpoint" = "API endpoint URL is invalid or blocked. Check your service URL configuration.";
+"bridge.error.category.apiStream" = "Model response stream interrupted. Please try again.";
+"bridge.error.category.apiProfile" = "API profile configuration is invalid. Check your endpoint and model settings.";
+"bridge.error.category.apiTool" = "API tool invocation failed. Please try again.";
+"bridge.error.category.localVault" = "Local secure vault operation failed. Make sure it is unlocked and try again.";
+"bridge.error.category.credentials" = "Credential lookup or authorization failed. Check your connections and authorizations.";
+"bridge.error.category.gitCommit" = "Git commit operation failed. Refresh changes and try again.";
+"bridge.error.category.localSettings" = "Local settings update failed. Please try again.";
+"bridge.error.category.botTask" = "Bot task execution failed. Please try again.";
+"bridge.error.category.requirementCreate" = "Requirement creation validation failed. Check the title and goal and try again.";
+"bridge.error.category.workflowPolicies" = "Workflow policy check failed. Review permissions and policy settings.";
+"bridge.error.category.agent" = "Agent argument or execution validation failed. Please try again.";
+"notice.technicalDetails" = "Technical Details";
+"notice.copyDiagnostics" = "Copy Diagnostics";
+"notice.copied" = "Copied";
+"browser.error.invalidURL" = "Invalid or blocked URL: %@";
+"browser.error.tabNotFound" = "Browser tab not found. Refresh or reopen the tab.";
+"browser.error.scriptFailed" = "The page script ran into an error. Try again or ask the assistant to troubleshoot.";
+"browser.error.navigationTimeout" = "Page load timed out: %@";
+"browser.error.unsupportedAction" = "This action is not supported on the current page: %@";
+"browser.notice.askBot" = "Ask Bot";
+"browser.notice.askBotPrompt" = "The built-in browser hit an error. Please help troubleshoot:\nPage: %@\nError: %@";
+"browser.handoff.resolvedReceipt" = "Handed \"%@\" back to Forge to continue.";
 "userRequest.actionRequired.grantPermission" = "Grant Permission";
 "userRequest.actionRequired.login" = "Sign In Required";
 "userRequest.actionRequired.confirmDestructive" = "Confirm Destructive Action";
@@ -2685,3 +2697,8 @@
 "requirementDetail.planDriftBadge" = "SPEC v%@ → v%@";
 "requirementDetail.reconcileRequiredBanner" = "Reconcile required — upstream spec changed: %@";
 "requirementDetail.markReconciled" = "Mark Reconciled";
+/* Client Error Dekernelization */
+"workspace.inbox.loadFailed" = "Couldn't load inbox requests. Refresh to try again.";
+"workspace.inbox.resultUnconfirmedGeneric" = "Unable to confirm request result. Please refresh to verify before continuing.";
+"settings.runtime.mcp.loadFailed" = "Couldn't load MCP service status. Try again or expand technical details.";
+"settings.runtime.mcp.toggleFailed" = "Couldn't update MCP service state. Try again or expand technical details.";

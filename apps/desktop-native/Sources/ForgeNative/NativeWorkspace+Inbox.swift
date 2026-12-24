@@ -119,7 +119,9 @@ extension NativeWorkspace {
         targetRepoId.map { ["repoId": $0] } ?? [:]
       )
       if !includeAllProjects {
-        guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+        guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
+          return
+        }
       } else {
         guard userRequestsRequestGeneration == requestGeneration else { return }
       }
@@ -132,11 +134,17 @@ extension NativeWorkspace {
       userRequestsStatusStore.lastLoadedAt = Date()
     } catch {
       if !includeAllProjects {
-        guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+        guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
+          return
+        }
       } else {
         guard userRequestsRequestGeneration == requestGeneration else { return }
       }
-      userRequestsError = error.localizedDescription
+      userRequestsError =
+        ForgeBridgeErrorLocalizer.contextualNotice(
+          error.localizedDescription,
+          fallbackKey: "workspace.inbox.loadFailed"
+        ).message
     }
   }
 
@@ -219,7 +227,11 @@ extension NativeWorkspace {
         return false
       }
       userRequestsError = nil
-      let outcome = normalized == "approved" ? L10n.t("workspace.inbox.statusApproved") : (normalized == "rejected" ? L10n.t("workspace.inbox.statusRejected") : L10n.t("workspace.inbox.statusHandled"))
+      let outcome =
+        normalized == "approved"
+        ? L10n.t("workspace.inbox.statusApproved")
+        : (normalized == "rejected"
+          ? L10n.t("workspace.inbox.statusRejected") : L10n.t("workspace.inbox.statusHandled"))
       BotStreamStore.shared.recordDecisionReceipt(
         requestId: request.requestId, botId: bot(for: request).id,
         title: request.title, outcomeLabel: outcome, source: source
@@ -231,7 +243,13 @@ extension NativeWorkspace {
       }
       // Submission may have been accepted before transport failed.
       // Keep the draft and ask for a read-only refresh, never resubmit.
-      userRequestsError = L10n.t("workspace.inbox.resultUnconfirmed", "\(error.localizedDescription)")
+      if let localized = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(
+        error.localizedDescription
+      ) {
+        userRequestsError = L10n.t("workspace.inbox.resultUnconfirmed", localized.message)
+      } else {
+        userRequestsError = L10n.t("workspace.inbox.resultUnconfirmedGeneric")
+      }
       return false
     }
   }

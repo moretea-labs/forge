@@ -1,11 +1,23 @@
 import Foundation
 
-/// Translates structured `FORGE_DESKTOP_*` bridge error codes into localized user-facing copy.
+/// Translates structured `FORGE_DESKTOP_*` bridge error codes into localized user-facing copy
+/// without leaking raw internal codes into the primary message.
 /// Resolution order:
 /// 1. Exact string-table lookup: `bridge.error.<lowercase_code_without_prefix>`
 /// 2. Parameterized HTTP status patterns (`API_HTTP_<status>`, `API_MODELS_HTTP_<status>`)
-/// 3. High-frequency module prefix fallback keeping the exact code for diagnostics.
+/// 3. High-frequency module prefix fallback returning clean localized copy
+/// 4. Generic bridge error fallback so raw `FORGE_DESKTOP_*` identifiers never leak to users
 public enum ForgeBridgeErrorLocalizer {
+  public struct LocalizedNotice: Equatable, Sendable {
+    public let message: String
+    public let diagnosticDetail: String?
+
+    public init(message: String, diagnosticDetail: String? = nil) {
+      self.message = message
+      self.diagnosticDetail = diagnosticDetail
+    }
+  }
+
   private static let prefixKeyMap: [(prefix: String, key: String)] = [
     ("API_MODELS_", "bridge.error.category.apiModels"),
     ("API_ENDPOINT_", "bridge.error.category.apiEndpoint"),
@@ -27,18 +39,28 @@ public enum ForgeBridgeErrorLocalizer {
     _ raw: String,
     language: ForgeAppLanguage = L10n.currentLanguage
   ) -> String? {
+    localizeWithDiagnostics(raw, language: language)?.message
+  }
+
+  public static func localizeWithDiagnostics(
+    _ raw: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> LocalizedNotice? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.hasPrefix("FORGE_DESKTOP_") else { return nil }
 
     let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
     let code = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
-    let detail = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    let detail =
+      parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
     let suffix = String(code.dropFirst("FORGE_DESKTOP_".count))
 
     // 1. Exact key lookup
     let exactKey = "bridge.error.\(suffix.lowercased())"
     if let template = L10n.tIfExists(exactKey, language: language) {
-      return detail.isEmpty ? template : "\(template) (\(detail))"
+      let includeDetail = !detail.isEmpty && !detail.contains("FORGE_DESKTOP_")
+      let message = includeDetail ? "\(template) (\(detail))" : template
+      return LocalizedNotice(message: message, diagnosticDetail: trimmed)
     }
 
     // 2. HTTP status code patterns
@@ -46,24 +68,76 @@ public enum ForgeBridgeErrorLocalizer {
       let status = String(suffix.dropFirst("API_MODELS_HTTP_".count))
       if status.allSatisfy(\.isNumber), !status.isEmpty {
         let template = L10n.t("bridge.error.apiModelsHttpStatus", language: language)
-        return String(format: template, status)
+        return LocalizedNotice(
+          message: String(format: template, status),
+          diagnosticDetail: trimmed
+        )
       }
     }
     if suffix.hasPrefix("API_HTTP_") {
       let status = String(suffix.dropFirst("API_HTTP_".count))
       if status.allSatisfy(\.isNumber), !status.isEmpty {
         let template = L10n.t("bridge.error.apiHttpStatus", language: language)
-        return String(format: template, status)
+        return LocalizedNotice(
+          message: String(format: template, status),
+          diagnosticDetail: trimmed
+        )
       }
     }
 
-    // 3. Category prefix fallback preserving technical code
+    // 3. Category prefix fallback without exposing the raw internal code in primary copy
     for entry in prefixKeyMap where suffix.hasPrefix(entry.prefix) {
       if let template = L10n.tIfExists(entry.key, language: language) {
-        return String(format: template, code)
+        return LocalizedNotice(message: template, diagnosticDetail: trimmed)
       }
+    }
+
+    // 4. Generic fallback so unknown FORGE_DESKTOP_* codes stay inside collapsible diagnostics
+    if let generic = L10n.tIfExists("bridge.error.generic", language: language) {
+      return LocalizedNotice(message: generic, diagnosticDetail: trimmed)
     }
 
     return nil
+  }
+
+  /// Prepares any workspace notice/error string for UI display by separating a friendly message
+  /// from optional collapsible diagnostic details (such as raw `FORGE_DESKTOP_*` codes).
+  public static func presentableNotice(
+    _ raw: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> LocalizedNotice {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let localized = localizeWithDiagnostics(trimmed, language: language) {
+      return localized
+    }
+    if let range = trimmed.range(
+      of: "FORGE_DESKTOP_[A-Z0-9_]+(?::[^\\s）)]*)?", options: .regularExpression)
+    {
+      let rawCode = String(trimmed[range])
+      if let localized = localizeWithDiagnostics(rawCode, language: language) {
+        return LocalizedNotice(message: localized.message, diagnosticDetail: trimmed)
+      }
+    }
+    return LocalizedNotice(message: trimmed, diagnosticDetail: nil)
+  }
+
+  /// Formats any raw error into a user-facing message plus optional diagnostic detail.
+  /// Known/unknown `FORGE_DESKTOP_*` codes map to localized copy; other raw errors fall back
+  /// to `fallbackKey` while preserving the original text for collapsible diagnostics.
+  public static func contextualNotice(
+    _ raw: String,
+    fallbackKey: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> LocalizedNotice {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let notice = presentableNotice(trimmed, language: language)
+    if notice.diagnosticDetail != nil {
+      return notice
+    }
+    let fallback = L10n.t(fallbackKey, language: language)
+    return LocalizedNotice(
+      message: fallback,
+      diagnosticDetail: trimmed.isEmpty ? nil : trimmed
+    )
   }
 }

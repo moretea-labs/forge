@@ -11,7 +11,9 @@ final class ForgeLocalizationTests: XCTestCase {
       .appendingPathComponent("Sources/ForgeLocalization/Resources")
   }
 
-  private func parseStringsFile(at url: URL) throws -> (dict: [String: String], duplicates: [String]) {
+  private func parseStringsFile(at url: URL) throws -> (
+    dict: [String: String], duplicates: [String]
+  ) {
     let text = try String(contentsOf: url, encoding: .utf8)
     let regex = try NSRegularExpression(
       pattern: #"^\s*"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)"\s*;\s*$"#,
@@ -54,10 +56,12 @@ final class ForgeLocalizationTests: XCTestCase {
     XCTAssertTrue(missingInZh.isEmpty, "Keys missing in zh-Hans.lproj: \(missingInZh)")
 
     for (k, v) in zh.dict {
-      XCTAssertFalse(v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty zh-Hans value for \(k)")
+      XCTAssertFalse(
+        v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty zh-Hans value for \(k)")
     }
     for (k, v) in en.dict {
-      XCTAssertFalse(v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty en value for \(k)")
+      XCTAssertFalse(
+        v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty en value for \(k)")
     }
   }
 
@@ -214,7 +218,8 @@ final class ForgeLocalizationTests: XCTestCase {
       reviewed: false
     )
     XCTAssertEqual(sizeLimit.localizedTitle(language: .zhHans), "配置文件体积超过安全扫描上限")
-    XCTAssertEqual(sizeLimit.localizedTitle(language: .en), "Config file exceeds security scan size limit")
+    XCTAssertEqual(
+      sizeLimit.localizedTitle(language: .en), "Config file exceeds security scan size limit")
 
     let unknown = LocalSecurityFindingItem(
       id: "future-rule:/tmp/a:2",
@@ -300,18 +305,102 @@ final class ForgeLocalizationTests: XCTestCase {
       ForgeBridgeErrorLocalizer.localize("FORGE_DESKTOP_API_MODELS_HTTP_401"),
       "获取模型列表失败（HTTP 401）。"
     )
-    XCTAssertTrue(
-      NativeWorkspace.agentTurnFailure("FORGE_DESKTOP_API_ENDPOINT_UNSAFE").message.contains("API 接口地址无效或已被拦截")
+    let zhEndpoint = NativeWorkspace.agentTurnFailure("FORGE_DESKTOP_API_ENDPOINT_UNSAFE")
+    XCTAssertTrue(zhEndpoint.message.contains("API 接口地址无效或已被拦截"))
+    XCTAssertFalse(zhEndpoint.message.contains("FORGE_DESKTOP_"))
+
+    let zhUnknown = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(
+      "FORGE_DESKTOP_FUTURE_INTERNAL_CODE"
     )
+    XCTAssertNotNil(zhUnknown)
+    XCTAssertFalse(zhUnknown?.message.contains("FORGE_DESKTOP_") ?? true)
+    XCTAssertEqual(zhUnknown?.diagnosticDetail, "FORGE_DESKTOP_FUTURE_INTERNAL_CODE")
+
+    let zhNotice = ForgeBridgeErrorLocalizer.presentableNotice(
+      "保存失败：FORGE_DESKTOP_LOCAL_VAULT_LOCKED"
+    )
+    XCTAssertFalse(zhNotice.message.contains("FORGE_DESKTOP_"))
+    XCTAssertEqual(zhNotice.diagnosticDetail, "保存失败：FORGE_DESKTOP_LOCAL_VAULT_LOCKED")
+
+    let zhPlain = ForgeBridgeErrorLocalizer.presentableNotice("操作已完成")
+    XCTAssertEqual(zhPlain.message, "操作已完成")
+    XCTAssertNil(zhPlain.diagnosticDetail)
+
+    let zhProc = NativeWorkspace.localizedTurnOutput(
+      from: [
+        "output": "Fallback",
+        "pauseCode": "process_terminal_unconfirmed",
+        "pauseParams": ["processId": "proc_abc_123"],
+      ],
+      language: .zhHans
+    )
+    XCTAssertFalse(zhProc.contains("process_status"))
+    XCTAssertFalse(zhProc.contains("process_cancel"))
 
     store.language = .en
     XCTAssertEqual(
       ForgeBridgeErrorLocalizer.localize("FORGE_DESKTOP_API_HTTP_503"),
       "API request failed with HTTP 503."
     )
-    XCTAssertTrue(
-      NativeWorkspace.agentTurnFailure("FORGE_DESKTOP_LOCAL_VAULT_LOCKED").message.contains("Local secure vault operation failed")
-    )
+    let enVault = NativeWorkspace.agentTurnFailure("FORGE_DESKTOP_LOCAL_VAULT_LOCKED")
+    XCTAssertTrue(enVault.message.contains("Local secure vault operation failed"))
+    XCTAssertFalse(enVault.message.contains("FORGE_DESKTOP_"))
     XCTAssertNil(ForgeBridgeErrorLocalizer.localize("plain non-bridge error"))
+
+    let enUnknown = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(
+      "FORGE_DESKTOP_FUTURE_INTERNAL_CODE"
+    )
+    XCTAssertNotNil(enUnknown)
+    XCTAssertFalse(enUnknown?.message.contains("FORGE_DESKTOP_") ?? true)
+    XCTAssertEqual(enUnknown?.diagnosticDetail, "FORGE_DESKTOP_FUTURE_INTERNAL_CODE")
+
+    let enProc = NativeWorkspace.localizedTurnOutput(
+      from: [
+        "output": "Fallback",
+        "pauseCode": "process_terminal_unconfirmed",
+        "pauseParams": ["processId": "proc_abc_123"],
+      ],
+      language: .en
+    )
+    XCTAssertFalse(enProc.contains("process_status"))
+    XCTAssertFalse(enProc.contains("process_cancel"))
+  }
+
+  func testContextualNoticeAndWorkflowErrorDekernelization() {
+    let zhRaw = ForgeBridgeErrorLocalizer.contextualNotice(
+      "NSURLErrorDomain Code=-1004 Could not connect",
+      fallbackKey: "settings.runtime.mcp.loadFailed",
+      language: .zhHans
+    )
+    XCTAssertEqual(zhRaw.message, "无法读取 MCP 服务状态，请重试或展开技术详情。")
+    XCTAssertEqual(zhRaw.diagnosticDetail, "NSURLErrorDomain Code=-1004 Could not connect")
+
+    let enBridge = ForgeBridgeErrorLocalizer.contextualNotice(
+      "FORGE_DESKTOP_LOCAL_VAULT_LOCKED",
+      fallbackKey: "settings.runtime.mcp.loadFailed",
+      language: .en
+    )
+    XCTAssertTrue(enBridge.message.contains("Local secure vault operation failed"))
+    XCTAssertFalse(enBridge.message.contains("FORGE_DESKTOP_"))
+    XCTAssertEqual(enBridge.diagnosticDetail, "FORGE_DESKTOP_LOCAL_VAULT_LOCKED")
+
+    struct DummyBridgeError: LocalizedError {
+      let errorDescription: String?
+    }
+    let wfZh = WorkflowGovernanceStore.localizedOperationError(
+      DummyBridgeError(errorDescription: "FORGE_DESKTOP_WORKFLOW_POLICIES_DENIED"),
+      templateKey: "workflow.governance.saveConfigFailed",
+      language: .zhHans
+    )
+    XCTAssertFalse(wfZh.contains("FORGE_DESKTOP_"))
+    XCTAssertTrue(wfZh.contains("保存工作流配置失败"))
+
+    let wfEn = WorkflowGovernanceStore.localizedOperationError(
+      DummyBridgeError(errorDescription: "raw stacktrace line 42"),
+      templateKey: "workflow.governance.executionFailed",
+      language: .en
+    )
+    XCTAssertFalse(wfEn.contains("stacktrace"))
+    XCTAssertTrue(wfEn.contains("Execution failed:"))
   }
 }

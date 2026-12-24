@@ -32,7 +32,8 @@ extension NativeWorkspace {
         tunnelRunning: raw["tunnelRunning"] as? Bool ?? false
       )
     } catch {
-      runtimeStore.mcpServiceError = error.localizedDescription
+      let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+      runtimeStore.mcpServiceError = raw.isEmpty ? L10n.t("settings.runtime.mcp.loadFailed") : raw
     }
   }
 
@@ -57,7 +58,8 @@ extension NativeWorkspace {
         tunnelRunning: raw["tunnelRunning"] as? Bool ?? false
       )
     } catch {
-      runtimeStore.mcpServiceError = error.localizedDescription
+      let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+      runtimeStore.mcpServiceError = raw.isEmpty ? L10n.t("settings.runtime.mcp.toggleFailed") : raw
     }
   }
 }
