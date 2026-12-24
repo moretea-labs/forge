@@ -1,0 +1,357 @@
+import ForgeLocalization
+import Foundation
+import XCTest
+
+/// Cross-language contract tests verifying that every static `FORGE_NATIVE_*` code emitted by
+/// the Rust bridge and every `FORGE_DESKTOP_*` / `FORGE_NATIVE_*` code thrown by Swift callers
+/// localizes cleanly through `ForgeBridgeErrorLocalizer` without leaking internal identifiers.
+final class ForgeNativeErrorCodeContractTests: XCTestCase {
+  func testAllRustStaticForgeNativeCodesLocalizeWithoutLeak() throws {
+    let bridgeSrc = repoRoot().appendingPathComponent("apps/desktop-native/bridge/src")
+    let rsFiles = try collectFiles(under: bridgeSrc, matchingExtension: "rs") { url in
+      url.lastPathComponent != "tests.rs"
+    }
+    XCTAssertFalse(rsFiles.isEmpty, "Expected Rust bridge source files under \(bridgeSrc.path)")
+
+    let regex = try NSRegularExpression(pattern: "FORGE_NATIVE_[A-Z0-9_]+")
+    var discovered = Set<String>()
+    for file in rsFiles {
+      let text = try String(contentsOf: file, encoding: .utf8)
+      let nsText = text as NSString
+      for match in regex.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {
+        let code = nsText.substring(with: match.range)
+        if !code.hasSuffix("_") {
+          discovered.insert(code)
+        }
+      }
+    }
+
+    XCTAssertGreaterThanOrEqual(
+      discovered.count, 30,
+      "Expected to discover Rust FORGE_NATIVE_* error codes; found only \(discovered.count)"
+    )
+
+    for code in discovered.sorted() {
+      assertNoInternalPrefixLeak(code, prefix: "FORGE_NATIVE_")
+      assertNoInternalPrefixLeak(
+        "Operation failed (\(code): internal detail)",
+        prefix: "FORGE_NATIVE_"
+      )
+    }
+  }
+
+  func testAllSwiftThrownForgeErrorCodesLocalizeWithoutLeak() throws {
+    let swiftSrc = repoRoot().appendingPathComponent("apps/desktop-native/Sources/ForgeNative")
+    let swiftFiles = try collectFiles(under: swiftSrc, matchingExtension: "swift")
+    XCTAssertFalse(swiftFiles.isEmpty, "Expected Swift source files under \(swiftSrc.path)")
+
+    let regex = try NSRegularExpression(
+      pattern: #"ForgeBridgeError\.remote\("(FORGE_(?:DESKTOP|NATIVE)_[A-Z0-9_]+)""#
+    )
+    var discovered = Set<String>()
+    for file in swiftFiles {
+      let text = try String(contentsOf: file, encoding: .utf8)
+      let nsText = text as NSString
+      for match in regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+      where match.numberOfRanges > 1 {
+        discovered.insert(nsText.substring(with: match.range(at: 1)))
+      }
+    }
+
+    XCTAssertGreaterThanOrEqual(
+      discovered.count, 10,
+      "Expected to discover Swift-thrown Forge error codes; found only \(discovered.count)"
+    )
+
+    for code in discovered.sorted() {
+      let prefix = code.hasPrefix("FORGE_DESKTOP_") ? "FORGE_DESKTOP_" : "FORGE_NATIVE_"
+      assertNoInternalPrefixLeak(code, prefix: prefix)
+    }
+  }
+
+  func testDynamicRustFieldValidationCodesLocalizeWithoutLeak() {
+    let dynamicCodes = [
+      "FORGE_NATIVE_BRIDGE_projectId_REQUIRED",
+      "FORGE_NATIVE_BRIDGE_projectId_TOO_LONG",
+      "FORGE_NATIVE_BRIDGE_projectId_INVALID",
+      "FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID",
+      "FORGE_NATIVE_BRIDGE_skillIds_REQUIRED",
+      "FORGE_NATIVE_BRIDGE_skillIds_INVALID",
+      "FORGE_NATIVE_BRIDGE_requirement_id_REQUIRED",
+    ]
+    for code in dynamicCodes {
+      assertNoInternalPrefixLeak(code, prefix: "FORGE_NATIVE_")
+      assertNoInternalPrefixLeak("Request rejected: \(code)", prefix: "FORGE_NATIVE_")
+    }
+  }
+
+
+  func testAllSwiftDeclaredForgeErrorCodeLiteralsLocalizeWithoutLeak() throws {
+    let sourcesRoot = repoRoot().appendingPathComponent("apps/desktop-native/Sources")
+    let targets = ["ForgeNative", "ForgeBrowserHost", "ForgeExtensionHost"]
+    let regex = try NSRegularExpression(
+      pattern: #""((?:FORGE_DESKTOP_|FORGE_NATIVE_API_|FORGE_NATIVE_BRIDGE_|FORGE_NATIVE_KNOWLEDGE_|FORGE_NATIVE_COMPONENT_)[A-Z0-9_]+)""#
+    )
+    var discovered = Set<String>()
+    for target in targets {
+      let dir = sourcesRoot.appendingPathComponent(target)
+      let swiftFiles = try collectFiles(under: dir, matchingExtension: "swift")
+      for file in swiftFiles {
+        let content = try String(contentsOf: file, encoding: .utf8)
+        let nsContent = content as NSString
+        for match in regex.matches(in: content, range: NSRange(location: 0, length: nsContent.length))
+        where match.numberOfRanges > 1 {
+          let code = nsContent.substring(with: match.range(at: 1))
+          if !code.hasSuffix("_") {
+            discovered.insert(code)
+          }
+        }
+      }
+    }
+
+    XCTAssertGreaterThanOrEqual(
+      discovered.count, 20,
+      "Expected to discover Swift Forge error code literals across targets; found only \(discovered.count)"
+    )
+
+    for code in discovered.sorted() {
+      let prefix = code.hasPrefix("FORGE_DESKTOP_") ? "FORGE_DESKTOP_" : "FORGE_NATIVE_"
+      assertNoInternalPrefixLeak(code, prefix: prefix)
+    }
+  }
+
+  func testContextualNoticeLocalizesKnownAndParameterizedErrorCodes() {
+    let cases: [(raw: String, prefix: String)] = [
+      ("FORGE_DESKTOP_API_HTTP_503", "FORGE_DESKTOP_"),
+      ("FORGE_DESKTOP_API_MODELS_HTTP_401", "FORGE_DESKTOP_"),
+      ("FORGE_DESKTOP_API_TURN_CANCELLED_AFTER_TOOL:shell", "FORGE_DESKTOP_"),
+      ("FORGE_DESKTOP_API_TURN_FAILED_AFTER_TOOL:shell", "FORGE_DESKTOP_"),
+      ("FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:shell", "FORGE_DESKTOP_"),
+      ("FORGE_DESKTOP_CODEX_USAGE_LIMIT_EXCEEDED:100", "FORGE_DESKTOP_"),
+      ("FORGE_NATIVE_API_STREAM_INTERRUPTED", "FORGE_NATIVE_"),
+      ("FORGE_NATIVE_KNOWLEDGE_NOT_FOUND", "FORGE_NATIVE_"),
+      ("FORGE_NATIVE_COMPONENT_INVALID_MANIFEST", "FORGE_NATIVE_"),
+    ]
+    for item in cases {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeBridgeErrorLocalizer.contextualNotice(
+          item.raw,
+          fallbackKey: "bridge.error.generic",
+          language: language
+        )
+        XCTAssertFalse(
+          notice.message.isEmpty,
+          "Empty contextualNotice for \(item.raw) (\(language))"
+        )
+        XCTAssertFalse(
+          notice.message.contains(item.prefix),
+          "contextualNotice leaked \(item.prefix) for \(item.raw) (\(language)): \(notice.message)"
+        )
+      }
+    }
+  }
+
+  func testAllBridgeErrorLocalizationKeysHaveParityAndNoInternalPrefixLeak() throws {
+    let resourcesRoot = repoRoot().appendingPathComponent(
+      "apps/desktop-native/Sources/ForgeLocalization/Resources"
+    )
+    let enURL = resourcesRoot.appendingPathComponent("en.lproj/Localizable.strings")
+    let zhURL = resourcesRoot.appendingPathComponent("zh-Hans.lproj/Localizable.strings")
+
+    let enEntries = try parseBridgeErrorStrings(from: enURL)
+    let zhEntries = try parseBridgeErrorStrings(from: zhURL)
+
+    XCTAssertGreaterThanOrEqual(
+      enEntries.count, 16,
+      "Expected at least 16 bridge.error.* keys in en.lproj/Localizable.strings; found \(enEntries.count)"
+    )
+    XCTAssertEqual(
+      Set(enEntries.keys),
+      Set(zhEntries.keys),
+      "en.lproj and zh-Hans.lproj bridge.error.* keys diverged"
+    )
+
+    for (label, entries) in [("en", enEntries), ("zh-Hans", zhEntries)] {
+      for (key, value) in entries.sorted(by: { $0.key < $1.key }) {
+        XCTAssertFalse(
+          value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          "Empty localized value for \(key) (\(label))"
+        )
+        XCTAssertFalse(
+          value.contains("FORGE_DESKTOP_"),
+          "Localized string \(key) (\(label)) leaked FORGE_DESKTOP_: \(value)"
+        )
+        XCTAssertFalse(
+          value.contains("FORGE_NATIVE_"),
+          "Localized string \(key) (\(label)) leaked FORGE_NATIVE_: \(value)"
+        )
+      }
+    }
+  }
+
+  func testEmbeddedAndWrappedForgeErrorCodesLocalizeWithoutLeak() {
+    let cases: [String] = [
+      "Request failed (FORGE_NATIVE_BRIDGE_TIMEOUT: socket closed)",
+      "请求失败（FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS: denied）",
+      "组件加载异常（FORGE_NATIVE_COMPONENT_BLOCK_INDEX_INVALID: idx=9）",
+      "Upstream error: FORGE_NATIVE_API_STREAM_INTERRUPTED: eof",
+      "Desktop wrapper (FORGE_DESKTOP_API_TOOL_FAILED: FORGE_NATIVE_BRIDGE_TIMEOUT)",
+      "调用失败（FORGE_DESKTOP_LOCAL_VAULT_LOCKED）",
+    ]
+    for raw in cases {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(raw, language: language)
+        XCTAssertFalse(
+          notice.message.isEmpty,
+          "Empty localized message for \(raw) (\(language))"
+        )
+        XCTAssertFalse(
+          notice.message.contains("FORGE_DESKTOP_"),
+          "Localized message leaked FORGE_DESKTOP_ for \(raw) (\(language)): \(notice.message)"
+        )
+        XCTAssertFalse(
+          notice.message.contains("FORGE_NATIVE_"),
+          "Localized message leaked FORGE_NATIVE_ for \(raw) (\(language)): \(notice.message)"
+        )
+        XCTAssertEqual(
+          notice.diagnosticDetail,
+          raw,
+          "Expected diagnosticDetail to preserve raw text for \(raw) (\(language))"
+        )
+      }
+    }
+  }
+
+  func testNativeBridgeLocalizerHandlesKnownAndUnknownCodesWithoutLeak() {
+    let samples = [
+      "FORGE_NATIVE_BRIDGE_BOT_CONTROL_ACTION_UNSUPPORTED",
+      "FORGE_NATIVE_BRIDGE_UNKNOWN_FUTURE_CODE:internal",
+      "FORGE_NATIVE_KNOWLEDGE_FEEDBACK_UNCONFIRMED",
+      "FORGE_NATIVE_KNOWLEDGE_UNKNOWN_FUTURE_CODE",
+      "FORGE_NATIVE_COMPONENT_BLOCK_INDEX_INVALID",
+      "FORGE_NATIVE_COMPONENT_UNKNOWN_FUTURE_CODE",
+    ]
+    for raw in samples {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeNativeBridgeErrorLocalizer.localizeWithDiagnostics(
+          raw, language: language
+        )
+        XCTAssertNotNil(notice, "Expected localized notice for \(raw) (\(language))")
+        if let notice {
+          XCTAssertFalse(notice.message.isEmpty)
+          XCTAssertFalse(
+            notice.message.contains("FORGE_NATIVE_"),
+            "Native bridge localizer leaked FORGE_NATIVE_ for \(raw) (\(language)): \(notice.message)"
+          )
+          XCTAssertEqual(notice.diagnosticDetail, raw)
+        }
+      }
+    }
+    XCTAssertNil(ForgeNativeBridgeErrorLocalizer.localizeWithDiagnostics("FORGE_DESKTOP_API_TIMEOUT"))
+    XCTAssertNil(ForgeNativeBridgeErrorLocalizer.localizeWithDiagnostics("Plain user message"))
+  }
+
+  func testAllRustStaticForgeDesktopCodesLocalizeWithoutLeak() throws {
+    let bridgeSrc = repoRoot().appendingPathComponent("apps/desktop-native/bridge/src")
+    let rsFiles = try collectFiles(under: bridgeSrc, matchingExtension: "rs") { url in
+      url.lastPathComponent != "tests.rs"
+    }
+    XCTAssertFalse(rsFiles.isEmpty, "Expected Rust bridge source files under \(bridgeSrc.path)")
+
+    let regex = try NSRegularExpression(pattern: "FORGE_DESKTOP_[A-Z0-9_]+")
+    var discovered = Set<String>()
+    for file in rsFiles {
+      let text = try String(contentsOf: file, encoding: .utf8)
+      let nsText = text as NSString
+      for match in regex.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {
+        let code = nsText.substring(with: match.range)
+        if !code.hasSuffix("_") {
+          discovered.insert(code)
+        }
+      }
+    }
+
+    for code in discovered.sorted() {
+      assertNoInternalPrefixLeak(code, prefix: "FORGE_DESKTOP_")
+    }
+  }
+
+  private func parseBridgeErrorStrings(from url: URL) throws -> [String: String] {
+    let content = try String(contentsOf: url, encoding: .utf8)
+    let regex = try NSRegularExpression(
+      pattern: #"^"(bridge\.error\.[^"]+)"\s*=\s*"((?:\\.|[^"\\])*)";"#,
+      options: [.anchorsMatchLines]
+    )
+    let nsContent = content as NSString
+    var result: [String: String] = [:]
+    for match in regex.matches(in: content, range: NSRange(location: 0, length: nsContent.length))
+    where match.numberOfRanges > 2 {
+      let key = nsContent.substring(with: match.range(at: 1))
+      let value = nsContent.substring(with: match.range(at: 2))
+      result[key] = value
+    }
+    return result
+  }
+
+  private func assertNoInternalPrefixLeak(
+    _ raw: String,
+    prefix: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(raw, language: language)
+      XCTAssertFalse(
+        notice.message.isEmpty,
+        "Empty localized message for \(raw) (\(language))",
+        file: file,
+        line: line
+      )
+      XCTAssertFalse(
+        notice.message.contains(prefix),
+        "Localized message leaked \(prefix) for \(raw) (\(language)): \(notice.message)",
+        file: file,
+        line: line
+      )
+      XCTAssertEqual(
+        notice.diagnosticDetail,
+        raw,
+        "Expected diagnosticDetail to preserve raw error for \(raw) (\(language))",
+        file: file,
+        line: line
+      )
+    }
+  }
+
+  private func repoRoot() -> URL {
+    URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()  // ForgeNativeTests
+      .deletingLastPathComponent()  // Tests
+      .deletingLastPathComponent()  // desktop-native
+      .deletingLastPathComponent()  // apps
+      .deletingLastPathComponent()  // repo root
+  }
+
+  private func collectFiles(
+    under root: URL,
+    matchingExtension ext: String,
+    include: (URL) -> Bool = { _ in true }
+  ) throws -> [URL] {
+    guard let enumerator = FileManager.default.enumerator(
+      at: root,
+      includingPropertiesForKeys: [.isRegularFileKey],
+      options: [.skipsHiddenFiles]
+    ) else {
+      return []
+    }
+    var results: [URL] = []
+    for case let url as URL in enumerator {
+      guard url.pathExtension == ext, include(url) else { continue }
+      let values = try url.resourceValues(forKeys: [.isRegularFileKey])
+      if values.isRegularFile == true {
+        results.append(url)
+      }
+    }
+    return results.sorted { $0.path < $1.path }
+  }
+}
