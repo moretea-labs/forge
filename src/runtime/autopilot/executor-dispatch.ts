@@ -14,6 +14,7 @@ import {
 export const FORGE_DISPATCH_PROTOCOL_VERSION = '1.0';
 export const DEFAULT_DISPATCH_LEASE_TTL_MS = 10 * 60 * 1000;
 export const DEFAULT_MAX_CONCURRENT_PER_ACCOUNT = 2;
+export const DEFAULT_MAX_ACCOUNTS_PER_PROJECT = 1;
 
 export type DispatchWorkerStatus = 'idle' | 'busy' | 'quota_cooldown' | 'security_paused' | 'paused';
 export type DispatchExecutorType = 'chrome_gemini' | 'cli' | 'api' | string;
@@ -36,6 +37,7 @@ export interface DispatchSharedConfig {
   selectedProjects: string[];
   excludedAccountIds: string[];
   maxConcurrentPerAccount: number;
+  maxAccountsPerProject?: number;
 }
 
 export interface DispatchWorkerSnapshot {
@@ -114,6 +116,7 @@ export interface DispatchSyncRequest {
   selectedAccountIds?: string[];
   excludedAccountIds?: string[];
   maxConcurrentPerAccount?: number;
+  maxAccountsPerProject?: number;
   updateSharedConfig?: boolean;
   workers?: DispatchWorkerSnapshot[];
   registerOnly?: boolean;
@@ -174,6 +177,7 @@ export interface ForgeExecutorDispatcherOptions {
   defaultSelectedProjects?: string[];
   defaultExcludedAccountIds?: string[];
   defaultMaxConcurrentPerAccount?: number;
+  defaultMaxAccountsPerProject?: number;
   /** Host-owned admission policy, never read from executor requests or shared settings. */
   singleInFlightBindings?: ReadonlyArray<{ executorId: string; accountId: string }>;
   /** Enrolled lanes require a trusted exact work context; no legacy broadcast fallback. */
@@ -185,6 +189,15 @@ export interface ForgeExecutorDispatcherOptions {
 function normalizeMaxConcurrentPerAccount(value: unknown, fallback = DEFAULT_MAX_CONCURRENT_PER_ACCOUNT): number {
   const parsed = Number(value);
   if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 5) {
+    return Math.floor(parsed);
+  }
+  return fallback;
+}
+
+function normalizeMaxAccountsPerProject(value: unknown, fallback = DEFAULT_MAX_ACCOUNTS_PER_PROJECT): number {
+  const parsed = Number(value);
+  if (parsed === 0) return 0;
+  if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 10) {
     return Math.floor(parsed);
   }
   return fallback;
@@ -424,9 +437,13 @@ function canonicalizeProjectCatalog(discovered: DispatchProject[]): DispatchProj
   return merged;
 }
 
-function buildAssignmentPrompt(project: DispatchProject, checkpoint?: DispatchCheckpoint): string {
+function buildAssignmentPrompt(project: DispatchProject, checkpoint?: DispatchCheckpoint, activeAccountCount = 0): string {
   const projectLabel = project.name || project.id;
   const repoHint = project.rootPath ? `（本地目录：${project.rootPath}）` : '';
+  const concurrencyHint =
+    activeAccountCount > 0
+      ? `并发协同提示：当前已有 ${activeAccountCount} 个其他账号正在推进本项目，请先检查最新状态并避免重复修改同一文件。`
+      : '';
   if (checkpoint?.summary) {
     const reasonHint =
       checkpoint.releaseReason === 'quota_exhausted'
@@ -438,11 +455,13 @@ function buildAssignmentPrompt(project: DispatchProject, checkpoint?: DispatchCh
       `继续自动推进 Forge 项目「${projectLabel}」${repoHint}。`,
       `交接说明：${reasonHint}。`,
       `上次进度检查点：${checkpoint.summary}`,
+      ...(concurrencyHint ? [concurrencyHint] : []),
       '请先通过 Forge 检查当前仓库 git status、未完成计划与测试状态，从断点继续推进直至完成本阶段目标并回报最新进度。',
     ].join('\n');
   }
   return [
     `开始自动推进 Forge 项目「${projectLabel}」${repoHint}。`,
+    ...(concurrencyHint ? [concurrencyHint] : []),
     '请先通过 Forge 检查该项目的当前分支、待办计划/Issue 与最新提交状态，按优先级持续推进并运行验证。',
   ].join('\n');
 }
@@ -465,13 +484,14 @@ export class ForgeExecutorDispatcher {
   private sharedSelectedProjects: string[] = [];
   private excludedAccountIds: string[] = [];
   private maxConcurrentPerAccount = DEFAULT_MAX_CONCURRENT_PER_ACCOUNT;
+  private maxAccountsPerProject = DEFAULT_MAX_ACCOUNTS_PER_PROJECT;
 
   constructor(options: ForgeExecutorDispatcherOptions = {}) {
     this.controllerHome = options.controllerHome;
     this.stateFilePath =
       options.stateFilePath ??
       (options.controllerHome ? join(options.controllerHome, 'executor-dispatch-state.json') : undefined);
-    this.serverVersion = options.serverVersion ?? 'forge-dispatch-1.2.0';
+    this.serverVersion = options.serverVersion ?? 'forge-dispatch-1.3.0';
     this.leaseTtlMs =
       Number.isFinite(options.leaseTtlMs) && (options.leaseTtlMs ?? 0) >= 5000
         ? Math.round(options.leaseTtlMs!)
@@ -504,6 +524,7 @@ export class ForgeExecutorDispatcher {
     const defaultSelected = normalizeStringList(options.defaultSelectedProjects);
     const defaultExcluded = normalizeStringList(options.defaultExcludedAccountIds);
     const hasDefaultMax = options.defaultMaxConcurrentPerAccount !== undefined;
+    const hasDefaultMaxAccounts = options.defaultMaxAccountsPerProject !== undefined;
     if (options.overwriteSharedConfig) {
       if (options.defaultSelectedProjects !== undefined) {
         this.sharedSelectedProjects = defaultSelected;
@@ -515,6 +536,10 @@ export class ForgeExecutorDispatcher {
       }
       if (hasDefaultMax) {
         this.maxConcurrentPerAccount = normalizeMaxConcurrentPerAccount(options.defaultMaxConcurrentPerAccount);
+        initializedConfig = true;
+      }
+      if (hasDefaultMaxAccounts) {
+        this.maxAccountsPerProject = normalizeMaxAccountsPerProject(options.defaultMaxAccountsPerProject);
         initializedConfig = true;
       }
     } else {
@@ -530,6 +555,10 @@ export class ForgeExecutorDispatcher {
         this.maxConcurrentPerAccount = normalizeMaxConcurrentPerAccount(options.defaultMaxConcurrentPerAccount);
         initializedConfig = true;
       }
+      if (hasDefaultMaxAccounts) {
+        this.maxAccountsPerProject = normalizeMaxAccountsPerProject(options.defaultMaxAccountsPerProject);
+        initializedConfig = true;
+      }
     }
     if (initializedConfig) {
       this.persistState();
@@ -541,6 +570,7 @@ export class ForgeExecutorDispatcher {
       selectedProjects: [...this.sharedSelectedProjects],
       excludedAccountIds: [...this.excludedAccountIds],
       maxConcurrentPerAccount: this.maxConcurrentPerAccount,
+      maxAccountsPerProject: this.maxAccountsPerProject,
     };
   }
 
@@ -568,6 +598,9 @@ export class ForgeExecutorDispatcher {
         this.sharedSelectedProjects = normalizeStringList(parsed.sharedConfig.selectedProjects);
         this.excludedAccountIds = normalizeStringList(parsed.sharedConfig.excludedAccountIds);
         this.maxConcurrentPerAccount = normalizeMaxConcurrentPerAccount(parsed.sharedConfig.maxConcurrentPerAccount);
+        if (parsed.sharedConfig.maxAccountsPerProject !== undefined) {
+          this.maxAccountsPerProject = normalizeMaxAccountsPerProject(parsed.sharedConfig.maxAccountsPerProject);
+        }
       }
     } catch {
       // Fresh state when file does not exist or is unreadable
@@ -784,6 +817,13 @@ export class ForgeExecutorDispatcher {
         );
         dirty = true;
       }
+      if (request.maxAccountsPerProject !== undefined) {
+        this.maxAccountsPerProject = normalizeMaxAccountsPerProject(
+          request.maxAccountsPerProject,
+          this.maxAccountsPerProject,
+        );
+        dirty = true;
+      }
     }
 
     const workerByAccount = new Map<string, DispatchWorkerSnapshot>();
@@ -920,12 +960,28 @@ export class ForgeExecutorDispatcher {
     }
     this.leases = retainedLeases;
 
-    // Assign free projects with strict 1-lease-per-project mutual exclusion,
-    // distributing across eligible accounts by least active leases up to maxConcurrentPerAccount.
-    const leasedProjectIds = new Set<string>();
+    // Assign projects allowing multiple distinct accounts per project up to maxAccountsPerProject
+    // (0 = unlimited distinct accounts), while prioritizing uncovered projects first (least active
+    // accounts per project) and preventing duplicate leases for the same (project, account) pair.
+    const leasedAccountsByProject = new Map<string, Set<string>>();
+    const exactLockedProjectIds = new Set<string>();
+    const addLeasedAccount = (projKey: string, accountId: string) => {
+      if (!projKey || !accountId) return;
+      let set = leasedAccountsByProject.get(projKey);
+      if (!set) {
+        set = new Set<string>();
+        leasedAccountsByProject.set(projKey, set);
+      }
+      set.add(accountId);
+    };
     for (const lease of this.leases) {
-      leasedProjectIds.add(lease.projectId);
-      leasedProjectIds.add(this.resolveCanonicalProjectId(lease.projectId, aliasMap));
+      const canonicalId = this.resolveCanonicalProjectId(lease.projectId, aliasMap);
+      addLeasedAccount(lease.projectId, lease.accountId);
+      addLeasedAccount(canonicalId, lease.accountId);
+      if (lease.exactWorkPendingReceipt) {
+        exactLockedProjectIds.add(lease.projectId);
+        exactLockedProjectIds.add(canonicalId);
+      }
     }
     const completedCanonicalIds = new Set(
       [...this.completedProjectIds].map((id) => this.resolveCanonicalProjectId(id, aliasMap)),
@@ -939,19 +995,35 @@ export class ForgeExecutorDispatcher {
       request.updateSharedConfig ? request.maxConcurrentPerAccount : undefined,
       this.maxConcurrentPerAccount,
     );
+    const effectiveMaxAccountsPerProject = normalizeMaxAccountsPerProject(
+      request.updateSharedConfig ? request.maxAccountsPerProject : undefined,
+      this.maxAccountsPerProject,
+    );
 
     const poolOrder = new Map<string, number>();
     pool.forEach((p, idx) => {
       if (!poolOrder.has(p.id)) poolOrder.set(p.id, idx);
     });
-    const assignableProjects = pool
-      .filter((p) => !leasedProjectIds.has(p.id) && !completedCanonicalIds.has(p.id))
-      .sort(
-        (a, b) =>
-          b.priority - a.priority ||
-          (poolOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (poolOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
-          a.name.localeCompare(b.name),
-      );
+    const baseAssignableProjects = pool.filter((p) => {
+      if (completedCanonicalIds.has(p.id) || exactLockedProjectIds.has(p.id)) return false;
+      const release =
+        this.controllerHome && p.repositoryId
+          ? releaseScope(this.controllerHome, p.repositoryId)
+          : undefined;
+      if (
+        release &&
+        this.controllerHome &&
+        (authorizedWork
+          ? !releaseAllows(this.controllerHome, p.repositoryId, authorizedWork.work.requirement.id)
+          : release.mode !== 'release')
+      ) {
+        return false;
+      }
+      if (authorizedWork && (authorizedWork.executorId !== executorId || authorizedWork.work?.projectId !== p.id)) {
+        return false;
+      }
+      return true;
+    });
 
     const selectedAccounts =
       Array.isArray(request.selectedAccountIds) && request.selectedAccountIds.length > 0
@@ -967,49 +1039,68 @@ export class ForgeExecutorDispatcher {
     const serialAccounts = this.serialAccountsByExecutor.get(executorId);
     const exactAccounts = this.exactAccountsByExecutor.get(executorId);
     const assignments: DispatchAssignment[] = [];
-    for (const project of assignableProjects) {
-      if (leasedProjectIds.has(project.id)) continue;
+    const maxLoopIterations = Math.max(1, eligibleWorkers.length * effectiveMaxPerAccount + baseAssignableProjects.length);
+    for (let iter = 0; iter < maxLoopIterations; iter += 1) {
+      const candidates = baseAssignableProjects
+        .filter((p) => {
+          if (exactLockedProjectIds.has(p.id)) return false;
+          const activeCount = leasedAccountsByProject.get(p.id)?.size ?? 0;
+          if (effectiveMaxAccountsPerProject > 0 && activeCount >= effectiveMaxAccountsPerProject) return false;
+          return true;
+        })
+        .sort(
+          (a, b) =>
+            (leasedAccountsByProject.get(a.id)?.size ?? 0) - (leasedAccountsByProject.get(b.id)?.size ?? 0) ||
+            b.priority - a.priority ||
+            (poolOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (poolOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
+            a.name.localeCompare(b.name),
+        );
+      let chosenProject: DispatchProject | undefined;
+      let chosenWorker: DispatchWorkerSnapshot | undefined;
+      let chosenExactWork: ReturnType<typeof sealExactDispatchWork>;
+      let chosenPriorActiveCount = 0;
+      for (const project of candidates) {
+        const projectAccounts = leasedAccountsByProject.get(project.id);
+        const available = eligibleWorkers
+          .filter((w) => {
+            if (projectAccounts?.has(w.accountId)) return false;
+            const maxInFlight = serialAccounts?.has(w.accountId) ? 1 : effectiveMaxPerAccount;
+            return (activeLeaseCountByAccount.get(w.accountId) ?? 0) < maxInFlight;
+          })
+          .sort(
+            (a, b) =>
+              (activeLeaseCountByAccount.get(a.accountId) ?? 0) - (activeLeaseCountByAccount.get(b.accountId) ?? 0) ||
+              a.authUserIndex - b.authUserIndex ||
+              a.accountId.localeCompare(b.accountId),
+          );
+        for (const candidate of available) {
+          const exact = exactAccounts?.has(candidate.accountId) === true;
+          if (!authorizedWork) {
+            if (exact) continue;
+            chosenProject = project;
+            chosenWorker = candidate;
+            chosenPriorActiveCount = projectAccounts?.size ?? 0;
+            break;
+          }
+          if (!exact || authorizedWork.accountId !== candidate.accountId) continue;
+          const sealed = sealExactDispatchWork(authorizedWork.work, project, this.exactWorkAuthority);
+          if (!sealed) continue;
+          chosenProject = project;
+          chosenWorker = candidate;
+          chosenExactWork = sealed;
+          chosenPriorActiveCount = projectAccounts?.size ?? 0;
+          break;
+        }
+        if (chosenProject && chosenWorker) break;
+      }
+      if (!chosenProject || !chosenWorker) break;
+      const project = chosenProject;
+      const worker = chosenWorker;
+      const exactWork = chosenExactWork;
       const release =
         this.controllerHome && project.repositoryId
           ? releaseScope(this.controllerHome, project.repositoryId)
           : undefined;
-      if (
-        release &&
-        this.controllerHome &&
-        (authorizedWork
-          ? !releaseAllows(this.controllerHome, project.repositoryId, authorizedWork.work.requirement.id)
-          : release.mode !== 'release')
-      )
-        continue;
-      if (authorizedWork && (authorizedWork.executorId !== executorId || authorizedWork.work?.projectId !== project.id))
-        continue;
-      const available = eligibleWorkers
-        .filter((w) => {
-          const maxInFlight = serialAccounts?.has(w.accountId) ? 1 : effectiveMaxPerAccount;
-          return (activeLeaseCountByAccount.get(w.accountId) ?? 0) < maxInFlight;
-        })
-        .sort(
-          (a, b) =>
-            (activeLeaseCountByAccount.get(a.accountId) ?? 0) - (activeLeaseCountByAccount.get(b.accountId) ?? 0) ||
-            a.authUserIndex - b.authUserIndex ||
-            a.accountId.localeCompare(b.accountId),
-        );
-      let exactWork: ReturnType<typeof sealExactDispatchWork>;
-      let worker: DispatchWorkerSnapshot | undefined;
-      for (const candidate of available) {
-        const exact = exactAccounts?.has(candidate.accountId) === true;
-        if (!authorizedWork) {
-          if (exact) continue;
-          worker = candidate;
-          break;
-        }
-        if (!exact || authorizedWork.accountId !== candidate.accountId) continue;
-        exactWork = sealExactDispatchWork(authorizedWork.work, project, this.exactWorkAuthority);
-        if (!exactWork) continue;
-        worker = candidate;
-        break;
-      }
-      if (!worker) continue;
       this.leaseSequence += 1;
       const leaseId = `lease_${project.id}_${now}_${this.leaseSequence}`;
       const checkpoint = this.findCheckpointForProject(project);
@@ -1031,7 +1122,8 @@ export class ForgeExecutorDispatcher {
         forgeConnectorName: project.connectorName || 'Forge MCP',
       };
       this.leases.push(lease);
-      leasedProjectIds.add(project.id);
+      addLeasedAccount(project.id, worker.accountId);
+      if (exactWork) exactLockedProjectIds.add(project.id);
       activeLeaseCountByAccount.set(worker.accountId, (activeLeaseCountByAccount.get(worker.accountId) ?? 0) + 1);
       assignments.push({
         leaseId,
@@ -1054,7 +1146,7 @@ export class ForgeExecutorDispatcher {
           exactWork?.prompt ??
           (release
             ? `通过 Forge 继续 ${project.name.slice(0, 80)}。使用 release-manager，读取最新原生需求。${release.guidance}`
-            : buildAssignmentPrompt(project, checkpoint)),
+            : buildAssignmentPrompt(project, checkpoint, chosenPriorActiveCount)),
         ...(exactWork ? { exactWork: exactWork.work } : {}),
         requireForge: true,
         forgeConnectorName: lease.forgeConnectorName,

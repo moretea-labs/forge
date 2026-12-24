@@ -67,6 +67,14 @@ async function main(): Promise<void> {
   );
   const maxPerAccount =
     Number.isInteger(rawMaxPerAccount) && rawMaxPerAccount >= 1 && rawMaxPerAccount <= 5 ? rawMaxPerAccount : 2;
+  const rawMaxAccountsPerProject = Number.parseInt(
+    parseArg(args, '--max-accounts-per-project') || process.env.FORGE_DISPATCH_MAX_ACCOUNTS_PER_PROJECT || '',
+    10,
+  );
+  const maxAccountsPerProject =
+    rawMaxAccountsPerProject === 0 || (Number.isInteger(rawMaxAccountsPerProject) && rawMaxAccountsPerProject >= 1 && rawMaxAccountsPerProject <= 10)
+      ? rawMaxAccountsPerProject
+      : 5;
   // Optional exact binding is set only by the local service operator, not /sync or shared config.
   const serialExecutorId = (process.env.FORGE_DISPATCH_SERIAL_EXECUTOR_ID || '').trim();
   const serialAccountId = (process.env.FORGE_DISPATCH_SERIAL_ACCOUNT_ID || '').trim();
@@ -90,6 +98,7 @@ async function main(): Promise<void> {
     defaultSelectedProjects: selectSeeded ? seedProjects.map((p) => p.id) : undefined,
     defaultExcludedAccountIds: excludeAccounts.length > 0 ? excludeAccounts : undefined,
     defaultMaxConcurrentPerAccount: maxPerAccount,
+    defaultMaxAccountsPerProject: maxAccountsPerProject,
     singleInFlightBindings: serialExecutorId
       ? [{ executorId: serialExecutorId, accountId: serialAccountId }]
       : undefined,
@@ -114,10 +123,10 @@ async function main(): Promise<void> {
     port,
     controllerHome,
     dispatcher,
-    serverVersion: 'forge-dispatch-1.2.0',
+    serverVersion: 'forge-dispatch-1.3.0',
   });
   process.stdout.write(
-    `[Forge Dispatch] Central scheduler listening on http://${instance.host}:${instance.port} (controllerHome=${controllerHome}, projects=${seedProjects.map((p) => p.name).join(',') || 'auto'}, excluded=${excludeAccounts.join(',') || 'none'}, maxPerAccount=${maxPerAccount})\n`,
+    `[Forge Dispatch] Central scheduler listening on http://${instance.host}:${instance.port} (controllerHome=${controllerHome}, projects=${seedProjects.map((p) => p.name).join(',') || 'auto'}, excluded=${excludeAccounts.join(',') || 'none'}, maxPerAccount=${maxPerAccount}, maxAccountsPerProject=${maxAccountsPerProject})\n`,
   );
 
   const shutdown = () => {

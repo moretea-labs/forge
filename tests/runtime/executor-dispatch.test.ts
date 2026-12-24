@@ -681,3 +681,67 @@ describe('exact Forge work handoff', () => {
     }
   });
 });
+
+describe('ForgeExecutorDispatcher multi-account same-project concurrency', () => {
+  it('allows multiple distinct accounts to advance the same project simultaneously without duplicate account leases', () => {
+    const dispatcher = new ForgeExecutorDispatcher({
+      loadProjects: () => [{ id: 'leafspan', name: 'Leafspan', status: 'ready' as const, priority: 30 }],
+      defaultMaxConcurrentPerAccount: 2,
+      defaultMaxAccountsPerProject: 3,
+    });
+    const res = dispatcher.sync({
+      enabledProjects: ['Leafspan'],
+      workers: [
+        { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' },
+        { workerId: 'acct-b', accountId: 'google:acct-b', email: 'acct-b', authUserIndex: 1, status: 'idle' },
+        { workerId: 'acct-c', accountId: 'google:acct-c', email: 'acct-c', authUserIndex: 2, status: 'idle' },
+      ],
+      now: 1000,
+    });
+    assert.equal(res.assignments.length, 3);
+    assert.equal(res.leases.length, 3);
+    assert.deepEqual(
+      res.assignments.map((a) => a.accountId).sort(),
+      ['google:acct-a', 'google:acct-b', 'google:acct-c'],
+    );
+    assert.equal(new Set(res.assignments.map((a) => a.leaseId)).size, 3);
+    assert.match(res.assignments[1]?.prompt || '', /并发协同提示/);
+    assert.match(res.assignments[2]?.prompt || '', /并发协同提示/);
+
+    // Subsequent sync must not give any of the 3 accounts a second lease on the same project
+    const res2 = dispatcher.sync({
+      enabledProjects: ['Leafspan'],
+      workers: [
+        { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'busy' },
+        { workerId: 'acct-b', accountId: 'google:acct-b', email: 'acct-b', authUserIndex: 1, status: 'busy' },
+        { workerId: 'acct-c', accountId: 'google:acct-c', email: 'acct-c', authUserIndex: 2, status: 'busy' },
+      ],
+      now: 2000,
+    });
+    assert.equal(res2.assignments.length, 0);
+    assert.equal(res2.leases.length, 3);
+  });
+
+  it('covers idle projects before assigning a second account to an already-running project', () => {
+    const dispatcher = new ForgeExecutorDispatcher({
+      loadProjects: () => SAMPLE_PROJECTS,
+      defaultMaxConcurrentPerAccount: 1,
+      defaultMaxAccountsPerProject: 2,
+    });
+    const res = dispatcher.sync({
+      enabledProjects: ['Leafspan', 'Avela'],
+      workers: [
+        { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' },
+        { workerId: 'acct-b', accountId: 'google:acct-b', email: 'acct-b', authUserIndex: 1, status: 'idle' },
+        { workerId: 'acct-c', accountId: 'google:acct-c', email: 'acct-c', authUserIndex: 2, status: 'idle' },
+      ],
+      now: 1000,
+    });
+    assert.equal(res.assignments.length, 3);
+    assert.deepEqual(
+      res.assignments.map((a) => a.projectId),
+      ['leafspan', 'avela', 'leafspan'],
+    );
+    assert.equal(res.leases.length, 3);
+  });
+});
