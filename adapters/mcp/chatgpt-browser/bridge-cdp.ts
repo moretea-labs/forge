@@ -7,6 +7,24 @@ interface BrowserPluginCdpConfig {
   cdpEndpoint?: string;
 }
 
+export function normalizeBrowserCdpEndpoint(rawEndpoint: string): string {
+  let endpoint: URL;
+  try {
+    endpoint = new URL(rawEndpoint);
+  } catch {
+    throw new Error('CHATGPT_BRIDGE_BROWSER_CDP_ENDPOINT_INVALID');
+  }
+  if (
+    endpoint.protocol !== 'http:' ||
+    endpoint.username ||
+    endpoint.password ||
+    !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
+  ) {
+    throw new Error('CHATGPT_BRIDGE_BROWSER_CDP_ENDPOINT_INVALID');
+  }
+  return endpoint.toString().replace(/\/+$/, '');
+}
+
 export function resolveBrowserCdpEndpoint(repoRoot: string): string {
   const config = readControllerPluginConfig<BrowserPluginCdpConfig>(
     resolveRepoPreferredControllerHome(repoRoot),
@@ -15,11 +33,7 @@ export function resolveBrowserCdpEndpoint(repoRoot: string): string {
   if (!config?.enabled || config.browserMode !== 'attach_preferred' || !config.cdpEndpoint) {
     throw new Error('CHATGPT_BRIDGE_BROWSER_CDP_NOT_CONFIGURED');
   }
-  const endpoint = new URL(config.cdpEndpoint);
-  if (endpoint.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(endpoint.hostname)) {
-    throw new Error('CHATGPT_BRIDGE_BROWSER_CDP_ENDPOINT_INVALID');
-  }
-  return endpoint.toString().replace(/\/+$/, '');
+  return normalizeBrowserCdpEndpoint(config.cdpEndpoint);
 }
 
 export function hasBrowserCdpEndpoint(repoRoot: string): boolean {

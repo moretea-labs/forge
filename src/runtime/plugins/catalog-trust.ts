@@ -14,10 +14,22 @@ export interface ControllerPluginTrustPolicy {
   updatedAt: string;
 }
 
+function hasMalformedHostname(hostname: string): boolean {
+  return !hostname || hostname.startsWith('.') || hostname.endsWith('.') || hostname.includes('..');
+}
+
 function normalizeRepositoryUrl(value: string): string {
   let parsed: URL;
   try { parsed = new URL(value.trim()); } catch { throw new Error(`PLUGIN_TRUST_REPOSITORY_URL_INVALID: ${value}`); }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || !parsed.hostname || !parsed.pathname.endsWith('.git')) {
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    hasMalformedHostname(parsed.hostname) ||
+    !parsed.pathname.endsWith('.git')
+  ) {
     throw new Error(`PLUGIN_TRUST_REPOSITORY_URL_INVALID: ${value}`);
   }
   return parsed.toString();
@@ -31,7 +43,17 @@ export function loadPackagedPluginTrustPolicy(path: string): PackagedPluginTrust
   for (const prefix of value.firstPartyRepositoryPrefixes) {
     let parsed: URL;
     try { parsed = new URL(prefix); } catch { throw new Error('PLUGIN_TRUST_POLICY_INVALID'); }
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || !prefix.endsWith('/')) throw new Error('PLUGIN_TRUST_POLICY_INVALID');
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash ||
+      hasMalformedHostname(parsed.hostname) ||
+      !prefix.endsWith('/')
+    ) {
+      throw new Error('PLUGIN_TRUST_POLICY_INVALID');
+    }
   }
   return value;
 }

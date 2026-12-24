@@ -397,18 +397,31 @@ export async function bootstrapWslWindowsBridgeBrowser(
   return binding;
 }
 
+export function normalizeWslWindowsBridgeTargetUrl(targetUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    throw new Error(`CHATGPT_BRIDGE_TARGET_INVALID: ${targetUrl}`);
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port ||
+    !['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com'].includes(parsed.hostname)
+  ) {
+    throw new Error(`CHATGPT_BRIDGE_TARGET_INVALID: ${targetUrl}`);
+  }
+  return parsed;
+}
+
 export async function openWslWindowsBridgeTarget(
   targetUrl: string,
   options: WslWindowsBridgeLaunchOptions = {},
 ): Promise<void> {
   if (!isWslWindowsRuntime(options.platform, options.wslDistroName, options.osRelease)) return;
-  const parsed = new URL(targetUrl);
-  if (
-    parsed.protocol !== 'https:' ||
-    !['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com'].includes(parsed.hostname)
-  ) {
-    throw new Error(`CHATGPT_BRIDGE_TARGET_INVALID: ${targetUrl}`);
-  }
+  const parsed = normalizeWslWindowsBridgeTargetUrl(targetUrl);
   const fileExists = options.fileExists ?? existsSync;
   const legacyChrome = options.chromeExecutables?.find((candidate) => fileExists(candidate));
   const browser = options.browserBinding;
