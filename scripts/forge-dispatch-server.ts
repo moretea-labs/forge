@@ -123,7 +123,7 @@ async function main(): Promise<void> {
     port,
     controllerHome,
     dispatcher,
-    serverVersion: 'forge-dispatch-1.3.0',
+    serverVersion: 'forge-dispatch-1.3.1',
   });
   process.stdout.write(
     `[Forge Dispatch] Central scheduler listening on http://${instance.host}:${instance.port} (controllerHome=${controllerHome}, projects=${seedProjects.map((p) => p.name).join(',') || 'auto'}, excluded=${excludeAccounts.join(',') || 'none'}, maxPerAccount=${maxPerAccount}, maxAccountsPerProject=${maxAccountsPerProject})\n`,

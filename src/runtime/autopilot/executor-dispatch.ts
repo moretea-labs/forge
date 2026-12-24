@@ -15,6 +15,7 @@ export const FORGE_DISPATCH_PROTOCOL_VERSION = '1.0';
 export const DEFAULT_DISPATCH_LEASE_TTL_MS = 10 * 60 * 1000;
 export const DEFAULT_MAX_CONCURRENT_PER_ACCOUNT = 2;
 export const DEFAULT_MAX_ACCOUNTS_PER_PROJECT = 1;
+export const DEFAULT_FAIRNESS_FRESHNESS_MS = 90_000;
 
 export type DispatchWorkerStatus = 'idle' | 'busy' | 'quota_cooldown' | 'security_paused' | 'paused';
 export type DispatchExecutorType = 'chrome_gemini' | 'cli' | 'api' | string;
@@ -491,7 +492,7 @@ export class ForgeExecutorDispatcher {
     this.stateFilePath =
       options.stateFilePath ??
       (options.controllerHome ? join(options.controllerHome, 'executor-dispatch-state.json') : undefined);
-    this.serverVersion = options.serverVersion ?? 'forge-dispatch-1.3.0';
+    this.serverVersion = options.serverVersion ?? 'forge-dispatch-1.3.1';
     this.leaseTtlMs =
       Number.isFinite(options.leaseTtlMs) && (options.leaseTtlMs ?? 0) >= 5000
         ? Math.round(options.leaseTtlMs!)
@@ -1038,6 +1039,34 @@ export class ForgeExecutorDispatcher {
 
     const serialAccounts = this.serialAccountsByExecutor.get(executorId);
     const exactAccounts = this.exactAccountsByExecutor.get(executorId);
+    const otherActiveWorkers = this.getAggregatedWorkers(now).filter(
+      (w) =>
+        w.executorId !== executorId &&
+        !workerByAccount.has(w.accountId) &&
+        (w.status === 'idle' || w.status === 'busy') &&
+        !isAccountExcluded(w.accountId, effectiveExcluded) &&
+        Number(w.lastSeenAt) > 0 &&
+        now - Number(w.lastSeenAt) <= DEFAULT_FAIRNESS_FRESHNESS_MS,
+    );
+    const hasUnderloadedOtherWorker = (
+      project: DispatchProject,
+      candidateAccountId: string,
+      projectAccounts?: Set<string>,
+    ): boolean => {
+      if (authorizedWork || otherActiveWorkers.length === 0) return false;
+      const candCount = activeLeaseCountByAccount.get(candidateAccountId) ?? 0;
+      if (candCount <= 0) return false;
+      return otherActiveWorkers.some((other) => {
+        if (projectAccounts?.has(other.accountId)) return false;
+        const otherSerial = this.serialAccountsByExecutor.get(other.executorId)?.has(other.accountId);
+        const otherExact = this.exactAccountsByExecutor.get(other.executorId)?.has(other.accountId);
+        if (otherExact) return false;
+        const otherMax = otherSerial ? 1 : effectiveMaxPerAccount;
+        const otherCount = activeLeaseCountByAccount.get(other.accountId) ?? 0;
+        if (otherCount >= otherMax) return false;
+        return otherCount < candCount;
+      });
+    };
     const assignments: DispatchAssignment[] = [];
     const maxLoopIterations = Math.max(1, eligibleWorkers.length * effectiveMaxPerAccount + baseAssignableProjects.length);
     for (let iter = 0; iter < maxLoopIterations; iter += 1) {
@@ -1077,6 +1106,7 @@ export class ForgeExecutorDispatcher {
           const exact = exactAccounts?.has(candidate.accountId) === true;
           if (!authorizedWork) {
             if (exact) continue;
+            if (hasUnderloadedOtherWorker(project, candidate.accountId, projectAccounts)) continue;
             chosenProject = project;
             chosenWorker = candidate;
             chosenPriorActiveCount = projectAccounts?.size ?? 0;

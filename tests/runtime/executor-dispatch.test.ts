@@ -745,3 +745,81 @@ describe('ForgeExecutorDispatcher multi-account same-project concurrency', () =>
     assert.equal(res.leases.length, 3);
   });
 });
+
+describe('ForgeExecutorDispatcher cross-executor load balancing', () => {
+  it('yields extra leases when another recently-seen executor account has fewer active leases', () => {
+    const dispatcher = new ForgeExecutorDispatcher({
+      loadProjects: () => SAMPLE_PROJECTS,
+      defaultMaxConcurrentPerAccount: 3,
+      defaultMaxAccountsPerProject: 5,
+    });
+    // Profile A gets 1 lease on Leafspan
+    const syncA1 = dispatcher.sync({
+      executorId: 'profile_a',
+      enabledProjects: ['Leafspan'],
+      workers: [{ workerId: 'a', accountId: 'google:a', email: 'a', authUserIndex: 0, status: 'idle' }],
+      now: 1000,
+    });
+    assert.equal(syncA1.assignments.length, 1);
+
+    // Profile B registers account B (0 leases) without claiming yet
+    dispatcher.sync({
+      executorId: 'profile_b',
+      registerOnly: true,
+      enabledProjects: ['Leafspan', 'Avela'],
+      workers: [{ workerId: 'b', accountId: 'google:b', email: 'b', authUserIndex: 0, status: 'idle' }],
+      now: 2000,
+    });
+
+    // Profile A polls again with Avela enabled: B is fresh with 0 < 1 leases, so A yields Avela
+    const syncA2 = dispatcher.sync({
+      executorId: 'profile_a',
+      enabledProjects: ['Leafspan', 'Avela'],
+      workers: [{ workerId: 'a', accountId: 'google:a', email: 'a', authUserIndex: 0, status: 'busy' }],
+      now: 5000,
+    });
+    assert.equal(syncA2.assignments.length, 0);
+
+    // Profile B polls and immediately picks up Avela
+    const syncB1 = dispatcher.sync({
+      executorId: 'profile_b',
+      enabledProjects: ['Leafspan', 'Avela'],
+      workers: [{ workerId: 'b', accountId: 'google:b', email: 'b', authUserIndex: 0, status: 'idle' }],
+      now: 6000,
+    });
+    assert.ok(syncB1.assignments.some((a) => a.projectId === 'avela'));
+  });
+
+  it('stops yielding once the other executor becomes stale (>90s without polling)', () => {
+    const dispatcher = new ForgeExecutorDispatcher({
+      loadProjects: () => SAMPLE_PROJECTS,
+      defaultMaxConcurrentPerAccount: 3,
+      defaultMaxAccountsPerProject: 5,
+    });
+    const syncA1 = dispatcher.sync({
+      executorId: 'profile_a',
+      enabledProjects: ['Leafspan'],
+      workers: [{ workerId: 'a', accountId: 'google:a', email: 'a', authUserIndex: 0, status: 'idle' }],
+      now: 1000,
+    });
+    assert.equal(syncA1.assignments.length, 1);
+
+    dispatcher.sync({
+      executorId: 'profile_b',
+      registerOnly: true,
+      enabledProjects: ['Leafspan', 'Avela'],
+      workers: [{ workerId: 'b', accountId: 'google:b', email: 'b', authUserIndex: 0, status: 'idle' }],
+      now: 2000,
+    });
+
+    // After 95s without B polling, A is allowed to claim Avela
+    const syncA2 = dispatcher.sync({
+      executorId: 'profile_a',
+      enabledProjects: ['Leafspan', 'Avela'],
+      workers: [{ workerId: 'a', accountId: 'google:a', email: 'a', authUserIndex: 0, status: 'busy' }],
+      now: 95_000,
+    });
+    assert.equal(syncA2.assignments.length, 1);
+    assert.equal(syncA2.assignments[0]?.projectId, 'avela');
+  });
+});
