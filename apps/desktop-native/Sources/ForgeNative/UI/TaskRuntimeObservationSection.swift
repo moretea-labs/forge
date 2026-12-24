@@ -212,7 +212,7 @@ struct TaskRuntimeObservationSection: View {
         observation = fetched
       } catch {
         guard !Task.isCancelled else { return }
-        observationError = error.localizedDescription
+        observationError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       }
     }
     .task(id: livePollingActive) {

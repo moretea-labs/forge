@@ -170,7 +170,13 @@ struct SettingsModelsSection: View {
                         modelStatusNotice = (L10n.t("settings.models.loginStatusUnconfirmed"), true)
                       }
                     } catch {
-                      modelStatusNotice = (L10n.t("botSystemCard.loginFailed", "\(error.localizedDescription)"), true)
+                      modelStatusNotice = (
+                        L10n.t(
+                          "botSystemCard.loginFailed",
+                          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                        ),
+                        true
+                      )
                     }
                   }
                 }
@@ -186,7 +192,13 @@ struct SettingsModelsSection: View {
                       try await model.testCodexChatgpt()
                       modelStatusNotice = (L10n.t("settings.models.codexProbePassed"), false)
                     } catch {
-                      modelStatusNotice = (L10n.t("settings.models.testFailed", "\(error.localizedDescription)"), true)
+                      modelStatusNotice = (
+                        L10n.t(
+                          "settings.models.testFailed",
+                          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                        ),
+                        true
+                      )
                     }
                     testingProviderId = nil
                   }
@@ -272,7 +284,13 @@ struct SettingsModelsSection: View {
                             fetched.isEmpty
                           )
                         } catch {
-                          modelStatusNotice = (L10n.t("settings.models.fetchModelsFailed", error.localizedDescription), true)
+                          modelStatusNotice = (
+                            L10n.t(
+                              "settings.models.fetchModelsFailed",
+                              ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                            ),
+                            true
+                          )
                         }
                         fetchingProfileModelsId = nil
                       }
@@ -293,7 +311,13 @@ struct SettingsModelsSection: View {
                           try await model.testSavedApiProfile(providerId: profile.providerId)
                           modelStatusNotice = (L10n.t("settings.models.probePassed", "\(profile.label)"), false)
                         } catch {
-                          modelStatusNotice = (L10n.t("settings.models.testFailed", "\(error.localizedDescription)"), true)
+                          modelStatusNotice = (
+                        L10n.t(
+                          "settings.models.testFailed",
+                          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                        ),
+                        true
+                      )
                         }
                         testingProviderId = nil
                       }

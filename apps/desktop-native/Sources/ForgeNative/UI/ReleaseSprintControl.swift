@@ -47,7 +47,7 @@ struct ReleaseSprintControl: View {
         change == nil ? "get_repo_policy" : "set_repo_policy", args)
       policy = try ReleaseBinding(response)
     } catch {
-      self.error = ReleaseBinding.text("failed") + " " + error.localizedDescription
+      self.error = ReleaseBinding.text("failed") + " " + ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 }

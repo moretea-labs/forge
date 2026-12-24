@@ -64,7 +64,13 @@ extension ForgeExtensionsGalleryView {
     } catch {
       graceVisibleIDs.wrappedValue.remove(entry.id)
       undoToggle.wrappedValue = nil
-      statusBanner.wrappedValue = (L10n.t("workspace.extensions.statusToggleFailed", "\(error.localizedDescription)"), true)
+      statusBanner.wrappedValue = (
+        L10n.t(
+          "workspace.extensions.statusToggleFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 
@@ -87,7 +93,13 @@ extension ForgeExtensionsGalleryView {
       statusBanner.wrappedValue = (L10n.t("extensionsHub.action.rolledBack", "\(kindLabel)", "\(entry.id)", "\(targetVersion)"), false)
       await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed)
     } catch {
-      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.rollbackFailed", "\(error.localizedDescription)"), true)
+      statusBanner.wrappedValue = (
+        L10n.t(
+          "extensionsHub.action.rollbackFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 
@@ -112,7 +124,13 @@ extension ForgeExtensionsGalleryView {
       statusBanner.wrappedValue = (L10n.t("extensionsHub.action.uninstalled", "\(kindLabel)", "\(entry.title)"), false)
       await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed)
     } catch {
-      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.uninstallFailed", "\(error.localizedDescription)"), true)
+      statusBanner.wrappedValue = (
+        L10n.t(
+          "extensionsHub.action.uninstallFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 
@@ -137,7 +155,13 @@ extension ForgeExtensionsGalleryView {
       statusBanner.wrappedValue = (L10n.t("extensionsHub.action.permissionRevoked", "\(id)", "\(capability)"), false)
       await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed)
     } catch {
-      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.revokePermissionFailed", "\(error.localizedDescription)"), true)
+      statusBanner.wrappedValue = (
+        L10n.t(
+          "extensionsHub.action.revokePermissionFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 
@@ -160,7 +184,13 @@ extension ForgeExtensionsGalleryView {
         statusBanner.wrappedValue = (L10n.t("extensionsHub.action.blueprintExportedTitle"), false)
       }
     } catch {
-      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.exportBlueprintFailed", "\(error.localizedDescription)"), true)
+      statusBanner.wrappedValue = (
+        L10n.t(
+          "extensionsHub.action.exportBlueprintFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 }

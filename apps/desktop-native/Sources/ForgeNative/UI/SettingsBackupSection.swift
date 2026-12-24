@@ -396,7 +396,13 @@ struct SettingsBackupSection: View {
       return
     } catch {
       if Task.isCancelled { return }
-      backupBanner = (L10n.t("settings.backup.loadOverviewFailed", "\(error.localizedDescription)"), true)
+      backupBanner = (
+        L10n.t(
+          "settings.backup.loadOverviewFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 
@@ -423,7 +429,13 @@ struct SettingsBackupSection: View {
       return
     } catch {
       if Task.isCancelled { return }
-      backupBanner = (L10n.t("settings.backup.exportFailed", "\(error.localizedDescription)"), true)
+      backupBanner = (
+        L10n.t(
+          "settings.backup.exportFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 
@@ -475,7 +487,13 @@ struct SettingsBackupSection: View {
     } catch {
       if Task.isCancelled { return }
       restorePreview = nil
-      backupBanner = (L10n.t("settings.backup.preflightFailed", "\(error.localizedDescription)"), true)
+      backupBanner = (
+        L10n.t(
+          "settings.backup.preflightFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 
@@ -504,7 +522,13 @@ struct SettingsBackupSection: View {
       return
     } catch {
       if Task.isCancelled { return }
-      backupBanner = (L10n.t("settings.backup.restoreFailed", "\(error.localizedDescription)"), true)
+      backupBanner = (
+        L10n.t(
+          "settings.backup.restoreFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        ),
+        true
+      )
     }
   }
 
