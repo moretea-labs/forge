@@ -331,7 +331,9 @@ struct BrowserSplitDrawerView: View {
     let raw = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !raw.isEmpty else { return }
     guard let resolved = ForgeBrowserURLPolicy.resolveOmniboxInput(raw) else {
-      errorNotice = ForgeBrowserError.invalidURL(raw).localizedDescription
+      errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(
+        ForgeBrowserError.invalidURL(raw).localizedDescription
+      ).message
       return
     }
     let target = resolved.absoluteString

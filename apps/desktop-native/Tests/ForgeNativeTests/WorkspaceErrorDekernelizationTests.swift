@@ -1,3 +1,4 @@
+import ForgeBrowserHost
 import XCTest
 
 @testable import ForgeNative
@@ -261,6 +262,31 @@ final class WorkspaceErrorDekernelizationTests: XCTestCase {
       let notice = ForgeBridgeErrorLocalizer.presentableNotice(posixSample, language: .en)
       XCTAssertEqual(notice.message, genericEn)
       XCTAssertEqual(notice.diagnosticDetail, posixSample)
+    }
+  }
+
+  func testInvalidBrowserURLNoticeDekernelizesTokensAndPreservesSafeIdentifiers() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    for token in [
+      "EPIPE",
+      "WKErrorDomain",
+      "NSOSStatusErrorDomain",
+      "kCFErrorDomainCFNetwork",
+    ] {
+      let rawInput = "bad://\(token)"
+      let rawDescription = ForgeBrowserError.invalidURL(rawInput).localizedDescription
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(rawDescription, language: .en)
+      XCTAssertEqual(notice.message, genericEn)
+      XCTAssertEqual(notice.diagnosticDetail, rawDescription)
+      XCTAssertFalse(notice.message.contains(token))
+    }
+
+    for safeToken in ["PREPIPE", "MEIO", "MYEEXIST"] {
+      let rawInput = "not-a-url/\(safeToken)"
+      let rawDescription = ForgeBrowserError.invalidURL(rawInput).localizedDescription
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(rawDescription, language: .en)
+      XCTAssertEqual(notice.message, rawDescription)
+      XCTAssertNil(notice.diagnosticDetail)
     }
   }
 }
