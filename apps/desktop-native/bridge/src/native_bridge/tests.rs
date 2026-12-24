@@ -460,13 +460,8 @@ fn standalone_project_plan_scope_requires_a_project_owned_requirement() {
         "FORGE_DESKTOP_PLAN_REQUIREMENT_REVISION_INVALID"
     );
 
-    let revise_without_scope = tauri::async_runtime::block_on(revise_plan(
-        None,
-        None,
-        "PLAN-1".into(),
-        1,
-        "Goal".into(),
-    ));
+    let revise_without_scope =
+        tauri::async_runtime::block_on(revise_plan(None, None, "PLAN-1".into(), 1, "Goal".into()));
     assert_eq!(
         revise_without_scope.unwrap_err(),
         "FORGE_DESKTOP_PLAN_REVISE_SCOPE_REQUIRED"
@@ -691,8 +686,7 @@ fn requirement_create_receipt_requires_exact_parent_and_root() {
             is_root,
         )
     };
-    let error =
-        Some("FORGE_DESKTOP_REQUIREMENT_HIERARCHY_NOT_CONFIRMED: refresh before retrying");
+    let error = Some("FORGE_DESKTOP_REQUIREMENT_HIERARCHY_NOT_CONFIRMED: refresh before retrying");
     assert_eq!(
         check(&child, Some("REQ-parent"), Some("REQ-root"), false),
         None
@@ -710,8 +704,7 @@ fn requirement_create_receipt_requires_exact_parent_and_root() {
         "requirementId": "REQ-child", "projectId": "PROJECT-a", "rootRequirementId": "REQ-child"
     }});
     assert_eq!(check(&root, None, None, true), None);
-    let missing =
-        json!({"requirement": {"requirementId": "REQ-child", "projectId": "PROJECT-a"}});
+    let missing = json!({"requirement": {"requirementId": "REQ-child", "projectId": "PROJECT-a"}});
     assert_eq!(check(&missing, None, None, true), error);
 }
 
@@ -784,17 +777,14 @@ fn native_project_and_plan_bridge_rejects_missing_canonical_scope() {
         "FORGE_DESKTOP_REQUIREMENT_LIST_SCOPE_REQUIRED"
     );
 
-    let plan_list =
-        tauri::async_runtime::block_on(dispatch("read_project_plan_list", &json!({})));
+    let plan_list = tauri::async_runtime::block_on(dispatch("read_project_plan_list", &json!({})));
     assert_eq!(
         plan_list.unwrap_err(),
         "FORGE_DESKTOP_PLAN_LIST_SCOPE_REQUIRED"
     );
 
-    let plan_detail = tauri::async_runtime::block_on(dispatch(
-        "read_plan_detail",
-        &json!({"planId":"PLAN-1"}),
-    ));
+    let plan_detail =
+        tauri::async_runtime::block_on(dispatch("read_plan_detail", &json!({"planId":"PLAN-1"})));
     assert_eq!(
         plan_detail.unwrap_err(),
         "FORGE_DESKTOP_PLAN_DETAIL_SCOPE_REQUIRED"
@@ -900,13 +890,15 @@ fn scoped_user_request_merge_preserves_exact_counts_and_legacy_fallback() {
         Some(false)
     );
 
-    let legacy_items = (0..50).map(|index| {
-        if index == 0 {
-            json!({"requestId":"global-legacy","updatedAt":"2026-11-09T00:00:00Z"})
-        } else {
-            json!({"requestId":format!("other-{index}"),"targetScope":{"repoId":"repo-other"}})
-        }
-    }).collect::<Vec<_>>();
+    let legacy_items = (0..50)
+        .map(|index| {
+            if index == 0 {
+                json!({"requestId":"global-legacy","updatedAt":"2026-11-09T00:00:00Z"})
+            } else {
+                json!({"requestId":format!("other-{index}"),"targetScope":{"repoId":"repo-other"}})
+            }
+        })
+        .collect::<Vec<_>>();
     let legacy =
         merge_user_request_projections(json!({"data":{"items":legacy_items}}), None, false);
     assert_eq!(legacy.get("knownCount").and_then(Value::as_u64), Some(1));
@@ -956,8 +948,7 @@ fn user_knowledge_rejects_invalid_scope_concept_and_missing_checkout_before_effe
 #[test]
 fn knowledge_feedback_address_is_exact_and_scope_bounded() {
     assert_eq!(
-        knowledge_memory_address("workspace", "workspace-personal", "learning:direct:abc")
-            .unwrap(),
+        knowledge_memory_address("workspace", "workspace-personal", "learning:direct:abc").unwrap(),
         r#"["workspace","workspace-personal","learning:direct:abc"]"#
     );
     assert_eq!(
@@ -1211,8 +1202,7 @@ fn workflow_policies_roundtrip_persists_sorted_atomic_entries() {
 
     // Update existing policy without clobbering sibling entries
     let updated =
-        save_workflow_policy_to_path(&path, "content-publish".into(), false, false, None)
-            .unwrap();
+        save_workflow_policy_to_path(&path, "content-publish".into(), false, false, None).unwrap();
     let reloaded = load_workflow_policies_from_path(&path).unwrap();
     assert_eq!(reloaded.len(), 2);
     assert_eq!(updated["policies"][0]["allowAutoLogin"], false);
@@ -1270,12 +1260,9 @@ fn brokered_credentials_enforce_origin_high_risk_mfa_and_zero_secret_leak() {
     assert_eq!(conn["mfaOrHumanGateRequiredForHighRisk"], true);
     assert_eq!(conn["status"], "active");
 
-    let revoked = revoke_brokered_credential_in_path(
-        &path,
-        cred_ref.clone(),
-        Some("rotation test".into()),
-    )
-    .unwrap();
+    let revoked =
+        revoke_brokered_credential_in_path(&path, cred_ref.clone(), Some("rotation test".into()))
+            .unwrap();
     assert_eq!(revoked["connection"]["status"], "revoked");
     assert_eq!(revoked["credentialMaterialReturned"], false);
 
@@ -1355,14 +1342,19 @@ fn local_security_scan_detects_folder_open_and_suspicious_hooks_with_exceptions(
 
 #[test]
 fn parse_checkpoint_plan_ids_fails_closed_on_oversized_or_invalid_entries() {
-    assert_eq!(parse_checkpoint_plan_ids(&json!({})).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        parse_checkpoint_plan_ids(&json!({})).unwrap(),
+        Vec::<String>::new()
+    );
     assert_eq!(
         parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": [] })).unwrap(),
         Vec::<String>::new()
     );
     let ok_ids: Vec<String> = (0..64).map(|i| format!("plan-{i}")).collect();
     assert_eq!(
-        parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": ok_ids })).unwrap().len(),
+        parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": ok_ids }))
+            .unwrap()
+            .len(),
         64
     );
     let too_many: Vec<String> = (0..65).map(|i| format!("plan-{i}")).collect();
