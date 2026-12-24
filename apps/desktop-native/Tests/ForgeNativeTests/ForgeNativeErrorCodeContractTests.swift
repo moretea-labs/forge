@@ -271,8 +271,64 @@ final class ForgeNativeErrorCodeContractTests: XCTestCase {
       }
     }
 
+    XCTAssertGreaterThanOrEqual(
+      discovered.count, 100,
+      "Expected to discover Rust FORGE_DESKTOP_* error codes; found only \(discovered.count)"
+    )
+
     for code in discovered.sorted() {
       assertNoInternalPrefixLeak(code, prefix: "FORGE_DESKTOP_")
+    }
+  }
+
+  func testContextualNoticeUsesFallbackForUncodedErrorsAndHidesWrappedCodes() {
+    let wrappedCases: [(raw: String, prefix: String)] = [
+      ("Request failed (FORGE_DESKTOP_LOCAL_VAULT_LOCKED: keychain locked)", "FORGE_DESKTOP_"),
+      ("请求失败（FORGE_NATIVE_BRIDGE_TIMEOUT: eof）", "FORGE_NATIVE_"),
+    ]
+    for item in wrappedCases {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeBridgeErrorLocalizer.contextualNotice(
+          item.raw,
+          fallbackKey: "bridge.error.generic",
+          language: language
+        )
+        XCTAssertFalse(notice.message.isEmpty)
+        XCTAssertFalse(
+          notice.message.contains(item.prefix),
+          "contextualNotice leaked \(item.prefix) for \(item.raw) (\(language)): \(notice.message)"
+        )
+        XCTAssertEqual(notice.diagnosticDetail, item.raw)
+      }
+    }
+
+    let plainRaw = "Temporary network hiccup"
+    for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+      let fallback = ForgeBridgeErrorLocalizer.contextualNotice(
+        plainRaw,
+        fallbackKey: "bridge.error.generic",
+        language: language
+      )
+      XCTAssertEqual(
+        fallback.message,
+        L10n.t("bridge.error.generic", language: language),
+        "Expected uncoded error to use fallbackKey copy for \(language)"
+      )
+      XCTAssertEqual(fallback.diagnosticDetail, plainRaw)
+    }
+  }
+
+  func testPlainUserMessagesPassThroughWithoutSpuriousDiagnostics() {
+    let samples = [
+      "Please sign in again to continue.",
+      "操作已取消，请稍后重试。",
+    ]
+    for message in samples {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(message, language: language)
+        XCTAssertEqual(notice.message, message)
+        XCTAssertNil(notice.diagnosticDetail)
+      }
     }
   }
 
