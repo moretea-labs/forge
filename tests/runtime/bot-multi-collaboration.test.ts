@@ -784,4 +784,118 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     // Must release sourceRun lock because opened target run is now in writable phase 0.
     expect(readBotSessionRun(h, 'run-src-reset')?.activeRequirementId).toBeNull();
   });
+
+  test('shiftBotSessionPhase blocks wrap-around to writable phase 0 when another writable run owns release requirement', async () => {
+    const h = tempHome();
+    const repoId = 'repo_phase0_wrap_exclusivity';
+    const writeFirstCadence = {
+      schemaVersion: 2,
+      phases: [
+        { id: 'impl', title: 'Impl', objective: 'scoped implement', writePolicy: 'scoped' },
+        { id: 'review', title: 'Review', objective: 'readonly review', writePolicy: 'readonly' },
+      ],
+    };
+
+    createRequirement(
+      { controllerHome: h },
+      {
+        repoId,
+        requirementId: 'REQ-WRAP-EXCL',
+        title: 'REQ-WRAP-EXCL',
+        status: 'active',
+        outcomeStatement: 'verify phase 0 wrap exclusivity',
+        acceptanceCriteria: ['block conflicting writable wrap'],
+      },
+    );
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-wrap-a',
+      arguments: {
+        bot_id: 'wrap-writer-a',
+        name: 'Wrap Writer A',
+        bound_workspace_ids: [repoId],
+        cadence_policy: writeFirstCadence,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-wrap-b',
+      arguments: {
+        bot_id: 'wrap-writer-b',
+        name: 'Wrap Writer B',
+        bound_workspace_ids: [repoId],
+        cadence_policy: writeFirstCadence,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'set_repo_policy',
+      request_id: 'set-policy-wrap-excl',
+      arguments: {
+        repo_id: repoId,
+        enforcement_mode: 'advisory',
+        release_requirement_id: 'REQ-WRAP-EXCL',
+      },
+    });
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-wrap-a',
+      arguments: {
+        bot_id: 'wrap-writer-a',
+        run_id: 'run-wrap-a',
+        repo_id: repoId,
+        requirement_id: 'REQ-WRAP-EXCL',
+        new_run: true,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-wrap-b',
+      arguments: {
+        bot_id: 'wrap-writer-b',
+        run_id: 'run-wrap-b',
+        repo_id: repoId,
+        requirement_id: 'REQ-WRAP-EXCL',
+        new_run: true,
+      },
+    });
+    // Move A into readonly review so B can legally take ownership of REQ-WRAP-EXCL in phase 0.
+    const shiftAReview = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_shift',
+      request_id: 'shift-wrap-a-review',
+      arguments: { run_id: 'run-wrap-a', target_phase_id: 'review' },
+    });
+    expect(shiftAReview?.isError).not.toBe(true);
+
+    const openB = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-wrap-b-again',
+      arguments: {
+        bot_id: 'wrap-writer-b',
+        run_id: 'run-wrap-b',
+        repo_id: repoId,
+        requirement_id: 'REQ-WRAP-EXCL',
+      },
+    });
+    expect(openB?.isError).not.toBe(true);
+
+    // Wrapping A back to writable phase 0 must fail while B owns REQ-WRAP-EXCL.
+    const wrapConflict = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_shift',
+      request_id: 'shift-wrap-a-impl-conflict',
+      arguments: { run_id: 'run-wrap-a', target_phase_id: 'impl' },
+    });
+    expect(wrapConflict?.isError).toBe(true);
+    expect(JSON.stringify(wrapConflict)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
+    expect(readBotSessionRun(h, 'run-wrap-a')?.activePhaseId).toBe('review');
+    expect(readBotSessionRun(h, 'run-wrap-b')?.activeRequirementId).toBe('REQ-WRAP-EXCL');
+  });
 });

@@ -453,14 +453,9 @@ function applyPhaseTransition(
   const nextPhase = policy.phases[nextIndex]!;
   const nextWritePolicy = nextPhase.writePolicy ?? 'open';
   const prevWritePolicy = prevPhase.writePolicy ?? 'open';
-  if (nextIndex !== 0 && prevWritePolicy === 'readonly' && nextWritePolicy !== 'readonly' && run.activeRequirementId) {
-    assertRequirementExclusive(controllerHome, {
-      repoId: run.repoId,
-      requirementId: run.activeRequirementId,
-      excludeRunIds: [run.runId],
-      incomingWritePolicy: nextWritePolicy,
-      now,
-    });
+  const nextReqId = nextIndex === 0 ? (releaseScope(controllerHome, run.repoId)?.id ?? null) : run.activeRequirementId;
+  if (nextWritePolicy !== 'readonly' && nextReqId && (nextIndex === 0 || prevWritePolicy === 'readonly')) {
+    assertRequirementExclusive(controllerHome, { repoId: run.repoId, requirementId: nextReqId, excludeRunIds: [run.runId], incomingWritePolicy: nextWritePolicy, now });
   }
   const nowIso = now.toISOString();
 
@@ -476,7 +471,7 @@ function applyPhaseTransition(
   run.blockedReason = null;
   if (bot.botId === RELEASE_MANAGER && run.phaseArtifacts) delete run.phaseArtifacts[nextPhase.id];
   if (nextIndex === 0) {
-    run.activeRequirementId = releaseScope(controllerHome, run.repoId)?.id ?? null;
+    run.activeRequirementId = nextReqId;
     run.allowedPaths = [];
     if (!shouldPreservePhaseArtifactsOnReset(previousPhaseId, nextPhase.id, prevWritePolicy)) run.phaseArtifacts = {};
   }
