@@ -130,10 +130,25 @@ struct BrowserDownloadsPopoverContent: View {
     case .inProgress:
       return L10n.t("browser.downloads.inProgress", "\(item.profile)")
     case .failed:
-      return item.errorMessage ?? L10n.t("extension.renderer.downloadFailed")
+      return Self.failureSubtitle(for: item.errorMessage)
     case .completed:
       let formatted = ByteCountFormatter.string(fromByteCount: item.bytesWritten, countStyle: .file)
       return "\(formatted) · \(item.profile)"
     }
+  }
+
+  static func failureSubtitle(
+    for errorMessage: String?,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    let trimmed = errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !trimmed.isEmpty else {
+      return L10n.t("extension.renderer.downloadFailed", language: language)
+    }
+    return ForgeBridgeErrorLocalizer.contextualNotice(
+      trimmed,
+      fallbackKey: "extension.renderer.downloadFailed",
+      language: language
+    ).message
   }
 }

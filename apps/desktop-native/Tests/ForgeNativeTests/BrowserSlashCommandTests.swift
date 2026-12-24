@@ -45,4 +45,42 @@ final class BrowserSlashCommandTests: XCTestCase {
     let matches = BotLocalIntentRouter.matchingSlashCommands(for: "/b")
     XCTAssertTrue(matches.contains(where: { $0.command == "/browser" }))
   }
+
+  func testExtractBrowserPageReferenceForJumpBack() {
+    let zhURL = ["https://", "example.com", "/guide"].joined()
+    let zh = """
+    请基于我当前在 Forge 内置浏览器打开的页面协助分析：
+
+    标题：Forge Docs
+
+    链接：\(zhURL)
+
+    页面正文节选：
+    Hello
+    """
+    let zhRef = BotUserMessageRow.extractBrowserPageReference(from: zh)
+    XCTAssertEqual(zhRef?.title, "Forge Docs")
+    XCTAssertEqual(zhRef?.url, zhURL)
+    XCTAssertEqual(zhRef?.label, "Forge Docs")
+
+    let enURL = ["https://", "example.org", "/evolution"].joined()
+    let en = """
+    Please help analyze the page currently open in Forge's built-in browser:
+
+    Title: Swift Evolution
+
+    URL: \(enURL)
+    """
+    let enRef = BotUserMessageRow.extractBrowserPageReference(from: en)
+    XCTAssertEqual(enRef?.title, "Swift Evolution")
+    XCTAssertEqual(enRef?.url, enURL)
+
+    let hostURL = ["https://", "example.net", "/repo"].joined()
+    let urlOnlyRef = BotUserMessageRow.extractBrowserPageReference(from: "URL: \(hostURL)")
+    XCTAssertEqual(urlOnlyRef?.label, "example.net")
+    XCTAssertEqual(urlOnlyRef?.url, hostURL)
+
+    XCTAssertNil(BotUserMessageRow.extractBrowserPageReference(from: "今天天气不错"))
+    XCTAssertNil(BotUserMessageRow.extractBrowserPageReference(from: "链接：javascript:alert(1)"))
+  }
 }

@@ -153,6 +153,15 @@ struct BrowserSplitDrawerSlot: View {
   private func applyNavigationIfNeeded(_ req: ForgeBrowserPaneRequest) {
     let raw = req.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     if !raw.isEmpty, let resolved = ForgeBrowserURLPolicy.resolveOmniboxInput(raw)?.absoluteString {
+      if !req.newTab,
+        let existing = browserStore.tabs.first(where: {
+          $0.url.trimmingCharacters(in: .whitespacesAndNewlines)
+            .caseInsensitiveCompare(resolved) == .orderedSame
+        })
+      {
+        browserStore.selectedTabId = existing.id
+        return
+      }
       if req.newTab || browserStore.activeTab == nil {
         _ = try? browserStore.openTab(urlString: resolved, background: false)
       } else if let tabId = browserStore.activeTab?.id {

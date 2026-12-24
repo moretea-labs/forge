@@ -171,7 +171,10 @@ extension NativeWorkspace {
           self.draft = parts.joined(separator: "\n\n")
           await self.send()
         } catch {
-          self.error = L10n.t("bot.browser.readPageFailed", "\(error.localizedDescription)")
+          self.error = L10n.t(
+            "bot.browser.readPageFailed",
+            ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          )
         }
       }
       return true

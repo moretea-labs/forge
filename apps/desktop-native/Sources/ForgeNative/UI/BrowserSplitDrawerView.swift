@@ -261,7 +261,7 @@ struct BrowserSplitDrawerView: View {
             let label = tab.title.isEmpty ? tab.url : tab.title
             infoNotice = L10n.t("browser.handoff.resolvedReceipt", label)
           } catch {
-            errorNotice = error.localizedDescription
+            errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
           }
         }
         .buttonStyle(.plain)
@@ -322,7 +322,7 @@ struct BrowserSplitDrawerView: View {
       store.addressInput = ""
       addressFocused = true
     } catch {
-      errorNotice = error.localizedDescription
+      errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 
@@ -340,14 +340,14 @@ struct BrowserSplitDrawerView: View {
         do {
           _ = try await store.navigate(tabId: tabId, urlString: target, waitUntilLoad: false)
         } catch {
-          errorNotice = error.localizedDescription
+          errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
         }
       }
     } else {
       do {
         _ = try store.openTab(urlString: target, background: false)
       } catch {
-        errorNotice = error.localizedDescription
+        errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       }
     }
   }
@@ -374,7 +374,7 @@ struct BrowserSplitDrawerView: View {
         }
         onContinueInBot(parts.joined(separator: "\n\n"))
       } catch {
-        errorNotice = error.localizedDescription
+        errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       }
     }
   }

@@ -248,7 +248,7 @@ struct BrowserPageToolsMenu: View {
           NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         }
       } catch {
-        notice = error.localizedDescription
+        notice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       }
     }
   }

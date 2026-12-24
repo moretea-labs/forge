@@ -353,6 +353,7 @@
 "bot.browser.pageUrl" = "URL: %@";
 "bot.browser.hide" = "Hide Browser";
 "bot.browser.pageBodyExcerpt" = "Page body excerpt:\n%@";
+"bot.browser.openReferencedPageHelp" = "Open in Forge Browser: %@";
 "bot.intent.credentials.title" = "Credentials";
 "bot.intent.switchModel.subtitle" = "Switch Current Model";
 "bot.intent.switchModel.title" = "Switch Model";

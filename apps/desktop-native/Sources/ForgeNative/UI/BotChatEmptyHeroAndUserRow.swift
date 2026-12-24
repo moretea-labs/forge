@@ -271,7 +271,40 @@ struct BotUserMessageRow: View {
           }
 
           let parsed = Self.splitQuotedHeader(from: message.text)
+          let pageRef = Self.extractBrowserPageReference(from: message.text)
           VStack(alignment: .leading, spacing: 8) {
+            if let pageRef {
+              Button {
+                ForgeWindowRouter.shared.openBrowserPane(
+                  ForgeBrowserPaneRequest(action: .open, url: pageRef.url)
+                )
+              } label: {
+                HStack(spacing: 6) {
+                  ForgeIcon(systemName: "globe", size: 11.5)
+                    .foregroundStyle(theme.semantic.accent.color)
+                  Text(pageRef.label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.ink.primary.color)
+                    .lineLimit(1)
+                  ForgeIcon(systemName: "arrow.up.right", size: 10)
+                    .foregroundStyle(theme.ink.tertiary.color)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                  theme.surfaces.canvasRecessed.color.opacity(0.85),
+                  in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+              }
+              .buttonStyle(.plain)
+              .help(L10n.t("bot.browser.openReferencedPageHelp", pageRef.url))
+              .accessibilityIdentifier("bot.userMessage.browserPageRef")
+            }
             if !parsed.quoteLines.isEmpty {
               HStack(alignment: .top, spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -403,6 +436,49 @@ struct BotUserMessageRow: View {
     }
     let body = lines[idx...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     return (quoteLines, body)
+  }
+
+  struct BrowserPageReference: Equatable {
+    let title: String?
+    let url: String
+
+    var label: String {
+      if let title, !title.isEmpty { return title }
+      return URL(string: url)?.host ?? url
+    }
+  }
+
+  static func extractBrowserPageReference(from text: String) -> BrowserPageReference? {
+    let titlePrefixes = ["标题：", "Title: "]
+    let urlPrefixes = ["链接：", "URL: "]
+    var foundTitle: String?
+    var foundURL: String?
+
+    for rawLine in text.components(separatedBy: "\n") {
+      let line = rawLine.trimmingCharacters(in: .whitespaces)
+      if foundTitle == nil,
+        let prefix = titlePrefixes.first(where: { line.hasPrefix($0) })
+      {
+        let value = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        if !value.isEmpty { foundTitle = value }
+      } else if foundURL == nil,
+        let prefix = urlPrefixes.first(where: { line.hasPrefix($0) })
+      {
+        let candidate = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        if let parsed = URL(string: candidate),
+          let scheme = parsed.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          let host = parsed.host,
+          !host.isEmpty
+        {
+          foundURL = candidate
+        }
+      }
+      if foundTitle != nil && foundURL != nil { break }
+    }
+
+    guard let url = foundURL else { return nil }
+    return BrowserPageReference(title: foundTitle, url: url)
   }
 }
 

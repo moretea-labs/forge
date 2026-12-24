@@ -353,6 +353,7 @@
 "bot.browser.pageUrl" = "链接：%@";
 "bot.browser.hide" = "隐藏浏览器";
 "bot.browser.pageBodyExcerpt" = "页面正文节选：\n%@";
+"bot.browser.openReferencedPageHelp" = "在 Forge 浏览器中打开：%@";
 "bot.intent.credentials.title" = "凭据管理";
 "bot.intent.switchModel.subtitle" = "切换当前模型";
 "bot.intent.switchModel.title" = "切换模型";
