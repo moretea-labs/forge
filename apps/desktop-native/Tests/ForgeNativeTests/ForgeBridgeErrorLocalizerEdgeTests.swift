@@ -102,4 +102,44 @@ final class ForgeBridgeErrorLocalizerEdgeTests: XCTestCase {
     XCTAssertEqual(paddedNotice.message, L10n.t("bridge.error.generic", language: .zhHans))
     XCTAssertEqual(paddedNotice.diagnosticDetail, "raw socket hang up")
   }
+
+  func testPresentableNoticeDekernelizesBareSystemTokensWhileContextualKeepsFallbackKey() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+    let specificEn = L10n.t("workspace.inbox.loadFailed", language: .en)
+
+    let bareTokens = [
+      "ENOENT: no such file or directory, open '/tmp/state.json'",
+      "EACCES: permission denied",
+      "ECONNREFUSED 127.0.0.1:4317",
+      "EADDRINUSE: address already in use 127.0.0.1:4317",
+      "SQLITE_BUSY: database is locked",
+      "Error Domain=NSCocoaErrorDomain Code=260",
+      "NSPOSIXErrorDomain Code=13",
+      "NSURLErrorDomain Code=-1004",
+    ]
+
+    for token in bareTokens {
+      let noticeEn = ForgeBridgeErrorLocalizer.presentableNotice(token, language: .en)
+      XCTAssertEqual(noticeEn.message, genericEn)
+      XCTAssertEqual(noticeEn.diagnosticDetail, token)
+
+      let noticeZh = ForgeBridgeErrorLocalizer.presentableNotice(token, language: .zhHans)
+      XCTAssertEqual(noticeZh.message, genericZh)
+      XCTAssertEqual(noticeZh.diagnosticDetail, token)
+
+      let contextual = ForgeBridgeErrorLocalizer.contextualNotice(
+        token,
+        fallbackKey: "workspace.inbox.loadFailed",
+        language: .en
+      )
+      XCTAssertEqual(contextual.message, specificEn)
+      XCTAssertEqual(contextual.diagnosticDetail, token)
+    }
+
+    let friendly = "Please reconnect and try again."
+    let passthrough = ForgeBridgeErrorLocalizer.presentableNotice(friendly, language: .en)
+    XCTAssertEqual(passthrough.message, friendly)
+    XCTAssertNil(passthrough.diagnosticDetail)
+  }
 }

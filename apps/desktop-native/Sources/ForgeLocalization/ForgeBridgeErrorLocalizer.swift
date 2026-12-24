@@ -170,13 +170,10 @@ public enum ForgeBridgeErrorLocalizer {
     return nil
   }
 
-  /// Prepares any workspace notice/error string for UI display by separating a friendly message
-  /// from optional collapsible diagnostic details (such as raw `FORGE_DESKTOP_*` codes).
-  public static func presentableNotice(
-    _ raw: String,
-    language: ForgeAppLanguage = L10n.currentLanguage
-  ) -> LocalizedNotice {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+  private static func localizedBridgeNotice(
+    _ trimmed: String,
+    language: ForgeAppLanguage
+  ) -> LocalizedNotice? {
     if let localized = localizeWithDiagnostics(trimmed, language: language) {
       return localized
     }
@@ -190,6 +187,25 @@ public enum ForgeBridgeErrorLocalizer {
         return LocalizedNotice(message: localized.message, diagnosticDetail: trimmed)
       }
     }
+    return nil
+  }
+
+  /// Prepares any workspace notice/error string for UI display by separating a friendly message
+  /// from optional collapsible diagnostic details (such as raw `FORGE_DESKTOP_*` codes or
+  /// internal POSIX/socket/SQLite/Foundation error tokens).
+  public static func presentableNotice(
+    _ raw: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> LocalizedNotice {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let localized = localizedBridgeNotice(trimmed, language: language) {
+      return localized
+    }
+    if containsInternalErrorToken(trimmed),
+      let generic = L10n.tIfExists("bridge.error.generic", language: language)
+    {
+      return LocalizedNotice(message: generic, diagnosticDetail: trimmed)
+    }
     return LocalizedNotice(message: trimmed, diagnosticDetail: nil)
   }
 
@@ -202,9 +218,8 @@ public enum ForgeBridgeErrorLocalizer {
     language: ForgeAppLanguage = L10n.currentLanguage
   ) -> LocalizedNotice {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    let notice = presentableNotice(trimmed, language: language)
-    if notice.diagnosticDetail != nil {
-      return notice
+    if let localized = localizedBridgeNotice(trimmed, language: language) {
+      return localized
     }
     let fallback = L10n.t(fallbackKey, language: language)
     return LocalizedNotice(
