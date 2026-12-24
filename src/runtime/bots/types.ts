@@ -193,6 +193,7 @@ export interface BotSessionRun {
   lastGitMtimes?: Record<string, number>;
   recordedMutations?: BotMutationReceipt[];
   phaseStartedAt: string;
+  phaseEvidenceSince?: string;
   lastShiftAt: string;
   phaseTurns: number;
   totalTurns: number;

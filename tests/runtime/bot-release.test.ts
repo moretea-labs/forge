@@ -763,3 +763,104 @@ test('exit-gate parity follow-ups: RELEASE_MANAGER openBotSession, non-manual sh
   expect(switchedOpened.directive?.shiftRequired).toBe(false);
   expect(switchedOpened.directive?.shiftReason).toBeNull();
 });
+
+test('readonly time-only rollover preserves collected phase evidence until phase transition', () => {
+  const t0 = new Date('2026-12-24T00:00:00.000Z');
+  const t1 = new Date('2026-12-24T00:01:00.000Z');
+  const tExpired1 = new Date('2026-12-24T01:00:00.000Z');
+  const tExpired2 = new Date('2026-12-24T02:00:00.000Z');
+  const tFollowUp = new Date('2026-12-24T02:01:00.000Z');
+  upsertBotProfile(home, {
+    botId: 'readonly-evidence-rollover-bot',
+    expectedRevision: 0,
+    tier: 'assistant',
+    name: 'Readonly evidence rollover',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        {
+          id: 'audit',
+          title: 'Audit',
+          objective: 'audit with evidence',
+          writePolicy: 'readonly',
+          maxTurns: 5,
+          maxMinutes: 30,
+          exitGate: {
+            requireSelectedRequirement: true,
+            requiredArtifactKeys: ['auditSummary'],
+            requireEvidenceRefs: true,
+            requireVerifiedEvidence: true,
+          },
+        },
+        { id: 'done', title: 'Done', objective: 'done', writePolicy: 'readonly' },
+      ],
+    },
+  });
+
+  // 1) checkpointBotSessionTurn rollover preserves verified evidenceRef recorded before timer reset.
+  const run1 = openBotSession(home, {
+    repoId,
+    botId: 'readonly-evidence-rollover-bot',
+    requirementId: rc,
+    now: t0,
+  }).run.runId;
+  const evCp = checkpointBotSessionTurn(home, {
+    runId: run1,
+    summary: 'recorded verified evidence before missing artifact',
+    evidenceRefs: ['check:perf-hygiene:pass'],
+    now: t1,
+  });
+  expect(evCp.verifiedEvidenceRefs).toEqual(['check:perf-hygiene:pass']);
+  const rolloverCp = checkpointBotSessionTurn(home, {
+    runId: run1,
+    summary: 'time elapsed during readonly audit without mutations',
+    now: tExpired1,
+  });
+  expect(rolloverCp.shifted).toBe(false);
+  expect(rolloverCp.run.phaseStartedAt).toBe(tExpired1.toISOString());
+  expect(rolloverCp.run.phaseEvidenceSince).toBe(t0.toISOString());
+  const exitCp = checkpointBotSessionTurn(home, {
+    runId: run1,
+    summary: 'supplying missing artifact after rollover',
+    artifacts: { auditSummary: 'complete' },
+    nextPhaseId: 'done',
+    now: tFollowUp,
+  });
+  expect(exitCp.shifted).toBe(true);
+  expect(exitCp.run.activePhaseId).toBe('done');
+  expect(exitCp.run.phaseEvidenceSince).toBeUndefined();
+
+  // 2) openBotSession rollover also preserves verified evidenceRef recorded before timer reset.
+  const run2 = openBotSession(home, {
+    repoId,
+    botId: 'readonly-evidence-rollover-bot',
+    requirementId: rc,
+    newRun: true,
+    now: t0,
+  }).run.runId;
+  checkpointBotSessionTurn(home, {
+    runId: run2,
+    summary: 'recorded verified evidence before reopen timeout',
+    evidenceRefs: ['check:bot-rollover:pass'],
+    now: t1,
+  });
+  const rolloverOpen = openBotSession(home, {
+    repoId,
+    botId: 'readonly-evidence-rollover-bot',
+    runId: run2,
+    now: tExpired2,
+  });
+  expect(rolloverOpen.autoShifted).toBe(false);
+  expect(rolloverOpen.run.phaseStartedAt).toBe(tExpired2.toISOString());
+  expect(rolloverOpen.run.phaseEvidenceSince).toBe(t0.toISOString());
+  const exitAfterOpen = checkpointBotSessionTurn(home, {
+    runId: run2,
+    summary: 'supplying missing artifact after openBotSession rollover',
+    artifacts: { auditSummary: 'complete' },
+    nextPhaseId: 'done',
+    now: tFollowUp,
+  });
+  expect(exitAfterOpen.shifted).toBe(true);
+  expect(exitAfterOpen.run.activePhaseId).toBe('done');
+  expect(exitAfterOpen.run.phaseEvidenceSince).toBeUndefined();
+});
