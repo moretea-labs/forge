@@ -58,6 +58,13 @@ final class ProviderConfigTests: XCTestCase {
     XCTAssertTrue(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)172.16.5.4:8080/v1"))
     XCTAssertTrue(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)100.88.1.2:11434/v1"))
     XCTAssertTrue(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)mac-mini.local:11434/v1"))
+    XCTAssertFalse(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme).local:11434/v1"))
+    XCTAssertFalse(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)10.0.0.1.attacker.example/v1"))
+    XCTAssertFalse(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)192.168.1.1.nip.io/v1"))
+    XCTAssertFalse(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)172.16.0.1.evil.com/v1"))
+    XCTAssertFalse(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)10..0.0.1/v1"))
+    XCTAssertFalse(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)+10.0.0.1/v1"))
+    XCTAssertFalse(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint("\(httpScheme)10.0.0.256/v1"))
     XCTAssertFalse(ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(deepseek.endpoint))
 
     XCTAssertEqual(
