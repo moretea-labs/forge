@@ -553,6 +553,71 @@ final class ForgeNativeErrorCodeContractTests: XCTestCase {
     }
   }
 
+  func testBrowserAndSettingsUIErrorNoticesRouteThroughLocalizer() throws {
+    let root = repoRoot()
+    let targets = [
+      (
+        relPath: "apps/desktop-native/Sources/ForgeNative/UI/BrowserWorkspaceView.swift",
+        property: "errorNotice",
+        allowedMarkers: ["ForgeBridgeErrorLocalizer.presentableNotice", "ForgeBridgeErrorLocalizer.contextualNotice"],
+        minCheckedAssignments: 6
+      ),
+      (
+        relPath: "apps/desktop-native/Sources/ForgeNative/UI/BrowserSplitDrawerView.swift",
+        property: "errorNotice",
+        allowedMarkers: ["ForgeBridgeErrorLocalizer.presentableNotice", "ForgeBridgeErrorLocalizer.contextualNotice"],
+        minCheckedAssignments: 6
+      ),
+      (
+        relPath: "apps/desktop-native/Sources/ForgeNative/UI/SettingsRuntimeSection.swift",
+        property: "cleanupError",
+        allowedMarkers: ["Self.cleanupErrorMessage(", "ForgeBridgeErrorLocalizer."],
+        minCheckedAssignments: 2
+      ),
+      (
+        relPath: "apps/desktop-native/Sources/ForgeNative/NativeWorkspace+PluginAuthorizations.swift",
+        property: "pluginManagementError",
+        allowedMarkers: [
+          "Self.pluginManagementLoadErrorMessage(",
+          "Self.pluginInstallationWarning(",
+          "ForgeBridgeErrorLocalizer.presentableNotice",
+        ],
+        minCheckedAssignments: 2
+      ),
+    ]
+
+    for target in targets {
+      let fileURL = root.appendingPathComponent(target.relPath)
+      let lines = try String(contentsOf: fileURL, encoding: .utf8).components(separatedBy: .newlines)
+      let assignPattern = try NSRegularExpression(pattern: "\\b" + target.property + "\\s*=\\s*(?!=)")
+      var checkedCount = 0
+
+      for (idx, line) in lines.enumerated() {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { continue }
+        let nsLine = line as NSString
+        guard assignPattern.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) != nil else {
+          continue
+        }
+        let endIdx = min(lines.count - 1, idx + 3)
+        let window = lines[idx...endIdx].joined(separator: " ")
+        guard window.contains("localizedDescription") else { continue }
+        checkedCount += 1
+        let routed = target.allowedMarkers.contains(where: { window.contains($0) })
+        XCTAssertTrue(
+          routed,
+          "Expected \(target.relPath):\(idx + 1) to route \(target.property) through a localizer, got: \(window)"
+        )
+      }
+
+      XCTAssertGreaterThanOrEqual(
+        checkedCount,
+        target.minCheckedAssignments,
+        "Expected at least \(target.minCheckedAssignments) localizedDescription \(target.property) assignments in \(target.relPath), found \(checkedCount)"
+      )
+    }
+  }
+
   private func repoRoot() -> URL {
     URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()  // ForgeNativeTests
