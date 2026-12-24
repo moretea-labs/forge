@@ -41,6 +41,10 @@ final class AgentTurnFailureDekernelizationTests: XCTestCase {
     let result = NativeWorkspace.agentTurnFailure("CUSTOM_PROVIDER_ERROR", language: .en)
     XCTAssertEqual(result.message, "CUSTOM_PROVIDER_ERROR")
     XCTAssertTrue(result.effectReviewRequired)
+
+    let safeWord = NativeWorkspace.agentTurnFailure("PREPIPE check completed.", language: .en)
+    XCTAssertEqual(safeWord.message, "PREPIPE check completed.")
+    XCTAssertTrue(safeWord.effectReviewRequired)
   }
 
   func testPosixSocketAndPathErrorsFallBackToGenericCopy() {
@@ -78,6 +82,14 @@ final class AgentTurnFailureDekernelizationTests: XCTestCase {
       "Error Domain=NSCocoaErrorDomain Code=260 \"The file couldn't be opened.\"",
       "Error Domain=NSPOSIXErrorDomain Code=13 \"Permission denied\"",
       "NSURLErrorDomain error -1004",
+      "NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork Code=-1009",
+      "WKErrorDomain error 4: TypeError: undefined is not an object",
+      "EPIPE: broken pipe",
+      "ENETUNREACH: network is unreachable",
+      "ECONNABORTED: software caused connection abort",
+      "EWOULDBLOCK: operation would block",
+      "EADDRNOTAVAIL: can't assign requested address",
       "   \n\t  ",
     ] {
       let en = NativeWorkspace.agentTurnFailure(raw, language: .en)

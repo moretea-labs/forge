@@ -93,6 +93,10 @@ final class DataLoadStatusBannerErrorDekernelizationTests: XCTestCase {
       "read failed with errno=EAGAIN",
       "socket non-blocking EWOULDBLOCK",
       "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "EPIPE: broken pipe",
+      "ENETUNREACH: network is unreachable",
+      "NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork Code=-1009",
       "WKErrorDomain error 1",
       "SQLITE_BUSY: database is locked",
     ] {
