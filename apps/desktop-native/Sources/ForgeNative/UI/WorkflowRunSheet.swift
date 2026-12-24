@@ -77,7 +77,11 @@ struct WorkflowRunSheet: View {
           ForgeIcon(banner.ok ? .checkCircle : .alertTriangle, size: 13)
             .foregroundStyle(
               banner.ok ? theme.semantic.delivered.color : theme.semantic.decision.color)
-          Text(banner.text)
+          Text(
+            banner.ok
+              ? banner.text
+              : ForgeBridgeErrorLocalizer.presentableNotice(banner.text).message
+          )
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.primary.color)
             .textSelection(.enabled)
