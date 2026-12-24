@@ -1,7 +1,7 @@
 import { RELEASE_MANAGER, releaseAllows, releaseEvidence, releaseScope } from './release';
 import { randomUUID } from 'node:crypto';
-import { getWorkflowCatalogEntry } from '../workflows/catalog';
-import { readWorkflowRegistryEntry } from '../control-plane/persistence/workflow-registry-store';
+import { resolveBoundWorkflowSummary, type BoundWorkflowSummary } from './bound-workflow';
+export { resolveBoundWorkflowSummary, type BoundWorkflowSummary };
 import {
   assertValidBotId,
   assertValidRunId,
@@ -39,46 +39,6 @@ import type {
 
 const phaseRecordedPaths = (r: BotSessionRun): string[] =>
   Array.from(new Set((r.recordedMutations ?? []).filter((m) => m.recordedAt >= r.phaseStartedAt).map((m) => m.path)));
-
-export interface BoundWorkflowSummary {
-  workflowId: string;
-  found: boolean;
-  status: string | null;
-  version: string | null;
-  engine: string | null;
-  title: string | null;
-  revision: number | null;
-}
-
-export function resolveBoundWorkflowSummary(
-  controllerHome: string,
-  workflowId: string | undefined,
-): BoundWorkflowSummary | null {
-  if (!workflowId) return null;
-  const scope = { kind: 'controller' } as const;
-  const entry = getWorkflowCatalogEntry(controllerHome, scope, workflowId);
-  const registry = readWorkflowRegistryEntry(controllerHome, scope, workflowId);
-  if (!entry) {
-    return {
-      workflowId,
-      found: false,
-      status: registry?.value.status ?? null,
-      version: null,
-      engine: null,
-      title: null,
-      revision: registry?.revision ?? null,
-    };
-  }
-  return {
-    workflowId,
-    found: true,
-    status: entry.status,
-    version: entry.descriptor.version,
-    engine: entry.descriptor.engine,
-    title: entry.descriptor.title ?? null,
-    revision: registry?.revision ?? null,
-  };
-}
 
 function normalizeTargets(targets: string[] | undefined): string[] {
   if (!Array.isArray(targets)) return [];
@@ -240,6 +200,7 @@ export function openBotSession(
     requirementId?: string;
     allowedPaths?: string[];
     newRun?: boolean;
+    excludeRunIds?: string[];
     forceTakeover?: boolean;
     staleAfterMinutes?: number;
     now?: Date;
@@ -299,6 +260,7 @@ export function openBotSession(
       assertRequirementExclusive(controllerHome, {
         repoId: effectiveRepoId,
         requirementId: requestedReqId,
+        excludeRunIds: input.excludeRunIds,
         incomingWritePolicy: firstPhase?.writePolicy ?? 'open',
         forceTakeover: input.forceTakeover,
         staleAfterMinutes: input.staleAfterMinutes,
@@ -348,6 +310,15 @@ export function openBotSession(
     requestedReqId &&
     !releaseAllows(controllerHome, run.repoId, run.activeRequirementId)
   ) {
+    assertRequirementExclusive(controllerHome, {
+      repoId: run.repoId,
+      requirementId: requestedReqId,
+      excludeRunIds: [run.runId, ...(input.excludeRunIds ?? [])],
+      incomingWritePolicy: bot.cadencePolicy?.phases[0]?.writePolicy ?? 'open',
+      forceTakeover: input.forceTakeover,
+      staleAfterMinutes: input.staleAfterMinutes,
+      now,
+    });
     run.activeRequirementId = requestedReqId;
     run.allowedPaths = [];
     run.phaseArtifacts = {};

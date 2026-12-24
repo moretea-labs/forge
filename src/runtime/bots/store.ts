@@ -733,6 +733,7 @@ export function listBotSessionRuns(
     repoId?: string;
     status?: 'active' | 'completed';
     limit?: number;
+    unbounded?: boolean;
   },
 ): BotSessionRun[] {
   const dir = botRunsDir(controllerHome);
@@ -760,5 +761,5 @@ export function listBotSessionRuns(
     }
   }
   runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return runs.slice(0, limit);
+  return filter?.unbounded ? runs : runs.slice(0, limit);
 }

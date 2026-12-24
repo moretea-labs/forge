@@ -73,7 +73,7 @@ export function assertRequirementExclusive(
   const activeRuns = listBotSessionRuns(controllerHome, {
     repoId,
     status: 'active',
-    limit: 100,
+    unbounded: true,
   });
   const releasedRunIds: string[] = [];
 

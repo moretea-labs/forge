@@ -3,7 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { callCoreCapabilityAdapter } from '../../adapters/mcp/runtime-gateway/core-capability-adapter';
-import { completeBotSessionRun, evaluateBotWriteGuard, readBotSessionRun } from '../../src/runtime/bots';
+import {
+  assertRequirementExclusive,
+  BOT_SCHEMA_VERSION,
+  completeBotSessionRun,
+  evaluateBotWriteGuard,
+  readBotSessionRun,
+  writeBotSessionRun,
+} from '../../src/runtime/bots';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -467,5 +474,205 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect(handoffConflict?.isError).toBe(true);
     expect(JSON.stringify(handoffConflict)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
     expect(readBotSessionRun(h, 'run-spec-scoped')?.activeRequirementId).toBe('REQ-HANDOFF');
+  });
+
+  test('assertRequirementExclusive scans beyond 100 active runs without silent truncation', async () => {
+    const h = tempHome();
+    const repoId = 'repo_unbounded_exclusivity';
+    const baseMs = Date.parse('2026-12-24T00:00:00.000Z');
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-writer-unbounded',
+      arguments: {
+        bot_id: 'writer-bot',
+        name: 'Writer Bot',
+        bound_workspace_ids: [repoId],
+        cadence_policy: {
+          schemaVersion: 2,
+          phases: [{ id: 'impl', title: 'Impl', objective: 'impl', writePolicy: 'scoped' }],
+        },
+      },
+    });
+
+    // Oldest run holds REQ-OLD; 105 newer active runs push it past the old limit: 100 slice.
+    writeBotSessionRun(h, {
+      schemaVersion: BOT_SCHEMA_VERSION,
+      runId: 'run-oldest-conflict',
+      botId: 'writer-bot',
+      parentRunId: null,
+      repoId,
+      status: 'active',
+      activePhaseIndex: 0,
+      activePhaseId: 'impl',
+      activeRequirementId: 'REQ-OLD',
+      allowedPaths: [],
+      phaseArtifacts: {},
+      blockedReason: null,
+      phaseStartedAt: new Date(baseMs).toISOString(),
+      lastShiftAt: new Date(baseMs).toISOString(),
+      phaseTurns: 0,
+      totalTurns: 0,
+      consecutiveSameTargetTurns: 0,
+      consecutiveSameFocusTurns: 0,
+      consecutiveNoProgressTurns: 0,
+      lastTargets: [],
+      lastFocusTag: null,
+      turns: [],
+      shifts: [],
+      createdAt: new Date(baseMs).toISOString(),
+      updatedAt: new Date(baseMs).toISOString(),
+    });
+
+    for (let i = 1; i <= 105; i += 1) {
+      const ts = new Date(baseMs + i * 1000).toISOString();
+      writeBotSessionRun(h, {
+        schemaVersion: BOT_SCHEMA_VERSION,
+        runId: `run-newer-${i}`,
+        botId: 'writer-bot',
+        parentRunId: null,
+        repoId,
+        status: 'active',
+        activePhaseIndex: 0,
+        activePhaseId: 'impl',
+        activeRequirementId: `REQ-OTHER-${i}`,
+        allowedPaths: [],
+        phaseArtifacts: {},
+        blockedReason: null,
+        phaseStartedAt: ts,
+        lastShiftAt: ts,
+        phaseTurns: 0,
+        totalTurns: 0,
+        consecutiveSameTargetTurns: 0,
+        consecutiveSameFocusTurns: 0,
+        consecutiveNoProgressTurns: 0,
+        lastTargets: [],
+        lastFocusTag: null,
+        turns: [],
+        shifts: [],
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
+
+    expect(() =>
+      assertRequirementExclusive(h, {
+        repoId,
+        requirementId: 'REQ-OLD',
+        incomingWritePolicy: 'scoped',
+      }),
+    ).toThrow('BOT_REQUIREMENT_ALREADY_ACTIVE');
+  });
+
+  test('handoffBotSession uses activePhaseIndex on non-completed target runs and keeps sourceRun lock if target open fails', async () => {
+    const h = tempHome();
+    const repoId = 'repo_handoff_non_completed';
+    const twoPhaseCadence = {
+      schemaVersion: 2,
+      phases: [
+        { id: 'triage', title: 'Triage', objective: 'readonly triage', writePolicy: 'readonly' },
+        { id: 'impl', title: 'Impl', objective: 'scoped implement', writePolicy: 'scoped' },
+      ],
+    };
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-two-phase-target',
+      arguments: {
+        bot_id: 'target-two-phase',
+        name: 'Target Two Phase',
+        bound_workspace_ids: [repoId],
+        cadence_policy: twoPhaseCadence,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-src-writer',
+      arguments: {
+        bot_id: 'src-writer',
+        name: 'Source Writer',
+        bound_workspace_ids: [repoId],
+        cadence_policy: {
+          schemaVersion: 2,
+          phases: [{ id: 'impl', title: 'Impl', objective: 'impl', writePolicy: 'scoped' }],
+        },
+      },
+    });
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-src-lock',
+      arguments: {
+        bot_id: 'src-writer',
+        run_id: 'run-src-lock',
+        repo_id: repoId,
+        requirement_id: 'REQ-NON-COMPLETED-LOCK',
+        new_run: true,
+      },
+    });
+
+    const nowIso = new Date().toISOString();
+    // Non-active, non-completed run sitting at phase 1 (scoped)
+    writeBotSessionRun(h, {
+      schemaVersion: BOT_SCHEMA_VERSION,
+      runId: 'run-target-paused',
+      botId: 'target-two-phase',
+      parentRunId: null,
+      repoId,
+      status: 'paused' as never,
+      activePhaseIndex: 1,
+      activePhaseId: 'impl',
+      activeRequirementId: 'REQ-PREV',
+      allowedPaths: [],
+      phaseArtifacts: {},
+      blockedReason: null,
+      phaseStartedAt: nowIso,
+      lastShiftAt: nowIso,
+      phaseTurns: 0,
+      totalTurns: 0,
+      consecutiveSameTargetTurns: 0,
+      consecutiveSameFocusTurns: 0,
+      consecutiveNoProgressTurns: 0,
+      lastTargets: [],
+      lastFocusTag: null,
+      turns: [],
+      shifts: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    // Holder on REQ-BUSY
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-busy-holder',
+      arguments: {
+        bot_id: 'src-writer',
+        run_id: 'run-busy-holder',
+        repo_id: repoId,
+        requirement_id: 'REQ-BUSY',
+        new_run: true,
+      },
+    });
+
+    // Handing off REQ-BUSY to non-completed phase-1 (scoped) target must fail with exclusivity error.
+    const conflict = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-paused-conflict',
+      arguments: {
+        from_run_id: 'run-src-lock',
+        target_bot_id: 'target-two-phase',
+        target_run_id: 'run-target-paused',
+        requirement_id: 'REQ-BUSY',
+      },
+    });
+    expect(conflict?.isError).toBe(true);
+    expect(JSON.stringify(conflict)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
+    expect(readBotSessionRun(h, 'run-src-lock')?.activeRequirementId).toBe('REQ-NON-COMPLETED-LOCK');
   });
 });

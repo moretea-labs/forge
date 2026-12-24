@@ -331,7 +331,7 @@ export function handoffBotSession(
   }
   const targetWritePolicy = resolveActiveWritePolicy(
     targetBot.cadencePolicy,
-    existingTargetRun?.status === 'active' ? existingTargetRun.activePhaseIndex : 0,
+    existingTargetRun && existingTargetRun.status !== 'completed' ? existingTargetRun.activePhaseIndex : 0,
   );
   assertRequirementExclusive(controllerHome, {
     repoId: sourceRun.repoId,
@@ -342,12 +342,6 @@ export function handoffBotSession(
     staleAfterMinutes: input.staleAfterMinutes,
     now,
   });
-
-  if (targetWritePolicy !== 'readonly' && sourceRun.activeRequirementId === requirementId) {
-    sourceRun.activeRequirementId = null;
-    sourceRun.updatedAt = nowIso;
-    writeBotSessionRun(controllerHome, sourceRun);
-  }
 
   const mergedSourceArtifacts: Record<string, string> = {};
   for (const phaseMap of Object.values(sourceRun.phaseArtifacts ?? {})) {
@@ -377,10 +371,17 @@ export function handoffBotSession(
     requirementId,
     allowedPaths,
     newRun: !input.targetRunId,
+    excludeRunIds: [sourceRun.runId],
     forceTakeover: input.forceTakeover,
     staleAfterMinutes: input.staleAfterMinutes,
     now,
   });
+
+  if (targetWritePolicy !== 'readonly' && sourceRun.activeRequirementId === requirementId) {
+    sourceRun.activeRequirementId = null;
+    sourceRun.updatedAt = nowIso;
+    writeBotSessionRun(controllerHome, sourceRun);
+  }
 
   const targetRun = opened.run;
   const targetPhaseKey = targetRun.activePhaseId ?? 'handoff';
