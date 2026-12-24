@@ -417,13 +417,25 @@ extension NativeWorkspace {
       if raw.hasPrefix(usagePrefix) {
         let detail = String(raw.dropFirst(usagePrefix.count))
           .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (L10n.t("workspace.turn.codexUsageLimitExceeded", detail), false)
+        let localizedDetail = ForgeBridgeErrorLocalizer.presentableNotice(
+          detail, language: language
+        ).message
+        let reason = localizedDetail.isEmpty
+          ? L10n.t("bridge.error.generic", language: language)
+          : localizedDetail
+        return (L10n.t("workspace.turn.codexUsageLimitExceeded", language: language, reason), false)
       }
       let turnFailedPrefix = "FORGE_DESKTOP_CODEX_TURN_FAILED:"
       if raw.hasPrefix(turnFailedPrefix) {
         let detail = String(raw.dropFirst(turnFailedPrefix.count))
           .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (L10n.t("workspace.turn.codexTurnFailed", detail), true)
+        let localizedDetail = ForgeBridgeErrorLocalizer.presentableNotice(
+          detail, language: language
+        ).message
+        let reason = localizedDetail.isEmpty
+          ? L10n.t("bridge.error.generic", language: language)
+          : localizedDetail
+        return (L10n.t("workspace.turn.codexTurnFailed", language: language, reason), true)
       }
       let notice = ForgeBridgeErrorLocalizer.presentableNotice(raw, language: language)
       return (notice.message, true)

@@ -96,4 +96,54 @@ final class WorkspaceErrorDekernelizationTests: XCTestCase {
     XCTAssertEqual(notice.message, plain)
     XCTAssertNil(notice.diagnosticDetail)
   }
+
+  func testPluginManagementLoadErrorMessageDekernelizesSystemAndBridgeCodes() {
+    let enExpected = L10n.t("workspace.extensions.loadListFailed", language: .en)
+    let zhExpected = L10n.t("workspace.extensions.loadListFailed", language: .zhHans)
+    XCTAssertEqual(
+      NativeWorkspace.pluginManagementLoadErrorMessage(
+        "ENOENT: no such file or directory, open '/tmp/plugins.json'",
+        language: .en
+      ),
+      enExpected
+    )
+    XCTAssertEqual(
+      NativeWorkspace.pluginManagementLoadErrorMessage(
+        "EACCES: permission denied '/tmp/plugins.json'",
+        language: .zhHans
+      ),
+      zhExpected
+    )
+    let timeoutMsg = NativeWorkspace.pluginManagementLoadErrorMessage(
+      "FORGE_DESKTOP_TIMEOUT",
+      language: .en
+    )
+    XCTAssertFalse(timeoutMsg.contains("FORGE_DESKTOP_TIMEOUT"))
+    XCTAssertEqual(
+      NativeWorkspace.pluginManagementLoadErrorMessage("network unavailable", language: .en),
+      "network unavailable"
+    )
+    XCTAssertEqual(
+      NativeWorkspace.pluginManagementLoadErrorMessage("   ", language: .en),
+      enExpected
+    )
+  }
+
+  func testAgentTurnFailureDekernelizesNestedCodexErrorDetails() {
+    let usage = NativeWorkspace.agentTurnFailure(
+      "FORGE_DESKTOP_CODEX_USAGE_LIMIT_EXCEEDED: FORGE_DESKTOP_TIMEOUT",
+      language: .en
+    )
+    XCTAssertFalse(usage.effectReviewRequired)
+    XCTAssertFalse(usage.message.contains("FORGE_DESKTOP_"))
+
+    let turnFailed = NativeWorkspace.agentTurnFailure(
+      "FORGE_DESKTOP_CODEX_TURN_FAILED:   ",
+      language: .zhHans
+    )
+    XCTAssertTrue(turnFailed.effectReviewRequired)
+    XCTAssertTrue(
+      turnFailed.message.contains(L10n.t("bridge.error.generic", language: .zhHans))
+    )
+  }
 }

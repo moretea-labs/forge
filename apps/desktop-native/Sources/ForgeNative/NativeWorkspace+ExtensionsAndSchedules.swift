@@ -105,8 +105,18 @@ extension NativeWorkspace {
     return nil
   }
 
-  nonisolated static func pluginManagementLoadErrorMessage(_ message: String) -> String {
-    message == "ENOENT" ? L10n.t("workspace.extensions.loadListFailed") : message
+  nonisolated static func pluginManagementLoadErrorMessage(
+    _ message: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed == "ENOENT" || trimmed.hasPrefix("ENOENT:") || trimmed.hasPrefix("EACCES:") {
+      return L10n.t("workspace.extensions.loadListFailed", language: language)
+    }
+    let notice = ForgeBridgeErrorLocalizer.presentableNotice(trimmed, language: language)
+    return notice.message.isEmpty
+      ? L10n.t("workspace.extensions.loadListFailed", language: language)
+      : notice.message
   }
 
   nonisolated static func toolSurfaceDetail(_ result: [String: Any]) -> ToolSurfaceDetail? {
