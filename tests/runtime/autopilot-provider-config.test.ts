@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
+  isLocalOrPrivateHost,
   readAutopilotProviderApiKey,
   readAutopilotProviderProfile,
   resolveAutopilotProviderSelection,
@@ -238,4 +239,28 @@ test('authOptional and private LAN profiles are ready without mandatory API key'
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('isLocalOrPrivateHost enforces strict IPv4 octet and .local host boundaries', () => {
+  expect(isLocalOrPrivateHost('localhost')).toBe(true);
+  expect(isLocalOrPrivateHost('127.0.0.1')).toBe(true);
+  expect(isLocalOrPrivateHost('::1')).toBe(true);
+  expect(isLocalOrPrivateHost('[::1]')).toBe(true);
+  expect(isLocalOrPrivateHost('mac-mini.local')).toBe(true);
+  expect(isLocalOrPrivateHost('10.0.0.1')).toBe(true);
+  expect(isLocalOrPrivateHost('192.168.1.20')).toBe(true);
+  expect(isLocalOrPrivateHost('172.16.5.4')).toBe(true);
+  expect(isLocalOrPrivateHost('100.88.1.2')).toBe(true);
+
+  expect(isLocalOrPrivateHost('.local')).toBe(false);
+  expect(isLocalOrPrivateHost('..local')).toBe(false);
+  expect(isLocalOrPrivateHost('10.0.0.1.attacker.example')).toBe(false);
+  expect(isLocalOrPrivateHost('192.168.1.1.nip.io')).toBe(false);
+  expect(isLocalOrPrivateHost('172.16.0.1.evil.com')).toBe(false);
+  expect(isLocalOrPrivateHost('10..0.0.1')).toBe(false);
+  expect(isLocalOrPrivateHost('+10.0.0.1')).toBe(false);
+  expect(isLocalOrPrivateHost('0x0a.0.0.1')).toBe(false);
+  expect(isLocalOrPrivateHost('10. .0.1')).toBe(false);
+  expect(isLocalOrPrivateHost('10.0.0.256')).toBe(false);
+  expect(isLocalOrPrivateHost('api.example.com')).toBe(false);
 });

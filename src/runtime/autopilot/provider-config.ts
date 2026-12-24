@@ -47,16 +47,24 @@ function profilePath(homeDir: string): string {
 
 export function isLocalOrPrivateHost(host: string): boolean {
   const h = host.replace(/^\[|\]$/g, '').toLowerCase();
-  if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.endsWith('.local')) {
+  if (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '::1' ||
+    (h.length > 6 && !h.startsWith('.') && h.endsWith('.local'))
+  ) {
     return true;
   }
-  const parts = h.split('.').map(Number);
-  if (parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
-    const [a, b] = parts;
-    if (a === 127 || a === 10) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
+  const rawParts = h.split('.');
+  if (rawParts.length === 4 && rawParts.every((segment) => /^\d+$/.test(segment))) {
+    const parts = rawParts.map(Number);
+    if (parts.every((n) => n >= 0 && n <= 255)) {
+      const [a, b] = parts;
+      if (a === 127 || a === 10) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+    }
   }
   return false;
 }
