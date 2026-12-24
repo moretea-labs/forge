@@ -47,6 +47,7 @@ public enum ForgeBridgeErrorLocalizer {
     "ETIMEDOUT",
     "ENOTFOUND",
     "EHOSTUNREACH",
+    "EADDRINUSE",
     "ENOENT",
     "EACCES",
     "EPERM",
@@ -56,6 +57,10 @@ public enum ForgeBridgeErrorLocalizer {
     "EISDIR",
     "EBUSY",
     "EMFILE",
+    "Error Domain=",
+    "NSCocoaErrorDomain",
+    "NSPOSIXErrorDomain",
+    "NSURLErrorDomain",
   ]
 
   private static func containsInternalErrorToken(_ text: String) -> Bool {

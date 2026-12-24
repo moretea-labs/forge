@@ -40,6 +40,7 @@ final class ForgeBridgeErrorLocalizerEdgeTests: XCTestCase {
       "ETIMEDOUT",
       "ENOTFOUND api.internal",
       "EHOSTUNREACH 10.0.0.1",
+      "EADDRINUSE: address already in use 127.0.0.1:4317",
       "ENOENT: no such file or directory, open '/tmp/settings.json'",
       "EACCES: permission denied '/Users/example/.forge/state.db'",
       "EPERM: operation not permitted",
@@ -49,6 +50,10 @@ final class ForgeBridgeErrorLocalizerEdgeTests: XCTestCase {
       "EISDIR: illegal operation on a directory",
       "EBUSY: resource busy or locked",
       "EMFILE: too many open files",
+      "Error Domain=NSCocoaErrorDomain Code=260",
+      "NSCocoaErrorDomain Code=513",
+      "NSPOSIXErrorDomain Code=13",
+      "NSURLErrorDomain Code=-1004",
     ]
     for token in internalTokens {
       let wrapped = "FORGE_DESKTOP_LOCAL_SETTINGS_READ_FAILED: \(token)"
