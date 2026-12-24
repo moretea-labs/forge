@@ -819,7 +819,7 @@ function callCanonicalUserRequestInbox(
                 label: 'Resolve request',
                 tool: 'rh_inbox',
                 operation: 'resolve',
-                payload: { request_id: current.requestId },
+                payload: { handoff_id: current.requestId },
                 risk: 'workspace_write',
               },
             ]
