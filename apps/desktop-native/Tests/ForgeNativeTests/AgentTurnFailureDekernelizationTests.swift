@@ -125,6 +125,43 @@ final class AgentTurnFailureDekernelizationTests: XCTestCase {
     }
   }
 
+  func testExtendedPosixSocketAndAppleDomainsFallBackToGenericCopy() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+
+    for raw in [
+      "EIO: input/output error",
+      "EPIPE: broken pipe",
+      "EAGAIN: resource temporarily unavailable",
+      "EWOULDBLOCK: operation would block",
+      "ECONNABORTED: connection aborted",
+      "EADDRNOTAVAIL: cannot assign requested address",
+      "NSOSStatusErrorDomain error -50",
+      "kCFErrorDomainCFNetwork error 2",
+      "WKErrorDomain error 4",
+    ] {
+      let en = NativeWorkspace.agentTurnFailure(raw, language: .en)
+      XCTAssertEqual(en.message, genericEn, "Expected generic EN for: \(raw)")
+      XCTAssertTrue(en.effectReviewRequired)
+
+      let zh = NativeWorkspace.agentTurnFailure(raw, language: .zhHans)
+      XCTAssertEqual(zh.message, genericZh, "Expected generic ZH for: \(raw)")
+      XCTAssertTrue(zh.effectReviewRequired)
+
+      let codexEn = NativeWorkspace.agentTurnFailure(
+        "FORGE_DESKTOP_CODEX_TURN_FAILED:\(raw)", language: .en
+      )
+      XCTAssertEqual(
+        codexEn.message,
+        L10n.t("workspace.turn.codexTurnFailed", language: .en, genericEn)
+      )
+    }
+
+    // Short POSIX tokens must not false-positive inside ordinary words.
+    let safe = NativeWorkspace.agentTurnFailure("REGION unavailable", language: .en)
+    XCTAssertEqual(safe.message, "REGION unavailable")
+  }
+
   func testExplicitLanguageIsRespectedForKnownBridgeCodes() {
     let cancelledEn = NativeWorkspace.agentTurnFailure(
       "FORGE_DESKTOP_API_TURN_CANCELLED", language: .en

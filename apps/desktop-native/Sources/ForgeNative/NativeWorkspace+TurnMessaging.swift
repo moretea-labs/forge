@@ -424,17 +424,7 @@ extension NativeWorkspace {
     default:
       let sanitizeTurnErrorReason: (String) -> String = { text in
         let notice = ForgeBridgeErrorLocalizer.presentableNotice(text, language: language)
-        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let systemLeakTokens = [
-          "ENOENT", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND",
-          "EHOSTUNREACH", "EADDRINUSE", "EACCES", "EPERM", "ENOSPC", "EROFS",
-          "ENOTDIR", "EISDIR", "EBUSY", "EMFILE", "SQLITE_",
-          "Error Domain=", "NSCocoaErrorDomain", "NSPOSIXErrorDomain", "NSURLErrorDomain",
-        ]
-        if notice.message.isEmpty
-          || (notice.diagnosticDetail == nil
-            && systemLeakTokens.contains(where: { trimmedText.contains($0) }))
-        {
+        if notice.message.isEmpty {
           return L10n.t("bridge.error.generic", language: language)
         }
         return notice.message

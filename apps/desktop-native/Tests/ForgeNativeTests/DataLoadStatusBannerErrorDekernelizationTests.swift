@@ -84,6 +84,32 @@ final class DataLoadStatusBannerErrorDekernelizationTests: XCTestCase {
     )
   }
 
+  func testDiagnosticsMessageDekernelizesExtendedPosixSocketSqliteAndAppleDomains() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+
+    for raw in [
+      "ECONNABORTED: software caused connection abort",
+      "read failed with errno=EAGAIN",
+      "socket non-blocking EWOULDBLOCK",
+      "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "WKErrorDomain error 1",
+      "SQLITE_BUSY: database is locked",
+    ] {
+      let msgEn = DataLoadStatusBanner.diagnosticsMessage(for: raw, language: .en)
+      XCTAssertEqual(msgEn, genericEn, "Expected generic EN for: \(raw)")
+      let msgZh = DataLoadStatusBanner.diagnosticsMessage(for: raw, language: .zhHans)
+      XCTAssertEqual(msgZh, genericZh, "Expected generic ZH for: \(raw)")
+    }
+
+    // Short POSIX tokens must not false-positive inside ordinary words.
+    let safeWord = "REGION sync completed"
+    XCTAssertEqual(
+      DataLoadStatusBanner.diagnosticsMessage(for: safeWord, language: .en),
+      safeWord
+    )
+  }
+
   func testPluginManagementLoadErrorMessageDekernelizesPosixFilesystemCodes() {
     let loadFailedEn = L10n.t("workspace.extensions.loadListFailed", language: .en)
     let loadFailedZh = L10n.t("workspace.extensions.loadListFailed", language: .zhHans)
