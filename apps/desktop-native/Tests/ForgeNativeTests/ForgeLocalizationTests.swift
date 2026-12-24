@@ -404,6 +404,66 @@ final class ForgeLocalizationTests: XCTestCase {
     XCTAssertTrue(wfEn.contains("Execution failed:"))
   }
 
+  func testExtendedPosixSocketAndAppleDomainDekernelizationAndWordBoundaries() {
+    let extendedSamples = [
+      "EPIPE: broken pipe",
+      "ENETUNREACH: network is unreachable",
+      "ECONNABORTED: software caused connection abort",
+      "EWOULDBLOCK: operation would block",
+      "EADDRNOTAVAIL: can't assign requested address",
+      "NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork Code=-1009",
+      "WKErrorDomain error 4",
+    ]
+    for sample in extendedSamples {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let presentable = ForgeBridgeErrorLocalizer.presentableNotice(sample, language: language)
+        XCTAssertEqual(
+          presentable.message,
+          L10n.t("bridge.error.generic", language: language),
+          "Expected dekernelized generic message for \(sample) (\(language))"
+        )
+        XCTAssertEqual(presentable.diagnosticDetail, sample)
+
+        let contextual = ForgeBridgeErrorLocalizer.contextualNotice(
+          sample,
+          fallbackKey: "settings.runtime.mcp.loadFailed",
+          language: language
+        )
+        XCTAssertEqual(
+          contextual.message,
+          L10n.t("settings.runtime.mcp.loadFailed", language: language),
+          "Expected contextual fallback for \(sample) (\(language))"
+        )
+        XCTAssertEqual(contextual.diagnosticDetail, sample)
+      }
+    }
+
+    let safeIdentifiers = [
+      "PREPIPE validation completed.",
+      "MEIO configuration saved.",
+      "MYEEXIST record preserved.",
+    ]
+    for message in safeIdentifiers {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let presentable = ForgeBridgeErrorLocalizer.presentableNotice(message, language: language)
+        XCTAssertEqual(presentable.message, message)
+        XCTAssertNil(presentable.diagnosticDetail)
+
+        let contextual = ForgeBridgeErrorLocalizer.contextualNotice(
+          message,
+          fallbackKey: "settings.runtime.mcp.loadFailed",
+          language: language
+        )
+        XCTAssertEqual(
+          contextual.message,
+          L10n.t("settings.runtime.mcp.loadFailed", language: language)
+        )
+        XCTAssertEqual(contextual.diagnosticDetail, message)
+      }
+    }
+  }
+
   @MainActor
   func testPersistenceErrorInterpolationDekernelizesBridgeCodes() {
     let store = ForgeLanguageStore.shared
