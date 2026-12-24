@@ -42,7 +42,10 @@ export function getAllowedMcpOAuthRedirectOrigins(): string[] {
     .flatMap((entry) => {
       try {
         const url = new URL(entry);
-        return url.protocol === 'https:' ? [url.origin] : [];
+        if (url.protocol !== 'https:' || url.username || url.password) return [];
+        const host = url.hostname.toLowerCase();
+        if (!host || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return [];
+        return [url.origin];
       } catch {
         return [];
       }
@@ -53,6 +56,7 @@ export function getAllowedMcpOAuthRedirectOrigins(): string[] {
 export function isAllowedMcpOAuthRedirectUri(redirectUri: string): boolean {
   try {
     const url = new URL(redirectUri);
+    if (url.username || url.password) return false;
     if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return true;
     const allowedOrigins = getAllowedMcpOAuthRedirectOrigins();
     return url.protocol === 'https:'

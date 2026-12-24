@@ -44,7 +44,12 @@ export function normalizeChatgptUrl(input: string | undefined): string {
   } catch (_error) {
     throw new Error(`invalid --chatgpt-url "${input}"`);
   }
-  if (parsed.protocol !== 'https:' || !['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname)) {
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    !['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname)
+  ) {
     throw new Error(`invalid --chatgpt-url "${input}" (expected https://chatgpt.com/)`);
   }
   return parsed.toString();
