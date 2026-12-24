@@ -809,11 +809,10 @@ export function shiftBotSessionPhase(
 } {
   const run = readBotSessionRun(controllerHome, input.runId);
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
+  if (run.status === 'completed') throw new Error(`BOT_RUN_ALREADY_COMPLETED: ${input.runId}`);
   const bot = getBotProfile(controllerHome, run.botId);
   if (!bot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${run.botId}`);
-  if (!bot.cadencePolicy || bot.cadencePolicy.phases.length === 0) {
-    throw new Error(`BOT_CADENCE_POLICY_NOT_CONFIGURED: ${bot.botId}`);
-  }
+  if (!bot.cadencePolicy?.phases.length) throw new Error(`BOT_CADENCE_POLICY_NOT_CONFIGURED: ${bot.botId}`);
 
   const now = input.now ?? new Date();
   const reason: BotShiftReason = input.reason ?? 'manual';

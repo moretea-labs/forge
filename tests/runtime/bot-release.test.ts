@@ -864,3 +864,63 @@ test('readonly time-only rollover preserves collected phase evidence until phase
   expect(exitAfterOpen.run.activePhaseId).toBe('done');
   expect(exitAfterOpen.run.phaseEvidenceSince).toBeUndefined();
 });
+
+test('shiftBotSessionPhase rejects completed runs without mutating persisted state', () => {
+  const t0 = new Date('2026-12-24T00:00:00.000Z');
+  const t1 = new Date('2026-12-24T00:05:00.000Z');
+  const t2 = new Date('2026-12-24T00:10:00.000Z');
+  upsertBotProfile(home, {
+    botId: 'shift-completed-guard-bot',
+    name: 'Shift Completed Guard Bot',
+    tier: 'assistant',
+    lifecycle: 'reusable',
+    defaultRepoId: repoId,
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        { id: 'triage', title: 'Triage', objective: 'triage', writePolicy: 'readonly' },
+        { id: 'implement', title: 'Implement', objective: 'implement', writePolicy: 'open' },
+      ],
+    },
+    now: t0,
+  });
+
+  const runId = openBotSession(home, {
+    repoId,
+    botId: 'shift-completed-guard-bot',
+    now: t0,
+  }).run.runId;
+
+  const completed = completeBotSessionRun(home, {
+    runId,
+    outcome: 'clean',
+    summary: 'done before shift attempt',
+    now: t1,
+  }).run;
+  const before = structuredClone(readBotSessionRun(home, runId)!);
+
+  expect(() =>
+    shiftBotSessionPhase(home, {
+      runId,
+      reason: 'manual',
+      targetPhaseId: 'implement',
+      now: t2,
+    }),
+  ).toThrow(`BOT_RUN_ALREADY_COMPLETED: ${runId}`);
+
+  expect(() =>
+    shiftBotSessionPhase(home, {
+      runId,
+      reason: 'time_budget_exhausted',
+      now: t2,
+    }),
+  ).toThrow(`BOT_RUN_ALREADY_COMPLETED: ${runId}`);
+
+  const after = readBotSessionRun(home, runId)!;
+  expect(after.status).toBe('completed');
+  expect(after.activePhaseId).toBe(completed.activePhaseId);
+  expect(after.activePhaseIndex).toBe(before.activePhaseIndex);
+  expect(after.shifts).toEqual(before.shifts);
+  expect(after.cycleStats).toEqual(before.cycleStats);
+  expect(after.updatedAt).toBe(before.updatedAt);
+});
