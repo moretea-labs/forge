@@ -56,4 +56,52 @@ final class ForgeBrowserErrorLocalizationTests: XCTestCase {
       XCTAssertFalse(zh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
   }
+
+  func testScriptFailedAndTabNotFoundSuppressExtendedPosixAndAppleDomainTokens() {
+    let rawTokens = [
+      "EPIPE",
+      "ENETUNREACH",
+      "ECONNABORTED",
+      "EWOULDBLOCK",
+      "EADDRNOTAVAIL",
+      "NSOSStatusErrorDomain",
+      "kCFErrorDomainCFNetwork",
+      "WKErrorDomain",
+    ]
+
+    for token in rawTokens {
+      let raw = "Browser bridge failure (\(token)): internal socket detail"
+      let scriptDescription = ForgeBrowserError.scriptFailed(raw).errorDescription
+      XCTAssertEqual(scriptDescription, L10n.t("browser.error.scriptFailed"))
+      XCTAssertFalse(scriptDescription?.contains(token) ?? true)
+
+      let tabDescription = ForgeBrowserError.tabNotFound(raw).errorDescription
+      XCTAssertEqual(tabDescription, L10n.t("browser.error.tabNotFound"))
+      XCTAssertFalse(tabDescription?.contains(token) ?? true)
+    }
+  }
+
+  func testInterpolatedBrowserErrorsPreserveShortPosixSubstringsInIdentifiers() {
+    let safeTokens = [
+      "PREPIPE",
+      "MEIO",
+      "MYEEXIST",
+    ]
+
+    for token in safeTokens {
+      let url = "https://example.com/\(token)"
+      XCTAssertEqual(
+        ForgeBrowserError.invalidURL(url).errorDescription,
+        L10n.t("browser.error.invalidURL", url)
+      )
+      XCTAssertEqual(
+        ForgeBrowserError.navigationTimeout(url).errorDescription,
+        L10n.t("browser.error.navigationTimeout", url)
+      )
+      XCTAssertEqual(
+        ForgeBrowserError.unsupportedAction(token).errorDescription,
+        L10n.t("browser.error.unsupportedAction", token)
+      )
+    }
+  }
 }
