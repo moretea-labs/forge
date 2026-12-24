@@ -46,6 +46,19 @@ describe('HTTP API Connector (#744 item 12)', () => {
       ]),
     ).toThrow(/SSRF/);
 
+    for (const url of [
+      'https://169.254.169.254./latest/meta-data/',
+      'https://127.0.0.1./admin',
+      'https://localhost./admin',
+      'https://metadata.google.internal./computeMetadata',
+      'https://mac-mini.local./api',
+      'https://service.internal./api',
+      'https://sub.localhost./api',
+    ]) {
+      const origin = new URL(url).origin;
+      expect(() => validateHttpConnectorTargetUrl(url, [origin])).toThrow(/SSRF/);
+    }
+
     expect(() =>
       validateHttpConnectorTargetUrl('https://user:pass@api.vercel.com/v6', ['https://api.vercel.com']),
     ).toThrow(/Embedded credentials/);

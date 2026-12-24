@@ -140,7 +140,8 @@ function isBlockedPrivateHost(hostname: string): boolean {
   const host = hostname
     .trim()
     .toLowerCase()
-    .replace(/^\[|\]$/g, '');
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   if (!host) return true;
   if (
     BLOCKED_EXACT_HOSTS.has(host) ||
@@ -175,7 +176,10 @@ export function validateHttpConnectorTargetUrl(
     );
   }
 
-  const normalizedHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const normalizedHost = parsed.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   const isLoopback = normalizedHost === '127.0.0.1' || normalizedHost === 'localhost' || normalizedHost === '::1';
 
   if (parsed.protocol !== 'https:') {
