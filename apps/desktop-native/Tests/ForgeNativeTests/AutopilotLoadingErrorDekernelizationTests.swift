@@ -106,5 +106,27 @@ final class AutopilotLoadingErrorDekernelizationTests: XCTestCase {
       NativeWorkspace.autopilotStatusPayloadError(["code": "   "], language: .zhHans),
       zhFallback
     )
+
+    // Short POSIX tokens inside ordinary identifiers must not be treated as raw kernel errors
+    // by presentableNotice, while contextual autopilotStatusPayloadError keeps its fallback key.
+    for safeMessage in [
+      "PREPIPE validation completed.",
+      "MEIO configuration saved.",
+      "MYEEXIST record preserved.",
+    ] {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let presentable = ForgeBridgeErrorLocalizer.presentableNotice(safeMessage, language: language)
+        XCTAssertEqual(presentable.message, safeMessage)
+        XCTAssertNil(presentable.diagnosticDetail)
+      }
+      XCTAssertEqual(
+        NativeWorkspace.autopilotStatusPayloadError(safeMessage, language: .en),
+        enFallback
+      )
+      XCTAssertEqual(
+        NativeWorkspace.autopilotStatusPayloadError(safeMessage, language: .zhHans),
+        zhFallback
+      )
+    }
   }
 }

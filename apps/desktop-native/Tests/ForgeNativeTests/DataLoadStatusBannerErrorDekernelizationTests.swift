@@ -107,11 +107,19 @@ final class DataLoadStatusBannerErrorDekernelizationTests: XCTestCase {
     }
 
     // Short POSIX tokens must not false-positive inside ordinary words.
-    let safeWord = "REGION sync completed"
-    XCTAssertEqual(
-      DataLoadStatusBanner.diagnosticsMessage(for: safeWord, language: .en),
-      safeWord
-    )
+    for safeWord in [
+      "REGION sync completed",
+      "PREPIPE validation completed.",
+      "MEIO configuration saved.",
+      "MYEEXIST record preserved.",
+    ] {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        XCTAssertEqual(
+          DataLoadStatusBanner.diagnosticsMessage(for: safeWord, language: language),
+          safeWord
+        )
+      }
+    }
   }
 
   func testPluginManagementLoadErrorMessageDekernelizesPosixFilesystemCodes() {
