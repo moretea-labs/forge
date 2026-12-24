@@ -865,7 +865,10 @@ export async function callContextAdapter(
   const memoryOverviewRequested = operation === 'get' && args.include_memory_overview === true;
   const advisoryReadRequested =
     operation === 'get' &&
-    (knowledgeAuditRequested || memoryOverviewRequested || Boolean(recallQuery) || explicitSemanticNavigation.length > 0);
+    (knowledgeAuditRequested ||
+      memoryOverviewRequested ||
+      Boolean(recallQuery) ||
+      explicitSemanticNavigation.length > 0);
 
   if (
     !advisoryReadRequested &&
@@ -1075,9 +1078,14 @@ export async function callContextAdapter(
     maxBytes: 3 * 1024,
   });
   const botGovernance = resolveRepoBotGovernanceContext(ctx.controllerHome, repository.repoId, ctx.sessionId);
-  const gitDirty =
-    repository.repositoryType === 'git' ? readGitDirtySummary(repository.canonicalRoot) : undefined;
-  const summarizeProc = (p: (typeof activeProcesses)[number]) => ({ processId: p.processId, status: p.status, route: p.route, startedAt: p.startedAt, updatedAt: p.updatedAt });
+  const gitDirty = repository.repositoryType === 'git' ? readGitDirtySummary(repository.canonicalRoot) : undefined;
+  const summarizeProc = (p: (typeof activeProcesses)[number]) => ({
+    processId: p.processId,
+    status: p.status,
+    route: p.route,
+    startedAt: p.startedAt,
+    updatedAt: p.updatedAt,
+  });
   const summaryData = {
     operation,
     repoId: repository.repoId,

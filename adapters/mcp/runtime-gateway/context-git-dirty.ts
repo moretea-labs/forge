@@ -45,17 +45,13 @@ export function parseGitStatusPorcelainZ(output: string): GitDirtySummary {
 export function readGitDirtySummary(repoRoot: string | undefined): GitDirtySummary | undefined {
   if (!repoRoot?.trim()) return undefined;
   try {
-    const output = execFileSync(
-      'git',
-      ['--no-optional-locks', 'status', '--porcelain=v1', '-z'],
-      {
-        cwd: repoRoot,
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-        timeout: GIT_DIRTY_TIMEOUT_MS,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    );
+    const output = execFileSync('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z'], {
+      cwd: repoRoot,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      timeout: GIT_DIRTY_TIMEOUT_MS,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
     return parseGitStatusPorcelainZ(output);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code;

@@ -3,20 +3,11 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import {
-  parseGitStatusPorcelainZ,
-  readGitDirtySummary,
-} from '../../adapters/mcp/runtime-gateway/context-git-dirty';
+import { parseGitStatusPorcelainZ, readGitDirtySummary } from '../../adapters/mcp/runtime-gateway/context-git-dirty';
 
 describe('parseGitStatusPorcelainZ', () => {
   test('parses renames, spaces, quotes, and non-ASCII paths accurately', () => {
-    const raw = [
-      ' M file with spaces.ts',
-      'R  new "quoted" name.ts',
-      'old name.ts',
-      '?? 中文文件名.md',
-      '',
-    ].join('\0');
+    const raw = [' M file with spaces.ts', 'R  new "quoted" name.ts', 'old name.ts', '?? 中文文件名.md', ''].join('\0');
     expect(parseGitStatusPorcelainZ(raw)).toEqual({
       dirty: true,
       count: 3,

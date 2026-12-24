@@ -263,9 +263,10 @@ describe('MCP text-channel response budget', () => {
         },
       },
     };
-    const botMirror = JSON.parse(
-      budgetMcpTextMirror(JSON.stringify(botRunPayload), botRunPayload),
-    ) as Record<string, unknown>;
+    const botMirror = JSON.parse(budgetMcpTextMirror(JSON.stringify(botRunPayload), botRunPayload)) as Record<
+      string,
+      unknown
+    >;
     expect(botMirror.truncatedTextChannel).toBe(true);
     expect(botMirror.run).toEqual({
       runId: 'shenbaobao-product-dev-live',
@@ -350,9 +351,10 @@ describe('MCP text-channel response budget', () => {
         },
       ],
     };
-    const mirror = JSON.parse(
-      budgetMcpTextMirror(JSON.stringify(directivePayload), directivePayload),
-    ) as Record<string, unknown>;
+    const mirror = JSON.parse(budgetMcpTextMirror(JSON.stringify(directivePayload), directivePayload)) as Record<
+      string,
+      unknown
+    >;
     expect(mirror.truncatedTextChannel).toBe(true);
     expect(mirror.directive).toEqual({
       phaseId: 'implement',

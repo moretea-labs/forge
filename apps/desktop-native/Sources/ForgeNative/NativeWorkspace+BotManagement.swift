@@ -244,7 +244,8 @@ extension NativeWorkspace {
 
   func bot(for request: UserRequestDetail) -> ForgeBotProfile {
     if let reqId = request.targetRequirementId, !reqId.isEmpty,
-      let matched = threads
+      let matched =
+        threads
         .filter({ $0.requirementId == reqId })
         .max(by: { $0.updatedAt < $1.updatedAt }),
       let botId = matched.botId,
@@ -253,7 +254,8 @@ extension NativeWorkspace {
       return found
     }
     if let targetRepo = request.targetRepoId, !targetRepo.isEmpty {
-      if let matched = threads
+      if let matched =
+        threads
         .filter({ $0.repoId == targetRepo })
         .max(by: { $0.updatedAt < $1.updatedAt }),
         let botId = matched.botId,

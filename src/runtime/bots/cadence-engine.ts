@@ -111,11 +111,16 @@ function resetPhaseState(run: BotSessionRun, phase: BotCadencePhase | undefined,
   const a = phase
     ? computePhaseEntryAdaptiveBonus(phase, run.allowedPaths, run.cycleStats)
     : { bonusTurns: 0, bonusMinutes: 0, reason: null };
-  run.adaptiveBonusTurns = a.bonusTurns; run.adaptiveBonusMinutes = a.bonusMinutes;
-  run.adaptivePenaltyTurns = 0; run.adaptiveReason = a.reason;
-  run.phaseStartedAt = run.lastShiftAt = run.updatedAt = nowIso; delete run.phaseEvidenceSince;
+  run.adaptiveBonusTurns = a.bonusTurns;
+  run.adaptiveBonusMinutes = a.bonusMinutes;
+  run.adaptivePenaltyTurns = 0;
+  run.adaptiveReason = a.reason;
+  run.phaseStartedAt = run.lastShiftAt = run.updatedAt = nowIso;
+  delete run.phaseEvidenceSince;
   run.phaseTurns = run.consecutiveSameTargetTurns = run.consecutiveSameFocusTurns = run.consecutiveNoProgressTurns = 0;
-  run.lastTargets = []; run.lastFocusTag = null; run.blockedReason = null;
+  run.lastTargets = [];
+  run.lastFocusTag = null;
+  run.blockedReason = null;
 }
 
 function resolvePhase(policy: BotCadencePolicy, index: number): { phase: BotCadencePhase; index: number } {
@@ -344,7 +349,9 @@ export function openBotSession(
     !releaseAllows(controllerHome, run.repoId, run.activeRequirementId)
   ) {
     run.activeRequirementId = requestedReqId;
-    run.allowedPaths = []; run.phaseArtifacts = {}; run.activePhaseIndex = 0;
+    run.allowedPaths = [];
+    run.phaseArtifacts = {};
+    run.activePhaseIndex = 0;
     run.activePhaseId = bot.cadencePolicy?.phases[0]?.id ?? null;
     resetPhaseState(run, bot.cadencePolicy?.phases[0], nowIso);
     writeBotSessionRun(controllerHome, run);
@@ -363,13 +370,28 @@ export function openBotSession(
       const gateFailed =
         Boolean(currentPhase.exitGate || recordedMutationPaths.length > 0) &&
         !evaluatePhaseExitGate({
-          phase: currentPhase, run, mergedArtifacts: run.phaseArtifacts?.[currentPhase.id] ?? {},
-          effectiveTargets: recordedMutationPaths, newlyModifiedGitTargets: [], recordedMutationPaths,
-          ...collectPhaseEvidence(run.turns, currentPhase.id, run.phaseEvidenceSince ?? run.phaseStartedAt, run.activeRequirementId),
+          phase: currentPhase,
+          run,
+          mergedArtifacts: run.phaseArtifacts?.[currentPhase.id] ?? {},
+          effectiveTargets: recordedMutationPaths,
+          newlyModifiedGitTargets: [],
+          recordedMutationPaths,
+          ...collectPhaseEvidence(
+            run.turns,
+            currentPhase.id,
+            run.phaseEvidenceSince ?? run.phaseStartedAt,
+            run.activeRequirementId,
+          ),
         }).passed;
-      if (isTimeOnlyShift && currentPhase.writePolicy === 'readonly' && gateFailed && recordedMutationPaths.length === 0) {
+      if (
+        isTimeOnlyShift &&
+        currentPhase.writePolicy === 'readonly' &&
+        gateFailed &&
+        recordedMutationPaths.length === 0
+      ) {
         run.phaseEvidenceSince ??= run.phaseStartedAt;
-        run.phaseStartedAt = run.lastShiftAt = run.updatedAt = nowIso; run.blockedReason = null;
+        run.phaseStartedAt = run.lastShiftAt = run.updatedAt = nowIso;
+        run.blockedReason = null;
         writeBotSessionRun(controllerHome, run);
       } else if (
         (currentPhase.writePolicy === 'scoped' || recordedMutationPaths.length > 0 || bot.botId === RELEASE_MANAGER) &&
@@ -630,7 +652,12 @@ export function checkpointBotSessionTurn(
   const mergedArtifacts = requirementSwitched
     ? { ...newArtifacts }
     : { ...(run.phaseArtifacts?.[phaseKey] ?? {}), ...newArtifacts };
-  const priorEvidence = collectPhaseEvidence(run.turns, phaseKey, run.phaseEvidenceSince ?? run.phaseStartedAt, effectiveRequirementId);
+  const priorEvidence = collectPhaseEvidence(
+    run.turns,
+    phaseKey,
+    run.phaseEvidenceSince ?? run.phaseStartedAt,
+    effectiveRequirementId,
+  );
   const phaseEvidenceRefs = Array.from(new Set([...priorEvidence.phaseEvidenceRefs, ...evidenceRefs]));
   const phaseVerifiedEvidenceRefs = Array.from(
     new Set([...priorEvidence.verifiedEvidenceRefs, ...verifiedEvidenceRefs]),
@@ -732,8 +759,7 @@ export function checkpointBotSessionTurn(
       shiftReason = preShiftDirective.shiftReason;
 
     if (shiftReason) {
-      const isTimeOnlyShift =
-        shiftReason === 'time_budget_exhausted' || shiftReason === 'cadence_interval_elapsed';
+      const isTimeOnlyShift = shiftReason === 'time_budget_exhausted' || shiftReason === 'cadence_interval_elapsed';
       if (
         !wantsManualExit &&
         isTimeOnlyShift &&
@@ -742,7 +768,8 @@ export function checkpointBotSessionTurn(
         recordedMutationPaths.length === 0
       ) {
         run.phaseEvidenceSince ??= run.phaseStartedAt;
-        run.phaseStartedAt = run.lastShiftAt = run.updatedAt = nowIso; run.blockedReason = null;
+        run.phaseStartedAt = run.lastShiftAt = run.updatedAt = nowIso;
+        run.blockedReason = null;
       } else if (
         !wantsManualExit &&
         !gateEval.passed &&
@@ -825,10 +852,19 @@ export function shiftBotSessionPhase(
     recordedMutationPaths.length > 0
   ) {
     const phaseKey = currentPhase.id;
-    const priorEvidence = collectPhaseEvidence(run.turns, phaseKey, run.phaseEvidenceSince ?? run.phaseStartedAt, run.activeRequirementId);
+    const priorEvidence = collectPhaseEvidence(
+      run.turns,
+      phaseKey,
+      run.phaseEvidenceSince ?? run.phaseStartedAt,
+      run.activeRequirementId,
+    );
     const gateEval = evaluatePhaseExitGate({
-      phase: currentPhase, run, mergedArtifacts: run.phaseArtifacts?.[phaseKey] ?? {},
-      effectiveTargets: recordedMutationPaths, newlyModifiedGitTargets: [], recordedMutationPaths,
+      phase: currentPhase,
+      run,
+      mergedArtifacts: run.phaseArtifacts?.[phaseKey] ?? {},
+      effectiveTargets: recordedMutationPaths,
+      newlyModifiedGitTargets: [],
+      recordedMutationPaths,
       ...priorEvidence,
     });
     if (!gateEval.passed) throw new Error(`BOT_PHASE_EXIT_GATE_BLOCKED: ${gateEval.reasons.join(' | ')}`);

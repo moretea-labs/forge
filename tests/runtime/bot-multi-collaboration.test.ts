@@ -235,7 +235,9 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect(bots.length).toBe(2);
     expect(bots.every((b) => b.boundToRepo)).toBe(true);
     expect(activeRuns.length).toBe(4);
-    expect(activeRuns.some((r) => r.runId === 'run-builder-audio' && r.handoffFromRunId === 'run-planner-1')).toBe(true);
+    expect(activeRuns.some((r) => r.runId === 'run-builder-audio' && r.handoffFromRunId === 'run-planner-1')).toBe(
+      true,
+    );
   });
 
   test('handoffBotSession rejects mismatched or completed targetRunId without releasing sourceRun lock', async () => {
@@ -275,7 +277,12 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
       capability_id: 'bot.control',
       action: 'session_open',
       request_id: 'open-other-repo',
-      arguments: { bot_id: 'writer-b', run_id: 'run-other-repo', repo_id: 'repo_different', requirement_id: 'REQ-DIFF' },
+      arguments: {
+        bot_id: 'writer-b',
+        run_id: 'run-other-repo',
+        repo_id: 'repo_different',
+        requirement_id: 'REQ-DIFF',
+      },
     });
     await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
       capability_id: 'bot.control',

@@ -106,8 +106,9 @@ export function spawnSpecialist(
   const effectiveRepoId = input.repoId?.trim() || specialist?.defaultRepoId || parent.defaultRepoId;
   const effectiveCadence = input.cadencePolicy ?? specialist?.cadencePolicy;
   const existingRun = input.runId ? readBotSessionRun(controllerHome, assertValidRunId(input.runId)) : null;
-  const useExistingRunPhase =
-    Boolean(existingRun && existingRun.status === 'active' && existingRun.botId === specialistId);
+  const useExistingRunPhase = Boolean(
+    existingRun && existingRun.status === 'active' && existingRun.botId === specialistId,
+  );
   const incomingWritePolicy = resolveActiveWritePolicy(
     useExistingRunPhase && specialist && specialist.lifecycle !== 'archived'
       ? specialist.cadencePolicy

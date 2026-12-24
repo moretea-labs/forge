@@ -40,7 +40,8 @@ final class ClientTurnRecoveryTests: XCTestCase {
 
   func testWorkspaceSnapshotPropagatesForActiveAndDismissedProcessIds() throws {
     let pid = "proc_abc_123"
-    let snapshotLine = "Workspace snapshot (read-only): branch=main head=4ed384046 dirty (modified=1: a.rs)"
+    let snapshotLine =
+      "Workspace snapshot (read-only): branch=main head=4ed384046 dirty (modified=1: a.rs)"
     var thread = ChatThread(requirementId: "req")
     thread.messages = [
       ChatMessage(role: "user", text: "run check"),
@@ -56,10 +57,14 @@ final class ClientTurnRecoveryTests: XCTestCase {
     XCTAssertTrue(activeContent.contains(snapshotLine))
 
     thread.dismissedProcessIds = [pid]
-    let dismissedPrompt = NativeWorkspace.apiTurnMessages(thread, prompt: "continue", contextPaths: [])
+    let dismissedPrompt = NativeWorkspace.apiTurnMessages(
+      thread, prompt: "continue", contextPaths: [])
     let dismissedContent = try XCTUnwrap(dismissedPrompt.last?["content"])
     XCTAssertFalse(dismissedContent.contains("Prior incomplete run_command Process IDs"))
-    XCTAssertTrue(dismissedContent.contains("Latest read-only workspace baseline after dismissed/unconfirmed command: branch=main head=4ed384046 dirty (modified=1: a.rs)"))
+    XCTAssertTrue(
+      dismissedContent.contains(
+        "Latest read-only workspace baseline after dismissed/unconfirmed command: branch=main head=4ed384046 dirty (modified=1: a.rs)"
+      ))
   }
 
   func testLocalizedTurnOutputPreservesWorkspaceFingerprintIntoApiTurnMessages() throws {
@@ -85,16 +90,21 @@ final class ClientTurnRecoveryTests: XCTestCase {
         ChatMessage(role: "user", text: "run check"),
         ChatMessage(role: "assistant", text: rendered, incomplete: true),
       ]
-      let activePrompt = NativeWorkspace.apiTurnMessages(thread, prompt: "continue", contextPaths: [])
+      let activePrompt = NativeWorkspace.apiTurnMessages(
+        thread, prompt: "continue", contextPaths: [])
       let activeContent = try XCTUnwrap(activePrompt.last?["content"])
       XCTAssertTrue(activeContent.contains("Prior incomplete run_command Process IDs"))
       XCTAssertTrue(activeContent.contains("Workspace snapshot (read-only): \(fingerprint)"))
 
       thread.dismissedProcessIds = [pid]
-      let dismissedPrompt = NativeWorkspace.apiTurnMessages(thread, prompt: "continue", contextPaths: [])
+      let dismissedPrompt = NativeWorkspace.apiTurnMessages(
+        thread, prompt: "continue", contextPaths: [])
       let dismissedContent = try XCTUnwrap(dismissedPrompt.last?["content"])
       XCTAssertFalse(dismissedContent.contains("Prior incomplete run_command Process IDs"))
-      XCTAssertTrue(dismissedContent.contains("Latest read-only workspace baseline after dismissed/unconfirmed command: \(fingerprint)"))
+      XCTAssertTrue(
+        dismissedContent.contains(
+          "Latest read-only workspace baseline after dismissed/unconfirmed command: \(fingerprint)")
+      )
     }
   }
 
@@ -135,7 +145,8 @@ final class ClientTurnRecoveryTests: XCTestCase {
     XCTAssertEqual(afterSingleReply[0].messages.last?.text, "resolved A")
     XCTAssertTrue(afterSingleReply[1].messages.last?.effectOutcomeUnknown == true)
     XCTAssertEqual(afterSingleReply[1].messages.count, 2)
-    let promptB = NativeWorkspace.apiTurnMessages(afterSingleReply[1], prompt: "核对 B", contextPaths: [])
+    let promptB = NativeWorkspace.apiTurnMessages(
+      afterSingleReply[1], prompt: "核对 B", contextPaths: [])
     XCTAssertTrue(promptB.last?["content"]?.contains("Prior client turn turn-b") == true)
     XCTAssertFalse(promptB.last?["content"]?.contains("Prior client turn turn-a") == true)
   }

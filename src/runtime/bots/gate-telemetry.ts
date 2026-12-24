@@ -2,12 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { getRepository } from '../repositories/registry';
-import type {
-  BotCadencePhase,
-  BotFocusPathRule,
-  BotPhaseExitGate,
-  BotSessionRun,
-} from './types';
+import type { BotCadencePhase, BotFocusPathRule, BotPhaseExitGate, BotSessionRun } from './types';
 
 const PLACEHOLDER_EVIDENCE_RE = /^(none|n\/a|na|todo|tbd|pending|skip|skipped|pass|ok|done|placeholder|test)$/i;
 
@@ -132,12 +127,7 @@ function isValidStructuredRefValue(val: string): boolean {
 
 function isFailedEvidenceValue(val: string): boolean {
   const lower = val.trim().toLowerCase();
-  return (
-    lower === 'failed' ||
-    lower === 'fail' ||
-    lower.includes(':failed') ||
-    lower.endsWith(':fail')
-  );
+  return lower === 'failed' || lower === 'fail' || lower.includes(':failed') || lower.endsWith(':fail');
 }
 
 export function verifyEvidenceRefs(
@@ -235,7 +225,8 @@ export function evaluatePhaseExitGate(input: {
   ) {
     const IGNORED_DERIVED_PREFIXES = ['dist/', 'build/', '.build/', 'DerivedData/', 'node_modules/'];
     const ambientChanges = input.newlyModifiedGitTargets.filter(
-      (target) => !IGNORED_DERIVED_PREFIXES.some((prefix) => target.startsWith(prefix) || target.includes(`/${prefix}`)),
+      (target) =>
+        !IGNORED_DERIVED_PREFIXES.some((prefix) => target.startsWith(prefix) || target.includes(`/${prefix}`)),
     );
     if (ambientChanges.length > 0) {
       warnings.push(`READONLY_PHASE_GIT_ADVISORY: ${ambientChanges.slice(0, 5).join(', ')}`);
@@ -275,9 +266,7 @@ export function evaluatePhaseExitGate(input: {
       reasons.push('MISSING_EVIDENCE_REFS');
     }
     if (gate.requireVerifiedEvidence && input.verifiedEvidenceRefs.length === 0) {
-      reasons.push(
-        'MISSING_VERIFIED_EVIDENCE (accepted prefixes: process:<id>, check:<id>, requirement:<id>)',
-      );
+      reasons.push('MISSING_VERIFIED_EVIDENCE (accepted prefixes: process:<id>, check:<id>, requirement:<id>)');
     }
     if (Array.isArray(gate.denyPathPatterns) && gate.denyPathPatterns.length > 0) {
       const denied = input.effectiveTargets.filter((target) =>

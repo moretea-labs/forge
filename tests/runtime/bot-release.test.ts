@@ -9,7 +9,13 @@ import {
   openBotSession,
   shiftBotSessionPhase,
 } from '../../src/runtime/bots/cadence-engine';
-import { getBotProfile, getBotRepoPolicy, readBotSessionRun, upsertBotProfile, writeBotSessionRun } from '../../src/runtime/bots/store';
+import {
+  getBotProfile,
+  getBotRepoPolicy,
+  readBotSessionRun,
+  upsertBotProfile,
+  writeBotSessionRun,
+} from '../../src/runtime/bots/store';
 import { sampleGitDirtyMtimes } from '../../src/runtime/bots/gate-telemetry';
 import { configureRelease, observed, releaseAllows, releaseScope } from '../../src/runtime/bots/release';
 import {
@@ -469,9 +475,7 @@ test('openBotSession auto-shift and manual shift enforce recordedMutationPaths a
   writeBotSessionRun(home, runWithReadonlyMutation);
 
   // Manual shift must block with READONLY_PHASE_MUTATION.
-  expect(() =>
-    shiftBotSessionPhase(home, { runId, reason: 'manual', now: t1 }),
-  ).toThrow(/READONLY_PHASE_MUTATION/);
+  expect(() => shiftBotSessionPhase(home, { runId, reason: 'manual', now: t1 })).toThrow(/READONLY_PHASE_MUTATION/);
 
   // Expired openBotSession must block instead of auto-shifting OR resetting phaseStartedAt.
   const blockedReadonly = openBotSession(home, {
@@ -491,7 +495,11 @@ test('openBotSession auto-shift and manual shift enforce recordedMutationPaths a
   scopedRun.phaseStartedAt = t1.toISOString();
   scopedRun.blockedReason = null;
   scopedRun.recordedMutations = [
-    { path: 'secrets/api.key', recordedAt: new Date('2026-12-23T11:00:20.000Z').toISOString(), operation: 'direct_edit' },
+    {
+      path: 'secrets/api.key',
+      recordedAt: new Date('2026-12-23T11:00:20.000Z').toISOString(),
+      operation: 'direct_edit',
+    },
   ];
   writeBotSessionRun(home, scopedRun);
 
@@ -548,9 +556,7 @@ test('checkpointBotSessionTurn auto-shift blocks when readonly or open phase has
 
   // Readonly phase with recorded mutation must block auto-shift on turn budget exhaustion.
   const readonlyRun = readBotSessionRun(home, runId)!;
-  readonlyRun.recordedMutations = [
-    { path: 'src/index.ts', recordedAt: t1.toISOString(), operation: 'direct_edit' },
-  ];
+  readonlyRun.recordedMutations = [{ path: 'src/index.ts', recordedAt: t1.toISOString(), operation: 'direct_edit' }];
   writeBotSessionRun(home, readonlyRun);
 
   const blockedReadonly = checkpointBotSessionTurn(home, {
@@ -571,9 +577,7 @@ test('checkpointBotSessionTurn auto-shift blocks when readonly or open phase has
   openRun.phaseStartedAt = t1.toISOString();
   openRun.phaseTurns = 0;
   openRun.blockedReason = null;
-  openRun.recordedMutations = [
-    { path: 'secrets/token.txt', recordedAt: t2.toISOString(), operation: 'direct_edit' },
-  ];
+  openRun.recordedMutations = [{ path: 'secrets/token.txt', recordedAt: t2.toISOString(), operation: 'direct_edit' }];
   writeBotSessionRun(home, openRun);
 
   const blockedOpen = checkpointBotSessionTurn(home, {
@@ -587,7 +591,6 @@ test('checkpointBotSessionTurn auto-shift blocks when readonly or open phase has
   expect(blockedOpen.run.blockedReason).toBe('turn_budget_exhausted');
   expect(blockedOpen.gateViolations.some((v) => v.startsWith('DENIED_PATH_MUTATION'))).toBe(true);
 });
-
 
 test('exit-gate parity follow-ups: RELEASE_MANAGER openBotSession, non-manual shiftBotSessionPhase, and readonly time-only checkpoint', () => {
   // 1) RELEASE_MANAGER openBotSession auto-shift blocks on unmet exit gate for non-time-only shift reason.
@@ -676,9 +679,9 @@ test('exit-gate parity follow-ups: RELEASE_MANAGER openBotSession, non-manual sh
     { path: 'src/index.ts', recordedAt: tExpired.toISOString(), operation: 'direct_edit' },
   ];
   writeBotSessionRun(home, readonlyMutRun);
-  expect(() =>
-    shiftBotSessionPhase(home, { runId, reason: 'turn_budget_exhausted', now: tExpired }),
-  ).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+  expect(() => shiftBotSessionPhase(home, { runId, reason: 'turn_budget_exhausted', now: tExpired })).toThrow(
+    'BOT_PHASE_EXIT_GATE_BLOCKED',
+  );
 
   // Scoped phase with missing required artifact blocks non-manual shiftBotSessionPhase.
   const scopedRun = readBotSessionRun(home, runId)!;
@@ -687,9 +690,9 @@ test('exit-gate parity follow-ups: RELEASE_MANAGER openBotSession, non-manual sh
   scopedRun.phaseStartedAt = tExpired.toISOString();
   scopedRun.recordedMutations = [];
   writeBotSessionRun(home, scopedRun);
-  expect(() =>
-    shiftBotSessionPhase(home, { runId, reason: 'time_budget_exhausted', now: tExpired }),
-  ).toThrow('BOT_PHASE_EXIT_GATE_BLOCKED');
+  expect(() => shiftBotSessionPhase(home, { runId, reason: 'time_budget_exhausted', now: tExpired })).toThrow(
+    'BOT_PHASE_EXIT_GATE_BLOCKED',
+  );
 
   // Readonly phase with stale blockedReason + time_budget_exhausted in openBotSession resets window and clears blockedReason.
   const staleBlockedRun = readBotSessionRun(home, runId)!;
@@ -869,20 +872,24 @@ test('shiftBotSessionPhase rejects completed runs without mutating persisted sta
   const t0 = new Date('2026-12-24T00:00:00.000Z');
   const t1 = new Date('2026-12-24T00:05:00.000Z');
   const t2 = new Date('2026-12-24T00:10:00.000Z');
-  upsertBotProfile(home, {
-    botId: 'shift-completed-guard-bot',
-    name: 'Shift Completed Guard Bot',
-    tier: 'assistant',
-    lifecycle: 'reusable',
-    defaultRepoId: repoId,
-    cadencePolicy: {
-      schemaVersion: 2,
-      phases: [
-        { id: 'triage', title: 'Triage', objective: 'triage', writePolicy: 'readonly' },
-        { id: 'implement', title: 'Implement', objective: 'implement', writePolicy: 'open' },
-      ],
+  upsertBotProfile(
+    home,
+    {
+      botId: 'shift-completed-guard-bot',
+      name: 'Shift Completed Guard Bot',
+      tier: 'assistant',
+      lifecycle: 'reusable',
+      defaultRepoId: repoId,
+      cadencePolicy: {
+        schemaVersion: 2,
+        phases: [
+          { id: 'triage', title: 'Triage', objective: 'triage', writePolicy: 'readonly' },
+          { id: 'implement', title: 'Implement', objective: 'implement', writePolicy: 'open' },
+        ],
+      },
     },
-  }, t0);
+    t0,
+  );
 
   const runId = openBotSession(home, {
     repoId,
