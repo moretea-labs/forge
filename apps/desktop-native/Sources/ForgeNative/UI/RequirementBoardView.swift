@@ -147,7 +147,8 @@ struct RequirementKanbanBoardView: View {
         if item.record.reconcileRequired {
           ForgeMetaBadge(text: L10n.t("requirementDetail.reconcileBadge"), tone: .caution)
         } else if let priority = item.record.priority, !priority.isEmpty {
-          ForgeMetaBadge(text: RequirementDisplayItem.localizedPriorityLabel(priority), tone: .neutral)
+          ForgeMetaBadge(
+            text: RequirementDisplayItem.localizedPriorityLabel(priority), tone: .neutral)
         }
       }
 
@@ -179,10 +180,14 @@ struct RequirementKanbanBoardView: View {
             .lineLimit(1)
         }
         Spacer()
-        ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: L10n.t("agentActivityStrip.viewActivity")) {
+        ForgeFlatIconButton(
+          systemName: "waveform.path.ecg", helpText: L10n.t("agentActivityStrip.viewActivity")
+        ) {
           onOpenActivity(item.activity?.id ?? item.record.recordId)
         }
-        ForgeFlatIconButton(systemName: "arrow.up.right", helpText: L10n.t("requirementBoard.advanceWithBot")) {
+        ForgeFlatIconButton(
+          systemName: "arrow.up.right", helpText: L10n.t("requirementBoard.advanceWithBot")
+        ) {
           onContinueInBot(item)
         }
       }

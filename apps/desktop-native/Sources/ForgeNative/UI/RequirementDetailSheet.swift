@@ -117,7 +117,8 @@ struct RequirementDetailSheet: View {
         HStack(spacing: 6) {
           ForgeStatusPill(status: liveStatus)
           if let priority = (detail?.priority ?? item.record.priority), !priority.isEmpty {
-            ForgeMetaBadge(text: RequirementDisplayItem.localizedPriorityLabel(priority), tone: .neutral)
+            ForgeMetaBadge(
+              text: RequirementDisplayItem.localizedPriorityLabel(priority), tone: .neutral)
           }
           if let assignee = (detail?.assignee ?? item.record.assignee), !assignee.isEmpty {
             ForgeMetaBadge(text: assignee, tone: .neutral)

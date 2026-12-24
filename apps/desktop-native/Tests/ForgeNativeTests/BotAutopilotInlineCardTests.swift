@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import ForgeNative
 
 final class BotAutopilotInlineCardTests: XCTestCase {
@@ -157,7 +158,8 @@ final class BotAutopilotInlineCardTests: XCTestCase {
       ),
       4
     )
-    XCTAssertTrue(RequirementsWorkspaceView.shouldShowGlobalPagination(scope: .allTasks, hasMore: true))
+    XCTAssertTrue(
+      RequirementsWorkspaceView.shouldShowGlobalPagination(scope: .allTasks, hasMore: true))
     XCTAssertFalse(
       RequirementsWorkspaceView.shouldShowGlobalPagination(
         scope: .project(projectId: "proj_1", repoId: "repo_1", label: "Demo"),
@@ -307,7 +309,9 @@ final class BotAutopilotInlineCardTests: XCTestCase {
         "runId": "autopilot_1",
         "status": "paused",
         "stopReason": "max_turns_reached",
-        "recentToolNames": ["read_repository_file", "repository_safe_patch_apply", "execute_command"],
+        "recentToolNames": [
+          "read_repository_file", "repository_safe_patch_apply", "execute_command",
+        ],
         "usage": [
           "promptTokens": 12000,
           "completionTokens": 4000,
