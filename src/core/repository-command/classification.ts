@@ -450,7 +450,13 @@ function isReadOnlyLoopbackCurl(words: string[]): boolean {
   if (urls.length === 0) return false;
   return urls.every((url) => {
     try {
-      return ['127.0.0.1', 'localhost', '::1'].includes(new URL(url).hostname.toLowerCase());
+      const parsed = new URL(url);
+      return (
+        ['http:', 'https:'].includes(parsed.protocol) &&
+        !parsed.username &&
+        !parsed.password &&
+        ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname.toLowerCase())
+      );
     } catch {
       return false;
     }

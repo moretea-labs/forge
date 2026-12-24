@@ -89,8 +89,18 @@ export function openAiSecureTunnelConnectArgs(config: OpenAiSecureTunnelRuntimeC
   }
   // Kernel receives only a reference shape; tunnel-client remains owner of the secret.
   credentialReference(config.runtimeApiKeyRef, OPENAI_SECURE_TUNNEL_PLATFORM);
-  const endpoint = new URL(config.mcpServerUrl);
-  if (endpoint.protocol !== 'http:' || !['127.0.0.1', 'localhost', '::1'].includes(endpoint.hostname)) {
+  let endpoint: URL;
+  try {
+    endpoint = new URL(config.mcpServerUrl);
+  } catch {
+    throw new Error('OPENAI_TUNNEL_MCP_SERVER_LOOPBACK_REQUIRED');
+  }
+  if (
+    endpoint.protocol !== 'http:' ||
+    endpoint.username ||
+    endpoint.password ||
+    !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname.toLowerCase())
+  ) {
     throw new Error('OPENAI_TUNNEL_MCP_SERVER_LOOPBACK_REQUIRED');
   }
   const args = [

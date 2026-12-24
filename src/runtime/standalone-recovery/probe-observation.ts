@@ -561,7 +561,14 @@ export async function observeOpenAiTunnelLocalHealthFallback(
   let base: URL;
   try {
     base = new URL(readFileSync(healthUrlFile, 'utf8').trim());
-    if (base.protocol !== 'http:' || !['127.0.0.1', 'localhost', '::1'].includes(base.hostname)) return undefined;
+    if (
+      base.protocol !== 'http:' ||
+      base.username ||
+      base.password ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname.toLowerCase())
+    ) {
+      return undefined;
+    }
   } catch {
     return undefined;
   }

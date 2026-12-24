@@ -10,6 +10,9 @@ import {
   assertFirstPartyPluginRepositoryTrusted,
   loadPackagedPluginTrustPolicy,
 } from '../../src/runtime/plugins/catalog-trust';
+import { classifyRepositoryCommand } from '../../src/core/repository-command/classification';
+import { openAiSecureTunnelConnectArgs } from '../../src/runtime/standalone-recovery/openai-secure-tunnel';
+import { observeOpenAiTunnelLocalHealthFallback } from '../../src/runtime/standalone-recovery/probe-observation';
 
 describe('external URL host boundary hardening', () => {
   describe('chatgptBridgeTargetMatchesPage', () => {
@@ -135,6 +138,103 @@ describe('external URL host boundary hardening', () => {
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe('openAiSecureTunnelConnectArgs', () => {
+    const baseConfig = {
+      alias: 'forge-current',
+      tunnelId: 'tunnel_abcdef0123456789abcdef0123456789',
+      runtimeApiKeyRef: 'env:OPENAI_TUNNEL_API_KEY',
+    };
+
+    it('accepts canonical IPv4, localhost, and bracketed IPv6 loopback URLs', () => {
+      expect(() =>
+        openAiSecureTunnelConnectArgs({ ...baseConfig, mcpServerUrl: 'http://127.0.0.1:43123/mcp' }),
+      ).not.toThrow();
+      expect(() =>
+        openAiSecureTunnelConnectArgs({ ...baseConfig, mcpServerUrl: 'http://localhost:43123/mcp' }),
+      ).not.toThrow();
+      expect(() =>
+        openAiSecureTunnelConnectArgs({ ...baseConfig, mcpServerUrl: 'http://[::1]:43123/mcp' }),
+      ).not.toThrow();
+    });
+
+    it('rejects malformed URLs, https, userinfo, and trailing-dot lookalikes', () => {
+      expect(() =>
+        openAiSecureTunnelConnectArgs({ ...baseConfig, mcpServerUrl: 'not-a-url' }),
+      ).toThrow(/OPENAI_TUNNEL_MCP_SERVER_LOOPBACK_REQUIRED/);
+      expect(() =>
+        openAiSecureTunnelConnectArgs({ ...baseConfig, mcpServerUrl: 'https://127.0.0.1:43123/mcp' }),
+      ).toThrow(/OPENAI_TUNNEL_MCP_SERVER_LOOPBACK_REQUIRED/);
+      expect(() =>
+        openAiSecureTunnelConnectArgs({ ...baseConfig, mcpServerUrl: 'http://u:p@127.0.0.1:43123/mcp' }),
+      ).toThrow(/OPENAI_TUNNEL_MCP_SERVER_LOOPBACK_REQUIRED/);
+      expect(() =>
+        openAiSecureTunnelConnectArgs({ ...baseConfig, mcpServerUrl: 'http://u:p@[::1]:43123/mcp' }),
+      ).toThrow(/OPENAI_TUNNEL_MCP_SERVER_LOOPBACK_REQUIRED/);
+      expect(() =>
+        openAiSecureTunnelConnectArgs({ ...baseConfig, mcpServerUrl: 'http://localhost.:43123/mcp' }),
+      ).toThrow(/OPENAI_TUNNEL_MCP_SERVER_LOOPBACK_REQUIRED/);
+    });
+  });
+
+  describe('observeOpenAiTunnelLocalHealthFallback loopback URL boundary', () => {
+    it('accepts bracketed IPv6 loopback health URL and rejects userinfo/trailing-dot hosts', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'forge-tunnel-health-boundary-'));
+      try {
+        const healthUrlFile = join(root, 'health.url');
+        const tunnelId = 'tunnel_abcdef0123456789abcdef0123456789';
+        const endpoint = 'http://127.0.0.1:45613/mcp';
+        writeFileSync(
+          join(root, 'forge-current.yaml'),
+          JSON.stringify({
+            control_plane: { tunnel_id: tunnelId },
+            health: { url_file: healthUrlFile },
+            mcp: { server_urls: [{ url: endpoint }] },
+          }),
+        );
+        const configured = {
+          platform: 'openai-secure-tunnel' as const,
+          alias: 'forge-current',
+          tunnelId,
+          mcpServerUrl: endpoint,
+          profile: 'forge-current',
+          profileDir: root,
+        };
+        const now = Date.now();
+        const runCommand = async () => ({
+          ok: true,
+          status: 0,
+          stdout: JSON.stringify({
+            healthz: { ok: true, status: 200 },
+            readyz: { ok: true, status: 200 },
+            control_plane_poll: { ok: true, value: Math.floor(now / 1_000) },
+            result: 'ok',
+          }),
+          stderr: '',
+        });
+
+        writeFileSync(healthUrlFile, 'http://[::1]:45613\n');
+        const okObs = await observeOpenAiTunnelLocalHealthFallback(configured, { now: () => now, runCommand });
+        expect(okObs?.ok).toBe(true);
+
+        writeFileSync(healthUrlFile, 'http://u:p@127.0.0.1:45613\n');
+        expect(await observeOpenAiTunnelLocalHealthFallback(configured, { now: () => now, runCommand })).toBeUndefined();
+
+        writeFileSync(healthUrlFile, 'http://localhost.:45613\n');
+        expect(await observeOpenAiTunnelLocalHealthFallback(configured, { now: () => now, runCommand })).toBeUndefined();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('classifyRepositoryCommand loopback curl boundary', () => {
+    it('allows bracketed IPv6 loopback and rejects userinfo or non-http schemes', () => {
+      expect(classifyRepositoryCommand(['curl', '-fsS', 'http://[::1]:3000/health']).risk).toBe('readonly');
+      expect(classifyRepositoryCommand(['curl', '-fsS', 'http://u:p@127.0.0.1:3000/health']).risk).not.toBe('readonly');
+      expect(classifyRepositoryCommand(['curl', '-fsS', 'file://localhost/etc/passwd']).risk).not.toBe('readonly');
     });
   });
 });
