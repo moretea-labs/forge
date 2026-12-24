@@ -60,26 +60,16 @@ struct BrowserSplitDrawerView: View {
         }
 
         if let notice = errorNotice ?? infoNotice {
-          let isError = errorNotice != nil
-          HStack(spacing: 6) {
-            Text(notice)
-              .font(.system(size: 11.5))
-              .foregroundStyle(
-                isError ? theme.semantic.failed.color : theme.semantic.delivered.color
-              )
-              .lineLimit(2)
-            Spacer()
-            Button(L10n.t("botComposerRouting.close")) {
+          BrowserNoticeBanner(
+            rawNotice: notice,
+            isError: errorNotice != nil,
+            activePageLabel: store.activeTab.map { $0.title.isEmpty ? $0.url : "\($0.title) (\($0.url))" },
+            onAskBot: onContinueInBot,
+            onDismiss: {
               self.errorNotice = nil
               self.infoNotice = nil
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(theme.ink.secondary.color)
-          }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 5)
-          .background(theme.surfaces.controlSecondary.color)
+          )
         }
 
         if let active = store.activeTab {
@@ -266,7 +256,13 @@ struct BrowserSplitDrawerView: View {
       Spacer(minLength: 4)
       if tab.controlState == .awaitingHandoff {
         Button(L10n.t("browser.splitDrawer.handBack")) {
-          _ = try? store.resolveHandoff(tabId: tab.id)
+          do {
+            _ = try store.resolveHandoff(tabId: tab.id)
+            let label = tab.title.isEmpty ? tab.url : tab.title
+            infoNotice = L10n.t("browser.handoff.resolvedReceipt", label)
+          } catch {
+            errorNotice = error.localizedDescription
+          }
         }
         .buttonStyle(.plain)
         .font(.system(size: 11, weight: .medium))

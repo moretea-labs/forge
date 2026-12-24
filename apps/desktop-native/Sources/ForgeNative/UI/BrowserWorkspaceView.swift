@@ -51,6 +51,9 @@ struct BrowserWorkspaceView: View {
             openBlankOrDefaultTab()
           }
           .keyboardShortcut("t", modifiers: .command)
+          if store.activeTab != nil {
+            BrowserDiagnosticsToolbarButton(store: store, onContinueInBot: onContinueInBot)
+          }
           BrowserPageToolsMenu(
             store: store,
             notice: $errorNotice,
@@ -113,24 +116,16 @@ struct BrowserWorkspaceView: View {
         }
 
         if let notice = errorNotice ?? infoNotice {
-          let isError = errorNotice != nil
-          HStack(spacing: 8) {
-            Text(notice)
-              .font(.system(size: 12))
-              .foregroundStyle(
-                isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
-            Spacer()
-            Button(L10n.t("botComposerRouting.close")) {
+          BrowserNoticeBanner(
+            rawNotice: notice,
+            isError: errorNotice != nil,
+            activePageLabel: store.activeTab.map { $0.title.isEmpty ? $0.url : "\($0.title) (\($0.url))" },
+            onAskBot: onContinueInBot,
+            onDismiss: {
               self.errorNotice = nil
               self.infoNotice = nil
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(theme.ink.secondary.color)
-          }
-          .padding(.horizontal, 14)
-          .padding(.vertical, 6)
-          .background(theme.surfaces.controlSecondary.color)
+          )
         }
 
         if let active = store.activeTab {
@@ -296,7 +291,13 @@ struct BrowserWorkspaceView: View {
       Spacer()
       if tab.controlState == .awaitingHandoff {
         Button(L10n.t("browser.workspace.handBackToForge")) {
-          _ = try? store.resolveHandoff(tabId: tab.id)
+          do {
+            _ = try store.resolveHandoff(tabId: tab.id)
+            let label = tab.title.isEmpty ? tab.url : tab.title
+            infoNotice = L10n.t("browser.handoff.resolvedReceipt", label)
+          } catch {
+            errorNotice = error.localizedDescription
+          }
         }
         .buttonStyle(.plain)
         .font(.system(size: 12, weight: .medium))
@@ -414,4 +415,56 @@ struct BrowserWorkspaceView: View {
     }
   }
 
+}
+
+
+struct BrowserNoticeBanner: View {
+  let rawNotice: String
+  let isError: Bool
+  var activePageLabel: String? = nil
+  var onAskBot: ((String) -> Void)? = nil
+  let onDismiss: () -> Void
+  @State private var copied = false
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    let localized = ForgeBridgeErrorLocalizer.presentableNotice(rawNotice)
+    HStack(spacing: 8) {
+      Text(localized.message)
+        .font(.system(size: 11.5))
+        .foregroundStyle(isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
+        .lineLimit(2)
+        .textSelection(.enabled)
+      Spacer(minLength: 6)
+      if isError {
+        if let onAskBot {
+          Button(L10n.t("browser.notice.askBot")) {
+            let page = activePageLabel ?? "about:blank"
+            onAskBot(L10n.t("browser.notice.askBotPrompt", page, localized.diagnosticDetail ?? rawNotice))
+          }
+          .buttonStyle(.plain)
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(theme.semantic.accent.color)
+        }
+        Button(L10n.t(copied ? "notice.copied" : "notice.copyDiagnostics")) {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(localized.diagnosticDetail ?? rawNotice, forType: .string)
+          copied = true
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(theme.ink.secondary.color)
+      }
+      Button(L10n.t("botComposerRouting.close")) {
+        copied = false
+        onDismiss()
+      }
+      .buttonStyle(.plain)
+      .font(.system(size: 11, weight: .medium))
+      .foregroundStyle(theme.ink.secondary.color)
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 6)
+    .background(theme.surfaces.controlSecondary.color)
+  }
 }

@@ -12,11 +12,11 @@ public enum ForgeBrowserError: LocalizedError, Sendable {
 
   public var errorDescription: String? {
     switch self {
-    case .invalidURL(let raw): return "Blocked or invalid browser URL: \(raw)"
-    case .tabNotFound(let id): return "Browser tab not found: \(id)"
-    case .scriptFailed(let msg): return "Browser script failed: \(msg)"
-    case .navigationTimeout(let url): return "Navigation timed out: \(url)"
-    case .unsupportedAction(let action): return "Unsupported browser interaction: \(action)"
+    case .invalidURL(let raw): return L10n.t("browser.error.invalidURL", raw)
+    case .tabNotFound: return L10n.t("browser.error.tabNotFound")
+    case .scriptFailed: return L10n.t("browser.error.scriptFailed")
+    case .navigationTimeout(let url): return L10n.t("browser.error.navigationTimeout", url)
+    case .unsupportedAction(let action): return L10n.t("browser.error.unsupportedAction", action)
     }
   }
 }

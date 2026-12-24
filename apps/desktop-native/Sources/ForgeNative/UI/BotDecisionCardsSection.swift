@@ -98,7 +98,8 @@ struct BotDecisionCardsSection: View {
           }
         }
         if let error = userRequestsStatusStore.error, !error.isEmpty, !pendingDecisionCards.isEmpty {
-          Text(error)
+          let notice = ForgeBridgeErrorLocalizer.presentableNotice(error)
+          Text(notice.message)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
             .fixedSize(horizontal: false, vertical: true)

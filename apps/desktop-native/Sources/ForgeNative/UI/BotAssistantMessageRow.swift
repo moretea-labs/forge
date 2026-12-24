@@ -224,7 +224,7 @@ struct BotAssistantMessageRow: View {
             }
           }
 
-          if hovering || copied || isLatestAssistant {
+          HStack(spacing: 2) {
             Button {
               quoteThisMessage()
             } label: {
@@ -300,6 +300,7 @@ struct BotAssistantMessageRow: View {
             }
             .buttonStyle(.plain)
           }
+          .opacity(hovering || copied || isLatestAssistant ? 1 : 0.45)
 
           Spacer()
         }
@@ -326,7 +327,7 @@ struct BotAssistantMessageRow: View {
         id: "msg:\(message.id)",
         title: botName,
         projectName: nil,
-        summary: String(snippet.prefix(160)),
+        summary: snippet.count > 160 ? String(snippet.prefix(160)) + "…" : snippet,
         requirementId: message.requirementId,
         requestId: nil,
         isMessageReply: true
