@@ -142,4 +142,65 @@ final class ForgeBridgeErrorLocalizerEdgeTests: XCTestCase {
     XCTAssertEqual(passthrough.message, friendly)
     XCTAssertNil(passthrough.diagnosticDetail)
   }
+
+  func testPresentableNoticeDekernelizesExtendedPosixSocketAndAppleDomainTokens() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+    let specificEn = L10n.t("workspace.inbox.loadFailed", language: .en)
+
+    let extendedTokens = [
+      "EIO: input/output error",
+      "EEXIST: file already exists",
+      "ENOTEMPTY: directory not empty",
+      "ENFILE: file table overflow",
+      "EPIPE: broken pipe",
+      "ENETUNREACH: network is unreachable",
+      "ECONNABORTED: software caused connection abort",
+      "EAGAIN: resource temporarily unavailable",
+      "EWOULDBLOCK: operation would block",
+      "EADDRNOTAVAIL: can't assign requested address",
+      "NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork Code=-1009",
+      "WKErrorDomain error 4: TypeError: undefined is not an object",
+    ]
+
+    for token in extendedTokens {
+      let noticeEn = ForgeBridgeErrorLocalizer.presentableNotice(token, language: .en)
+      XCTAssertEqual(noticeEn.message, genericEn, "Expected EN generic copy for: \(token)")
+      XCTAssertEqual(noticeEn.diagnosticDetail, token)
+
+      let noticeZh = ForgeBridgeErrorLocalizer.presentableNotice(token, language: .zhHans)
+      XCTAssertEqual(noticeZh.message, genericZh, "Expected ZH generic copy for: \(token)")
+      XCTAssertEqual(noticeZh.diagnosticDetail, token)
+
+      let contextual = ForgeBridgeErrorLocalizer.contextualNotice(
+        token,
+        fallbackKey: "workspace.inbox.loadFailed",
+        language: .en
+      )
+      XCTAssertEqual(contextual.message, specificEn)
+      XCTAssertEqual(contextual.diagnosticDetail, token)
+
+      let wrapped = "FORGE_DESKTOP_LOCAL_SETTINGS_READ_FAILED: \(token)"
+      let localized = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(wrapped, language: .en)
+      XCTAssertNotNil(localized)
+      XCTAssertFalse(
+        localized?.message.contains(token) ?? true,
+        "Expected detail token to be suppressed from primary copy: \(token)"
+      )
+      XCTAssertEqual(localized?.diagnosticDetail, wrapped)
+    }
+
+    // Substrings embedded inside ordinary identifiers must not false-positive.
+    let safeMessages = [
+      "MEIO configuration saved.",
+      "PREPIPE check completed.",
+      "Unable to save MYEEXIST flag.",
+    ]
+    for msg in safeMessages {
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(msg, language: .en)
+      XCTAssertEqual(notice.message, msg)
+      XCTAssertNil(notice.diagnosticDetail)
+    }
+  }
 }

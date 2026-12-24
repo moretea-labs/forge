@@ -61,10 +61,21 @@ public enum ForgeBridgeErrorLocalizer {
     "NSCocoaErrorDomain",
     "NSPOSIXErrorDomain",
     "NSURLErrorDomain",
+    "NSOSStatusErrorDomain",
+    "kCFErrorDomain",
+    "WKErrorDomain",
   ]
 
+  // Word-bounded match for additional POSIX/socket codes aligned with DataLoadStatusBanner
+  // so short tokens like EIO never false-positive inside ordinary words or identifiers.
+  private static let posixSocketTokenPattern =
+    #"(?<![A-Za-z0-9_])(?:EIO|EEXIST|ENOTEMPTY|ENFILE|EPIPE|ENETUNREACH|ECONNABORTED|EAGAIN|EWOULDBLOCK|EADDRNOTAVAIL)(?![A-Za-z0-9_])"#
+
   private static func containsInternalErrorToken(_ text: String) -> Bool {
-    internalErrorTokens.contains(where: { text.contains($0) })
+    if internalErrorTokens.contains(where: { text.contains($0) }) {
+      return true
+    }
+    return text.range(of: posixSocketTokenPattern, options: .regularExpression) != nil
   }
 
   public static func localize(
