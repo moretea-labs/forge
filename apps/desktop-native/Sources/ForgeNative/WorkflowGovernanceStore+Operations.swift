@@ -109,7 +109,9 @@ extension WorkflowGovernanceStore {
       let childWorkflowDependencies = (descriptor["childWorkflowDependencies"] as? [String]) ?? []
       let missingCapabilityBindings = (entry["missingCapabilityBindings"] as? [String]) ?? []
       let missingChildWorkflows = (entry["missingChildWorkflows"] as? [String]) ?? []
-      let revision = (entry["revision"] as? NSNumber)?.intValue
+      let revision = (entry["revision"] as? NSNumber).flatMap {
+        CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0.intValue
+      }
       let inputContract = parseConfigSchema(descriptor["inputContract"])
       let configSchema = parseConfigSchema(descriptor["configSchema"])
       let configUiJSON = parseConfigUiJSON(descriptor["configUi"])
