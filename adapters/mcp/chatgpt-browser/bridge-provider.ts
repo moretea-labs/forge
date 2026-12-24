@@ -137,7 +137,15 @@ function isStatusOnlyOutput(output: string): boolean {
 function normalizeTargetPage(value: string): { path: string; conversationId?: string } | undefined {
   try {
     const url = new URL(value);
-    if (!['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com'].includes(url.hostname)) return undefined;
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com'].includes(url.hostname)
+    ) {
+      return undefined;
+    }
     const parts = url.pathname.split('/').filter(Boolean);
     const c = parts.lastIndexOf('c');
     const conversationId = c >= 0 ? parts[c + 1] : undefined;
