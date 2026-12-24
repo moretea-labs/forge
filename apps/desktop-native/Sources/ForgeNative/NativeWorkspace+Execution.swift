@@ -51,7 +51,7 @@ extension NativeWorkspace {
         }
       } catch {
         if isBackgroundThreadSend || selectedThreadId == id {
-          self.error = error.localizedDescription
+          self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
         }
         return
       }

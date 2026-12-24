@@ -96,7 +96,7 @@ extension NativeWorkspace {
       guard self.selectedProjectId == projectId, self.projectRepositoryId == targetRepoId,
         self.checkoutId == targetCheckoutId, self.selectedRecord == selectionId
       else { return }
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 
@@ -467,7 +467,7 @@ extension NativeWorkspace {
       await openRecord(record.id)
       return id
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return nil
     }
   }

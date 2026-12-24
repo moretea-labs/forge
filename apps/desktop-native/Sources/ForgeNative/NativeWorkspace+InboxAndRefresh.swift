@@ -106,7 +106,7 @@ extension NativeWorkspace {
       return refreshedProjects
     } catch {
       guard semanticProjectListRequestIsCurrent(generation) else { return nil }
-      semanticProjectsError = error.localizedDescription
+      semanticProjectsError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return nil
     }
   }
@@ -371,7 +371,7 @@ extension NativeWorkspace {
       projects = try Self.decodeProjects(result)
     } catch {
       guard projectListRequestIsCurrent(requestGeneration) else { return }
-      projectsError = error.localizedDescription
+      projectsError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 

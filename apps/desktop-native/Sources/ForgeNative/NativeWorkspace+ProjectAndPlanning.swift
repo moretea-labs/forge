@@ -125,7 +125,7 @@ extension NativeWorkspace {
       checkoutBranch = nil
       checkoutContextLoading = false
       projectRepositoryRefreshRevision &+= 1
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
   nonisolated static func planningScopeArguments(projectId: String?, repoId: String?) -> [String:
@@ -259,7 +259,7 @@ extension NativeWorkspace {
           page: targetPage, contextGeneration: contextGeneration
         )
       else { return }
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
   nonisolated static func planningRecords(
@@ -371,7 +371,7 @@ extension NativeWorkspace {
       let result = try await ForgeBridge.request(operation, args)
       detail = Self.prettyJSON(result)
       error = nil
-    } catch { self.error = error.localizedDescription }
+    } catch { self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message }
   }
 
   var effectiveActiveProjectName: String? {

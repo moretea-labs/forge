@@ -64,7 +64,7 @@ extension NativeWorkspace {
     } catch {
       guard pluginsPageRequestIsCurrent(requestGeneration, repoId: repoId) else { return }
       plugins = []
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
     await managementRefresh
   }
