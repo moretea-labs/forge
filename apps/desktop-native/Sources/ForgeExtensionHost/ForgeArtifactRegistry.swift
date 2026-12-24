@@ -104,7 +104,9 @@ public struct ForgeExternalHostRule: Equatable, Sendable {
 
   public func matches(host: String) -> Bool {
     let lower = host.lowercased()
-    return isExactHost ? lower == pattern : lower.contains(pattern)
+    if isExactHost { return lower == pattern }
+    guard !pattern.isEmpty else { return false }
+    return lower == pattern || lower.hasSuffix(".\(pattern)")
   }
 }
 

@@ -87,4 +87,40 @@ final class ForgeArtifactRegistryTests: XCTestCase {
     XCTAssertEqual(found?.title, "Hero")
     XCTAssertEqual(found?.html, "<title>Hero</title><div>ok</div>")
   }
+
+  func testExternalHostRuleEnforcesDomainBoundary() {
+    let figmaRule = ForgeExternalHostRule(id: "figma", pattern: "figma.com", badge: "Figma", titlePrefix: "Figma")
+    XCTAssertTrue(figmaRule.matches(host: "figma.com"))
+    XCTAssertTrue(figmaRule.matches(host: "www.figma.com"))
+    XCTAssertTrue(figmaRule.matches(host: "app.staging.FIGMA.COM"))
+    XCTAssertFalse(figmaRule.matches(host: "notfigma.com"))
+    XCTAssertFalse(figmaRule.matches(host: "evil-figma.com"))
+    XCTAssertFalse(figmaRule.matches(host: "figma.com.attacker.example"))
+
+    let emptyRule = ForgeExternalHostRule(id: "empty", pattern: "", badge: "Empty")
+    XCTAssertFalse(emptyRule.matches(host: "figma.com"))
+
+    let exactRule = ForgeExternalHostRule(id: "localhost", pattern: "localhost", isExactHost: true, badge: "Local")
+    XCTAssertTrue(exactRule.matches(host: "LOCALHOST"))
+    XCTAssertFalse(exactRule.matches(host: "sub.localhost"))
+    XCTAssertFalse(exactRule.matches(host: "notlocalhost"))
+  }
+
+  func testExternalURLExtractorRejectsSpoofedSubstrings() {
+    let registry = ForgeArtifactRegistry(registerDefaults: true)
+    var seen: Set<String> = []
+    let spoofedURL = ["https:", "", "figma.com.attacker.example", "file", "123"].joined(separator: "/")
+    let prefixSpoofURL = ["https:", "", "notfigma.com", "file", "456"].joined(separator: "/")
+    let validURL = ["https:", "", "www.figma.com", "file", "789", "Spec"].joined(separator: "/")
+
+    let items = registry.extractArtifacts(
+      messageId: "m-spoof",
+      text: "Check \(spoofedURL) and \(prefixSpoofURL) and \(validURL)",
+      botName: "Architect",
+      seenURLs: &seen
+    )
+
+    let extractedURLs = items.compactMap(\.url)
+    XCTAssertEqual(extractedURLs, [validURL])
+  }
 }
