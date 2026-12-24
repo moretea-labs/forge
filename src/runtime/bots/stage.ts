@@ -1,5 +1,11 @@
 import { listRequirements } from '../control-plane/persistence/requirement-store';
-import { getBotProfile, getBotRepoPolicy, setBotRepoPolicy } from './store';
+import {
+  getBotProfile,
+  getBotRepoPolicy,
+  listBotSessionRuns,
+  setBotRepoPolicy,
+  writeBotSessionRun,
+} from './store';
 import { releaseScope } from './release';
 import type { BotProjectStage, BotRepoPolicy, BotStageTransitionSuggestion } from './types';
 
@@ -9,6 +15,7 @@ export interface ProjectStagePolicyView {
   focusScopes: string[];
   wipCap?: number;
   activeRequirementCount: number;
+  doneRequirementCount: number;
   wipCapReached: boolean;
   stageDirective?: string;
   guidance: string;
@@ -33,9 +40,11 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
   const wipCap = policy?.wipCap;
   const stageDirective = policy?.stageDirective;
 
-  const activeRequirementCount = listRequirements({ controllerHome: home }, 500).filter(
-    (rec) => rec.value.repoId === cleanRepoId && !rec.value.archivedAt && rec.value.state === 'active',
-  ).length;
+  const repoRequirements = listRequirements({ controllerHome: home }, 500).filter(
+    (rec) => rec.value.repoId === cleanRepoId && !rec.value.archivedAt,
+  );
+  const activeRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'active').length;
+  const doneRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'done').length;
   const wipCapReached = wipCap !== undefined && activeRequirementCount >= wipCap;
 
   const parts: string[] = [];
@@ -73,6 +82,11 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
       targetStage: 'beta_hardening',
       reason: `当前已有 ${activeRequirementCount} 条活跃需求，建议切入 beta_hardening 受控实现与攻坚期。`,
     };
+  } else if (effectiveStage === 'beta_hardening' && activeRequirementCount === 0 && doneRequirementCount > 0) {
+    transitionSuggestion = {
+      targetStage: 'release_converge',
+      reason: `本版活跃开发需求已全部清零（已完成 ${doneRequirementCount} 条），建议冻结范围并切入 release_converge 提审收口期。`,
+    };
   }
 
   return {
@@ -81,6 +95,7 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     focusScopes,
     ...(wipCap !== undefined ? { wipCap } : {}),
     activeRequirementCount,
+    doneRequirementCount,
     wipCapReached,
     ...(stageDirective ? { stageDirective } : {}),
     guidance: parts.join(' '),
@@ -93,6 +108,7 @@ export interface AutoStageTransitionResult {
   fromStage?: BotProjectStage;
   toStage?: BotProjectStage;
   reason?: string;
+  closedRunIds?: string[];
   policy: BotRepoPolicy | null;
   stagePolicy: ProjectStagePolicyView | undefined;
 }
@@ -116,7 +132,11 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
         ? getBotProfile(home, 'product-dev')
           ? 'product-dev'
           : policy.defaultBotId
-        : policy.defaultBotId;
+        : toStage === 'release_converge'
+          ? getBotProfile(home, 'release-manager')
+            ? 'release-manager'
+            : policy.defaultBotId
+          : policy.defaultBotId;
 
   const updated = setBotRepoPolicy(home, {
     repoId: cleanRepoId,
@@ -127,11 +147,29 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
     now,
   });
 
+  // Auto-retire stale active runs from the previous stage so they do not keep spinning on obsolete scope.
+  const nowIso = (now ?? new Date()).toISOString();
+  const closedRunIds: string[] = [];
+  const activeRuns = listBotSessionRuns(home, { repoId: cleanRepoId, status: 'active', unbounded: true });
+  for (const run of activeRuns) {
+    if (targetDefaultBotId && run.botId === targetDefaultBotId) continue;
+    writeBotSessionRun(home, {
+      ...run,
+      status: 'completed',
+      outcome: 'clean',
+      completedAt: nowIso,
+      updatedAt: nowIso,
+      completionSummary: `阶段自动跃迁（${fromStage} -> ${toStage}）：自动收口旧阶段会话，避免继续在过期需求上空转。`,
+    });
+    closedRunIds.push(run.runId);
+  }
+
   return {
     transitioned: true,
     fromStage,
     toStage,
     reason,
+    closedRunIds,
     policy: updated,
     stagePolicy: projectStagePolicy(home, cleanRepoId),
   };

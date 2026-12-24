@@ -8,6 +8,8 @@ import {
   normalizeFocusScopes,
 } from '../../src/runtime/bots/repo-policy-helpers';
 import { applyAutoStageTransition, projectStagePolicy } from '../../src/runtime/bots/stage';
+import { openBotSession } from '../../src/runtime/bots/cadence-engine';
+import { readBotSessionRun } from '../../src/runtime/bots/store';
 import { getBotRepoPolicy, setBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
 import { createRequirement, reviseRequirementSemantic } from '../../src/runtime/control-plane/persistence/requirement-store';
 import type { BotRepoPolicy } from '../../src/runtime/bots/types';
@@ -261,4 +263,68 @@ test('applyAutoStageTransition switches maintenance -> discovery only after rele
   // repoB remains locked in release_converge untouched.
   expect(getBotRepoPolicy(home, repoB)?.releaseRequirementId).toBe('REQ-REL-B');
   expect(projectStagePolicy(home, repoB)?.stage).toBe('release_converge');
+});
+
+
+test('applyAutoStageTransition switches beta_hardening -> release_converge when active requirements drain and retires stale dev runs', () => {
+  upsertBotProfile(home, {
+    botId: 'product-dev',
+    name: 'product-dev',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'impl', title: 'impl', objective: 'impl', writePolicy: 'open' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'release-manager',
+    name: 'release-manager',
+    tier: 'specialist',
+    parentBotId: 'product-dev',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'freeze', title: 'freeze', objective: 'freeze', writePolicy: 'readonly' }],
+    },
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId: repoA, requirementId: 'REQ-FEAT-A1', title: 'Feature A1', status: 'active', outcomeStatement: 'done', acceptanceCriteria: ['ok'] },
+  );
+  setBotRepoPolicy(home, {
+    repoId: repoA,
+    enforcementMode: 'strict',
+    stage: 'beta_hardening',
+    defaultBotId: 'product-dev',
+    autoTransition: true,
+  });
+  const staleRun = openBotSession(home, {
+    botId: 'product-dev',
+    repoId: repoA,
+    runId: 'stale-dev-run-a',
+  }).run;
+  const otherRepoRun = openBotSession(home, {
+    botId: 'product-dev',
+    repoId: repoB,
+    runId: 'active-dev-run-b',
+  }).run;
+
+  // Still active -> no transition yet.
+  expect(applyAutoStageTransition(home, repoA).transitioned).toBe(false);
+
+  // Mark last feature done -> beta_hardening automatically shifts to release_converge & retires staleRun.
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-FEAT-A1', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['check:ok'],
+  });
+  const res = applyAutoStageTransition(home, repoA);
+  expect(res.transitioned).toBe(true);
+  expect(res.fromStage).toBe('beta_hardening');
+  expect(res.toStage).toBe('release_converge');
+  expect(res.policy?.defaultBotId).toBe('release-manager');
+  expect(res.closedRunIds).toEqual([staleRun.runId]);
+  expect(readBotSessionRun(home, staleRun.runId)?.status).toBe('completed');
+  // Other repo active run stays untouched.
+  expect(readBotSessionRun(home, otherRepoRun.runId)?.status).toBe('active');
 });
