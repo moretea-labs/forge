@@ -24,4 +24,14 @@ final class RequirementCreationSafetyTests: XCTestCase {
     XCTAssertNotNil(errorMsg)
     XCTAssertTrue(errorMsg?.contains("2") == true)
   }
+
+  func testValidateCriteriaRejectsMultibyteUtf8LineOver500Bytes() {
+    let exactLimit = String(repeating: "测", count: 166)  // 498 UTF-8 bytes
+    XCTAssertNil(CreateRequirementSheet.validateCriteria([exactLimit]))
+
+    let overLimit = String(repeating: "测", count: 167)  // 501 UTF-8 bytes
+    let errorMsg = CreateRequirementSheet.validateCriteria(["ok", overLimit])
+    XCTAssertNotNil(errorMsg)
+    XCTAssertTrue(errorMsg?.contains("2") == true)
+  }
 }

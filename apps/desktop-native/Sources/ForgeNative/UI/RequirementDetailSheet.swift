@@ -435,9 +435,13 @@ struct RequirementDetailSheet: View {
 
   private func saveRevision() {
     guard let detail, let onRevise else { return }
+    let criteria = parsedLines(editCriteriaText)
+    if let validationError = CreateRequirementSheet.validateCriteria(criteria) {
+      actionError = validationError
+      return
+    }
     saving = true
     actionError = nil
-    let criteria = parsedLines(editCriteriaText)
     let remaining = parsedLines(editRemainingText)
     Task {
       let err = await onRevise(
