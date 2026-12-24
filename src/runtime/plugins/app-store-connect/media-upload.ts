@@ -283,6 +283,21 @@ async function assetVideoFile(repoRoot: string, inputPath: string, controllerHom
   return { path, relativePath: rel, name, size: stat.size, sha256: hash.digest('hex') };
 }
 
+export function isAllowedAppleUploadUrl(url: string): boolean {
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return false;
+  }
+  if (target.protocol !== 'https:' || target.username || target.password) return false;
+  const host = target.hostname.toLowerCase();
+  if (!host || host.startsWith('.') || host.endsWith('.') || host.split('.').some((label) => !label)) {
+    return false;
+  }
+  return host === 'apple.com' || (host.length > '.apple.com'.length && host.endsWith('.apple.com'));
+}
+
 async function uploadAppleSignedParts(
   parts: NonNullable<NonNullable<AscScreenshotResource['attributes']>['uploadOperations']>,
   source: Buffer | { path: string; size: number },
@@ -302,13 +317,7 @@ async function uploadAppleSignedParts(
       throw new AssistantPluginError('PLUGIN_PROVIDER_ERROR', 'Invalid or non-contiguous Apple upload range.', {
         retryable: false,
       });
-    const url = new URL(part.url);
-    if (
-      url.protocol !== 'https:' ||
-      !(url.hostname === 'apple.com' || url.hostname.endsWith('.apple.com')) ||
-      url.username ||
-      url.password
-    )
+    if (!isAllowedAppleUploadUrl(part.url))
       throw new AssistantPluginError('PLUGIN_PROVIDER_ERROR', 'Unexpected Apple upload host.', { retryable: false });
     for (const h of part.requestHeaders ?? [])
       if (
