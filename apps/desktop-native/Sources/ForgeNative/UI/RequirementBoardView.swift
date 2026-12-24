@@ -17,6 +17,21 @@ struct RequirementDisplayItem: Identifiable {
   var summaryText: String {
     activity?.blocker ?? activity?.stageSummary ?? record.progressSummary ?? ""
   }
+
+  static func localizedPriorityLabel(_ raw: String) -> String {
+    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "urgent":
+      return L10n.t("createRequirement.priorityUrgent")
+    case "high":
+      return L10n.t("createRequirement.priorityHigh")
+    case "normal", "medium":
+      return L10n.t("createRequirement.priorityMedium")
+    case "low":
+      return L10n.t("createRequirement.priorityLow")
+    default:
+      return raw.uppercased()
+    }
+  }
 }
 
 private enum RequirementBoardColumn: String, CaseIterable, Identifiable {
@@ -132,7 +147,7 @@ struct RequirementKanbanBoardView: View {
         if item.record.reconcileRequired {
           ForgeMetaBadge(text: L10n.t("requirementDetail.reconcileBadge"), tone: .caution)
         } else if let priority = item.record.priority, !priority.isEmpty {
-          ForgeMetaBadge(text: priority.uppercased(), tone: .neutral)
+          ForgeMetaBadge(text: RequirementDisplayItem.localizedPriorityLabel(priority), tone: .neutral)
         }
       }
 

@@ -329,4 +329,31 @@ final class BotAutopilotInlineCardTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(renewed.maxToolCalls, 64)
     XCTAssertGreaterThanOrEqual(renewed.maxTotalTokens, 200_000)
   }
+  func testLocalizedPriorityLabelMapsCanonicalValuesAndFallsBack() {
+    XCTAssertEqual(
+      RequirementDisplayItem.localizedPriorityLabel("urgent"),
+      L10n.t("createRequirement.priorityUrgent")
+    )
+    XCTAssertEqual(
+      RequirementDisplayItem.localizedPriorityLabel(" HIGH "),
+      L10n.t("createRequirement.priorityHigh")
+    )
+    XCTAssertEqual(
+      RequirementDisplayItem.localizedPriorityLabel("normal"),
+      L10n.t("createRequirement.priorityMedium")
+    )
+    XCTAssertEqual(
+      RequirementDisplayItem.localizedPriorityLabel("medium"),
+      L10n.t("createRequirement.priorityMedium")
+    )
+    XCTAssertEqual(
+      RequirementDisplayItem.localizedPriorityLabel("low"),
+      L10n.t("createRequirement.priorityLow")
+    )
+    XCTAssertEqual(
+      RequirementDisplayItem.localizedPriorityLabel("custom"),
+      "CUSTOM"
+    )
+  }
+
 }
