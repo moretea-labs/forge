@@ -36,6 +36,19 @@ final class ForgeBridgeErrorLocalizerEdgeTests: XCTestCase {
       "FORGE_NATIVE_COMPONENT_BLOCK_INDEX_INVALID",
       "SQLITE_BUSY",
       "ECONNREFUSED 127.0.0.1:8080",
+      "ECONNRESET",
+      "ETIMEDOUT",
+      "ENOTFOUND api.internal",
+      "EHOSTUNREACH 10.0.0.1",
+      "ENOENT: no such file or directory, open '/tmp/settings.json'",
+      "EACCES: permission denied '/Users/example/.forge/state.db'",
+      "EPERM: operation not permitted",
+      "ENOSPC: no space left on device",
+      "EROFS: read-only file system",
+      "ENOTDIR: not a directory",
+      "EISDIR: illegal operation on a directory",
+      "EBUSY: resource busy or locked",
+      "EMFILE: too many open files",
     ]
     for token in internalTokens {
       let wrapped = "FORGE_DESKTOP_LOCAL_SETTINGS_READ_FAILED: \(token)"

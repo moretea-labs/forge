@@ -43,6 +43,19 @@ public enum ForgeBridgeErrorLocalizer {
     "FORGE_NATIVE_COMPONENT_",
     "SQLITE_",
     "ECONNREFUSED",
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "ENOTFOUND",
+    "EHOSTUNREACH",
+    "ENOENT",
+    "EACCES",
+    "EPERM",
+    "ENOSPC",
+    "EROFS",
+    "ENOTDIR",
+    "EISDIR",
+    "EBUSY",
+    "EMFILE",
   ]
 
   private static func containsInternalErrorToken(_ text: String) -> Bool {

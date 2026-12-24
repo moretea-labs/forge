@@ -406,8 +406,11 @@ extension NativeWorkspace {
       }
       return true
     } catch {
-      let message = error.localizedDescription
-      if message.contains("OUTCOME_UNKNOWN") || message.contains("DELIVERY_UNKNOWN") {
+      let resolved = Self.autopilotActionError(
+        error.localizedDescription,
+        requirementId: requirementId
+      )
+      if resolved.outcomeUnknown {
         markAutopilotOutcomeUnknown(
           projectId: projectId, repoId: repoId, checkoutId: checkoutId, requirementId: requirementId
         )
@@ -416,7 +419,7 @@ extension NativeWorkspace {
           requestGeneration, repoId: repoId, checkoutId: checkoutId,
           contextGeneration: contextGeneration
         ) {
-          self.error = L10n.t("workspace.autopilot.submissionUncertain", "\(requirementId)")
+          self.error = resolved.message
         }
       } else {
         guard
@@ -425,10 +428,26 @@ extension NativeWorkspace {
             contextGeneration: contextGeneration
           )
         else { return false }
-        self.error = message
+        self.error = resolved.message
       }
       return false
     }
+  }
+
+  nonisolated static func autopilotActionError(
+    _ raw: String,
+    requirementId: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> (message: String, outcomeUnknown: Bool) {
+    if raw.contains("OUTCOME_UNKNOWN") || raw.contains("DELIVERY_UNKNOWN") {
+      return (L10n.t("workspace.autopilot.submissionUncertain", language: language, "\(requirementId)"), true)
+    }
+    let notice = ForgeBridgeErrorLocalizer.contextualNotice(
+      raw,
+      fallbackKey: "bridge.error.generic",
+      language: language
+    )
+    return (notice.message, false)
   }
 
   struct AutopilotPolicyOverride: Equatable {

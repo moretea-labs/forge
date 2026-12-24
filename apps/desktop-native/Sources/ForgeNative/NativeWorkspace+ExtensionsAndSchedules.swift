@@ -110,7 +110,10 @@ extension NativeWorkspace {
     language: ForgeAppLanguage = L10n.currentLanguage
   ) -> String {
     let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed == "ENOENT" || trimmed.hasPrefix("ENOENT:") || trimmed.hasPrefix("EACCES:") {
+    if trimmed.range(
+      of: #"^(?:ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|EIO|EROFS|ENOSPC|EMFILE|EBUSY)(?::|\s|$)"#,
+      options: .regularExpression
+    ) != nil {
       return L10n.t("workspace.extensions.loadListFailed", language: language)
     }
     let notice = ForgeBridgeErrorLocalizer.presentableNotice(trimmed, language: language)

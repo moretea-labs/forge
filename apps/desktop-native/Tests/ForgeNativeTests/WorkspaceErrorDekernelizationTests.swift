@@ -146,4 +146,44 @@ final class WorkspaceErrorDekernelizationTests: XCTestCase {
       turnFailed.message.contains(L10n.t("bridge.error.generic", language: .zhHans))
     )
   }
+
+  func testAutopilotActionErrorDekernelizesSystemAndBridgeCodes() {
+    let uncertain = NativeWorkspace.autopilotActionError(
+      "DELIVERY_UNKNOWN: transport closed",
+      requirementId: "REQ-123",
+      language: .en
+    )
+    XCTAssertTrue(uncertain.outcomeUnknown)
+    XCTAssertEqual(
+      uncertain.message,
+      L10n.t("workspace.autopilot.submissionUncertain", language: .en, "REQ-123")
+    )
+
+    let systemErr = NativeWorkspace.autopilotActionError(
+      "ENOENT: no such file or directory, open '/tmp/autopilot.json'",
+      requirementId: "REQ-123",
+      language: .en
+    )
+    XCTAssertFalse(systemErr.outcomeUnknown)
+    XCTAssertEqual(systemErr.message, L10n.t("bridge.error.generic", language: .en))
+    XCTAssertFalse(systemErr.message.contains("ENOENT"))
+    XCTAssertFalse(systemErr.message.contains("/tmp/autopilot.json"))
+
+    let timeoutErr = NativeWorkspace.autopilotActionError(
+      "FORGE_DESKTOP_TIMEOUT",
+      requirementId: "REQ-123",
+      language: .zhHans
+    )
+    XCTAssertFalse(timeoutErr.outcomeUnknown)
+    XCTAssertFalse(timeoutErr.message.contains("FORGE_DESKTOP_TIMEOUT"))
+    XCTAssertFalse(timeoutErr.message.isEmpty)
+
+    let unmappedErr = NativeWorkspace.autopilotActionError(
+      "Repository is currently locked by another task.",
+      requirementId: "REQ-123",
+      language: .en
+    )
+    XCTAssertFalse(unmappedErr.outcomeUnknown)
+    XCTAssertEqual(unmappedErr.message, L10n.t("bridge.error.generic", language: .en))
+  }
 }

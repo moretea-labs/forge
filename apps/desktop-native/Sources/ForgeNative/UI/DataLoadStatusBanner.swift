@@ -111,8 +111,11 @@ struct DataLoadStatusBanner: View {
     language: ForgeAppLanguage = L10n.currentLanguage
   ) -> String {
     let trimmed = rawError.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      return L10n.t("bridge.error.generic", language: language)
+    }
     if trimmed.range(
-      of: #"^(?:ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|EIO)(?::|\s|$)"#,
+      of: #"(?:^|[\s(\[])(?:ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|EIO|EEXIST|ENOSPC|ENOTEMPTY|EROFS|EBUSY|EMFILE|ENFILE|EPIPE|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EADDRINUSE)(?::|\s|\)|\]|$)|Error Domain=|NSCocoaErrorDomain|NSPOSIXErrorDomain|NSURLErrorDomain|NSOSStatusErrorDomain|kCFErrorDomain"#,
       options: .regularExpression
     ) != nil {
       return L10n.t("bridge.error.generic", language: language)
