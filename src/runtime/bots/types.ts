@@ -4,6 +4,8 @@ export type BotEnforcementMode = 'off' | 'advisory' | 'strict';
 
 export type BotProjectStage = 'discovery' | 'beta_hardening' | 'release_converge' | 'maintenance';
 
+export type BotReleaseSubmitPolicy = 'manual_only' | 'auto_testflight' | 'auto_submit_patch';
+
 export interface BotStageTransitionSuggestion {
   targetStage: BotProjectStage;
   reason: string;
@@ -14,6 +16,8 @@ export interface BotRepoPolicy {
   enforcementMode: BotEnforcementMode;
   defaultBotId?: string;
   stage?: BotProjectStage;
+  autoTransition?: boolean;
+  releaseSubmitPolicy?: BotReleaseSubmitPolicy;
   focusScopes?: string[];
   wipCap?: number;
   stageDirective?: string;

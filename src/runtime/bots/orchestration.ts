@@ -1,4 +1,4 @@
-import { releaseAllows } from './release';
+import { RELEASE_MANAGER, releaseAllows, releaseScope } from './release';
 import {
   assertValidBotId,
   assertValidRunId,
@@ -409,5 +409,68 @@ export function handoffBotSession(
     targetRun,
     directive: projectDirective(controllerHome, targetBot, targetRun, now),
     handedOffKeys: Object.keys(mergedArtifacts).sort(),
+  };
+}
+
+export interface ReleaseManagerHandoffResult {
+  handedOff: boolean;
+  reason: 'not_release_mode' | 'release_manager_missing' | 'already_active' | 'handed_off' | 'opened_fresh';
+  fromRunId?: string;
+  targetRunId?: string;
+}
+
+export function reconcileReleaseManagerHandoff(
+  controllerHome: string,
+  repoId: string,
+  now?: Date,
+): ReleaseManagerHandoffResult {
+  const cleanRepoId = repoId.trim();
+  const scope = releaseScope(controllerHome, cleanRepoId);
+  if (!scope || scope.mode !== 'release') {
+    return { handedOff: false, reason: 'not_release_mode' };
+  }
+  const manager = getBotProfile(controllerHome, RELEASE_MANAGER);
+  if (!manager || manager.lifecycle === 'archived') {
+    return { handedOff: false, reason: 'release_manager_missing' };
+  }
+  const activeRuns = listBotSessionRuns(controllerHome, { repoId: cleanRepoId, status: 'active', limit: 50 });
+  const existingManagerRun = activeRuns.find((run) => run.botId === RELEASE_MANAGER);
+  if (existingManagerRun) {
+    return { handedOff: false, reason: 'already_active', targetRunId: existingManagerRun.runId };
+  }
+  const sourceRun =
+    activeRuns.find(
+      (run) =>
+        run.botId !== RELEASE_MANAGER &&
+        run.activeRequirementId &&
+        scope.targets.includes(run.activeRequirementId),
+    ) ?? activeRuns.find((run) => run.botId === 'product-dev' || run.botId === 'feature-builder');
+
+  if (sourceRun) {
+    const res = handoffBotSession(controllerHome, {
+      fromRunId: sourceRun.runId,
+      targetBotId: RELEASE_MANAGER,
+      requirementId: scope.id,
+      note: 'Auto-handoff on release_converge stage reconciliation',
+      now,
+    });
+    return {
+      handedOff: true,
+      reason: 'handed_off',
+      fromRunId: sourceRun.runId,
+      targetRunId: res.targetRun.runId,
+    };
+  }
+  const opened = openBotSession(controllerHome, {
+    botId: RELEASE_MANAGER,
+    repoId: cleanRepoId,
+    requirementId: scope.id,
+    newRun: true,
+    now,
+  });
+  return {
+    handedOff: true,
+    reason: 'opened_fresh',
+    targetRunId: opened.run.runId,
   };
 }

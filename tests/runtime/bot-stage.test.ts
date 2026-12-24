@@ -123,3 +123,50 @@ test('release lock maps to release_converge and auto-demotes to maintenance sugg
   expect(view?.stage).toBe('maintenance');
   expect(view?.transitionSuggestion?.targetStage).toBe('discovery');
 });
+
+test('reconcile_stage auto-transitions discovery -> beta_hardening and supports tiered releaseSubmitPolicy + release-manager handoff', () => {
+  upsertBotProfile(home, {
+    botId: 'product-dev',
+    name: 'product-dev',
+    tier: 'specialist',
+    parentBotId: 'planner',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'core_implementation', title: 'impl', objective: 'impl', writePolicy: 'open' }],
+    },
+  });
+  for (const id of ['REQ-A1', 'REQ-A2']) {
+    createRequirement(
+      { controllerHome: home },
+      { repoId, requirementId: id, title: id, status: 'active', outcomeStatement: 'ship', acceptanceCriteria: ['ok'] },
+    );
+  }
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    default_bot_id: 'planner',
+    stage: 'discovery',
+    auto_transition: true,
+    release_submit_policy: 'auto_submit_patch',
+  });
+
+  const rec = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(rec.structuredContent).toMatchObject({
+    transition: { transitioned: true, fromStage: 'discovery', toStage: 'beta_hardening' },
+    policy: { stage: 'beta_hardening', autoTransition: true, releaseSubmitPolicy: 'auto_submit_patch', defaultBotId: 'product-dev' },
+  });
+
+  const devRun = openBotSession(home, { botId: 'product-dev', repoId, requirementId: 'REQ-A1' });
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    release_requirement_id: 'REQ-A1',
+    release_submit_policy: 'auto_submit_patch',
+  });
+  const relRec = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(relRec.structuredContent).toMatchObject({
+    release: { id: 'REQ-A1', submitPolicy: 'auto_submit_patch' },
+    handoff: { handedOff: true, reason: 'handed_off', fromRunId: devRun.run.runId },
+  });
+  expect((relRec.structuredContent as { release?: { guidance?: string } })?.release?.guidance).toContain('自动上传 TestFlight 并提交 App Store 审核');
+});

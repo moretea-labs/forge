@@ -1,7 +1,7 @@
 import { listRequirements } from '../control-plane/persistence/requirement-store';
-import { getBotRepoPolicy } from './store';
+import { getBotProfile, getBotRepoPolicy, setBotRepoPolicy } from './store';
 import { releaseScope } from './release';
-import type { BotProjectStage, BotStageTransitionSuggestion } from './types';
+import type { BotProjectStage, BotRepoPolicy, BotStageTransitionSuggestion } from './types';
 
 export interface ProjectStagePolicyView {
   stage: BotProjectStage;
@@ -85,5 +85,54 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     ...(stageDirective ? { stageDirective } : {}),
     guidance: parts.join(' '),
     transitionSuggestion,
+  };
+}
+
+export interface AutoStageTransitionResult {
+  transitioned: boolean;
+  fromStage?: BotProjectStage;
+  toStage?: BotProjectStage;
+  reason?: string;
+  policy: BotRepoPolicy | null;
+  stagePolicy: ProjectStagePolicyView | undefined;
+}
+
+export function applyAutoStageTransition(home: string, repoId: string, now?: Date): AutoStageTransitionResult {
+  const cleanRepoId = repoId.trim();
+  const policy = getBotRepoPolicy(home, cleanRepoId);
+  const view = projectStagePolicy(home, cleanRepoId);
+  if (!policy || !policy.autoTransition || !view?.transitionSuggestion) {
+    return { transitioned: false, policy, stagePolicy: view };
+  }
+  const fromStage = view.stage;
+  const toStage = view.transitionSuggestion.targetStage;
+  const reason = view.transitionSuggestion.reason;
+  const targetDefaultBotId =
+    toStage === 'discovery'
+      ? getBotProfile(home, 'product-planner')
+        ? 'product-planner'
+        : policy.defaultBotId
+      : toStage === 'beta_hardening'
+        ? getBotProfile(home, 'product-dev')
+          ? 'product-dev'
+          : policy.defaultBotId
+        : policy.defaultBotId;
+
+  const updated = setBotRepoPolicy(home, {
+    repoId: cleanRepoId,
+    enforcementMode: policy.enforcementMode,
+    stage: toStage,
+    ...(targetDefaultBotId ? { defaultBotId: targetDefaultBotId } : {}),
+    ...(fromStage === 'maintenance' && toStage === 'discovery' ? { releaseRequirementId: null } : {}),
+    now,
+  });
+
+  return {
+    transitioned: true,
+    fromStage,
+    toStage,
+    reason,
+    policy: updated,
+    stagePolicy: projectStagePolicy(home, cleanRepoId),
   };
 }

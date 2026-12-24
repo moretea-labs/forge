@@ -1,5 +1,6 @@
-import { configureRelease, RELEASE_MANAGER, releaseScope } from '../../../src/runtime/bots/release';
+import { RELEASE_MANAGER, releaseScope } from '../../../src/runtime/bots/release';
 import { projectStagePolicy } from '../../../src/runtime/bots/stage';
+import { executeBotRepoPolicyAction } from './bot-policy-actions';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { evaluateBotWriteGuard } from '../../../src/runtime/bots';
 import { classifyRepositoryCommand } from '../../../src/core/repository-command/classification';
@@ -583,59 +584,9 @@ export function executeBotControlAction(
     return result(inspectProjectBots(controllerHome, repoId, optionalDate(input.now)));
   }
 
-  if (action === 'get_repo_policy') {
+  if (action === 'get_repo_policy' || action === 'set_repo_policy' || action === 'reconcile_stage') {
     const repoId = requiredString(input, 'repo_id');
-    return result({
-      repoId,
-      supportsRelease: true,
-      supportsStage: true,
-      policy: getBotRepoPolicy(controllerHome, repoId),
-      release: releaseScope(controllerHome, repoId),
-      stagePolicy: projectStagePolicy(controllerHome, repoId),
-    });
-  }
-
-  if (action === 'set_repo_policy') {
-    const repoId = requiredString(input, 'repo_id');
-    const enforcementMode = requiredString(input, 'enforcement_mode') as BotEnforcementMode;
-    const defaultBotId =
-      input.default_bot_id === null
-        ? null
-        : typeof input.default_bot_id === 'string'
-          ? input.default_bot_id
-          : undefined;
-    const policy = configureRelease(controllerHome, {
-      releaseRequirementId:
-        input.release_requirement_id === null ? null : optionalString(input, 'release_requirement_id'),
-      expectedReleaseRequirementId:
-        input.expected_release_requirement_id === null
-          ? null
-          : optionalString(input, 'expected_release_requirement_id'),
-      releaseTaskIds: Array.isArray(input.release_task_ids) ? (input.release_task_ids as string[]) : undefined,
-      releaseBugIds: Array.isArray(input.release_bug_ids) ? (input.release_bug_ids as string[]) : undefined,
-      repoId,
-      enforcementMode,
-      defaultBotId,
-      stage:
-        input.stage === null ? null : (optionalString(input, 'stage') as BotProjectStage | undefined),
-      focusScopes:
-        input.focus_scopes === null
-          ? null
-          : Array.isArray(input.focus_scopes)
-            ? (input.focus_scopes as string[])
-            : undefined,
-      wipCap: input.wip_cap === null ? null : optionalNumber(input, 'wip_cap'),
-      stageDirective:
-        input.stage_directive === null ? null : typeof input.stage_directive === 'string' ? input.stage_directive : undefined,
-      now: optionalDate(input.now),
-    });
-    return result({
-      supportsRelease: true,
-      supportsStage: true,
-      policy,
-      release: releaseScope(controllerHome, repoId),
-      stagePolicy: projectStagePolicy(controllerHome, repoId),
-    });
+    return executeBotRepoPolicyAction(controllerHome, action, input, repoId);
   }
 
   return result(

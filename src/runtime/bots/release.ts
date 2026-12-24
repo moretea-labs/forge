@@ -142,15 +142,23 @@ export function releaseScope(home: string, repoId?: string) {
       ? 'maintenance'
       : 'blocked';
   const revision = r ? currentRequirementSemanticRevision(r) : 0;
+  const submitPolicy = policy.releaseSubmitPolicy ?? 'manual_only';
+  const releaseDirective =
+    submitPolicy === 'auto_submit_patch'
+      ? '只推进本版验收、发布准备和已有缺陷修复，记录真实产物或阻塞。禁止扩项；补丁/小版本在构建、测试、核心验收与 ASC 元数据均具备可验证证据且无新增敏感权限或内购价格变更时，允许自动上传 TestFlight 并提交 App Store 审核（大版本或高风险变更仍需人工确认）。'
+      : submitPolicy === 'auto_testflight'
+        ? '只推进本版验收、发布准备和已有缺陷修复，记录真实产物或阻塞。禁止扩项；验收证据全绿后允许自动归档并上传 TestFlight，正式提审前需人工确认。'
+        : '只推进本版验收、发布准备和已有缺陷修复，记录真实产物或阻塞。禁止扩项和自动发布。';
   const instruction =
     mode === 'release'
-      ? '只推进本版验收、发布准备和已有缺陷修复，记录真实产物或阻塞。禁止扩项和自动发布。'
+      ? releaseDirective
       : mode === 'maintenance'
         ? '版本已就绪，停止主动开发，仅修复已登记缺陷。'
         : '发布目标待核实或受阻，保留现场，不另选功能。';
   return {
     id,
     mode,
+    submitPolicy,
     revision,
     active,
     targets,

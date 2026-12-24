@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { buildRepoPolicyView, mergeRepoPolicyFields } from './repo-policy-helpers';
 import type {
   BotAntiSpinPolicy,
   BotCadencePhase,
@@ -27,6 +28,7 @@ import type {
   BotPhaseWritePolicy,
   BotProfilesStoreFile,
   BotProjectStage,
+  BotReleaseSubmitPolicy,
   BotRepoPolicy,
   BotSessionRun,
   BotTier,
@@ -578,47 +580,8 @@ export function getBotRepoPolicy(controllerHome: string, repoId: string): BotRep
   return policyView(cleanRepoId, policy, store.updatedAt);
 }
 
-const PROJECT_STAGES = new Set<BotProjectStage>(['discovery', 'beta_hardening', 'release_converge', 'maintenance']);
-
-function normalizeFocusScopes(values: unknown): string[] | undefined {
-  if (!Array.isArray(values)) return undefined;
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of values) {
-    if (typeof item !== 'string') continue;
-    const clean = item.trim().slice(0, 128);
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
-    out.push(clean);
-    if (out.length >= 32) break;
-  }
-  return out.length > 0 ? out : undefined;
-}
-
 function policyView(repoId: string, policy: BotRepoPolicy, updatedAt: string): BotRepoPolicy {
-  const focusScopes = normalizeFocusScopes(policy.focusScopes);
-  const stageDirective = typeof policy.stageDirective === 'string' ? policy.stageDirective.trim().slice(0, 500) : '';
-  const wipCap =
-    typeof policy.wipCap === 'number' && Number.isInteger(policy.wipCap) && policy.wipCap >= 1 && policy.wipCap <= 50
-      ? policy.wipCap
-      : undefined;
-  return {
-    repoId,
-    enforcementMode: policy.enforcementMode,
-    ...(policy.stage && PROJECT_STAGES.has(policy.stage) ? { stage: policy.stage } : {}),
-    ...(focusScopes ? { focusScopes } : {}),
-    ...(wipCap !== undefined ? { wipCap } : {}),
-    ...(stageDirective ? { stageDirective } : {}),
-    ...(policy.releaseRequirementId
-      ? {
-          releaseRequirementId: policy.releaseRequirementId,
-          releaseBugIds: policy.releaseBugIds ?? [],
-          releaseTaskIds: policy.releaseTaskIds ?? [],
-        }
-      : {}),
-    ...(policy.defaultBotId?.trim() ? { defaultBotId: policy.defaultBotId.trim() } : {}),
-    updatedAt: policy.updatedAt ?? updatedAt,
-  };
+  return buildRepoPolicyView(repoId, policy, updatedAt);
 }
 
 export function listBotRepoPolicies(controllerHome: string): BotRepoPolicy[] {
@@ -640,6 +603,8 @@ export function setBotRepoPolicy(
     enforcementMode: BotEnforcementMode;
     defaultBotId?: string | null;
     stage?: BotProjectStage | null;
+    autoTransition?: boolean | null;
+    releaseSubmitPolicy?: BotReleaseSubmitPolicy | null;
     focusScopes?: string[] | null;
     wipCap?: number | null;
     stageDirective?: string | null;
@@ -679,56 +644,22 @@ export function setBotRepoPolicy(
       }
       nextDefaultBotId = cleanBotId;
     }
-    let nextStage: BotProjectStage | undefined =
-      existing?.stage && PROJECT_STAGES.has(existing.stage) ? existing.stage : undefined;
-    if (input.stage === null) {
-      nextStage = undefined;
-    } else if (input.stage !== undefined) {
-      if (!PROJECT_STAGES.has(input.stage)) {
-        throw new Error(`BOT_REPO_POLICY_STAGE_INVALID: ${String(input.stage)}`);
-      }
-      nextStage = input.stage;
-    }
-    let nextFocusScopes: string[] | undefined = normalizeFocusScopes(existing?.focusScopes);
-    if (input.focusScopes === null) {
-      nextFocusScopes = undefined;
-    } else if (input.focusScopes !== undefined) {
-      nextFocusScopes = normalizeFocusScopes(input.focusScopes);
-    }
-    let nextWipCap: number | undefined =
-      typeof existing?.wipCap === 'number' && Number.isInteger(existing.wipCap) ? existing.wipCap : undefined;
-    if (input.wipCap === null) {
-      nextWipCap = undefined;
-    } else if (input.wipCap !== undefined) {
-      if (!Number.isInteger(input.wipCap) || input.wipCap < 1 || input.wipCap > 50) {
-        throw new Error(`BOT_REPO_POLICY_WIP_CAP_INVALID: ${String(input.wipCap)}`);
-      }
-      nextWipCap = input.wipCap;
-    }
-    let nextStageDirective: string | undefined = existing?.stageDirective?.trim() || undefined;
-    if (input.stageDirective === null || input.stageDirective === '') {
-      nextStageDirective = undefined;
-    } else if (typeof input.stageDirective === 'string') {
-      nextStageDirective = input.stageDirective.trim().slice(0, 500) || undefined;
-    }
     const nowIso = (input.now ?? new Date()).toISOString();
-    const updated: BotRepoPolicy = {
+    const updated = mergeRepoPolicyFields(existing, {
       repoId: cleanRepoId,
       enforcementMode: input.enforcementMode,
-      ...(nextStage ? { stage: nextStage } : {}),
-      ...(nextFocusScopes ? { focusScopes: nextFocusScopes } : {}),
-      ...(nextWipCap !== undefined ? { wipCap: nextWipCap } : {}),
-      ...(nextStageDirective ? { stageDirective: nextStageDirective } : {}),
-      ...(releaseRequirementId
-        ? {
-            releaseRequirementId,
-            releaseBugIds: [...new Set(releaseBugIds)],
-            releaseTaskIds: [...new Set(releaseTaskIds)],
-          }
-        : {}),
-      ...(nextDefaultBotId ? { defaultBotId: nextDefaultBotId } : {}),
-      updatedAt: nowIso,
-    };
+      defaultBotId: nextDefaultBotId,
+      stage: input.stage,
+      autoTransition: input.autoTransition,
+      releaseSubmitPolicy: input.releaseSubmitPolicy,
+      focusScopes: input.focusScopes,
+      wipCap: input.wipCap,
+      stageDirective: input.stageDirective,
+      releaseRequirementId,
+      releaseBugIds: releaseBugIds ?? [],
+      releaseTaskIds: releaseTaskIds ?? [],
+      nowIso,
+    });
     store.repoPolicies = {
       ...(store.repoPolicies ?? {}),
       [cleanRepoId]: updated,
