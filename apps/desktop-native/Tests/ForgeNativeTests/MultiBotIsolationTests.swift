@@ -275,4 +275,60 @@ final class MultiBotIsolationTests: XCTestCase {
       Set(["ur-a", "ur-repo-only"])
     )
   }
+
+  @MainActor
+  func testWaitingDecisionTasksStayIsolatedPerBot() throws {
+    let tempStore = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-multibot-waiting-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: tempStore) }
+
+    let workspace = NativeWorkspace(store: tempStore)
+    let sharedRepo = "repo-shared"
+
+    guard
+      let botA = workspace.createBot(
+        name: "Bot A", mascotStyle: .auraOrb, defaultRepoId: sharedRepo),
+      let threadAId = workspace.selectedThreadId,
+      let botB = workspace.createBot(
+        name: "Bot B", mascotStyle: .prismStar, defaultRepoId: sharedRepo),
+      let threadBId = workspace.selectedThreadId
+    else {
+      return XCTFail("Expected two bots on the same repo")
+    }
+
+    let now = Date()
+    if let idxA = workspace.threads.firstIndex(where: { $0.id == threadAId }) {
+      workspace.threads[idxA].repoId = sharedRepo
+      workspace.threads[idxA].requirementId = "req-a"
+      workspace.threads[idxA].updatedAt = now.addingTimeInterval(-60)
+    }
+    if let idxB = workspace.threads.firstIndex(where: { $0.id == threadBId }) {
+      workspace.threads[idxB].repoId = sharedRepo
+      workspace.threads[idxB].requirementId = "req-b"
+      workspace.threads[idxB].updatedAt = now
+    }
+
+    let recordA = try XCTUnwrap(
+      NativeWorkspace.globalActivityRecord([
+        "requirementId": "req-a",
+        "title": "Wait A",
+        "state": "open",
+        "status": "waiting_decision",
+        "projectId": sharedRepo,
+      ]))
+    let recordB = try XCTUnwrap(
+      NativeWorkspace.globalActivityRecord([
+        "requirementId": "req-b",
+        "title": "Wait B",
+        "state": "open",
+        "status": "waiting_decision",
+        "projectId": sharedRepo,
+      ]))
+    workspace.globalActivityRecords = [recordA, recordB]
+
+    XCTAssertEqual(workspace.waitingDecisionTasks(forBot: botA.id).map(\.requirementId), ["req-a"])
+    XCTAssertEqual(workspace.waitingDecisionTasks(forBot: botB.id).map(\.requirementId), ["req-b"])
+    XCTAssertEqual(workspace.totalPendingDecisionCount(forBot: botA.id), 1)
+    XCTAssertEqual(workspace.totalPendingDecisionCount(forBot: botB.id), 1)
+  }
 }

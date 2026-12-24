@@ -242,8 +242,8 @@ extension NativeWorkspace {
     return bots.first(where: { $0.id == targetId }) ?? activeBot
   }
 
-  func bot(for request: UserRequestDetail) -> ForgeBotProfile {
-    if let reqId = request.targetRequirementId, !reqId.isEmpty,
+  func owningBot(requirementId: String?, projectId: String?) -> ForgeBotProfile {
+    if let reqId = requirementId, !reqId.isEmpty,
       let matched =
         threads
         .filter({ $0.requirementId == reqId })
@@ -253,7 +253,7 @@ extension NativeWorkspace {
     {
       return found
     }
-    if let targetRepo = request.targetRepoId, !targetRepo.isEmpty {
+    if let targetRepo = projectId, !targetRepo.isEmpty {
       if let matched =
         threads
         .filter({ $0.repoId == targetRepo })
@@ -268,6 +268,10 @@ extension NativeWorkspace {
       }
     }
     return bots.first(where: { $0.id == ForgeBotProfile.defaultId }) ?? activeBot
+  }
+
+  func bot(for request: UserRequestDetail) -> ForgeBotProfile {
+    owningBot(requirementId: request.targetRequirementId, projectId: request.targetRepoId)
   }
 
   func userRequests(forBot botId: String) -> [UserRequestDetail] {
@@ -285,7 +289,9 @@ extension NativeWorkspace {
       cachedPendingDecisionCards(forBot: botId).compactMap { $0.primaryRequest.targetRequirementId }
     )
     let filtered = globalActivityItems.filter {
-      $0.status == .waitingDecision && !covered.contains($0.requirementId)
+      $0.status == .waitingDecision
+        && !covered.contains($0.requirementId)
+        && owningBot(requirementId: $0.requirementId, projectId: $0.projectId).id == botId
     }
     if let limit {
       return Array(filtered.prefix(limit))
