@@ -618,6 +618,55 @@ final class ForgeNativeErrorCodeContractTests: XCTestCase {
     }
   }
 
+  func testCoreWorkspaceStoreAndSheetErrorNoticesRouteThroughLocalizer() throws {
+    let root = repoRoot()
+    let allowedMarkers = [
+      "ForgeBridgeErrorLocalizer.presentableNotice",
+      "ForgeBridgeErrorLocalizer.contextualNotice",
+    ]
+    let targets: [(relPath: String, minSites: Int)] = [
+      ("apps/desktop-native/Sources/ForgeNative/NativeWorkspace+InboxAndRefresh.swift", 4),
+      ("apps/desktop-native/Sources/ForgeNative/NativeWorkspace+RuntimeAndSettings.swift", 13),
+      ("apps/desktop-native/Sources/ForgeNative/NativeWorkspace+SemanticMutations.swift", 4),
+      ("apps/desktop-native/Sources/ForgeNative/NativeWorkspace+ProviderProbes.swift", 2),
+      ("apps/desktop-native/Sources/ForgeNative/NativeWorkspace+RepositoryAndContext.swift", 5),
+      ("apps/desktop-native/Sources/ForgeNative/NativeWorkspace+ProjectAndPlanning.swift", 3),
+      ("apps/desktop-native/Sources/ForgeNative/NativeWorkspace+AutopilotLoading.swift", 3),
+      ("apps/desktop-native/Sources/ForgeNative/AgentVoiceDictation.swift", 2),
+      ("apps/desktop-native/Sources/ForgeNative/RuntimeBotControlStore.swift", 1),
+      ("apps/desktop-native/Sources/ForgeNative/GitContextStore+Operations.swift", 4),
+      ("apps/desktop-native/Sources/ForgeNative/UI/RequirementDetailSheet.swift", 1),
+      ("apps/desktop-native/Sources/ForgeNative/UI/RequirementsWorkspaceView+Actions.swift", 1),
+    ]
+
+    for target in targets {
+      let fileURL = root.appendingPathComponent(target.relPath)
+      let lines = try String(contentsOf: fileURL, encoding: .utf8).components(separatedBy: .newlines)
+      var checkedCount = 0
+
+      for (idx, line) in lines.enumerated() {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { continue }
+        guard trimmed.contains("localizedDescription") else { continue }
+        checkedCount += 1
+        let startIdx = max(0, idx - 1)
+        let endIdx = min(lines.count - 1, idx + 4)
+        let window = lines[startIdx...endIdx].joined(separator: " ")
+        let routed = allowedMarkers.contains(where: { window.contains($0) })
+        XCTAssertTrue(
+          routed,
+          "Expected \(target.relPath):\(idx + 1) to route localizedDescription through ForgeBridgeErrorLocalizer.presentableNotice/contextualNotice, got: \(trimmed)"
+        )
+      }
+
+      XCTAssertGreaterThanOrEqual(
+        checkedCount,
+        target.minSites,
+        "Expected at least \(target.minSites) localizedDescription sites in \(target.relPath), found \(checkedCount)"
+      )
+    }
+  }
+
   private func repoRoot() -> URL {
     URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()  // ForgeNativeTests
