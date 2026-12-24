@@ -397,8 +397,11 @@ extension NativeWorkspace {
             contextGeneration: contextGeneration
           )
         else { return false }
-        self.error =
-          L10n.t("workspace.autopilot.resultUnconfirmedWithReason", "\(requirementId)", "\(error.localizedDescription)")
+        self.error = L10n.t(
+          "workspace.autopilot.resultUnconfirmedWithReason",
+          "\(requirementId)",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
         return false
       }
       return true

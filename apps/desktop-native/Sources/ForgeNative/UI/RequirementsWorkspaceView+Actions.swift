@@ -251,7 +251,7 @@ extension RequirementsWorkspaceView {
         }
       } catch {
         if selectedTaskId == requirementId {
-          detailError.wrappedValue = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          detailError.wrappedValue = ForgeBridgeErrorLocalizer.contextualNotice(error.localizedDescription, fallbackKey: "bridge.error.generic").message
         }
       }
       if selectedTaskId == requirementId {

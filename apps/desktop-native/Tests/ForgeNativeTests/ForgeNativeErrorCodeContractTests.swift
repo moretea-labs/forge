@@ -332,6 +332,111 @@ final class ForgeNativeErrorCodeContractTests: XCTestCase {
     }
   }
 
+  func testHttpStatusErrorCodesFormatStatusAndRejectMalformedSuffixes() {
+    let validCases: [(raw: String, expectedStatus: String, key: String)] = [
+      ("FORGE_DESKTOP_API_HTTP_429", "429", "bridge.error.apiHttpStatus"),
+      ("FORGE_DESKTOP_API_MODELS_HTTP_404", "404", "bridge.error.apiModelsHttpStatus"),
+    ]
+    for item in validCases {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let template = L10n.t(item.key, language: language)
+        XCTAssertTrue(
+          template.contains("%@"),
+          "Expected %@ placeholder in \(item.key) (\(language)): \(template)"
+        )
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(item.raw, language: language)
+        XCTAssertEqual(notice.message, String(format: template, item.expectedStatus))
+        XCTAssertFalse(notice.message.contains("FORGE_DESKTOP_"))
+        XCTAssertEqual(notice.diagnosticDetail, item.raw)
+      }
+    }
+
+    let malformedCases: [(raw: String, fallbackKey: String)] = [
+      ("FORGE_DESKTOP_API_HTTP_INVALID", "bridge.error.generic"),
+      ("FORGE_DESKTOP_API_MODELS_HTTP_", "bridge.error.category.apiModels"),
+    ]
+    for item in malformedCases {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(item.raw, language: language)
+        XCTAssertEqual(notice.message, L10n.t(item.fallbackKey, language: language))
+        XCTAssertFalse(notice.message.contains("FORGE_DESKTOP_"))
+        XCTAssertEqual(notice.diagnosticDetail, item.raw)
+      }
+    }
+  }
+
+  func testNativeKnowledgeLocalizerHandlesAllKnownWrappedAndForeignCodes() {
+    let directSamples = [
+      "FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS",
+      "FORGE_NATIVE_KNOWLEDGE_INPUT_INVALID:missing_title",
+      "FORGE_NATIVE_KNOWLEDGE_FEEDBACK_INPUT_INVALID",
+      "FORGE_NATIVE_KNOWLEDGE_WRITE_UNCONFIRMED",
+      "FORGE_NATIVE_KNOWLEDGE_FEEDBACK_UNCONFIRMED",
+      "FORGE_NATIVE_KNOWLEDGE_UNKNOWN_FUTURE_CODE",
+    ]
+    for raw in directSamples {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeNativeKnowledgeErrorLocalizer.localizeWithDiagnostics(
+          raw, language: language
+        )
+        XCTAssertNotNil(notice, "Expected localized notice for \(raw) (\(language))")
+        if let notice {
+          XCTAssertFalse(notice.message.isEmpty)
+          XCTAssertFalse(
+            notice.message.contains("FORGE_NATIVE_"),
+            "Knowledge localizer leaked FORGE_NATIVE_ for \(raw) (\(language)): \(notice.message)"
+          )
+          XCTAssertEqual(notice.diagnosticDetail, raw)
+        }
+      }
+    }
+
+    let wrappedSamples = [
+      "请求失败（FORGE_NATIVE_KNOWLEDGE_INPUT_INVALID: bad field）",
+      "Failed (FORGE_NATIVE_KNOWLEDGE_WRITE_UNCONFIRMED)",
+    ]
+    for raw in wrappedSamples {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(raw, language: language)
+        XCTAssertFalse(notice.message.isEmpty)
+        XCTAssertFalse(notice.message.contains("FORGE_NATIVE_"))
+        XCTAssertEqual(notice.diagnosticDetail, raw)
+      }
+    }
+
+    XCTAssertNil(
+      ForgeNativeKnowledgeErrorLocalizer.localizeWithDiagnostics("FORGE_NATIVE_BRIDGE_TIMEOUT")
+    )
+    XCTAssertNil(
+      ForgeNativeKnowledgeErrorLocalizer.localizeWithDiagnostics("FORGE_DESKTOP_API_TIMEOUT")
+    )
+    XCTAssertNil(
+      ForgeNativeKnowledgeErrorLocalizer.localizeWithDiagnostics("Plain user message")
+    )
+  }
+
+  func testEmptyAndWhitespaceErrorsReturnFallbackWithoutSpuriousDiagnostics() {
+    for raw in ["", "   \n\t  "] {
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeBridgeErrorLocalizer.contextualNotice(
+          raw,
+          fallbackKey: "bridge.error.generic",
+          language: language
+        )
+        XCTAssertEqual(notice.message, L10n.t("bridge.error.generic", language: language))
+        XCTAssertNil(notice.diagnosticDetail)
+      }
+    }
+
+    let padded = "  FORGE_NATIVE_BRIDGE_TIMEOUT: eof  "
+    for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(padded, language: language)
+      XCTAssertFalse(notice.message.isEmpty)
+      XCTAssertFalse(notice.message.contains("FORGE_NATIVE_"))
+      XCTAssertEqual(notice.diagnosticDetail, "FORGE_NATIVE_BRIDGE_TIMEOUT: eof")
+    }
+  }
+
   private func parseBridgeErrorStrings(from url: URL) throws -> [String: String] {
     let content = try String(contentsOf: url, encoding: .utf8)
     let regex = try NSRegularExpression(

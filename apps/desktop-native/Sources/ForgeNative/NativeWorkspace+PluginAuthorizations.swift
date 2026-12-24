@@ -97,7 +97,10 @@ extension NativeWorkspace {
     } catch {
       // A request can have been admitted before transport failure.
       // Do not blindly reinstall, and do not erase the prior list.
-      pluginManagementError = L10n.t("workspace.pluginAuth.installResultUnconfirmed", "\(error.localizedDescription)")
+      pluginManagementError = L10n.t(
+        "workspace.pluginAuth.installResultUnconfirmed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 

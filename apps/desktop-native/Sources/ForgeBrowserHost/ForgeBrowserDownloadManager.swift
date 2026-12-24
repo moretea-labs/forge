@@ -266,7 +266,7 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
         let idx = self.downloads.firstIndex(where: { $0.id == id })
       else { return }
       self.downloads[idx].status = .failed
-      self.downloads[idx].errorMessage = error.localizedDescription
+      self.downloads[idx].errorMessage = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       self.downloads[idx].finishedAt = ForgeBrowserISO8601.nowString()
       let failedTabId = self.downloads[idx].tabId
       self.resolveMatchingWaiters(with: .failure(error), tabId: failedTabId)

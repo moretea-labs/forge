@@ -120,7 +120,10 @@ extension NativeWorkspace {
     lastPersistenceTask = Task { _ = await durableTask.value }
     if let message = await durableTask.value {
       restoreDirtyState(from: snapshot)
-      self.error = L10n.t("workspace.persistence.saveThreadFailed", "\(message)")
+      self.error = L10n.t(
+        "workspace.persistence.saveThreadFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(message).message
+      )
       return false
     }
     return true

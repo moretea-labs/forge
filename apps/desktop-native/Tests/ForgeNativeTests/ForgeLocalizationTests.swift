@@ -403,4 +403,27 @@ final class ForgeLocalizationTests: XCTestCase {
     XCTAssertFalse(wfEn.contains("stacktrace"))
     XCTAssertTrue(wfEn.contains("Execution failed:"))
   }
+
+  @MainActor
+  func testPersistenceErrorInterpolationDekernelizesBridgeCodes() {
+    let store = ForgeLanguageStore.shared
+    let original = store.language
+    defer { store.language = original }
+
+    store.language = .zhHans
+    let zhPersistence = L10n.t(
+      "workspace.persistence.saveThreadFailed",
+      ForgeBridgeErrorLocalizer.presentableNotice("FORGE_DESKTOP_API_HTTP_503").message
+    )
+    XCTAssertFalse(zhPersistence.contains("FORGE_DESKTOP_"))
+    XCTAssertTrue(zhPersistence.contains("HTTP 503"))
+
+    store.language = .en
+    let enPersistence = L10n.t(
+      "workspace.persistence.saveThreadFailed",
+      ForgeBridgeErrorLocalizer.presentableNotice("FORGE_DESKTOP_API_HTTP_503").message
+    )
+    XCTAssertFalse(enPersistence.contains("FORGE_DESKTOP_"))
+    XCTAssertTrue(enPersistence.contains("HTTP 503"))
+  }
 }

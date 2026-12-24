@@ -150,7 +150,9 @@ final class AgentVoiceDictation: ObservableObject {
     } catch {
       input.removeTap(onBus: 0)
       self.request = nil
-      self.error = L10n.t("voice.dictation.microphoneStartFailedPrefix") + error.localizedDescription
+      self.error =
+        L10n.t("voice.dictation.microphoneStartFailedPrefix")
+        + ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return
     }
     isRecording = true
@@ -162,7 +164,9 @@ final class AgentVoiceDictation: ObservableObject {
           if result.isFinal { self.stop() }
         }
         if let failure {
-          self.error = L10n.t("voice.dictation.interruptedPrefix") + failure.localizedDescription
+          self.error =
+            L10n.t("voice.dictation.interruptedPrefix")
+            + ForgeBridgeErrorLocalizer.presentableNotice(failure.localizedDescription).message
           self.stop()
         }
       }

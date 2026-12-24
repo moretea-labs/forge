@@ -413,7 +413,7 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     public func webView(
       _ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error
     ) {
-      onRenderError?(error.localizedDescription)
+      onRenderError?(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -461,7 +461,7 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
           } catch {
             guard !Task.isCancelled else { return }
             self.dispatchResponse(
-              requestId: requestId, ok: false, value: error.localizedDescription)
+              requestId: requestId, ok: false, value: ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
           }
         }
         activeInvokeTasks[requestId] = task

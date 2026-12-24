@@ -1,0 +1,87 @@
+import XCTest
+
+@testable import ForgeNative
+
+final class ForgeBridgeErrorLocalizerEdgeTests: XCTestCase {
+  func testPresentableNoticeExtractsEmbeddedBridgeCodeWithPunctuation() {
+    let enRaw = "Request failed (FORGE_DESKTOP_API_HTTP_429)"
+    let enNotice = ForgeBridgeErrorLocalizer.presentableNotice(enRaw, language: .en)
+    XCTAssertEqual(enNotice.message, "API request failed with HTTP 429.")
+    XCTAssertFalse(enNotice.message.contains("FORGE_DESKTOP_"))
+    XCTAssertEqual(enNotice.diagnosticDetail, enRaw)
+
+    let zhRaw = "请求失败（FORGE_DESKTOP_API_MODELS_HTTP_502）"
+    let zhNotice = ForgeBridgeErrorLocalizer.presentableNotice(zhRaw, language: .zhHans)
+    XCTAssertTrue(zhNotice.message.contains("502"))
+    XCTAssertFalse(zhNotice.message.contains("FORGE_DESKTOP_"))
+    XCTAssertEqual(zhNotice.diagnosticDetail, zhRaw)
+  }
+
+  func testLocalizeWithDiagnosticsSuppressesNestedBridgeCodeInDetail() {
+    let raw = "FORGE_DESKTOP_API_HTTP_503"
+    let nested = "FORGE_DESKTOP_LOCAL_SETTINGS_READ_FAILED: FORGE_DESKTOP_INTERNAL_CAUSE"
+    let cleanNotice = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(raw, language: .en)
+    XCTAssertEqual(cleanNotice?.message, "API request failed with HTTP 503.")
+    XCTAssertEqual(cleanNotice?.diagnosticDetail, raw)
+
+    let nestedNotice = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(nested, language: .en)
+    XCTAssertNotNil(nestedNotice)
+    XCTAssertFalse(nestedNotice?.message.contains("FORGE_DESKTOP_") ?? true)
+    XCTAssertEqual(nestedNotice?.diagnosticDetail, nested)
+
+    let internalTokens = [
+      "FORGE_NATIVE_BRIDGE_TIMEOUT",
+      "FORGE_NATIVE_API_STREAM_FAILED",
+      "FORGE_NATIVE_KNOWLEDGE_WRITE_UNCONFIRMED",
+      "FORGE_NATIVE_COMPONENT_BLOCK_INDEX_INVALID",
+      "SQLITE_BUSY",
+      "ECONNREFUSED 127.0.0.1:8080",
+    ]
+    for token in internalTokens {
+      let wrapped = "FORGE_DESKTOP_LOCAL_SETTINGS_READ_FAILED: \(token)"
+      let notice = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(wrapped, language: .en)
+      XCTAssertNotNil(notice)
+      XCTAssertFalse(
+        notice?.message.contains(token) ?? true,
+        "Expected detail token to be suppressed from primary copy: \(token)"
+      )
+      XCTAssertEqual(notice?.diagnosticDetail, wrapped)
+    }
+  }
+
+  func testNonNumericHttpStatusFallsBackToCategoryWithoutLeakingCode() {
+    let apiBadStatus = "FORGE_DESKTOP_API_HTTP_BAD"
+    let apiNotice = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(apiBadStatus, language: .en)
+    XCTAssertNotNil(apiNotice)
+    XCTAssertFalse(apiNotice?.message.contains("FORGE_DESKTOP_") ?? true)
+    XCTAssertFalse(apiNotice?.message.contains("BAD") ?? true)
+    XCTAssertEqual(apiNotice?.diagnosticDetail, apiBadStatus)
+
+    let modelsBadStatus = "FORGE_DESKTOP_API_MODELS_HTTP_TIMEOUT"
+    let modelsNotice = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(
+      modelsBadStatus, language: .zhHans
+    )
+    XCTAssertNotNil(modelsNotice)
+    XCTAssertFalse(modelsNotice?.message.contains("FORGE_DESKTOP_") ?? true)
+    XCTAssertEqual(modelsNotice?.diagnosticDetail, modelsBadStatus)
+  }
+
+  func testContextualNoticeHandlesWhitespaceOnlyAndTrimsDiagnosticDetail() {
+    let emptyNotice = ForgeBridgeErrorLocalizer.contextualNotice(
+      "   \n\t  ",
+      fallbackKey: "bridge.error.generic",
+      language: .en
+    )
+    XCTAssertEqual(emptyNotice.message, L10n.t("bridge.error.generic", language: .en))
+    XCTAssertNil(emptyNotice.diagnosticDetail)
+
+    let padded = "  raw socket hang up  \n"
+    let paddedNotice = ForgeBridgeErrorLocalizer.contextualNotice(
+      padded,
+      fallbackKey: "bridge.error.generic",
+      language: .zhHans
+    )
+    XCTAssertEqual(paddedNotice.message, L10n.t("bridge.error.generic", language: .zhHans))
+    XCTAssertEqual(paddedNotice.diagnosticDetail, "raw socket hang up")
+  }
+}

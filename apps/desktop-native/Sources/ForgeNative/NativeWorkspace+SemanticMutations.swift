@@ -116,7 +116,10 @@ extension NativeWorkspace {
         expectedRevision: expectedRevision + 1
       )
     } catch {
-      self.error = L10n.t("workspace.semanticMutation.updateUnconfirmed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "workspace.semanticMutation.updateUnconfirmed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
       return false
     }
   }
@@ -176,7 +179,10 @@ extension NativeWorkspace {
         expectedRevision: expectedRevision + 1, expectedState: state
       )
     } catch {
-      self.error = L10n.t("workspace.semanticMutation.statusUpdateUnconfirmed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "workspace.semanticMutation.statusUpdateUnconfirmed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
       return false
     }
   }
@@ -214,7 +220,10 @@ extension NativeWorkspace {
         expectedRevision: expectedRevision + 1
       )
     } catch {
-      self.error = L10n.t("workspace.semanticMutation.updateUnconfirmed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "workspace.semanticMutation.updateUnconfirmed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
       return false
     }
   }

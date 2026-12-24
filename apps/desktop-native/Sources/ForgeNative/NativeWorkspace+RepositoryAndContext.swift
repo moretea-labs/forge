@@ -375,7 +375,10 @@ extension NativeWorkspace {
         return
       }
       repositoryAccessMode = "request"
-      self.error = L10n.t("workspace.repository.permissionReadFailed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "workspace.repository.permissionReadFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 
@@ -415,7 +418,10 @@ extension NativeWorkspace {
         return false
       }
       repositoryAccessMode = "request"
-      self.error = L10n.t("workspace.repository.permissionSwitchFailed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "workspace.repository.permissionSwitchFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
       return false
     }
   }

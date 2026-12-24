@@ -360,7 +360,8 @@ extension NativeWorkspace {
 
   nonisolated static func agentTurnFailure(
     _ raw: String,
-    toolName: String? = nil
+    toolName: String? = nil,
+    language: ForgeAppLanguage = L10n.currentLanguage
   ) -> (message: String, effectReviewRequired: Bool) {
     if raw == "FORGE_DESKTOP_API_TURN_CANCELLED" {
       return (L10n.t("workspace.turn.requestCancelled"), false)
@@ -424,10 +425,8 @@ extension NativeWorkspace {
           .trimmingCharacters(in: .whitespacesAndNewlines)
         return (L10n.t("workspace.turn.codexTurnFailed", detail), true)
       }
-      if let localized = ForgeBridgeErrorLocalizer.localize(raw) {
-        return (localized, true)
-      }
-      return (raw, true)
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(raw, language: language)
+      return (notice.message, true)
     }
   }
 

@@ -252,7 +252,13 @@ extension KnowledgeWorkspaceStore {
       await refresh()
       return (true, nil)
     } catch {
-      return (false, L10n.t("knowledge.memory.feedbackUnconfirmed", "\(error.localizedDescription)"))
+      return (
+        false,
+        L10n.t(
+          "knowledge.memory.feedbackUnconfirmed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
+      )
     }
   }
 

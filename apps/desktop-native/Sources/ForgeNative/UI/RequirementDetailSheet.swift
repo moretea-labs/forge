@@ -429,7 +429,7 @@ struct RequirementDetailSheet: View {
     do {
       detail = try await loadDetail()
     } catch {
-      detailError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      detailError = ForgeBridgeErrorLocalizer.contextualNotice(error.localizedDescription, fallbackKey: "bridge.error.generic").message
     }
   }
 

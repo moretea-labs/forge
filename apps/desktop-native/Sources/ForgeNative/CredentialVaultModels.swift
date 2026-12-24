@@ -236,7 +236,7 @@ extension NativeWorkspace {
       brokeredCredentials = Self.brokeredCredentialConnections(dict)
       brokeredCredentialsError = nil
     } catch {
-      brokeredCredentialsError = L10n.t("credential.vault.readFailed", "\(error.localizedDescription)")
+      brokeredCredentialsError = L10n.t("credential.vault.readFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
@@ -269,7 +269,7 @@ extension NativeWorkspace {
       brokeredCredentialsError = nil
       return true
     } catch {
-      brokeredCredentialsError = L10n.t("credential.vault.registerConnectionFailed", "\(error.localizedDescription)")
+      brokeredCredentialsError = L10n.t("credential.vault.registerConnectionFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
       return false
     }
   }
@@ -286,7 +286,7 @@ extension NativeWorkspace {
       brokeredCredentials = Self.brokeredCredentialConnections(dict)
       brokeredCredentialsError = nil
     } catch {
-      brokeredCredentialsError = L10n.t("credential.vault.renewConnectionFailed", "\(error.localizedDescription)")
+      brokeredCredentialsError = L10n.t("credential.vault.renewConnectionFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
@@ -303,7 +303,7 @@ extension NativeWorkspace {
       brokeredCredentials = Self.brokeredCredentialConnections(dict)
       brokeredCredentialsError = nil
     } catch {
-      brokeredCredentialsError = L10n.t("credential.vault.revokeConnectionFailed", "\(error.localizedDescription)")
+      brokeredCredentialsError = L10n.t("credential.vault.revokeConnectionFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 }
@@ -415,7 +415,7 @@ extension NativeWorkspace {
       localVaultEntries = parsed.entries
       localVaultError = nil
     } catch {
-      localVaultError = L10n.t("credential.vault.readStatusFailed", "\(error.localizedDescription)")
+      localVaultError = L10n.t("credential.vault.readStatusFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
@@ -434,7 +434,7 @@ extension NativeWorkspace {
       localVaultError = nil
       localVaultNotice = L10n.t("credential.vault.unlocked")
     } catch {
-      localVaultError = L10n.t("credential.vault.unlockFailed", "\(error.localizedDescription)")
+      localVaultError = L10n.t("credential.vault.unlockFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
@@ -453,7 +453,7 @@ extension NativeWorkspace {
       localVaultError = nil
       localVaultNotice = L10n.t("credential.vault.manuallyLocked")
     } catch {
-      localVaultError = L10n.t("credential.vault.lockFailed", "\(error.localizedDescription)")
+      localVaultError = L10n.t("credential.vault.lockFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
@@ -490,7 +490,7 @@ extension NativeWorkspace {
       }
       return true
     } catch {
-      localVaultError = L10n.t("credential.vault.saveLocalFailed", "\(error.localizedDescription)")
+      localVaultError = L10n.t("credential.vault.saveLocalFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
       return false
     }
   }
@@ -510,7 +510,7 @@ extension NativeWorkspace {
       localVaultError = nil
       localVaultNotice = L10n.t("credential.vault.deletedLocalEntry")
     } catch {
-      localVaultError = L10n.t("credential.vault.deleteLocalFailed", "\(error.localizedDescription)")
+      localVaultError = L10n.t("credential.vault.deleteLocalFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
@@ -531,7 +531,7 @@ extension NativeWorkspace {
       securityScanReport = report
       securityScanError = nil
     } catch {
-      securityScanError = L10n.t("credential.vault.securityScanFailed", "\(error.localizedDescription)")
+      securityScanError = L10n.t("credential.vault.securityScanFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 }

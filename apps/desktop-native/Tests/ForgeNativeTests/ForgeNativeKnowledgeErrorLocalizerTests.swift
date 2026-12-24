@@ -1,0 +1,88 @@
+import ForgeLocalization
+import XCTest
+
+final class ForgeNativeKnowledgeErrorLocalizerTests: XCTestCase {
+  func testPermissionErrorLocalizesToWorkflowPoliciesCategory() {
+    assertLocalized(
+      ["FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS"],
+      expectedKey: "bridge.error.category.workflowPolicies"
+    )
+  }
+
+  func testInputValidationErrorsLocalizeToAgentCategory() {
+    assertLocalized(
+      [
+        "FORGE_NATIVE_KNOWLEDGE_INPUT_INVALID",
+        "FORGE_NATIVE_KNOWLEDGE_FEEDBACK_INPUT_INVALID",
+      ],
+      expectedKey: "bridge.error.category.agent"
+    )
+  }
+
+  func testUnconfirmedAndFutureCodesFallbackSafelyToGeneric() {
+    assertLocalized(
+      [
+        "FORGE_NATIVE_KNOWLEDGE_WRITE_UNCONFIRMED",
+        "FORGE_NATIVE_KNOWLEDGE_FEEDBACK_UNCONFIRMED",
+        "FORGE_NATIVE_KNOWLEDGE_FUTURE_UNMAPPED",
+      ],
+      expectedKey: "bridge.error.generic"
+    )
+  }
+
+  func testEmbeddedCodeExtractionPreservesDiagnosticsAndStripsCode() {
+    let wrapped = "Knowledge update failed (FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS: denied)"
+    let en = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(wrapped, language: .en)
+    let zh = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(wrapped, language: .zhHans)
+
+    XCTAssertFalse(en.message.contains("FORGE_NATIVE_KNOWLEDGE_"))
+    XCTAssertFalse(zh.message.contains("FORGE_NATIVE_KNOWLEDGE_"))
+    XCTAssertEqual(en.message, L10n.t("bridge.error.category.workflowPolicies", language: .en))
+    XCTAssertEqual(zh.message, L10n.t("bridge.error.category.workflowPolicies", language: .zhHans))
+    XCTAssertEqual(en.diagnosticDetail, wrapped)
+    XCTAssertEqual(zh.diagnosticDetail, wrapped)
+  }
+
+  func testLocalizeConvenienceAndNonKnowledgeStrings() {
+    XCTAssertEqual(
+      ForgeNativeKnowledgeErrorLocalizer.localize(
+        "FORGE_NATIVE_KNOWLEDGE_INPUT_INVALID",
+        language: .en
+      ),
+      L10n.t("bridge.error.category.agent", language: .en)
+    )
+    XCTAssertNil(ForgeNativeKnowledgeErrorLocalizer.localizeWithDiagnostics("FORGE_NATIVE_BRIDGE_TIMEOUT"))
+    XCTAssertNil(ForgeNativeKnowledgeErrorLocalizer.localizeWithDiagnostics("plain knowledge error"))
+    let passthrough = ForgeNativeKnowledgeErrorLocalizer.presentableNotice("plain error", language: .en)
+    XCTAssertEqual(passthrough.message, "plain error")
+    XCTAssertNil(passthrough.diagnosticDetail)
+  }
+
+  private func assertLocalized(
+    _ codes: [String],
+    expectedKey: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    for code in codes {
+      let en = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(code, language: .en)
+      let zh = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(code, language: .zhHans)
+      XCTAssertFalse(
+        en.message.contains("FORGE_NATIVE_KNOWLEDGE_"),
+        "en leaked \(code): \(en.message)",
+        file: file,
+        line: line
+      )
+      XCTAssertFalse(
+        zh.message.contains("FORGE_NATIVE_KNOWLEDGE_"),
+        "zh leaked \(code): \(zh.message)",
+        file: file,
+        line: line
+      )
+      XCTAssertEqual(en.message, L10n.t(expectedKey, language: .en), file: file, line: line)
+      XCTAssertEqual(zh.message, L10n.t(expectedKey, language: .zhHans), file: file, line: line)
+      XCTAssertEqual(en.diagnosticDetail, code, file: file, line: line)
+      XCTAssertEqual(zh.diagnosticDetail, code, file: file, line: line)
+    }
+  }
+}

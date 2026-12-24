@@ -166,17 +166,29 @@ extension NativeWorkspace {
       runtimeStatus = Self.runtimeStatusDetail(value)
     case .failure(let error):
       runtimeStatus = nil
-      failures.append("Runtime：\(error.localizedDescription)")
+      failures.append(
+        "Runtime：\(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)"
+      )
     }
     switch connectionOutcome {
     case .success(let value):
       if let parsed = Self.controllerConnectionDetail(value) {
         connectionStatus = parsed
       } else {
-        failures.append(L10n.t("workspace.runtime.connectionLabel", "\(ForgeBridgeError.invalidResponse.localizedDescription)"))
+        failures.append(
+          L10n.t(
+            "workspace.runtime.connectionLabel",
+            ForgeBridgeErrorLocalizer.presentableNotice(ForgeBridgeError.invalidResponse.localizedDescription).message
+          )
+        )
       }
     case .failure(let error):
-      failures.append(L10n.t("workspace.runtime.connectionLabel", "\(error.localizedDescription)"))
+      failures.append(
+        L10n.t(
+          "workspace.runtime.connectionLabel",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
+      )
     }
     self.error = failures.isEmpty ? nil : failures.joined(separator: "\n")
   }
@@ -295,7 +307,12 @@ extension NativeWorkspace {
       localApiSettings = parsed
     } catch {
       localApiSettings = nil
-      failures.append(L10n.t("workspace.runtime.apiConfig", "\(error.localizedDescription)"))
+      failures.append(
+        L10n.t(
+          "workspace.runtime.apiConfig",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
+      )
     }
     do {
       let value = try await credentialRequest
@@ -303,7 +320,12 @@ extension NativeWorkspace {
       managedApiCredentials = rows.compactMap(Self.managedCredentialDetail)
     } catch {
       managedApiCredentials = []
-      failures.append(L10n.t("workspace.runtime.keyLabel", "\(error.localizedDescription)"))
+      failures.append(
+        L10n.t(
+          "workspace.runtime.keyLabel",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
+      )
     }
 
     _ = await runtimeRefresh

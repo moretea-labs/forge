@@ -285,9 +285,10 @@ struct SettingsBackupSection: View {
               }
             }
 
-            if !preview.errors.isEmpty {
-              Text(preview.errors.joined(separator: "\n"))
-                .font(.system(size: 11, design: .monospaced))
+            let previewErrors = Self.presentablePreviewErrors(preview.errors)
+            if !previewErrors.isEmpty {
+              Text(previewErrors.joined(separator: "\n"))
+                .font(.system(size: 11.5))
                 .foregroundStyle(theme.semantic.decision.color)
             }
 
@@ -530,6 +531,27 @@ struct SettingsBackupSection: View {
         true
       )
     }
+  }
+
+  static func presentablePreviewErrors(
+    _ errors: [String],
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> [String] {
+    var seen = Set<String>()
+    var results: [String] = []
+    for raw in errors {
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { continue }
+      let localized = ForgeBridgeErrorLocalizer.contextualNotice(
+        trimmed,
+        fallbackKey: "settings.backup.verificationFailed",
+        language: language
+      ).message
+      if seen.insert(localized).inserted {
+        results.append(localized)
+      }
+    }
+    return results
   }
 
   private static func localizedDomainTitle(id: String, fallback: String) -> String {

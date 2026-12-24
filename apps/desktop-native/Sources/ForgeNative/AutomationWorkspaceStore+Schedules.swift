@@ -186,7 +186,10 @@ extension AutomationWorkspaceStore {
       guard isStillActive(repoId) else { return }
       // A transport failure after admission is not evidence that an
       // effect was skipped. Never automatically retry the operation.
-      schedulesError = L10n.t("automation.schedule.unconfirmedTaskOperation", "\(error.localizedDescription)")
+      schedulesError = L10n.t(
+        "automation.schedule.unconfirmedTaskOperation",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 
@@ -280,7 +283,10 @@ extension AutomationWorkspaceStore {
       schedulesError = warning
       return warning
     } catch {
-      let message = L10n.t("automation.schedule.unconfirmedOperation", "\(error.localizedDescription)")
+      let message = L10n.t(
+        "automation.schedule.unconfirmedOperation",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
       if generation == scheduleRequestGeneration { schedulesError = message }
       return message
     }

@@ -204,7 +204,7 @@ struct ForgeSDUIDataTableView: View {
       let raw = try await onInvoke(spec.actionName, params)
       rows = ForgeSDUIDocument.extractRows(from: raw)
     } catch {
-      errorText = error.localizedDescription
+      errorText = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 }
@@ -368,7 +368,7 @@ struct ForgeSDUIFormView: View {
       onDidSubmit()
     } catch {
       isError = true
-      feedback = L10n.t("extension.sdui.submitFailed", "\(error.localizedDescription)")
+      feedback = L10n.t("extension.sdui.submitFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 }

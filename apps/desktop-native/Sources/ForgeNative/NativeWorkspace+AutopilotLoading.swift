@@ -190,7 +190,11 @@ extension NativeWorkspace {
       planningAutopilotStatuses.removeValue(forKey: requirementId)
       self.error =
         autopilotOutcomeUnknown(for: requirementId)
-        ? L10n.t("workspace.autopilotLoading.readbackStillFailed", "\(requirementId)", "\(error.localizedDescription)")
+        ? L10n.t(
+          "workspace.autopilotLoading.readbackStillFailed",
+          "\(requirementId)",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
         : error.localizedDescription
       return false
     }

@@ -303,15 +303,30 @@ struct SettingsRuntimeSection: View {
         cleanupNotice = L10n.t("settings.runtime.workspaceClean")
       }
     } catch {
-      let message = error.localizedDescription
-      cleanupError =
-        message.contains("TOOL_NOT_FOUND")
-        ? L10n.t("settings.runtime.cleanupScanUnavailable")
-        : L10n.t(
-          "historyCleanup.scanFailed",
-          ForgeBridgeErrorLocalizer.presentableNotice(message).message
-        )
+      cleanupError = Self.cleanupErrorMessage(
+        for: error.localizedDescription,
+        unavailableKey: "settings.runtime.cleanupScanUnavailable",
+        failedTemplateKey: "historyCleanup.scanFailed"
+      )
     }
+  }
+
+  static func cleanupErrorMessage(
+    for raw: String,
+    unavailableKey: String,
+    failedTemplateKey: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.contains("TOOL_NOT_FOUND") {
+      return L10n.t(unavailableKey, language: language)
+    }
+    let reason = ForgeBridgeErrorLocalizer.contextualNotice(
+      trimmed,
+      fallbackKey: "bridge.error.generic",
+      language: language
+    ).message
+    return L10n.t(failedTemplateKey, language: language, reason)
   }
 
   static func localizedCleanupKind(_ kind: String) -> String {
@@ -357,14 +372,11 @@ struct SettingsRuntimeSection: View {
       cleanupTotalCount = 0
       cleanupBytes = 0
     } catch {
-      let message = error.localizedDescription
-      cleanupError =
-        message.contains("TOOL_NOT_FOUND")
-        ? L10n.t("settings.runtime.cleanupExecuteUnavailable")
-        : L10n.t(
-          "settings.runtime.cleanupFailed",
-          ForgeBridgeErrorLocalizer.presentableNotice(message).message
-        )
+      cleanupError = Self.cleanupErrorMessage(
+        for: error.localizedDescription,
+        unavailableKey: "settings.runtime.cleanupExecuteUnavailable",
+        failedTemplateKey: "settings.runtime.cleanupFailed"
+      )
     }
   }
 }

@@ -446,7 +446,10 @@ extension NativeWorkspace {
       await loadGlobalActivity()
       return true
     } catch {
-      self.error = L10n.t("requirement.activity.updateUnconfirmed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "requirement.activity.updateUnconfirmed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
       return false
     }
   }

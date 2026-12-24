@@ -35,6 +35,20 @@ public enum ForgeBridgeErrorLocalizer {
     ("AGENT_", "bridge.error.category.agent"),
   ]
 
+  private static let internalErrorTokens: [String] = [
+    "FORGE_DESKTOP_",
+    "FORGE_NATIVE_API_",
+    "FORGE_NATIVE_BRIDGE_",
+    "FORGE_NATIVE_KNOWLEDGE_",
+    "FORGE_NATIVE_COMPONENT_",
+    "SQLITE_",
+    "ECONNREFUSED",
+  ]
+
+  private static func containsInternalErrorToken(_ text: String) -> Bool {
+    internalErrorTokens.contains(where: { text.contains($0) })
+  }
+
   public static func localize(
     _ raw: String,
     language: ForgeAppLanguage = L10n.currentLanguage
@@ -47,6 +61,14 @@ public enum ForgeBridgeErrorLocalizer {
     language: ForgeAppLanguage = L10n.currentLanguage
   ) -> LocalizedNotice? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.hasPrefix("FORGE_NATIVE_API_") {
+      return localizeNativeApiCode(trimmed, language: language)
+    }
+    if let nativeNotice = ForgeNativeBridgeErrorLocalizer.localizeWithDiagnostics(
+      trimmed, language: language
+    ) {
+      return nativeNotice
+    }
     guard trimmed.hasPrefix("FORGE_DESKTOP_") else { return nil }
 
     let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
@@ -58,7 +80,7 @@ public enum ForgeBridgeErrorLocalizer {
     // 1. Exact key lookup
     let exactKey = "bridge.error.\(suffix.lowercased())"
     if let template = L10n.tIfExists(exactKey, language: language) {
-      let includeDetail = !detail.isEmpty && !detail.contains("FORGE_DESKTOP_")
+      let includeDetail = !detail.isEmpty && !containsInternalErrorToken(detail)
       let message = includeDetail ? "\(template) (\(detail))" : template
       return LocalizedNotice(message: message, diagnosticDetail: trimmed)
     }
@@ -100,6 +122,36 @@ public enum ForgeBridgeErrorLocalizer {
     return nil
   }
 
+  private static func localizeNativeApiCode(
+    _ trimmed: String,
+    language: ForgeAppLanguage
+  ) -> LocalizedNotice? {
+    let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+    let code = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+    let suffix = String(code.dropFirst("FORGE_NATIVE_API_".count))
+
+    let exactKey = "bridge.error.native_api_\(suffix.lowercased())"
+    if let template = L10n.tIfExists(exactKey, language: language) {
+      return LocalizedNotice(message: template, diagnosticDetail: trimmed)
+    }
+
+    let fallbackKey: String
+    switch suffix {
+    case "TIMEOUT", "LINE_TOO_LONG", "READ_FAILED":
+      fallbackKey = "bridge.error.category.apiStream"
+    case "PROVIDER_INVALID", "EFFECTS_INVALID", "MESSAGES_REQUIRED",
+      "REQUEST_INVALID", "REQUEST_TOO_LARGE", "INVALID_ARGUMENTS", "JSON_INVALID":
+      fallbackKey = "bridge.error.category.apiProfile"
+    default:
+      fallbackKey = "bridge.error.generic"
+    }
+
+    if let template = L10n.tIfExists(fallbackKey, language: language) {
+      return LocalizedNotice(message: template, diagnosticDetail: trimmed)
+    }
+    return nil
+  }
+
   /// Prepares any workspace notice/error string for UI display by separating a friendly message
   /// from optional collapsible diagnostic details (such as raw `FORGE_DESKTOP_*` codes).
   public static func presentableNotice(
@@ -111,7 +163,9 @@ public enum ForgeBridgeErrorLocalizer {
       return localized
     }
     if let range = trimmed.range(
-      of: "FORGE_DESKTOP_[A-Z0-9_]+(?::[^\\s）)]*)?", options: .regularExpression)
+      of:
+        "(?:FORGE_DESKTOP_|FORGE_NATIVE_API_|FORGE_NATIVE_BRIDGE_|FORGE_NATIVE_KNOWLEDGE_|FORGE_NATIVE_COMPONENT_)[A-Za-z0-9_]+(?::[^\\s）)]*)?",
+      options: .regularExpression)
     {
       let rawCode = String(trimmed[range])
       if let localized = localizeWithDiagnostics(rawCode, language: language) {
