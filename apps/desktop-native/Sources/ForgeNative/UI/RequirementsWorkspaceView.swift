@@ -216,6 +216,7 @@ struct RequirementsWorkspaceView: View {
                 hasAnyInScope: !snapshot.allScopeItems.isEmpty,
                 scope: scope,
                 statusFilter: $statusFilter,
+                priorityFilter: $priorityFilter,
                 searchQuery: $searchQuery,
                 createSheetShown: $createSheetShown,
                 onRefreshScope: refreshScope
