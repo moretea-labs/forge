@@ -48,15 +48,6 @@ public enum ForgeBridgeErrorLocalizer {
     "ENOTFOUND",
     "EHOSTUNREACH",
     "EADDRINUSE",
-    "ENOENT",
-    "EACCES",
-    "EPERM",
-    "ENOSPC",
-    "EROFS",
-    "ENOTDIR",
-    "EISDIR",
-    "EBUSY",
-    "EMFILE",
     "Error Domain=",
     "NSCocoaErrorDomain",
     "NSPOSIXErrorDomain",
@@ -66,10 +57,10 @@ public enum ForgeBridgeErrorLocalizer {
     "WKErrorDomain",
   ]
 
-  // Word-bounded match for additional POSIX/socket codes aligned with DataLoadStatusBanner
-  // so short tokens like EIO never false-positive inside ordinary words or identifiers.
+  // Word-bounded match for POSIX/socket codes aligned with DataLoadStatusBanner
+  // so short tokens like EIO, EPERM, or EBUSY never false-positive inside ordinary words or identifiers.
   private static let posixSocketTokenPattern =
-    #"(?<![A-Za-z0-9_])(?:EIO|EEXIST|ENOTEMPTY|ENFILE|EPIPE|ENETUNREACH|ECONNABORTED|EAGAIN|EWOULDBLOCK|EADDRNOTAVAIL)(?![A-Za-z0-9_])"#
+    #"(?<![A-Za-z0-9_])(?:ENOENT|EACCES|EPERM|ENOSPC|EROFS|ENOTDIR|EISDIR|EBUSY|EMFILE|EIO|EEXIST|ENOTEMPTY|ENFILE|EPIPE|ENETUNREACH|ECONNABORTED|EAGAIN|EWOULDBLOCK|EADDRNOTAVAIL)(?![A-Za-z0-9_])"#
 
   private static func containsInternalErrorToken(_ text: String) -> Bool {
     if internalErrorTokens.contains(where: { text.contains($0) }) {

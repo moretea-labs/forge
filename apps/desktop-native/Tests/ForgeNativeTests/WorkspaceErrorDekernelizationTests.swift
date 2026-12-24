@@ -231,14 +231,36 @@ final class WorkspaceErrorDekernelizationTests: XCTestCase {
       )
     }
 
-    // Word-boundary parity: benign word containing EPIPE must not be rewritten.
-    let safeWord = "PREPIPE check completed."
-    XCTAssertEqual(
-      NativeWorkspace.pluginManagementLoadErrorMessage(safeWord, language: .en),
-      safeWord
-    )
-    let safeNotice = ForgeBridgeErrorLocalizer.presentableNotice(safeWord, language: .en)
-    XCTAssertEqual(safeNotice.message, safeWord)
-    XCTAssertNil(safeNotice.diagnosticDetail)
+    // Word-boundary parity: benign words containing POSIX tokens must not be rewritten.
+    for safeWord in [
+      "PREPIPE check completed.",
+      "REPERMISSION request approved.",
+      "NODEBUSY monitor idle.",
+      "NOENOENT marker ignored.",
+    ] {
+      XCTAssertEqual(
+        NativeWorkspace.pluginManagementLoadErrorMessage(safeWord, language: .en),
+        safeWord
+      )
+      let safeNotice = ForgeBridgeErrorLocalizer.presentableNotice(safeWord, language: .en)
+      XCTAssertEqual(safeNotice.message, safeWord)
+      XCTAssertNil(safeNotice.diagnosticDetail)
+    }
+
+    // Real standalone POSIX tokens remain dekernelized.
+    for posixSample in [
+      "EPERM: operation not permitted",
+      "EBUSY: resource busy",
+      "ENOENT: no such file or directory",
+      "EACCES: permission denied",
+    ] {
+      XCTAssertEqual(
+        NativeWorkspace.pluginManagementLoadErrorMessage(posixSample, language: .en),
+        pluginEn
+      )
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(posixSample, language: .en)
+      XCTAssertEqual(notice.message, genericEn)
+      XCTAssertEqual(notice.diagnosticDetail, posixSample)
+    }
   }
 }
