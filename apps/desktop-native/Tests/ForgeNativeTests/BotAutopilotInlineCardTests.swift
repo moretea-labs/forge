@@ -219,6 +219,59 @@ final class BotAutopilotInlineCardTests: XCTestCase {
     XCTAssertTrue(emptySearch.currentItems.isEmpty)
   }
 
+  @MainActor
+  func testFilterSnapshotFiltersByPriorityAndUpdatesCounts() {
+    let urgentItem = RequirementDisplayItem(
+      id: "REQ-P-1",
+      record: ForgeRecord(
+        recordId: "REQ-P-1", title: "Urgent Task", state: "open",
+        kind: .requirement, depth: 0, requirementId: "REQ-P-1", parentPlanId: nil,
+        priority: "urgent"
+      ),
+      activity: nil, status: .running, childCount: 0, planCount: 0
+    )
+    let highItem = RequirementDisplayItem(
+      id: "REQ-P-2",
+      record: ForgeRecord(
+        recordId: "REQ-P-2", title: "High Task", state: "open",
+        kind: .requirement, depth: 0, requirementId: "REQ-P-2", parentPlanId: nil,
+        priority: "high"
+      ),
+      activity: nil, status: .queued, childCount: 0, planCount: 0
+    )
+    let normalItem = RequirementDisplayItem(
+      id: "REQ-P-3",
+      record: ForgeRecord(
+        recordId: "REQ-P-3", title: "Normal Task", state: "open",
+        kind: .requirement, depth: 0, requirementId: "REQ-P-3", parentPlanId: nil,
+        priority: "normal"
+      ),
+      activity: nil, status: .running, childCount: 0, planCount: 0
+    )
+
+    let highPlus = RequirementsWorkspaceView.filterSnapshot(
+      allItems: [urgentItem, highItem, normalItem],
+      statusFilter: .all, priorityFilter: "high", query: ""
+    )
+    XCTAssertEqual(highPlus.currentItems.map(\.id), ["REQ-P-1", "REQ-P-2"])
+    XCTAssertEqual(highPlus.filterCounts[.all], 2)
+    XCTAssertEqual(highPlus.filterCounts[.running], 1)
+
+    let urgentOnly = RequirementsWorkspaceView.filterSnapshot(
+      allItems: [urgentItem, highItem, normalItem],
+      statusFilter: .all, priorityFilter: "urgent", query: ""
+    )
+    XCTAssertEqual(urgentOnly.currentItems.map(\.id), ["REQ-P-1"])
+    XCTAssertEqual(urgentOnly.filterCounts[.all], 1)
+    XCTAssertEqual(
+      RequirementsWorkspaceView.resolveHeaderCount(
+        scope: .allTasks, statusFilter: .all, priorityFilter: "urgent",
+        searchQuery: "", currentItemsCount: 1, globalTotalCount: 513, globalStatusCounts: [:]
+      ),
+      1
+    )
+  }
+
   func testPrioritizedPlanningRequirementIdsPlacesOpenBeforeTerminal() {
     let done = ForgeRecord(
       recordId: "req_a_done", title: "Done", state: "completed",

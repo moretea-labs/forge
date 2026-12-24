@@ -40,6 +40,7 @@ struct RequirementsWorkspaceView: View {
   @State private var searchQuery = ""
   @State private var debouncedSearchQuery = ""
   @State private var statusFilter: TaskWorkspaceFilter = .all
+  @State private var priorityFilter = "all"
   @SceneStorage("forge.v4.requirementsViewMode") var viewModeRaw: String =
     RequirementViewMode.tree.rawValue
   @State private var selectedDetail: RequirementRecordDetail?
@@ -93,12 +94,14 @@ struct RequirementsWorkspaceView: View {
     let snapshot = computeWorkspaceSnapshot(
       scope: scope,
       statusFilter: statusFilter,
+      priorityFilter: priorityFilter,
       query: debouncedSearchQuery
     )
     let firstLoad = isInitialLoading(allScopeItemsEmpty: snapshot.allScopeItems.isEmpty)
     let totalCount = Self.resolveHeaderCount(
       scope: scope,
       statusFilter: statusFilter,
+      priorityFilter: priorityFilter,
       searchQuery: debouncedSearchQuery,
       currentItemsCount: snapshot.currentItems.count,
       globalTotalCount: globalActivityStore.totalCount,
@@ -190,7 +193,8 @@ struct RequirementsWorkspaceView: View {
               counts: snapshot.filterCounts,
               scope: scope,
               debouncedSearchQuery: debouncedSearchQuery,
-              statusFilter: $statusFilter
+              statusFilter: $statusFilter,
+              priorityFilter: $priorityFilter
             )
             .padding(.horizontal, 24)
             .padding(.top, 14)
@@ -354,7 +358,8 @@ struct RequirementsWorkspaceView: View {
           counts: snapshot.filterCounts,
           scope: scope,
           debouncedSearchQuery: debouncedSearchQuery,
-          statusFilter: $statusFilter
+          statusFilter: $statusFilter,
+          priorityFilter: $priorityFilter
         )
         DataLoadStatusBanner(
           isLoading: globalActivityStore.loading || loadingProjectScope,
@@ -373,6 +378,7 @@ struct RequirementsWorkspaceView: View {
             hasAnyInScope: !snapshot.allScopeItems.isEmpty,
             scope: scope,
             statusFilter: $statusFilter,
+            priorityFilter: $priorityFilter,
             searchQuery: $searchQuery,
             createSheetShown: $createSheetShown,
             onRefreshScope: refreshScope

@@ -4,12 +4,16 @@ extension RequirementsWorkspaceView {
   static func resolveHeaderCount(
     scope: TaskScope,
     statusFilter: TaskWorkspaceFilter,
+    priorityFilter: String = "all",
     searchQuery: String,
     currentItemsCount: Int,
     globalTotalCount: Int,
     globalStatusCounts: [String: Int]
   ) -> Int {
-    if scope == .allTasks && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    if scope == .allTasks
+      && priorityFilter == "all"
+      && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
       if statusFilter == .all {
         return max(currentItemsCount, globalTotalCount)
       }
@@ -69,13 +73,23 @@ extension RequirementsWorkspaceView {
     }
   }
 
+  private func priorityFilterLabel(_ key: String) -> String {
+    switch key {
+    case "urgent": return L10n.t("projectAutopilot.priorityUrgent")
+    case "high": return L10n.t("projectAutopilot.priorityHigh")
+    default: return L10n.t("projectAutopilot.priorityAll")
+    }
+  }
+
   func filterRow(
     counts: [TaskWorkspaceFilter: Int],
     scope: TaskScope,
     debouncedSearchQuery: String,
-    statusFilter: Binding<TaskWorkspaceFilter>
+    statusFilter: Binding<TaskWorkspaceFilter>,
+    priorityFilter: Binding<String> = .constant("all")
   ) -> some View {
-    let useGlobalCounts = scope == .allTasks && debouncedSearchQuery.isEmpty
+    let useGlobalCounts =
+      scope == .allTasks && debouncedSearchQuery.isEmpty && priorityFilter.wrappedValue == "all"
     return HStack(spacing: 10) {
       ForgeInlineTabBar(
         options: TaskWorkspaceFilter.allCases,
@@ -94,6 +108,20 @@ extension RequirementsWorkspaceView {
         }
       )
       Spacer(minLength: 8)
+      ForgeFlatMenuTrigger(
+        systemName: "flag",
+        helpText: L10n.t("createRequirement.priorityLabel"),
+        title: priorityFilterLabel(priorityFilter.wrappedValue)
+      ) {
+        ForEach(["all", "high", "urgent"], id: \.self) { option in
+          Button {
+            priorityFilter.wrappedValue = option
+          } label: {
+            let label = priorityFilterLabel(option)
+            Text(priorityFilter.wrappedValue == option ? "✓ \(label)" : label)
+          }
+        }
+      }
       ForgeFlatMenuTrigger(
         systemName: "square.grid.2x2",
         helpText: L10n.t("requirements.filter.switchViewMode"),
@@ -115,6 +143,7 @@ extension RequirementsWorkspaceView {
     hasAnyInScope: Bool,
     scope: TaskScope,
     statusFilter: Binding<TaskWorkspaceFilter>,
+    priorityFilter: Binding<String> = .constant("all"),
     searchQuery: Binding<String>,
     createSheetShown: Binding<Bool>,
     onRefreshScope: @escaping () -> Void
@@ -128,7 +157,9 @@ extension RequirementsWorkspaceView {
         primaryAction: { onRefreshScope() }
       )
     } else if hasAnyInScope
-      && (statusFilter.wrappedValue != .all || !searchQuery.wrappedValue.isEmpty)
+      && (statusFilter.wrappedValue != .all
+        || priorityFilter.wrappedValue != "all"
+        || !searchQuery.wrappedValue.isEmpty)
     {
       ForgeTruthfulEmptyStateView(
         icon: .search,
@@ -137,6 +168,7 @@ extension RequirementsWorkspaceView {
         primaryActionTitle: L10n.t("requirements.filter.clearFilters"),
         primaryAction: {
           statusFilter.wrappedValue = .all
+          priorityFilter.wrappedValue = "all"
           searchQuery.wrappedValue = ""
         }
       )

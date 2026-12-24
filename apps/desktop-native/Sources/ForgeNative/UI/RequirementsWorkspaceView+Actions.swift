@@ -81,11 +81,13 @@ extension RequirementsWorkspaceView {
   func computeWorkspaceSnapshot(
     scope: TaskScope,
     statusFilter: TaskWorkspaceFilter,
+    priorityFilter: String = "all",
     query rawQuery: String
   ) -> TaskWorkspaceSnapshot {
     Self.filterSnapshot(
       allItems: computeScopeItems(scope: scope),
       statusFilter: statusFilter,
+      priorityFilter: priorityFilter,
       query: rawQuery,
       selectedTaskId: selectedTaskId
     )
@@ -94,10 +96,14 @@ extension RequirementsWorkspaceView {
   static func filterSnapshot(
     allItems: [RequirementDisplayItem],
     statusFilter: TaskWorkspaceFilter,
+    priorityFilter: String = "all",
     query rawQuery: String,
     selectedTaskId: String? = nil
   ) -> TaskWorkspaceSnapshot {
     let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    var priorityPolicy = ProjectAutopilotPolicy()
+    priorityPolicy.minPriority = priorityFilter
+    let filterByPriority = priorityFilter != "all"
     var counts: [TaskWorkspaceFilter: Int] = [.all: 0]
     var filtered: [RequirementDisplayItem] = []
     filtered.reserveCapacity(allItems.count)
@@ -107,6 +113,10 @@ extension RequirementsWorkspaceView {
     for item in allItems {
       if let selectedTaskId, item.id == selectedTaskId {
         selectedInAll = item
+      }
+      if filterByPriority {
+        guard priorityPolicy.matchesPriority(item.record.priority)
+        else { continue }
       }
       if !query.isEmpty {
         let matched =
