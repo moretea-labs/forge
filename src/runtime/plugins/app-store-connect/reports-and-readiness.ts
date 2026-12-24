@@ -111,21 +111,32 @@ function summarizeAppleAnalyticsTsv(buffer: Buffer, args: Record<string, unknown
   };
 }
 
+export function isAllowedAppleReportDownloadUrl(url: string): boolean {
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return false;
+  }
+  if (target.protocol !== 'https:' || target.username || target.password) return false;
+  const host = target.hostname.toLowerCase();
+  if (!host || host.startsWith('.') || host.endsWith('.') || host.split('.').some((label) => !label)) {
+    return false;
+  }
+  return (
+    host === 'api.appstoreconnect.apple.com' ||
+    (host.length > '.apple.com'.length && host.endsWith('.apple.com')) ||
+    (host.length > '.amazonaws.com'.length && host.endsWith('.amazonaws.com'))
+  );
+}
+
 async function fetchAppleGzip(
   url: string,
   expectedMd5?: string,
   config?: AppStoreConnectPluginConfig,
 ): Promise<Buffer> {
-  const target = new URL(url);
   // Signed URLs come from Apple's authenticated segment metadata; do not forward the Apple JWT to S3.
-  if (
-    target.protocol !== 'https:' ||
-    !(
-      target.hostname === 'api.appstoreconnect.apple.com' ||
-      target.hostname.endsWith('.apple.com') ||
-      target.hostname.endsWith('.amazonaws.com')
-    )
-  )
+  if (!isAllowedAppleReportDownloadUrl(url))
     throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Unexpected report download host.', {
       retryable: false,
     });
