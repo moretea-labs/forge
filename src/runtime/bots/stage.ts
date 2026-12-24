@@ -53,7 +53,7 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     }
     parts.push('禁止无需求支撑的机械拆代码。');
   } else if (effectiveStage === 'release_converge') {
-    parts.push(release?.guidance ?? '阶段[release_converge]：冻结范围，只推进本版验收与已登记缺陷修复，严禁扩项与重构。');
+    parts.push(release?.guidance ?? '阶段[release_converge]：冻结范围，只推进本版验收与已登记缺陷修复，禁止扩项与跨模块大重构；允许触达范围内的局部整洁化重构（不扩大回归面、须有验证兜底）。');
   } else if (effectiveStage === 'maintenance') {
     parts.push(release?.guidance ?? '阶段[maintenance]：停止主动开发与拆代码，仅响应明确缺陷或用户新指令。');
   }
