@@ -26,12 +26,12 @@ export function observed(home: string, repo: string, ref: string) {
 
 export const RELEASE_MANAGER = 'release-manager';
 const phases = [
-  ['freeze', '冻结范围', '读取本版验收条件、候选版本与实际提交，停止新增功能。', 'candidate'],
-  ['inventory', '核对证据', '复用有效证据，列出未覆盖的验收项。', 'gaps'],
-  ['acceptance', '实际验收', '运行核心流程，分别记录设备、构建、结果和阻塞。', 'results'],
-  ['regression', '缺陷复测', '交接已复现的阻塞，修复后返回实际验收。非阻塞缺陷留作补丁。', 'blockers'],
-  ['package', '发布准备', '核验同一候选的签名归档、隐私与商店材料。', 'package'],
-  ['ready', '发布判定', '按验收条件逐项在原需求记录证据，全部通过才完成原需求。不得自动上传、送审或发布。', 'verdict'],
+  ['freeze', '冻结范围', '读取本版验收条件、候选版本与实际提交，停止新增功能。', 'candidate', 'readonly'],
+  ['inventory', '核对证据', '复用有效证据，列出未覆盖的验收项。', 'gaps', 'readonly'],
+  ['acceptance', '实际验收', '运行核心流程，分别记录设备、构建、结果和阻塞。', 'results', 'readonly'],
+  ['regression', '缺陷修复与复测', '直接修复已复现的发布阻塞并跑回归验证，完成后返回实际验收；非阻塞缺陷留作补丁，禁止借修复扩项。', 'blockers', 'open'],
+  ['package', '发布准备', '核验同一候选的签名归档、隐私与商店材料，必要时直接修正构建/元数据配置。', 'package', 'open'],
+  ['ready', '发布判定', '按验收条件逐项在原需求记录证据，全部通过才完成原需求。不得自动上传、送审或发布。', 'verdict', 'readonly'],
 ] as const;
 
 function ensureManager(home: string, policy: BotRepoPolicy | null) {
@@ -58,16 +58,16 @@ function ensureManager(home: string, policy: BotRepoPolicy | null) {
     lifecycle: 'pinned',
     name: '发布验收专员',
     metadata: { releaseWorkflow: true },
-    roleSummary: '冻结本版范围，协调缺陷修复，核验可发布证据。',
+    roleSummary: '冻结本版范围，直接修复已复现的发布阻塞并完成回归验收，核验可发布证据。',
     systemInstructions:
-      '读取项目发布需求。只做实际验收和发布准备，交接复现明确的缺陷。外部阻塞写回原需求，禁止以轮次或静态检查代替真机验收。达到可发布即停，不上传、不送审。',
+      '读取项目发布需求。冻结、盘点、验收与最终判定阶段保持只读；在缺陷修复与复测（regression）及发布准备（package）阶段为 open，允许直接修复已复现的发布阻塞、补充回归测试并修正构建/元数据配置，避免无意义的只读交接卡死。仍严禁新增功能/扩项、严禁以轮次或静态检查代替真机验收。达到可发布即停，不自动上传、送审或发布。',
     cadencePolicy: {
       schemaVersion: 2,
-      phases: phases.map(([id, title, objective, key]) => ({
+      phases: phases.map(([id, title, objective, key, writePolicy]) => ({
         id,
         title,
         objective,
-        writePolicy: 'readonly',
+        writePolicy,
         exitGate: {
           requireSelectedRequirement: true,
           requiredArtifactKeys: [key],
