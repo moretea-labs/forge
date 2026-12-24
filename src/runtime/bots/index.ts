@@ -15,12 +15,14 @@ export type {
   BotPhaseExitGate,
   BotPhaseWritePolicy,
   BotProfilesStoreFile,
+  BotProjectStage,
   BotRepoPolicy,
   BotSessionDirective,
   BotSessionRun,
   BotSessionShiftRecord,
   BotSessionTurnRecord,
   BotShiftReason,
+  BotStageTransitionSuggestion,
   BotTier,
   UpsertBotProfileInput,
 } from './types';
@@ -89,6 +91,11 @@ export {
   resolveEffectivePhaseBudget,
   type EffectivePhaseBudget,
 } from './adaptive-budget';
+
+export {
+  projectStagePolicy,
+  type ProjectStagePolicyView,
+} from './stage';
 
 export {
   ensureReadonlyBackfillForBlockedRuns,

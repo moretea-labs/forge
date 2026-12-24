@@ -1,4 +1,5 @@
 import { configureRelease, RELEASE_MANAGER, releaseScope } from '../../../src/runtime/bots/release';
+import { projectStagePolicy } from '../../../src/runtime/bots/stage';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { evaluateBotWriteGuard } from '../../../src/runtime/bots';
 import { classifyRepositoryCommand } from '../../../src/core/repository-command/classification';
@@ -30,6 +31,7 @@ import {
   type BotEnforcementMode,
   type BotEvolutionPolicy,
   type BotLifecycle,
+  type BotProjectStage,
   type BotShiftReason,
   type BotTier,
 } from '../../../src/runtime/bots';
@@ -103,8 +105,9 @@ export function resolveRepoBotGovernanceContext(
   const cleanRepoId = repoId.trim();
   if (!cleanRepoId) return undefined;
   const policy = getBotRepoPolicy(controllerHome, cleanRepoId);
-  if (!policy || (policy.enforcementMode === 'off' && !policy.releaseRequirementId)) return undefined;
+  if (!policy || (policy.enforcementMode === 'off' && !policy.releaseRequirementId && !policy.stage)) return undefined;
   const scope = releaseScope(controllerHome, cleanRepoId);
+  const stagePolicy = projectStagePolicy(controllerHome, cleanRepoId);
   const defaultBotId = scope?.mode === 'release' ? RELEASE_MANAGER : policy.defaultBotId;
   let boundRunId: string | null = resolveMcpSessionBotRunId(sessionId, cleanRepoId) ?? null;
   if (boundRunId) {
@@ -129,9 +132,12 @@ export function resolveRepoBotGovernanceContext(
     ...(defaultBotId ? { defaultBotId } : {}),
     boundRunId,
     suggestedBotIds,
+    ...(stagePolicy ? { stage: stagePolicy.stage } : {}),
     guidance: scope
       ? scope.guidance + (scope.mode === 'release' ? ' 使用 release-manager 负责验收。' : '')
-      : policy.enforcementMode === 'strict'
+      : stagePolicy
+        ? stagePolicy.guidance
+        : policy.enforcementMode === 'strict'
         ? `Repository ${cleanRepoId} enforces specialist workflow governance (strict). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") before mutating files or running write commands; this MCP session will auto-bind.`
         : `Repository ${cleanRepoId} recommends specialist workflow governance (advisory). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") to bind this MCP session.`,
   };
@@ -582,8 +588,10 @@ export function executeBotControlAction(
     return result({
       repoId,
       supportsRelease: true,
+      supportsStage: true,
       policy: getBotRepoPolicy(controllerHome, repoId),
       release: releaseScope(controllerHome, repoId),
+      stagePolicy: projectStagePolicy(controllerHome, repoId),
     });
   }
 
@@ -608,9 +616,26 @@ export function executeBotControlAction(
       repoId,
       enforcementMode,
       defaultBotId,
+      stage:
+        input.stage === null ? null : (optionalString(input, 'stage') as BotProjectStage | undefined),
+      focusScopes:
+        input.focus_scopes === null
+          ? null
+          : Array.isArray(input.focus_scopes)
+            ? (input.focus_scopes as string[])
+            : undefined,
+      wipCap: input.wip_cap === null ? null : optionalNumber(input, 'wip_cap'),
+      stageDirective:
+        input.stage_directive === null ? null : typeof input.stage_directive === 'string' ? input.stage_directive : undefined,
       now: optionalDate(input.now),
     });
-    return result({ supportsRelease: true, policy, release: releaseScope(controllerHome, repoId) });
+    return result({
+      supportsRelease: true,
+      supportsStage: true,
+      policy,
+      release: releaseScope(controllerHome, repoId),
+      stagePolicy: projectStagePolicy(controllerHome, repoId),
+    });
   }
 
   return result(

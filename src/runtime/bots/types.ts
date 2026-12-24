@@ -2,10 +2,21 @@ export type BotPhaseWritePolicy = 'readonly' | 'scoped' | 'open';
 
 export type BotEnforcementMode = 'off' | 'advisory' | 'strict';
 
+export type BotProjectStage = 'discovery' | 'beta_hardening' | 'release_converge' | 'maintenance';
+
+export interface BotStageTransitionSuggestion {
+  targetStage: BotProjectStage;
+  reason: string;
+}
+
 export interface BotRepoPolicy {
   repoId: string;
   enforcementMode: BotEnforcementMode;
   defaultBotId?: string;
+  stage?: BotProjectStage;
+  focusScopes?: string[];
+  wipCap?: number;
+  stageDirective?: string;
   releaseRequirementId?: string;
   releaseBugIds?: string[];
   releaseTaskIds?: string[];
@@ -252,6 +263,11 @@ export interface BotSessionDirective {
   shiftReason: BotShiftReason | null;
   nextPhaseId: string | null;
   nextPhaseTitle: string | null;
+  projectStage?: BotProjectStage;
+  focusScopes?: string[];
+  wipCap?: number;
+  stageDirective?: string;
+  stageTransitionSuggestion?: BotStageTransitionSuggestion | null;
 }
 
 export interface UpsertBotProfileInput {

@@ -1,4 +1,5 @@
 import { RELEASE_MANAGER, releaseAllows, releaseEvidence, releaseScope } from './release';
+import { projectStagePolicy } from './stage';
 import { randomUUID } from 'node:crypto';
 import { resolveBoundWorkflowSummary, type BoundWorkflowSummary } from './bound-workflow';
 export { resolveBoundWorkflowSummary, type BoundWorkflowSummary };
@@ -90,11 +91,31 @@ function resolvePhase(policy: BotCadencePolicy, index: number): { phase: BotCade
 
 export function projectDirective(home: string, bot: BotExecutionProfile, run: BotSessionRun, now: Date) {
   const directive = computeDirectiveForRun(bot, run, now);
+  if (!directive) return directive;
   const scope = releaseScope(home, run.repoId);
-  if (!directive || !scope) return directive;
+  const stagePolicy = projectStagePolicy(home, run.repoId);
+  if (!scope && !stagePolicy) return directive;
+  const stageFields = stagePolicy
+    ? {
+        projectStage: stagePolicy.stage,
+        ...(stagePolicy.focusScopes.length > 0 ? { focusScopes: stagePolicy.focusScopes } : {}),
+        ...(stagePolicy.wipCap !== undefined ? { wipCap: stagePolicy.wipCap } : {}),
+        ...(stagePolicy.stageDirective ? { stageDirective: stagePolicy.stageDirective } : {}),
+        stageTransitionSuggestion: stagePolicy.transitionSuggestion,
+      }
+    : {};
+  if (scope) {
+    const objective =
+      bot.botId === RELEASE_MANAGER && scope.mode === 'release'
+        ? scope.guidance + directive.objective
+        : stagePolicy?.guidance ?? scope.guidance;
+    return { ...directive, objective, release: scope, ...stageFields };
+  }
   const objective =
-    bot.botId === RELEASE_MANAGER && scope.mode === 'release' ? scope.guidance + directive.objective : scope.guidance;
-  return { ...directive, objective, release: scope };
+    stagePolicy!.stage === 'maintenance'
+      ? stagePolicy!.guidance
+      : `${stagePolicy!.guidance} ${directive.objective}`;
+  return { ...directive, objective, ...stageFields };
 }
 
 export function computeDirectiveForRun(
