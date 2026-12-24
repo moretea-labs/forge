@@ -65,4 +65,51 @@ final class SettingsRuntimeErrorLocalizationTests: XCTestCase {
     XCTAssertEqual(message, L10n.t("historyCleanup.scanFailed", language: .zhHans, expectedReason))
     XCTAssertFalse(message.contains("FORGE_DESKTOP_TIMEOUT"))
   }
+
+  func testCleanupErrorMessageDekernelizesSocketCodesFoundationDomainsAndBlankInput() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+
+    for raw in [
+      "connect ECONNREFUSED 127.0.0.1:4318",
+      "read ECONNRESET from local socket",
+      "request failed (ETIMEDOUT)",
+      "EADDRINUSE: address already in use :::4318",
+      "EACCES: permission denied '/tmp/internal/cleanup.json'",
+      "EPERM: operation not permitted",
+      "Error Domain=NSCocoaErrorDomain Code=260 \"The file couldn't be opened.\"",
+      "Error Domain=NSPOSIXErrorDomain Code=13 \"Permission denied\"",
+      "NSURLErrorDomain error -1004",
+      "Request failed (FORGE_DESKTOP_INTERNAL_FAKE_CODE_909)",
+      "   \n\t  ",
+    ] {
+      let msgEn = SettingsRuntimeSection.cleanupErrorMessage(
+        for: raw,
+        unavailableKey: "settings.runtime.cleanupScanUnavailable",
+        failedTemplateKey: "historyCleanup.scanFailed",
+        language: .en
+      )
+      XCTAssertEqual(
+        msgEn,
+        L10n.t("historyCleanup.scanFailed", language: .en, genericEn),
+        "Expected generic EN for: \(raw)"
+      )
+      XCTAssertFalse(msgEn.contains("Error Domain="))
+      XCTAssertFalse(msgEn.contains("ECONNREFUSED"))
+      XCTAssertFalse(msgEn.contains("127.0.0.1"))
+      XCTAssertFalse(msgEn.contains("FORGE_DESKTOP_INTERNAL_FAKE_CODE_909"))
+
+      let msgZh = SettingsRuntimeSection.cleanupErrorMessage(
+        for: raw,
+        unavailableKey: "settings.runtime.cleanupExecuteUnavailable",
+        failedTemplateKey: "settings.runtime.cleanupFailed",
+        language: .zhHans
+      )
+      XCTAssertEqual(
+        msgZh,
+        L10n.t("settings.runtime.cleanupFailed", language: .zhHans, genericZh),
+        "Expected generic ZH for: \(raw)"
+      )
+    }
+  }
 }
