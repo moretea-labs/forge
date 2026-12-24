@@ -68,4 +68,46 @@ final class NativeApiErrorLocalizerTests: XCTestCase {
     XCTAssertEqual(notice.message, L10n.t("bridge.error.category.apiProfile", language: .en))
     XCTAssertEqual(notice.diagnosticDetail, "FORGE_NATIVE_API_PROVIDER_INVALID")
   }
+
+  func testExtendedSystemTokensDekernelizeAndRespectWordBoundary() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+    for raw in [
+      "write EPIPE broken pipe",
+      "connect ENETUNREACH 192.0.2.1",
+      "socket ECONNABORTED during stream",
+      "resource temporarily unavailable (EWOULDBLOCK)",
+      "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "Error Domain=NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork error -1001",
+      "WKErrorDomain error 102",
+    ] {
+      let en = ForgeBridgeErrorLocalizer.presentableNotice(raw, language: .en)
+      let zh = ForgeBridgeErrorLocalizer.presentableNotice(raw, language: .zhHans)
+      XCTAssertEqual(en.message, genericEn, "en leaked \(raw): \(en.message)")
+      XCTAssertEqual(en.diagnosticDetail, raw)
+      XCTAssertEqual(zh.message, genericZh, "zh leaked \(raw): \(zh.message)")
+      XCTAssertEqual(zh.diagnosticDetail, raw)
+    }
+
+    let boundary = "PREPIPE check completed."
+    let contextualEn = ForgeBridgeErrorLocalizer.contextualNotice(
+      boundary,
+      fallbackKey: "bridge.error.generic",
+      language: .en
+    )
+    let contextualZh = ForgeBridgeErrorLocalizer.contextualNotice(
+      boundary,
+      fallbackKey: "bridge.error.generic",
+      language: .zhHans
+    )
+    XCTAssertEqual(contextualEn.message, genericEn)
+    XCTAssertEqual(contextualEn.diagnosticDetail, boundary)
+    XCTAssertEqual(contextualZh.message, genericZh)
+    XCTAssertEqual(contextualZh.diagnosticDetail, boundary)
+
+    let presentable = ForgeBridgeErrorLocalizer.presentableNotice(boundary, language: .en)
+    XCTAssertEqual(presentable.message, boundary)
+    XCTAssertNil(presentable.diagnosticDetail)
+  }
 }

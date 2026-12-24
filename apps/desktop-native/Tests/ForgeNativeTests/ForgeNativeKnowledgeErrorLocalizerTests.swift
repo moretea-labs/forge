@@ -76,6 +76,14 @@ final class ForgeNativeKnowledgeErrorLocalizerTests: XCTestCase {
       "EADDRINUSE: address already in use 127.0.0.1:4317",
       "SQLITE_BUSY: database is locked",
       "Error Domain=NSCocoaErrorDomain Code=260",
+      "write EPIPE broken pipe",
+      "connect ENETUNREACH 192.0.2.1",
+      "socket ECONNABORTED during knowledge sync",
+      "resource temporarily unavailable (EWOULDBLOCK)",
+      "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "Error Domain=NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork error -1001",
+      "WKErrorDomain error 102",
       "FORGE_NATIVE_BRIDGE_TIMEOUT: deadline exceeded",
     ]
     for token in bareTokens {
@@ -86,6 +94,14 @@ final class ForgeNativeKnowledgeErrorLocalizerTests: XCTestCase {
       XCTAssertEqual(zh.message, genericZh, "zh leaked \(token): \(zh.message)")
       XCTAssertEqual(zh.diagnosticDetail, token)
     }
+
+    let boundary = "PREPIPE check completed."
+    let boundaryEn = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(boundary, language: .en)
+    let boundaryZh = ForgeNativeKnowledgeErrorLocalizer.presentableNotice(boundary, language: .zhHans)
+    XCTAssertEqual(boundaryEn.message, boundary)
+    XCTAssertNil(boundaryEn.diagnosticDetail)
+    XCTAssertEqual(boundaryZh.message, boundary)
+    XCTAssertNil(boundaryZh.diagnosticDetail)
   }
 
   private func assertLocalized(

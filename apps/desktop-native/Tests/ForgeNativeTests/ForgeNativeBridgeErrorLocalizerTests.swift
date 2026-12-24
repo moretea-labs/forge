@@ -171,6 +171,14 @@ final class ForgeNativeBridgeErrorLocalizerTests: XCTestCase {
       "SQLITE_LOCKED: table is locked",
       "NSPOSIXErrorDomain Code=13",
       "NSURLErrorDomain Code=-1004",
+      "write EPIPE broken pipe",
+      "connect ENETUNREACH 192.0.2.1",
+      "socket ECONNABORTED during bridge call",
+      "resource temporarily unavailable (EWOULDBLOCK)",
+      "bind EADDRNOTAVAIL 127.0.0.1:4318",
+      "Error Domain=NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork error -1001",
+      "WKErrorDomain error 102",
     ]
     for token in bareTokens {
       let en = ForgeNativeBridgeErrorLocalizer.presentableNotice(token, language: .en)
@@ -185,6 +193,14 @@ final class ForgeNativeBridgeErrorLocalizerTests: XCTestCase {
     let passthrough = ForgeNativeBridgeErrorLocalizer.presentableNotice(friendly, language: .en)
     XCTAssertEqual(passthrough.message, friendly)
     XCTAssertNil(passthrough.diagnosticDetail)
+
+    let boundary = "PREPIPE check completed."
+    let boundaryEn = ForgeNativeBridgeErrorLocalizer.presentableNotice(boundary, language: .en)
+    let boundaryZh = ForgeNativeBridgeErrorLocalizer.presentableNotice(boundary, language: .zhHans)
+    XCTAssertEqual(boundaryEn.message, boundary)
+    XCTAssertNil(boundaryEn.diagnosticDetail)
+    XCTAssertEqual(boundaryZh.message, boundary)
+    XCTAssertNil(boundaryZh.diagnosticDetail)
   }
 
   private func assertLocalized(
