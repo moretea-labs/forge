@@ -407,7 +407,8 @@ struct KnowledgeWorkspaceView: View {
               HStack(spacing: 8) {
                 ForgeIcon(systemName: "exclamationmark.triangle", size: 11.5)
                   .foregroundStyle(theme.semantic.decision.color)
-                Text(err).font(.system(size: 11.5)).foregroundStyle(theme.ink.secondary.color).lineLimit(2)
+                Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
+                  .font(.system(size: 11.5)).foregroundStyle(theme.ink.secondary.color).lineLimit(2)
                 Spacer()
                 Button(L10n.t("botComposerRouting.close")) { knowledgeError = nil }.buttonStyle(.forgeGhost)
               }
@@ -514,7 +515,7 @@ struct KnowledgeWorkspaceView: View {
     return VStack(spacing: 12) {
       if let err = knowledgeError, !err.isEmpty {
         ForgeIcon(systemName: "exclamationmark.triangle", size: 22).foregroundStyle(theme.semantic.decision.color)
-        Text(L10n.t("knowledgeWorkspace.loadFailed", "\(err)"))
+        Text(L10n.t("knowledgeWorkspace.loadFailed", "\(ForgeBridgeErrorLocalizer.presentableNotice(err).message)"))
           .font(.system(size: 13)).foregroundStyle(theme.semantic.decision.color).multilineTextAlignment(.center).lineLimit(3)
         Button(L10n.t("task.action.retry")) { Task { await runKnowledgeSearch() } }.buttonStyle(.forgeSecondary)
       } else if hasActiveFilter {

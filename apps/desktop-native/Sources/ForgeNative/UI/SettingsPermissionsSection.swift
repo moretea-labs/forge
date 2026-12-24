@@ -134,7 +134,7 @@ struct SettingsPermissionsSection: View {
         }
 
         if let err = model.securityScanError, !err.isEmpty {
-          Text(err)
+          Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
         }

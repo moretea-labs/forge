@@ -109,7 +109,7 @@ struct SettingsLocalVaultSection: View {
     }
 
     if let err = settingsStore.localVaultError, !err.isEmpty {
-      Text(err)
+      Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
         .font(.system(size: 11.5))
         .foregroundStyle(theme.semantic.decision.color)
     }

@@ -212,7 +212,7 @@ struct SettingsRuntimeSection: View {
 
       if let cleanupError, !cleanupError.isEmpty {
         HStack(spacing: 8) {
-          Text(cleanupError)
+          Text(ForgeBridgeErrorLocalizer.presentableNotice(cleanupError).message)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
           Spacer()

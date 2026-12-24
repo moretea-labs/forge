@@ -188,7 +188,8 @@ struct WorkflowsWorkspaceView: View {
               HStack(spacing: 8) {
                 ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5).foregroundStyle(
                   theme.semantic.decision.color)
-                Text(err).font(.system(size: 12)).foregroundStyle(theme.ink.secondary.color)
+                Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
+                  .font(.system(size: 12)).foregroundStyle(theme.ink.secondary.color)
                   .lineLimit(2)
                 Spacer()
                 Button(L10n.t("task.action.retry")) { Task { await reload() } }.buttonStyle(.forgeSecondary)

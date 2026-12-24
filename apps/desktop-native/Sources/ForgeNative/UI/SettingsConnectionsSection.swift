@@ -60,7 +60,7 @@ struct SettingsConnectionsSection: View {
         }
 
         if let err = settingsStore.brokeredCredentialsError, !err.isEmpty {
-          Text(err)
+          Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
         }

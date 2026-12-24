@@ -177,7 +177,7 @@ extension ExtensionsWorkspaceView {
       } else if let err = model.pluginAuthorizationError,
         model.pluginAuthorizationRequestedPluginId == pluginId
       {
-        Text(err)
+        Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.semantic.decision.color)
       } else if let snapshot = model.pluginAuthorizationSnapshot, snapshot.pluginId == pluginId {

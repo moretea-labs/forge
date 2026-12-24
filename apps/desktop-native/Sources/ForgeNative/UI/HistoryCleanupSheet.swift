@@ -155,14 +155,9 @@ struct HistoryCleanupSheet: View {
         Spacer()
 
         Button(
-          applying ? L10n.t("historyCleanup.cleaning") : L10n.t("historyCleanup.runCleanupNow")
-        ) {
-          if requirementAction == "delete" && matchedRequirements > 0 {
-            showDeleteConfirm = true
-          } else {
-            Task { await applyCleanup() }
-          }
-        }
+          applying ? L10n.t("historyCleanup.cleaning") : L10n.t("historyCleanup.runCleanupNow"),
+          action: handlePrimaryCleanupAction
+        )
         .buttonStyle(requirementAction == "delete" ? .forgeDestructive : .forgePrimary)
         .disabled(applying || loadingPreview || !hasAnythingToClean)
       }
@@ -182,6 +177,14 @@ struct HistoryCleanupSheet: View {
       Text(
         L10n.t(
           "historyCleanup.permanentDeleteWarning", "\(matchedRequirements)", "\(olderThanDays)"))
+    }
+  }
+
+  private func handlePrimaryCleanupAction() {
+    if requirementAction == "delete" && matchedRequirements > 0 {
+      showDeleteConfirm = true
+    } else {
+      Task { await applyCleanup() }
     }
   }
 
