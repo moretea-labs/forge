@@ -99,7 +99,7 @@ struct RecordKnowledgeSheet: View {
       }
 
       if let errorMessage {
-        Text(errorMessage)
+        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorMessage).message)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.semantic.decision.color)
       }

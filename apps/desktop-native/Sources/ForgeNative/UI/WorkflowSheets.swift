@@ -33,7 +33,7 @@ struct WorkflowConfigSheet: View {
       }
 
       if let errorNotice, !errorNotice.isEmpty {
-        Text(errorNotice)
+        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorNotice).message)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.semantic.decision.color)
       }
@@ -380,7 +380,7 @@ struct InstallWorkflowPackageSheet: View {
         )
 
       if let errorMessage, !errorMessage.isEmpty {
-        Text(errorMessage)
+        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorMessage).message)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.semantic.decision.color)
       }

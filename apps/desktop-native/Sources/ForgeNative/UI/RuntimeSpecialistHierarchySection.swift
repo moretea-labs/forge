@@ -107,7 +107,7 @@ struct RuntimeSpecialistHierarchySection: View {
       }
 
       if let errorMessage = store.errorMessage {
-        Text(errorMessage)
+        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorMessage).message)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.semantic.failed.color)
       }
