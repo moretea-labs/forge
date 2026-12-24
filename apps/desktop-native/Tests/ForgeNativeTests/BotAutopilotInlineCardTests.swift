@@ -166,6 +166,59 @@ final class BotAutopilotInlineCardTests: XCTestCase {
     )
   }
 
+  @MainActor
+  func testFilterSnapshotComputesCountsAfterSearchQuery() {
+    let runningHit = RequirementDisplayItem(
+      id: "REQ-ALPHA-1",
+      record: ForgeRecord(
+        recordId: "REQ-ALPHA-1", title: "Alpha Sync", state: "open",
+        kind: .requirement, depth: 0, requirementId: "REQ-ALPHA-1", parentPlanId: nil,
+        progressSummary: "syncing"
+      ),
+      activity: nil, status: .running, childCount: 0, planCount: 0
+    )
+    let endedHit = RequirementDisplayItem(
+      id: "REQ-ALPHA-2",
+      record: ForgeRecord(
+        recordId: "REQ-ALPHA-2", title: "Alpha Export", state: "completed",
+        kind: .requirement, depth: 0, requirementId: "REQ-ALPHA-2", parentPlanId: nil,
+        progressSummary: "done"
+      ),
+      activity: nil, status: .delivered, childCount: 0, planCount: 0
+    )
+    let unrelated = RequirementDisplayItem(
+      id: "REQ-BETA-1",
+      record: ForgeRecord(
+        recordId: "REQ-BETA-1", title: "Beta Task", state: "open",
+        kind: .requirement, depth: 0, requirementId: "REQ-BETA-1", parentPlanId: nil,
+        progressSummary: "waiting"
+      ),
+      activity: nil, status: .waitingDecision, childCount: 0, planCount: 0
+    )
+
+    let snapshot = RequirementsWorkspaceView.filterSnapshot(
+      allItems: [runningHit, endedHit, unrelated],
+      statusFilter: .running,
+      query: "alpha",
+      selectedTaskId: "REQ-BETA-1"
+    )
+    XCTAssertEqual(snapshot.allScopeItems.count, 3)
+    XCTAssertEqual(snapshot.currentItems.map(\.id), ["REQ-ALPHA-1"])
+    XCTAssertEqual(snapshot.filterCounts[.all], 2)
+    XCTAssertEqual(snapshot.filterCounts[.running], 1)
+    XCTAssertEqual(snapshot.filterCounts[.ended], 1)
+    XCTAssertNil(snapshot.filterCounts[.needsMe])
+    XCTAssertEqual(snapshot.selectedItem?.id, "REQ-BETA-1")
+
+    let emptySearch = RequirementsWorkspaceView.filterSnapshot(
+      allItems: [runningHit],
+      statusFilter: .all,
+      query: "nonexistent"
+    )
+    XCTAssertEqual(emptySearch.filterCounts[.all], 0)
+    XCTAssertTrue(emptySearch.currentItems.isEmpty)
+  }
+
   func testPrioritizedPlanningRequirementIdsPlacesOpenBeforeTerminal() {
     let done = ForgeRecord(
       recordId: "req_a_done", title: "Done", state: "completed",

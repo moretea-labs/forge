@@ -83,9 +83,22 @@ extension RequirementsWorkspaceView {
     statusFilter: TaskWorkspaceFilter,
     query rawQuery: String
   ) -> TaskWorkspaceSnapshot {
-    let allItems = computeScopeItems(scope: scope)
+    Self.filterSnapshot(
+      allItems: computeScopeItems(scope: scope),
+      statusFilter: statusFilter,
+      query: rawQuery,
+      selectedTaskId: selectedTaskId
+    )
+  }
+
+  static func filterSnapshot(
+    allItems: [RequirementDisplayItem],
+    statusFilter: TaskWorkspaceFilter,
+    query rawQuery: String,
+    selectedTaskId: String? = nil
+  ) -> TaskWorkspaceSnapshot {
     let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    var counts: [TaskWorkspaceFilter: Int] = [:]
+    var counts: [TaskWorkspaceFilter: Int] = [.all: 0]
     var filtered: [RequirementDisplayItem] = []
     filtered.reserveCapacity(allItems.count)
     var selectedInFiltered: RequirementDisplayItem?
