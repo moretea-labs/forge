@@ -160,6 +160,8 @@ pub(crate) async fn create_requirement(
     if task_status.as_deref().is_some_and(|value| !matches!(value, "planned" | "active" | "waiting_for_user"))
         || priority.as_deref().is_some_and(|value| !matches!(value, "urgent" | "high" | "normal" | "low"))
         || assignee.as_ref().is_some_and(|value| value.trim().encode_utf16().count() > 160)
+        || acceptance_criteria.len() > 50
+        || acceptance_criteria.iter().any(|item| item.len() > 500)
         || dependencies.as_ref().is_some_and(|items| items.len() > 50 || items.iter().any(|id| id.len() > 160)) {
         return Err("FORGE_DESKTOP_REQUIREMENT_CREATE_METADATA_INVALID".to_string());
     }
@@ -234,6 +236,7 @@ pub(crate) async fn revise_requirement(
     if requirement_id.trim().is_empty()
         || expected_revision == 0 || title.trim().is_empty() || outcome.trim().is_empty()
         || acceptance_criteria.len() > 50
+        || acceptance_criteria.iter().any(|item| item.len() > 500)
         || state.as_deref().is_some_and(|value| !matches!(value, "open" | "completed" | "cancelled"))
         || task_status.as_deref().is_some_and(|value| !matches!(value, "planned" | "active" | "waiting_for_user" | "done" | "cancelled"))
         || priority.as_deref().is_some_and(|value| !matches!(value, "urgent" | "high" | "normal" | "low"))

@@ -34,6 +34,74 @@ fn requirement_task_create_validates_initial_metadata_before_runtime_call() {
 }
 
 #[test]
+fn requirement_create_and_revise_reject_oversized_acceptance_criteria_before_runtime_call() {
+    let too_many: Vec<String> = (1..=51).map(|i| format!("c-{i}")).collect();
+    let too_long = vec!["a".repeat(501)];
+
+    let create_many = tauri::async_runtime::block_on(create_requirement(
+        Some("repo-1".into()),
+        None,
+        "REQ-NEW".into(),
+        "Task".into(),
+        "Outcome".into(),
+        too_many.clone(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ));
+    assert_eq!(
+        create_many.unwrap_err(),
+        "FORGE_DESKTOP_REQUIREMENT_CREATE_METADATA_INVALID"
+    );
+
+    let create_long = tauri::async_runtime::block_on(create_requirement(
+        Some("repo-1".into()),
+        None,
+        "REQ-NEW".into(),
+        "Task".into(),
+        "Outcome".into(),
+        too_long.clone(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ));
+    assert_eq!(
+        create_long.unwrap_err(),
+        "FORGE_DESKTOP_REQUIREMENT_CREATE_METADATA_INVALID"
+    );
+
+    let revise_long = tauri::async_runtime::block_on(revise_requirement(
+        Some("repo-1".into()),
+        None,
+        "REQ-1".into(),
+        1,
+        "Task".into(),
+        "Outcome".into(),
+        too_long,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ));
+    assert_eq!(
+        revise_long.unwrap_err(),
+        "FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID"
+    );
+}
+
+#[test]
 fn requirement_task_edit_validates_status_priority_and_owner_before_runtime_call() {
     let run = |status: Option<&str>, priority: Option<&str>, assignee: Option<&str>| {
         tauri::async_runtime::block_on(revise_requirement(
