@@ -8,7 +8,7 @@ import {
   normalizeFocusScopes,
 } from '../../src/runtime/bots/repo-policy-helpers';
 import { applyAutoStageTransition, projectStagePolicy } from '../../src/runtime/bots/stage';
-import { openBotSession } from '../../src/runtime/bots/cadence-engine';
+import { checkpointBotSessionTurn, openBotSession } from '../../src/runtime/bots/cadence-engine';
 import { readBotSessionRun } from '../../src/runtime/bots/store';
 import { getBotRepoPolicy, setBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
 import { createRequirement, reviseRequirementSemantic } from '../../src/runtime/control-plane/persistence/requirement-store';
@@ -327,4 +327,55 @@ test('applyAutoStageTransition switches beta_hardening -> release_converge when 
   expect(readBotSessionRun(home, staleRun.runId)?.status).toBe('completed');
   // Other repo active run stays untouched.
   expect(readBotSessionRun(home, otherRepoRun.runId)?.status).toBe('active');
+});
+
+
+test('checkpointBotSessionTurn automatically transitions discovery -> beta_hardening and retires planner run', () => {
+  upsertBotProfile(home, {
+    botId: 'product-planner',
+    name: 'product-planner',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'audit', title: 'audit', objective: 'plan', writePolicy: 'readonly' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'product-dev',
+    name: 'product-dev',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'impl', title: 'impl', objective: 'impl', writePolicy: 'open' }],
+    },
+  });
+  setBotRepoPolicy(home, {
+    repoId: repoA,
+    enforcementMode: 'strict',
+    stage: 'discovery',
+    defaultBotId: 'product-planner',
+    autoTransition: true,
+  });
+  const plannerRun = openBotSession(home, {
+    botId: 'product-planner',
+    repoId: repoA,
+    runId: 'auto-stage-planner-a',
+  }).run;
+
+  createRequirement(
+    { controllerHome: home },
+    { repoId: repoA, requirementId: 'REQ-AUTO-1', title: 'Req 1', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  createRequirement(
+    { controllerHome: home },
+    { repoId: repoA, requirementId: 'REQ-AUTO-2', title: 'Req 2', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+
+  const cp = checkpointBotSessionTurn(home, {
+    runId: plannerRun.runId,
+    summary: 'Proposed 2 active requirements for next version.',
+  });
+  expect(cp.run.status).toBe('completed');
+  expect(getBotRepoPolicy(home, repoA)?.stage).toBe('beta_hardening');
+  expect(getBotRepoPolicy(home, repoA)?.defaultBotId).toBe('product-dev');
 });
