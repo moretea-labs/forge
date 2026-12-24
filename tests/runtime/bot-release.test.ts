@@ -712,13 +712,23 @@ test('exit-gate parity follow-ups: RELEASE_MANAGER openBotSession, non-manual sh
   expect(resetOpened.run.lastShiftAt).toBe(tExpired.toISOString());
   expect(resetOpened.run.blockedReason).toBeNull();
 
-  // Requirement switch in openBotSession resets phase 0, clears stale blockedReason, and updates updatedAt.
+  // Requirement switch in openBotSession resets phase 0, clears stale blockedReason/lastShiftAt/anti-spin/adaptive fields, and updates updatedAt.
   const staleSwitchRun = readBotSessionRun(home, runId)!;
   staleSwitchRun.activeRequirementId = 'REQ-OLD-OUT-OF-SCOPE';
   staleSwitchRun.activePhaseIndex = 1;
   staleSwitchRun.activePhaseId = 'implement';
   staleSwitchRun.phaseTurns = 1;
   staleSwitchRun.phaseStartedAt = t0.toISOString();
+  staleSwitchRun.lastShiftAt = t0.toISOString();
+  staleSwitchRun.consecutiveSameTargetTurns = 3;
+  staleSwitchRun.consecutiveSameFocusTurns = 3;
+  staleSwitchRun.consecutiveNoProgressTurns = 3;
+  staleSwitchRun.lastTargets = ['src/old.ts'];
+  staleSwitchRun.lastFocusTag = 'old-focus';
+  staleSwitchRun.adaptiveBonusTurns = 2;
+  staleSwitchRun.adaptiveBonusMinutes = 20;
+  staleSwitchRun.adaptivePenaltyTurns = 1;
+  staleSwitchRun.adaptiveReason = 'stale_reason';
   staleSwitchRun.blockedReason = 'turn_budget_exhausted';
   staleSwitchRun.allowedPaths = ['src/old.ts'];
   staleSwitchRun.phaseArtifacts = { implement: { changeSummary: 'old' } };
@@ -728,16 +738,28 @@ test('exit-gate parity follow-ups: RELEASE_MANAGER openBotSession, non-manual sh
     botId: 'nonmanual-shift-parity-bot',
     runId,
     requirementId: rc,
-    now: t1,
+    now: tExpired,
   });
   expect(switchedOpened.autoShifted).toBe(false);
   expect(switchedOpened.run.activeRequirementId).toBe(rc);
   expect(switchedOpened.run.activePhaseIndex).toBe(0);
   expect(switchedOpened.run.activePhaseId).toBe('audit');
   expect(switchedOpened.run.phaseTurns).toBe(0);
-  expect(switchedOpened.run.phaseStartedAt).toBe(t1.toISOString());
-  expect(switchedOpened.run.updatedAt).toBe(t1.toISOString());
+  expect(switchedOpened.run.phaseStartedAt).toBe(tExpired.toISOString());
+  expect(switchedOpened.run.lastShiftAt).toBe(tExpired.toISOString());
+  expect(switchedOpened.run.updatedAt).toBe(tExpired.toISOString());
+  expect(switchedOpened.run.consecutiveSameTargetTurns).toBe(0);
+  expect(switchedOpened.run.consecutiveSameFocusTurns).toBe(0);
+  expect(switchedOpened.run.consecutiveNoProgressTurns).toBe(0);
+  expect(switchedOpened.run.lastTargets).toEqual([]);
+  expect(switchedOpened.run.lastFocusTag).toBeNull();
+  expect(switchedOpened.run.adaptiveBonusTurns).toBe(0);
+  expect(switchedOpened.run.adaptiveBonusMinutes).toBe(0);
+  expect(switchedOpened.run.adaptivePenaltyTurns).toBe(0);
+  expect(switchedOpened.run.adaptiveReason).toBeNull();
   expect(switchedOpened.run.allowedPaths).toEqual([]);
   expect(switchedOpened.run.phaseArtifacts).toEqual({});
   expect(switchedOpened.run.blockedReason).toBeNull();
+  expect(switchedOpened.directive?.shiftRequired).toBe(false);
+  expect(switchedOpened.directive?.shiftReason).toBeNull();
 });

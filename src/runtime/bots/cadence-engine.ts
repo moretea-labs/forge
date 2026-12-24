@@ -107,6 +107,17 @@ function minutesBetween(startIso: string, now: Date): number {
   return Math.max(0, Math.floor((now.getTime() - startMs) / 60_000));
 }
 
+function resetPhaseState(run: BotSessionRun, phase: BotCadencePhase | undefined, nowIso: string): void {
+  const a = phase
+    ? computePhaseEntryAdaptiveBonus(phase, run.allowedPaths, run.cycleStats)
+    : { bonusTurns: 0, bonusMinutes: 0, reason: null };
+  run.adaptiveBonusTurns = a.bonusTurns; run.adaptiveBonusMinutes = a.bonusMinutes;
+  run.adaptivePenaltyTurns = 0; run.adaptiveReason = a.reason;
+  run.phaseStartedAt = run.lastShiftAt = run.updatedAt = nowIso;
+  run.phaseTurns = run.consecutiveSameTargetTurns = run.consecutiveSameFocusTurns = run.consecutiveNoProgressTurns = 0;
+  run.lastTargets = []; run.lastFocusTag = null; run.blockedReason = null;
+}
+
 function resolvePhase(policy: BotCadencePolicy, index: number): { phase: BotCadencePhase; index: number } {
   const safeIndex = ((index % policy.phases.length) + policy.phases.length) % policy.phases.length;
   return { phase: policy.phases[safeIndex]!, index: safeIndex };
@@ -333,12 +344,9 @@ export function openBotSession(
     !releaseAllows(controllerHome, run.repoId, run.activeRequirementId)
   ) {
     run.activeRequirementId = requestedReqId;
-    run.allowedPaths = []; run.phaseArtifacts = {};
-    run.activePhaseIndex = 0;
+    run.allowedPaths = []; run.phaseArtifacts = {}; run.activePhaseIndex = 0;
     run.activePhaseId = bot.cadencePolicy?.phases[0]?.id ?? null;
-    run.phaseStartedAt = run.updatedAt = nowIso;
-    run.phaseTurns = 0;
-    run.blockedReason = null;
+    resetPhaseState(run, bot.cadencePolicy?.phases[0], nowIso);
     writeBotSessionRun(controllerHome, run);
   }
   let autoShifted = false;
@@ -479,19 +487,7 @@ function applyPhaseTransition(
     run.allowedPaths = [];
     if (!shouldPreservePhaseArtifactsOnReset(previousPhaseId, nextPhase.id, prevWritePolicy)) run.phaseArtifacts = {};
   }
-  const entryAdaptive = computePhaseEntryAdaptiveBonus(nextPhase, run.allowedPaths, run.cycleStats);
-  run.adaptiveBonusTurns = entryAdaptive.bonusTurns;
-  run.adaptiveBonusMinutes = entryAdaptive.bonusMinutes;
-  run.adaptivePenaltyTurns = 0;
-  run.adaptiveReason = entryAdaptive.reason;
-  run.phaseStartedAt = nowIso;
-  run.lastShiftAt = nowIso;
-  run.phaseTurns = 0;
-  run.consecutiveSameTargetTurns = 0;
-  run.consecutiveSameFocusTurns = 0;
-  run.consecutiveNoProgressTurns = 0;
-  run.lastTargets = [];
-  run.lastFocusTag = null;
+  resetPhaseState(run, nextPhase, nowIso);
   run.shifts.push({
     shiftedAt: nowIso,
     fromPhaseId: previousPhaseId,
