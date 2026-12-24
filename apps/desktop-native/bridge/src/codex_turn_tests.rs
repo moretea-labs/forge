@@ -636,6 +636,11 @@ fn codex_turn_run_command_pause_terminates_child_without_poisoning_warm_pool() {
                             "observationInterrupted": true
                         }
                     })),
+                    // Read-only git_status probe run on process pause for workspace fingerprint
+                    Ok(json!({
+                        "ok": true,
+                        "result": {}
+                    })),
                 ])),
             };
             let (_tx, mut cancel) = tokio::sync::watch::channel(false);
