@@ -882,8 +882,7 @@ test('shiftBotSessionPhase rejects completed runs without mutating persisted sta
         { id: 'implement', title: 'Implement', objective: 'implement', writePolicy: 'open' },
       ],
     },
-    now: t0,
-  });
+  }, t0);
 
   const runId = openBotSession(home, {
     repoId,
