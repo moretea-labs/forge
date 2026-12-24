@@ -82,7 +82,7 @@ struct DataLoadStatusBanner: View {
       .buttonStyle(.plain)
 
       if showDiagnostics {
-        Text(rawError)
+        Text(Self.diagnosticsMessage(for: rawError))
           .font(.system(size: 11, design: .monospaced))
           .foregroundStyle(theme.ink.secondary.color)
           .textSelection(.enabled)
@@ -104,6 +104,20 @@ struct DataLoadStatusBanner: View {
       RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
         .strokeBorder(theme.semantic.decision.color.opacity(0.24), lineWidth: 1)
     )
+  }
+
+  static func diagnosticsMessage(
+    for rawError: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    let trimmed = rawError.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.range(
+      of: #"^(?:ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|EIO)(?::|\s|$)"#,
+      options: .regularExpression
+    ) != nil {
+      return L10n.t("bridge.error.generic", language: language)
+    }
+    return ForgeBridgeErrorLocalizer.presentableNotice(trimmed, language: language).message
   }
 
   private var staleExplanation: String {
