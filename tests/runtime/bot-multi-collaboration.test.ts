@@ -326,4 +326,139 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect(readBotSessionRun(h, 'run-src')?.activeRequirementId).toBe('REQ-LOCK-1');
     expect(readBotSessionRun(h, 'run-completed')).toEqual(beforeCompleted);
   });
+
+  test('handoffBotSession and spawnSpecialist enforce requirement exclusivity using existing run active phase', async () => {
+    const h = tempHome();
+    const repoId = 'repo_phase_exclusivity';
+    const twoPhaseCadence = {
+      schemaVersion: 2,
+      phases: [
+        { id: 'triage', title: 'Triage', objective: 'readonly triage', writePolicy: 'readonly' },
+        { id: 'impl', title: 'Impl', objective: 'scoped implement', writePolicy: 'scoped' },
+      ],
+    };
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-parent',
+      arguments: {
+        bot_id: 'parent-assistant',
+        name: 'Parent Assistant',
+        tier: 'assistant',
+        bound_workspace_ids: [repoId],
+        cadence_policy: twoPhaseCadence,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-source',
+      arguments: {
+        bot_id: 'source-writer',
+        name: 'Source Writer',
+        bound_workspace_ids: [repoId],
+        cadence_policy: {
+          schemaVersion: 2,
+          phases: [{ id: 'impl', title: 'Impl', objective: 'impl', writePolicy: 'scoped' }],
+        },
+      },
+    });
+
+    // Spawn specialist whose phase 0 is readonly and phase 1 is scoped, then shift it into phase 1 (scoped).
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'spawn_specialist',
+      request_id: 'spawn-spec-initial',
+      arguments: {
+        parent_bot_id: 'parent-assistant',
+        specialist_id: 'spec-two-phase',
+        run_id: 'run-spec-scoped',
+        repo_id: repoId,
+        requirement_id: 'REQ-SPEC-OWN',
+        cadence_policy: twoPhaseCadence,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_shift',
+      request_id: 'shift-spec-to-impl',
+      arguments: { run_id: 'run-spec-scoped', target_phase_id: 'impl' },
+    });
+
+    // Open an active writer holding REQ-SHARED.
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-holder',
+      arguments: {
+        bot_id: 'source-writer',
+        run_id: 'run-holder',
+        repo_id: repoId,
+        requirement_id: 'REQ-SHARED',
+        new_run: true,
+      },
+    });
+    // Open a source run holding REQ-HANDOFF.
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-handoff-src',
+      arguments: {
+        bot_id: 'source-writer',
+        run_id: 'run-handoff-src',
+        repo_id: repoId,
+        requirement_id: 'REQ-HANDOFF',
+        new_run: true,
+      },
+    });
+
+    // 1. spawnSpecialist reusing active scoped run must NOT bypass exclusivity for REQ-SHARED.
+    const spawnConflict = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'spawn_specialist',
+      request_id: 'spawn-conflict',
+      arguments: {
+        parent_bot_id: 'parent-assistant',
+        specialist_id: 'spec-two-phase',
+        run_id: 'run-spec-scoped',
+        repo_id: repoId,
+        requirement_id: 'REQ-SHARED',
+      },
+    });
+    expect(spawnConflict?.isError).toBe(true);
+    expect(JSON.stringify(spawnConflict)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
+
+    // 2. handoffBotSession into active scoped run must release sourceRun lock on REQ-HANDOFF.
+    const handoffOk = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-release-source',
+      arguments: {
+        from_run_id: 'run-handoff-src',
+        target_bot_id: 'spec-two-phase',
+        target_run_id: 'run-spec-scoped',
+        requirement_id: 'REQ-HANDOFF',
+      },
+    });
+    expect(handoffOk?.isError).not.toBe(true);
+    expect(readBotSessionRun(h, 'run-handoff-src')?.activeRequirementId).toBeNull();
+    expect(readBotSessionRun(h, 'run-spec-scoped')?.activeRequirementId).toBe('REQ-HANDOFF');
+
+    // 3. handoffBotSession into active scoped run must reject REQ-SHARED owned by another writer.
+    const handoffConflict = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-conflict-scoped',
+      arguments: {
+        from_run_id: 'run-handoff-src',
+        target_bot_id: 'spec-two-phase',
+        target_run_id: 'run-spec-scoped',
+        requirement_id: 'REQ-SHARED',
+      },
+    });
+    expect(handoffConflict?.isError).toBe(true);
+    expect(JSON.stringify(handoffConflict)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
+    expect(readBotSessionRun(h, 'run-spec-scoped')?.activeRequirementId).toBe('REQ-HANDOFF');
+  });
 });

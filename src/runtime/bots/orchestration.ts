@@ -16,6 +16,7 @@ import type {
   BotCadencePolicy,
   BotExecutionProfile,
   BotLifecycle,
+  BotPhaseWritePolicy,
   BotRepoPolicy,
   BotSessionDirective,
   BotSessionRun,
@@ -50,6 +51,16 @@ function normalizeArtifacts(raw: Record<string, string> | undefined): Record<str
     if (count >= 32) break;
   }
   return out;
+}
+
+function resolveActiveWritePolicy(
+  cadencePolicy: BotCadencePolicy | undefined,
+  activePhaseIndex?: number,
+): BotPhaseWritePolicy {
+  const phases = cadencePolicy?.phases ?? [];
+  if (phases.length === 0) return 'open';
+  const index = typeof activePhaseIndex === 'number' ? activePhaseIndex : 0;
+  return (phases[index] ?? phases[0])?.writePolicy ?? 'open';
 }
 
 export function spawnSpecialist(
@@ -94,7 +105,15 @@ export function spawnSpecialist(
   let reusedSpecialist = false;
   const effectiveRepoId = input.repoId?.trim() || specialist?.defaultRepoId || parent.defaultRepoId;
   const effectiveCadence = input.cadencePolicy ?? specialist?.cadencePolicy;
-  const incomingWritePolicy = effectiveCadence?.phases?.[0]?.writePolicy ?? 'open';
+  const existingRun = input.runId ? readBotSessionRun(controllerHome, assertValidRunId(input.runId)) : null;
+  const useExistingRunPhase =
+    Boolean(existingRun && existingRun.status === 'active' && existingRun.botId === specialistId);
+  const incomingWritePolicy = resolveActiveWritePolicy(
+    useExistingRunPhase && specialist && specialist.lifecycle !== 'archived'
+      ? specialist.cadencePolicy
+      : effectiveCadence,
+    useExistingRunPhase ? existingRun?.activePhaseIndex : 0,
+  );
 
   if (requirementId && !releaseAllows(controllerHome, effectiveRepoId, requirementId))
     throw new Error('BOT_RELEASE_OUT_OF_SCOPE');
@@ -293,10 +312,10 @@ export function handoffBotSession(
   const allowedPaths = normalizeTargets(
     input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
   );
-  const targetFirstWritePolicy = targetBot.cadencePolicy?.phases[0]?.writePolicy ?? 'open';
+  let existingTargetRun: BotSessionRun | null = null;
   if (input.targetRunId) {
     const explicitTargetRunId = assertValidRunId(input.targetRunId);
-    const existingTargetRun = readBotSessionRun(controllerHome, explicitTargetRunId);
+    existingTargetRun = readBotSessionRun(controllerHome, explicitTargetRunId);
     if (existingTargetRun) {
       if (sourceRun.repoId && existingTargetRun.repoId !== sourceRun.repoId) {
         throw new Error('BOT_RUN_REPO_MISMATCH');
@@ -309,17 +328,21 @@ export function handoffBotSession(
       }
     }
   }
+  const targetWritePolicy = resolveActiveWritePolicy(
+    targetBot.cadencePolicy,
+    existingTargetRun?.status === 'active' ? existingTargetRun.activePhaseIndex : 0,
+  );
   assertRequirementExclusive(controllerHome, {
     repoId: sourceRun.repoId,
     requirementId,
     excludeRunIds: [sourceRun.runId, ...(input.targetRunId ? [input.targetRunId] : [])],
-    incomingWritePolicy: targetFirstWritePolicy,
+    incomingWritePolicy: targetWritePolicy,
     forceTakeover: input.forceTakeover,
     staleAfterMinutes: input.staleAfterMinutes,
     now,
   });
 
-  if (targetFirstWritePolicy !== 'readonly' && sourceRun.activeRequirementId === requirementId) {
+  if (targetWritePolicy !== 'readonly' && sourceRun.activeRequirementId === requirementId) {
     sourceRun.activeRequirementId = null;
     sourceRun.updatedAt = nowIso;
     writeBotSessionRun(controllerHome, sourceRun);
