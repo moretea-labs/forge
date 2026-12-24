@@ -109,7 +109,7 @@ pub(super) async fn create(args: &Value) -> Result<Value, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if assignee.len() > 160 {
+        if assignee.encode_utf16().count() > 160 {
             return Err("FORGE_DESKTOP_REQUIREMENT_CREATE_METADATA_INVALID".into());
         }
         action_args["requirement_assignee"] = json!(assignee);
@@ -209,26 +209,40 @@ pub(super) async fn revise(args: &Value) -> Result<Value, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if assignee.len() > 160 {
+        if assignee.encode_utf16().count() > 160 {
             return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
         }
         action_args["requirement_assignee"] = json!(assignee);
     }
-    if let Some(evidence) = args.get("acceptedEvidenceRefs").and_then(Value::as_array) {
-        let refs: Vec<String> = evidence
+    if let Some(evidence_value) = args.get("acceptedEvidenceRefs").filter(|v| !v.is_null()) {
+        let refs: Vec<String> = evidence_value
+            .as_array()
+            .filter(|items| {
+                items.len() <= 100
+                    && items
+                        .iter()
+                        .all(|item| item.as_str().is_some_and(|text| text.len() <= 512))
+            })
+            .ok_or("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID")?
             .iter()
             .filter_map(Value::as_str)
             .map(str::to_owned)
-            .take(100)
             .collect();
         action_args["requirement_accepted_evidence_refs"] = json!(refs);
     }
-    if let Some(remaining) = args.get("remainingWork").and_then(Value::as_array) {
-        let items: Vec<String> = remaining
+    if let Some(remaining_value) = args.get("remainingWork").filter(|v| !v.is_null()) {
+        let items: Vec<String> = remaining_value
+            .as_array()
+            .filter(|items| {
+                items.len() <= 50
+                    && items
+                        .iter()
+                        .all(|item| item.as_str().is_some_and(|text| text.len() <= 500))
+            })
+            .ok_or("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID")?
             .iter()
             .filter_map(Value::as_str)
             .map(str::to_owned)
-            .take(50)
             .collect();
         action_args["requirement_remaining_work"] = json!(items);
     }

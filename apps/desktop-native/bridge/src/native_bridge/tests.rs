@@ -102,6 +102,61 @@ fn requirement_create_and_revise_reject_oversized_acceptance_criteria_before_run
 }
 
 #[test]
+fn global_requirement_revise_rejects_oversized_evidence_and_remaining_work_instead_of_truncating() {
+    let base = |extra: serde_json::Value| {
+        let mut obj = serde_json::json!({
+            "requirementId": "REQ-GLOBAL-1",
+            "expectedRevision": 1,
+            "title": "Global Task",
+            "outcome": "Outcome",
+            "acceptanceCriteria": ["ok"],
+        });
+        if let (Some(map), Some(extra_map)) = (obj.as_object_mut(), extra.as_object()) {
+            for (k, v) in extra_map {
+                map.insert(k.clone(), v.clone());
+            }
+        }
+        obj
+    };
+
+    let too_many_refs: Vec<String> = (1..=101).map(|i| format!("ref-{i}")).collect();
+    assert_eq!(
+        tauri::async_runtime::block_on(super::global_activity::revise(&base(
+            serde_json::json!({ "acceptedEvidenceRefs": too_many_refs })
+        )))
+        .unwrap_err(),
+        "FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID"
+    );
+
+    let too_long_ref = vec!["r".repeat(513)];
+    assert_eq!(
+        tauri::async_runtime::block_on(super::global_activity::revise(&base(
+            serde_json::json!({ "acceptedEvidenceRefs": too_long_ref })
+        )))
+        .unwrap_err(),
+        "FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID"
+    );
+
+    let too_many_remaining: Vec<String> = (1..=51).map(|i| format!("rem-{i}")).collect();
+    assert_eq!(
+        tauri::async_runtime::block_on(super::global_activity::revise(&base(
+            serde_json::json!({ "remainingWork": too_many_remaining })
+        )))
+        .unwrap_err(),
+        "FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID"
+    );
+
+    let too_long_remaining = vec!["w".repeat(501)];
+    assert_eq!(
+        tauri::async_runtime::block_on(super::global_activity::revise(&base(
+            serde_json::json!({ "remainingWork": too_long_remaining })
+        )))
+        .unwrap_err(),
+        "FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID"
+    );
+}
+
+#[test]
 fn requirement_task_edit_validates_status_priority_and_owner_before_runtime_call() {
     let run = |status: Option<&str>, priority: Option<&str>, assignee: Option<&str>| {
         tauri::async_runtime::block_on(revise_requirement(
