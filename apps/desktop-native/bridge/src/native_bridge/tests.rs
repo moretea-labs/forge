@@ -1352,3 +1352,34 @@ fn local_security_scan_detects_folder_open_and_suspicious_hooks_with_exceptions(
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn parse_checkpoint_plan_ids_fails_closed_on_oversized_or_invalid_entries() {
+    assert_eq!(parse_checkpoint_plan_ids(&json!({})).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": [] })).unwrap(),
+        Vec::<String>::new()
+    );
+    let ok_ids: Vec<String> = (0..64).map(|i| format!("plan-{i}")).collect();
+    assert_eq!(
+        parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": ok_ids })).unwrap().len(),
+        64
+    );
+    let too_many: Vec<String> = (0..65).map(|i| format!("plan-{i}")).collect();
+    assert_eq!(
+        parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": too_many })).unwrap_err(),
+        "FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID"
+    );
+    assert_eq!(
+        parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": ["plan-1", 42] })).unwrap_err(),
+        "FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID"
+    );
+    assert_eq!(
+        parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": ["plan-1", ""] })).unwrap_err(),
+        "FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID"
+    );
+    assert_eq!(
+        parse_checkpoint_plan_ids(&json!({ "checkpointPlanIds": "plan-1" })).unwrap_err(),
+        "FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID"
+    );
+}

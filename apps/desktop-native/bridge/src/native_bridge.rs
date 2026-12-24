@@ -84,6 +84,28 @@ fn optional_strings(
     }
 }
 
+fn parse_checkpoint_plan_ids(arguments: &Value) -> Result<Vec<String>, String> {
+    match arguments.get("checkpointPlanIds") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(values)) => {
+            if values.len() > 64 {
+                return Err("FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID".to_string());
+            }
+            values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|entry| !entry.is_empty())
+                        .map(str::to_owned)
+                        .ok_or_else(|| "FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID".to_string())
+                })
+                .collect()
+        }
+        Some(_) => Err("FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID".to_string()),
+    }
+}
+
 fn runtime_cleanup_arguments(arguments: &Value, apply: bool) -> Result<Value, String> {
     let repo_id = required_bounded(arguments, "repoId", 256)?;
     let min_age_minutes = arguments
@@ -514,17 +536,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                 args.get("maxTotalTokens").and_then(Value::as_u64),
                 args.get("maxTurns").and_then(Value::as_u64),
                 args.get("maxToolCalls").and_then(Value::as_u64),
-                args.get("checkpointPlanIds")
-                    .and_then(Value::as_array)
-                    .map(|values| {
-                        values
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .take(64)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                parse_checkpoint_plan_ids(args)?,
                 args.get("approvedCheckpointRunId")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
