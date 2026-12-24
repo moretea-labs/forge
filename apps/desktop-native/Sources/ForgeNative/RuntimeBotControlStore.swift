@@ -450,9 +450,9 @@ final class RuntimeBotControlStore: ObservableObject {
       case .invalidSpecialistId:
         return L10n.t("settings.specialists.error.invalidId")
       case .remote(let message):
-        return message
+        return ForgeBridgeErrorLocalizer.presentableNotice(message).message
       }
     }
-    return error.localizedDescription
+    return ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
   }
 }

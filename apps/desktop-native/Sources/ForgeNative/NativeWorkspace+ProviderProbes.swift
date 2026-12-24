@@ -136,7 +136,7 @@ extension NativeWorkspace {
       codexChatgptStatus = Self.parseCodexChatgptStatus(raw)
       return nil
     } catch {
-      return error.localizedDescription
+      return ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 

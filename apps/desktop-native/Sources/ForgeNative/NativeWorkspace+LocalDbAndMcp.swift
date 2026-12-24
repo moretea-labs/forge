@@ -32,8 +32,8 @@ extension NativeWorkspace {
         tunnelRunning: raw["tunnelRunning"] as? Bool ?? false
       )
     } catch {
-      let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-      runtimeStore.mcpServiceError = raw.isEmpty ? L10n.t("settings.runtime.mcp.loadFailed") : raw
+      let localized = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      runtimeStore.mcpServiceError = localized.isEmpty ? L10n.t("settings.runtime.mcp.loadFailed") : localized
     }
   }
 
@@ -58,8 +58,8 @@ extension NativeWorkspace {
         tunnelRunning: raw["tunnelRunning"] as? Bool ?? false
       )
     } catch {
-      let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-      runtimeStore.mcpServiceError = raw.isEmpty ? L10n.t("settings.runtime.mcp.toggleFailed") : raw
+      let localized = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      runtimeStore.mcpServiceError = localized.isEmpty ? L10n.t("settings.runtime.mcp.toggleFailed") : localized
     }
   }
 }

@@ -131,7 +131,7 @@ extension GitContextStore {
       agentChanges = changes
     } catch {
       guard isCurrent(requestGeneration, targetRepoId, targetCheckoutId) else { return }
-      onError(error.localizedDescription)
+      onError(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
@@ -173,7 +173,7 @@ extension GitContextStore {
       return changes
     } catch {
       guard isCurrent(requestGeneration, targetRepoId, targetCheckoutId) else { return nil }
-      onError(error.localizedDescription)
+      onError(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
       return nil
     }
   }
@@ -221,7 +221,7 @@ extension GitContextStore {
     } catch {
       guard isCurrent(requestGeneration, targetRepoId, targetCheckoutId) else { return false }
       changesLoading = false
-      onError(error.localizedDescription)
+      onError(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
       await onRefresh()
       return false
     }
@@ -273,7 +273,7 @@ extension GitContextStore {
     } catch {
       guard isCurrent(requestGeneration, targetRepoId, targetCheckoutId) else { return false }
       changesLoading = false
-      onError(error.localizedDescription)
+      onError(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
       await onRefresh(changes.staged)
       return false
     }
