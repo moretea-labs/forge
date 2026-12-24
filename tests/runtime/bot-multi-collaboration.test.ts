@@ -11,6 +11,7 @@ import {
   readBotSessionRun,
   writeBotSessionRun,
 } from '../../src/runtime/bots';
+import { createRequirement } from '../../src/runtime/control-plane/persistence/requirement-store';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -674,5 +675,113 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect(conflict?.isError).toBe(true);
     expect(JSON.stringify(conflict)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
     expect(readBotSessionRun(h, 'run-src-lock')?.activeRequirementId).toBe('REQ-NON-COMPLETED-LOCK');
+  });
+
+  test('handoffBotSession clears sourceRun lock when resumed readonly target resets to writable phase 0', async () => {
+    const h = tempHome();
+    const repoId = 'repo_handoff_reset_policy';
+    const writeFirstCadence = {
+      schemaVersion: 2,
+      phases: [
+        { id: 'impl', title: 'Impl', objective: 'scoped implement', writePolicy: 'scoped' },
+        { id: 'review', title: 'Review', objective: 'readonly review', writePolicy: 'readonly' },
+      ],
+    };
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-src-reset',
+      arguments: {
+        bot_id: 'src-reset-writer',
+        name: 'Source Reset Writer',
+        bound_workspace_ids: [repoId],
+        cadence_policy: writeFirstCadence,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-tgt-reset',
+      arguments: {
+        bot_id: 'tgt-reset-writer',
+        name: 'Target Reset Writer',
+        bound_workspace_ids: [repoId],
+        cadence_policy: writeFirstCadence,
+      },
+    });
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-src-reset',
+      arguments: {
+        bot_id: 'src-reset-writer',
+        run_id: 'run-src-reset',
+        repo_id: repoId,
+        requirement_id: 'REQ-RESET-OWNERSHIP',
+        new_run: true,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-tgt-reset',
+      arguments: {
+        bot_id: 'tgt-reset-writer',
+        run_id: 'run-tgt-reset',
+        repo_id: repoId,
+        requirement_id: 'REQ-OLD-TARGET',
+        new_run: true,
+      },
+    });
+    // Move target run into readonly phase 1 before handoff.
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_shift',
+      request_id: 'shift-tgt-review',
+      arguments: { run_id: 'run-tgt-reset', target_phase_id: 'review' },
+    });
+
+    // Create REQ-RESET-OWNERSHIP and activate release policy so resuming the
+    // readonly target (currently on REQ-OLD-TARGET) triggers reset to writable phase 0.
+    createRequirement(
+      { controllerHome: h },
+      {
+        repoId,
+        requirementId: 'REQ-RESET-OWNERSHIP',
+        title: 'REQ-RESET-OWNERSHIP',
+        status: 'active',
+        outcomeStatement: 'verify handoff lock release after reset',
+        acceptanceCriteria: ['release source lock'],
+      },
+    );
+    const policyRes = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'set_repo_policy',
+      request_id: 'set-policy-reset-ownership',
+      arguments: {
+        repo_id: repoId,
+        enforcement_mode: 'advisory',
+        release_requirement_id: 'REQ-RESET-OWNERSHIP',
+      },
+    });
+    expect(policyRes?.isError).not.toBe(true);
+
+    const handoffRes = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-reset-to-impl',
+      arguments: {
+        from_run_id: 'run-src-reset',
+        target_bot_id: 'tgt-reset-writer',
+        target_run_id: 'run-tgt-reset',
+      },
+    });
+    expect(handoffRes?.isError).not.toBe(true);
+    expect(readBotSessionRun(h, 'run-tgt-reset')?.activePhaseId).toBe('impl');
+    expect(readBotSessionRun(h, 'run-tgt-reset')?.activeRequirementId).toBe('REQ-RESET-OWNERSHIP');
+    // Must release sourceRun lock because opened target run is now in writable phase 0.
+    expect(readBotSessionRun(h, 'run-src-reset')?.activeRequirementId).toBeNull();
   });
 });

@@ -377,7 +377,11 @@ export function handoffBotSession(
     now,
   });
 
-  if (targetWritePolicy !== 'readonly' && sourceRun.activeRequirementId === requirementId) {
+  const effectiveTargetWritePolicy = resolveActiveWritePolicy(
+    targetBot.cadencePolicy,
+    opened.run.activePhaseIndex,
+  );
+  if (effectiveTargetWritePolicy !== 'readonly' && sourceRun.activeRequirementId === requirementId) {
     sourceRun.activeRequirementId = null;
     sourceRun.updatedAt = nowIso;
     writeBotSessionRun(controllerHome, sourceRun);
