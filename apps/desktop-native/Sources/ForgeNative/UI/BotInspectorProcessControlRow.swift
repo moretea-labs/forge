@@ -44,7 +44,11 @@ struct BotInspectorProcessControlRow: View {
       }
 
       if let message = statusMessage, !message.isEmpty {
-        Text(message)
+        Text(
+          statusIsError
+            ? ForgeBridgeErrorLocalizer.presentableNotice(message).message
+            : message
+        )
           .font(.system(size: 10.5))
           .foregroundStyle(statusIsError ? theme.semantic.decision.color : theme.ink.secondary.color)
           .lineLimit(2)

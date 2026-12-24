@@ -370,7 +370,10 @@ extension NativeWorkspace {
           }
           return L10n.t("botSystemCard.loginStatusUnconfirmed")
         } catch {
-          return L10n.t("botSystemCard.loginFailed", "\(error.localizedDescription)")
+          return L10n.t(
+            "botSystemCard.loginFailed",
+            ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          )
         }
       },
       onTestProvider: { providerId in
@@ -383,7 +386,10 @@ extension NativeWorkspace {
           ModelStabilityRouter.shared.recordSuccess(providerId: providerId)
           return nil
         } catch {
-          return L10n.t("botSystemCard.probeFailed", "\(error.localizedDescription)")
+          return L10n.t(
+            "botSystemCard.probeFailed",
+            ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          )
         }
       },
       onOpenSettingsModels: {

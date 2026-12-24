@@ -150,7 +150,11 @@ struct BotInlineModelSwitcherBody: View {
           modelOptionsList(now: Date())
         }
         if let notice = routeTestNotice {
-          Text(notice.text)
+          Text(
+            notice.isError
+              ? ForgeBridgeErrorLocalizer.presentableNotice(notice.text).message
+              : notice.text
+          )
             .font(.system(size: 11.5))
             .foregroundStyle(
               notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)

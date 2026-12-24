@@ -74,7 +74,11 @@ struct ProjectCheckoutPolicyStrip: View {
       }
 
       if let note = statusNote, !note.isEmpty {
-        Text(note)
+        Text(
+          statusIsError
+            ? ForgeBridgeErrorLocalizer.presentableNotice(note).message
+            : note
+        )
           .font(.system(size: 11))
           .foregroundStyle(statusIsError ? theme.semantic.decision.color : theme.ink.tertiary.color)
           .lineLimit(2)

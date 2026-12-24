@@ -213,7 +213,10 @@ struct SubsystemDirectWorkspaceView: View {
         )
         statusText = (raw["bundleDir"] as? String).map { L10n.t("subsystem.workspace.blueprintExportedPath", "\($0)") } ?? L10n.t("subsystem.workspace.blueprintExported")
       } catch {
-        statusText = L10n.t("extensionsHub.action.exportBlueprintFailed", "\(error.localizedDescription)")
+        statusText = L10n.t(
+          "extensionsHub.action.exportBlueprintFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
       }
     }
   }

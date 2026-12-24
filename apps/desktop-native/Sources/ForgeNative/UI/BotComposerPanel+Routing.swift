@@ -319,7 +319,10 @@ extension BotComposerPanel {
                 ? L10n.t("settings.models.fetchModelsEmpty")
                 : L10n.t("settings.models.fetchModelsSuccess", fetched.count)
             } catch {
-              routingFetchNotice.wrappedValue = L10n.t("settings.models.fetchModelsFailed", error.localizedDescription)
+              routingFetchNotice.wrappedValue = L10n.t(
+                "settings.models.fetchModelsFailed",
+                ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+              )
             }
             fetchingRoutingModels.wrappedValue = false
           }
