@@ -67,12 +67,7 @@ extension NativeWorkspace {
             continue
           }
           let payload = dictionary["data"] as? [String: Any] ?? dictionary
-          if let message = payload["error"] as? String, !message.isEmpty {
-            failed.append((requirementId, message))
-            continue
-          }
-          if let error = payload["error"] as? [String: Any] {
-            let message = error["message"] as? String ?? error["code"] as? String ?? L10n.t("workspace.autopilotLoading.readFailed")
+          if let message = Self.autopilotStatusPayloadError(payload["error"]) {
             failed.append((requirementId, message))
             continue
           }
@@ -200,5 +195,34 @@ extension NativeWorkspace {
         : ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
+  }
+
+  nonisolated static func autopilotStatusPayloadError(
+    _ raw: Any?,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String? {
+    let fallbackKey = "workspace.autopilotLoading.readFailed"
+    if let message = raw as? String {
+      let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return nil }
+      return ForgeBridgeErrorLocalizer.contextualNotice(
+        trimmed,
+        fallbackKey: fallbackKey,
+        language: language
+      ).message
+    }
+    if let error = raw as? [String: Any] {
+      let candidate = (error["message"] as? String ?? error["code"] as? String ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !candidate.isEmpty else {
+        return L10n.t(fallbackKey, language: language)
+      }
+      return ForgeBridgeErrorLocalizer.contextualNotice(
+        candidate,
+        fallbackKey: fallbackKey,
+        language: language
+      ).message
+    }
+    return nil
   }
 }
