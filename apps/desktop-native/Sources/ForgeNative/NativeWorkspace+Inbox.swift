@@ -163,6 +163,22 @@ extension NativeWorkspace {
     return true
   }
 
+  nonisolated static func userRequestResolutionFailureMessage(
+    _ raw: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let genericBridge = L10n.t("bridge.error.generic", language: language)
+    let notice = ForgeBridgeErrorLocalizer.presentableNotice(trimmed, language: language)
+    if notice.diagnosticDetail != nil,
+      !notice.message.isEmpty,
+      notice.message != genericBridge
+    {
+      return L10n.t("workspace.inbox.resultUnconfirmed", language: language, notice.message)
+    }
+    return L10n.t("workspace.inbox.resultUnconfirmedGeneric", language: language)
+  }
+
   @discardableResult
   func resolveUserRequest(
     _ request: UserRequestDetail, decision: String, dismiss: Bool = false,
@@ -243,13 +259,7 @@ extension NativeWorkspace {
       }
       // Submission may have been accepted before transport failed.
       // Keep the draft and ask for a read-only refresh, never resubmit.
-      if let localized = ForgeBridgeErrorLocalizer.localizeWithDiagnostics(
-        error.localizedDescription
-      ) {
-        userRequestsError = L10n.t("workspace.inbox.resultUnconfirmed", localized.message)
-      } else {
-        userRequestsError = L10n.t("workspace.inbox.resultUnconfirmedGeneric")
-      }
+      userRequestsError = Self.userRequestResolutionFailureMessage(error.localizedDescription)
       return false
     }
   }

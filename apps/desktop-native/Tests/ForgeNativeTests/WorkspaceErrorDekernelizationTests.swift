@@ -289,4 +289,58 @@ final class WorkspaceErrorDekernelizationTests: XCTestCase {
       XCTAssertNil(notice.diagnosticDetail)
     }
   }
+
+  func testUserRequestResolutionFailureMessageDekernelizesAndUnwrapsBridgeCodes() {
+    let genericEn = L10n.t("workspace.inbox.resultUnconfirmedGeneric", language: .en)
+    let genericZh = L10n.t("workspace.inbox.resultUnconfirmedGeneric", language: .zhHans)
+
+    // Wrapped structured bridge error codes still surface their localized message
+    // instead of losing specificity through localizeWithDiagnostics.
+    let wrappedBridgeEn = NativeWorkspace.userRequestResolutionFailureMessage(
+      "Request failed (FORGE_DESKTOP_API_HTTP_503)",
+      language: .en
+    )
+    let directBridgeEn = NativeWorkspace.userRequestResolutionFailureMessage(
+      "FORGE_DESKTOP_API_HTTP_503",
+      language: .en
+    )
+    XCTAssertEqual(wrappedBridgeEn, directBridgeEn)
+    XCTAssertNotEqual(wrappedBridgeEn, genericEn)
+    XCTAssertFalse(wrappedBridgeEn.contains("FORGE_DESKTOP_"))
+
+    let wrappedBridgeZh = NativeWorkspace.userRequestResolutionFailureMessage(
+      "请求失败（FORGE_DESKTOP_API_HTTP_503）",
+      language: .zhHans
+    )
+    let directBridgeZh = NativeWorkspace.userRequestResolutionFailureMessage(
+      "FORGE_DESKTOP_API_HTTP_503",
+      language: .zhHans
+    )
+    XCTAssertEqual(wrappedBridgeZh, directBridgeZh)
+    XCTAssertNotEqual(wrappedBridgeZh, genericZh)
+    XCTAssertFalse(wrappedBridgeZh.contains("FORGE_DESKTOP_"))
+
+    // Raw kernel/POSIX/SQLite/Apple-domain tokens fall back cleanly to generic unconfirmed copy.
+    for rawSample in [
+      "EPIPE: broken pipe",
+      "SQLITE_BUSY: database is locked",
+      "Error Domain=NSCocoaErrorDomain Code=513",
+      "Error Domain=WKErrorDomain Code=1",
+    ] {
+      XCTAssertEqual(
+        NativeWorkspace.userRequestResolutionFailureMessage(rawSample, language: .en),
+        genericEn
+      )
+      XCTAssertEqual(
+        NativeWorkspace.userRequestResolutionFailureMessage(rawSample, language: .zhHans),
+        genericZh
+      )
+    }
+
+    // Plain unknown errors keep the safe generic unconfirmed fallback.
+    XCTAssertEqual(
+      NativeWorkspace.userRequestResolutionFailureMessage("socket closed unexpectedly", language: .en),
+      genericEn
+    )
+  }
 }
