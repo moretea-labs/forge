@@ -316,7 +316,10 @@ extension NativeWorkspace {
     return L10n.t("workspace.turn.incompleteReplyAppend", "\(partial)", "\(failure)")
   }
 
-  nonisolated static func readableModelFailureReason(_ raw: String) -> String? {
+  nonisolated static func readableModelFailureReason(
+    _ raw: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     if trimmed.hasPrefix("FORGE_DESKTOP_API_HTTP_") {
@@ -327,31 +330,31 @@ extension NativeWorkspace {
     }
     switch trimmed {
     case "FORGE_DESKTOP_API_STREAM_INTERRUPTED":
-      return L10n.t("workspace.turn.reason.streamInterrupted")
+      return L10n.t("workspace.turn.reason.streamInterrupted", language: language)
     case "FORGE_DESKTOP_API_STREAM_INCOMPLETE":
-      return L10n.t("workspace.turn.reason.streamIncomplete")
+      return L10n.t("workspace.turn.reason.streamIncomplete", language: language)
     case "FORGE_DESKTOP_API_REQUEST_FAILED":
-      return L10n.t("workspace.turn.reason.requestFailed")
+      return L10n.t("workspace.turn.reason.requestFailed", language: language)
     case "FORGE_DESKTOP_API_STREAM_UNSUPPORTED":
-      return L10n.t("workspace.turn.reason.streamUnsupported")
+      return L10n.t("workspace.turn.reason.streamUnsupported", language: language)
     case "FORGE_DESKTOP_API_STREAM_PROVIDER_ERROR":
-      return L10n.t("workspace.turn.reason.streamProviderError")
+      return L10n.t("workspace.turn.reason.streamProviderError", language: language)
     case "FORGE_DESKTOP_API_RESPONSE_MISSING":
-      return L10n.t("workspace.turn.reason.responseMissing")
+      return L10n.t("workspace.turn.reason.responseMissing", language: language)
     case "FORGE_DESKTOP_API_RESPONSE_INVALID":
-      return L10n.t("workspace.turn.reason.responseInvalid")
+      return L10n.t("workspace.turn.reason.responseInvalid", language: language)
     case "FORGE_DESKTOP_API_TOOL_CALL_ID_INVALID":
-      return L10n.t("workspace.turn.reason.toolCallIdInvalid")
+      return L10n.t("workspace.turn.reason.toolCallIdInvalid", language: language)
     case "FORGE_DESKTOP_API_TOOL_ARGUMENTS_INVALID":
-      return L10n.t("workspace.turn.reason.toolArgumentsInvalid")
+      return L10n.t("workspace.turn.reason.toolArgumentsInvalid", language: language)
     case "FORGE_DESKTOP_API_TOOL_NOT_AUTHORIZED":
-      return L10n.t("workspace.turn.reason.toolNotAuthorized")
+      return L10n.t("workspace.turn.reason.toolNotAuthorized", language: language)
     case "FORGE_DESKTOP_API_TOOL_BUDGET_EXCEEDED":
-      return L10n.t("workspace.turn.reason.toolBudgetExceeded")
+      return L10n.t("workspace.turn.reason.toolBudgetExceeded", language: language)
     case "FORGE_DESKTOP_CODEX_DISCONNECTED":
-      return L10n.t("workspace.turn.reason.codexDisconnected")
+      return L10n.t("workspace.turn.reason.codexDisconnected", language: language)
     default:
-      if let localized = ForgeBridgeErrorLocalizer.localize(trimmed) {
+      if let localized = ForgeBridgeErrorLocalizer.localize(trimmed, language: language) {
         return localized
       }
       return nil
@@ -364,21 +367,23 @@ extension NativeWorkspace {
     language: ForgeAppLanguage = L10n.currentLanguage
   ) -> (message: String, effectReviewRequired: Bool) {
     if raw == "FORGE_DESKTOP_API_TURN_CANCELLED" {
-      return (L10n.t("workspace.turn.requestCancelled"), false)
+      return (L10n.t("workspace.turn.requestCancelled", language: language), false)
     }
     let cancelledAfterTool = "FORGE_DESKTOP_API_TURN_CANCELLED_AFTER_TOOL:"
     if raw.hasPrefix(cancelledAfterTool) {
       let requestId =
         String(raw.dropFirst(cancelledAfterTool.count)).split(separator: ":", maxSplits: 1).first
         .map(String.init) ?? "unknown"
-      return (L10n.t("workspace.turn.cancelledAfterWrite", "\(requestId)"), true)
+      return (L10n.t("workspace.turn.cancelledAfterWrite", language: language, "\(requestId)"), true)
     }
     let failedAfterTool = "FORGE_DESKTOP_API_TURN_FAILED_AFTER_TOOL:"
     if raw.hasPrefix(failedAfterTool) {
       let parts = String(raw.dropFirst(failedAfterTool.count)).split(separator: ":", maxSplits: 1)
       let requestId = parts.first.map(String.init) ?? "unknown"
-      let base = L10n.t("workspace.turn.incompleteAfterWrite", "\(requestId)")
-      if parts.count > 1, let reason = Self.readableModelFailureReason(String(parts[1])) {
+      let base = L10n.t("workspace.turn.incompleteAfterWrite", language: language, "\(requestId)")
+      if parts.count > 1,
+        let reason = Self.readableModelFailureReason(String(parts[1]), language: language)
+      {
         return ("\(base)（\(reason)）", true)
       }
       return (base, true)
@@ -388,57 +393,77 @@ extension NativeWorkspace {
       let requestId =
         String(raw.dropFirst(reconciliation.count)).split(separator: ":", maxSplits: 1).first.map(
           String.init) ?? "unknown"
-      return (L10n.t("workspace.turn.writeNeedsVerification", "\(requestId)"), true)
+      return (
+        L10n.t("workspace.turn.writeNeedsVerification", language: language, "\(requestId)"), true
+      )
     }
-    let tool = toolName.map { "「\($0)」" } ?? L10n.t("workspace.turn.localTools")
+    let tool = toolName.map { "「\($0)」" } ?? L10n.t("workspace.turn.localTools", language: language)
     switch raw {
     case "FORGE_DESKTOP_LOCAL_TOOL_TIMEOUT":
-      return (L10n.t("workspace.turn.readOnlyTimeout", "\(tool)"), false)
+      return (L10n.t("workspace.turn.readOnlyTimeout", language: language, "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN":
-      return (L10n.t("workspace.turn.resultUnconfirmedNoRetry", "\(tool)"), false)
+      return (
+        L10n.t("workspace.turn.resultUnconfirmedNoRetry", language: language, "\(tool)"), false
+      )
     case "FORGE_DESKTOP_LOCAL_TOOL_DELIVERY_UNKNOWN":
-      return (L10n.t("workspace.turn.deliveryStatusUnknown", "\(tool)"), false)
+      return (L10n.t("workspace.turn.deliveryStatusUnknown", language: language, "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RESULT_INVALID":
-      return (L10n.t("workspace.turn.unparseableResult", "\(tool)"), false)
+      return (L10n.t("workspace.turn.unparseableResult", language: language, "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RESULT_TOO_LARGE":
-      return (L10n.t("workspace.turn.responseExceededLimit", "\(tool)"), false)
+      return (L10n.t("workspace.turn.responseExceededLimit", language: language, "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RUNNER_FAILED":
-      return (L10n.t("workspace.turn.localRunnerExited", "\(tool)"), false)
+      return (L10n.t("workspace.turn.localRunnerExited", language: language, "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE":
-      return (L10n.t("workspace.turn.localRunnerUnavailable"), false)
+      return (L10n.t("workspace.turn.localRunnerUnavailable", language: language), false)
     case "FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED":
-      return (L10n.t("workspace.turn.chatgptLoginMissing"), false)
+      return (L10n.t("workspace.turn.chatgptLoginMissing", language: language), false)
     case "FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING":
-      return (L10n.t("workspace.turn.codexExecutableNotFound"), false)
+      return (L10n.t("workspace.turn.codexExecutableNotFound", language: language), false)
     case "FORGE_DESKTOP_CODEX_DISCONNECTED":
-      return (L10n.t("workspace.turn.codexServerDisconnected"), false)
+      return (L10n.t("workspace.turn.codexServerDisconnected", language: language), false)
     default:
+      let sanitizeTurnErrorReason: (String) -> String = { text in
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(text, language: language)
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let systemLeakTokens = [
+          "ENOENT", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND",
+          "EHOSTUNREACH", "EADDRINUSE", "EACCES", "EPERM", "ENOSPC", "EROFS",
+          "ENOTDIR", "EISDIR", "EBUSY", "EMFILE", "SQLITE_",
+          "Error Domain=", "NSCocoaErrorDomain", "NSPOSIXErrorDomain", "NSURLErrorDomain",
+        ]
+        if notice.message.isEmpty
+          || (notice.diagnosticDetail == nil
+            && systemLeakTokens.contains(where: { trimmedText.contains($0) }))
+        {
+          return L10n.t("bridge.error.generic", language: language)
+        }
+        return notice.message
+      }
       let usagePrefix = "FORGE_DESKTOP_CODEX_USAGE_LIMIT_EXCEEDED:"
       if raw.hasPrefix(usagePrefix) {
         let detail = String(raw.dropFirst(usagePrefix.count))
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-        let localizedDetail = ForgeBridgeErrorLocalizer.presentableNotice(
-          detail, language: language
-        ).message
-        let reason = localizedDetail.isEmpty
-          ? L10n.t("bridge.error.generic", language: language)
-          : localizedDetail
-        return (L10n.t("workspace.turn.codexUsageLimitExceeded", language: language, reason), false)
+        return (
+          L10n.t(
+            "workspace.turn.codexUsageLimitExceeded",
+            language: language,
+            sanitizeTurnErrorReason(detail)
+          ),
+          false
+        )
       }
       let turnFailedPrefix = "FORGE_DESKTOP_CODEX_TURN_FAILED:"
       if raw.hasPrefix(turnFailedPrefix) {
         let detail = String(raw.dropFirst(turnFailedPrefix.count))
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-        let localizedDetail = ForgeBridgeErrorLocalizer.presentableNotice(
-          detail, language: language
-        ).message
-        let reason = localizedDetail.isEmpty
-          ? L10n.t("bridge.error.generic", language: language)
-          : localizedDetail
-        return (L10n.t("workspace.turn.codexTurnFailed", language: language, reason), true)
+        return (
+          L10n.t(
+            "workspace.turn.codexTurnFailed",
+            language: language,
+            sanitizeTurnErrorReason(detail)
+          ),
+          true
+        )
       }
-      let notice = ForgeBridgeErrorLocalizer.presentableNotice(raw, language: language)
-      return (notice.message, true)
+      return (sanitizeTurnErrorReason(raw), true)
     }
   }
 
