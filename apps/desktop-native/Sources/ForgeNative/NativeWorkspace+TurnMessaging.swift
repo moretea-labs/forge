@@ -354,8 +354,9 @@ extension NativeWorkspace {
     case "FORGE_DESKTOP_CODEX_DISCONNECTED":
       return L10n.t("workspace.turn.reason.codexDisconnected", language: language)
     default:
-      if let localized = ForgeBridgeErrorLocalizer.localize(trimmed, language: language) {
-        return localized
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(trimmed, language: language)
+      if notice.diagnosticDetail != nil, !notice.message.isEmpty {
+        return notice.message
       }
       return nil
     }

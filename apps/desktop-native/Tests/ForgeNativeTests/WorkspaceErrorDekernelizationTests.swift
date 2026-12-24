@@ -343,4 +343,70 @@ final class WorkspaceErrorDekernelizationTests: XCTestCase {
       genericEn
     )
   }
+
+  func testReadableModelFailureReasonDekernelizesAndUnwrapsBridgeCodes() {
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+
+    // Wrapped structured bridge codes still resolve to their specific localized message.
+    let wrappedEn = NativeWorkspace.readableModelFailureReason(
+      "Request failed (FORGE_DESKTOP_TIMEOUT)",
+      language: .en
+    )
+    let directEn = NativeWorkspace.readableModelFailureReason(
+      "FORGE_DESKTOP_TIMEOUT",
+      language: .en
+    )
+    XCTAssertEqual(wrappedEn, directEn)
+    XCTAssertNotNil(wrappedEn)
+    XCTAssertFalse(wrappedEn?.contains("FORGE_DESKTOP_") ?? true)
+
+    let wrappedZh = NativeWorkspace.readableModelFailureReason(
+      "请求失败（FORGE_DESKTOP_TIMEOUT）",
+      language: .zhHans
+    )
+    let directZh = NativeWorkspace.readableModelFailureReason(
+      "FORGE_DESKTOP_TIMEOUT",
+      language: .zhHans
+    )
+    XCTAssertEqual(wrappedZh, directZh)
+    XCTAssertNotNil(wrappedZh)
+    XCTAssertFalse(wrappedZh?.contains("FORGE_DESKTOP_") ?? true)
+
+    // Raw kernel/POSIX/SQLite/Apple-domain tokens are sanitized to the generic localized copy.
+    for rawSample in [
+      "EPIPE: broken pipe",
+      "SQLITE_BUSY: database is locked",
+      "Error Domain=NSCocoaErrorDomain Code=513",
+      "Error Domain=WKErrorDomain Code=1",
+    ] {
+      XCTAssertEqual(
+        NativeWorkspace.readableModelFailureReason(rawSample, language: .en),
+        genericEn
+      )
+      XCTAssertEqual(
+        NativeWorkspace.readableModelFailureReason(rawSample, language: .zhHans),
+        genericZh
+      )
+    }
+
+    // Plain unknown non-diagnostic strings still return nil.
+    XCTAssertNil(
+      NativeWorkspace.readableModelFailureReason("some unrecognized plain text", language: .en)
+    )
+    XCTAssertNil(
+      NativeWorkspace.readableModelFailureReason("   ", language: .en)
+    )
+
+    // Integration through agentTurnFailure for FORGE_DESKTOP_API_TURN_FAILED_AFTER_TOOL.
+    let afterToolWrapped = NativeWorkspace.agentTurnFailure(
+      "FORGE_DESKTOP_API_TURN_FAILED_AFTER_TOOL:req-1:Request failed (FORGE_DESKTOP_TIMEOUT)",
+      language: .en
+    )
+    XCTAssertTrue(afterToolWrapped.effectReviewRequired)
+    XCTAssertFalse(afterToolWrapped.message.contains("FORGE_DESKTOP_"))
+    if let reason = directEn {
+      XCTAssertTrue(afterToolWrapped.message.contains(reason))
+    }
+  }
 }
