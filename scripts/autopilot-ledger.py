@@ -2,17 +2,18 @@
 from __future__ import annotations
 """Forge Autopilot Unified Ledger & Login-Health Synchronizer.
 
-Atomically maintains 5 operational ledgers under ~/.forge/controller/ledger/:
-  - portfolio-ledger.json : 4-product repo stage, active/planned requirements, git HEAD, ASC version/state
+Atomically maintains operational ledgers under ~/.forge/controller/ledger/:
+  - portfolio-ledger.json : 4-product repo stage, active/planned reqs, git HEAD, live ASC snapshot
   - release-ledger.json   : candidate commits, release stages, submit policy, verification evidence
-  - growth-ledger.json    : marketing queue (synced from marketing/drafts/status.json) + 48h stale alerts + READY_FOR_SALE launch triggers
+  - growth-ledger.json    : marketing queue + 48h stale drafts + 24h/72h metric check queue + READY_FOR_SALE triggers + aso-growth-ops totals
   - feedback-inbox.json   : deduplicated App Store reviews & social feedback for product-planner
-  - login-health.json     : managed Forge credential grants + browser channel session readiness (zero plaintext secrets)
+  - login-health.json     : managed Forge credential grants + Greyson Chrome session attachment state (zero plaintext secrets)
 """
 import datetime
 import json
 import os
 import pathlib
+import sqlite3
 import subprocess
 import tempfile
 
@@ -20,31 +21,32 @@ HOME = pathlib.Path.home() / ".forge" / "controller"
 LEDGER_DIR = HOME / "ledger"
 BOTS_DIR = HOME / "bots"
 MARKETING_STATUS = HOME / "marketing" / "drafts" / "status.json"
+ASO_DB = HOME / "extensions" / "subsystems" / "aso-growth-ops" / "data.sqlite"
 
 CORE_PRODUCTS = [
     {
         "productId": "avela",
-        "name": "Avela (药准时)",
+        "name": "Avela (一服药 / 药准时)",
         "repoId": "repo_21712be862868339083670ec",
         "siteRepoId": "repo_20505fc7f4e54c82a801e4d0",
         "ascAppId": "6775778505",
-        "bundleId": "com.moretea.avela",
+        "bundleId": "com.greyson.yaozhunshi",
     },
     {
         "productId": "tempovela",
         "name": "TempoVela (PulseMetronomeApp)",
         "repoId": "repo_local_c091b50567ea4c50b1d65303cc2aa38c",
         "siteRepoId": "repo_9be290a87b845c3ab86e7664",
-        "ascAppId": "6744105514",
-        "bundleId": "org.moretea.PulseMetronome",
+        "ascAppId": "6831952477",
+        "bundleId": "com.greyson.PulseMetronome",
     },
     {
         "productId": "leafspan",
         "name": "Leafspan (personal-knowledge-system)",
         "repoId": "repo_local_d21a4228986b4b4397a1eda5af099a5d",
         "siteRepoId": "repo_9be290a87b845c3ab86e7664",
-        "ascAppId": "6744757715",
-        "bundleId": "org.moretea.leafspan",
+        "ascAppId": "6831932674",
+        "bundleId": "com.moretea.pks.notes",
     },
     {
         "productId": "shenbaobao",
@@ -124,13 +126,47 @@ def git_info(repo_path: str | None) -> dict:
         return {"head": None, "branch": None, "dirtyCount": None}
 
 
+def load_aso_metrics() -> dict:
+    if not ASO_DB.exists():
+        return {"available": False}
+    try:
+        conn = sqlite3.connect(str(ASO_DB))
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        ledger = cur.execute(
+            "SELECT SUM(clicks) AS clicks, SUM(comments) AS comments, SUM(codes_sent) AS codes_sent, SUM(redemptions) AS redemptions FROM promo_ledger"
+        ).fetchone()
+        ranks_cnt = cur.execute("SELECT COUNT(*) FROM aso_keyword_ranks").fetchone()[0]
+        lessons_cnt = cur.execute("SELECT COUNT(*) FROM marketing_lessons").fetchone()[0]
+        codes_avail = cur.execute("SELECT COUNT(*) FROM offer_codes WHERE status='available'").fetchone()[0]
+        codes_issued = cur.execute("SELECT COUNT(*) FROM offer_codes WHERE status='issued'").fetchone()[0]
+        conn.close()
+        return {
+            "available": True,
+            "clicks": ledger["clicks"] or 0,
+            "comments": ledger["comments"] or 0,
+            "codesSent": ledger["codes_sent"] or 0,
+            "redemptions": ledger["redemptions"] or 0,
+            "keywordRankRecords": ranks_cnt,
+            "marketingLessons": lessons_cnt,
+            "offerCodesAvailable": codes_avail,
+            "offerCodesIssued": codes_issued,
+        }
+    except Exception as exc:
+        return {"available": False, "error": str(exc)}
+
+
 def main():
     now = utc_now()
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
     LEDGER_DIR.mkdir(parents=True, exist_ok=True)
 
     profiles_store = read_json(HOME / "config" / "bots" / "profiles.json", {})
     repo_policies = profiles_store.get("repoPolicies", {}) if isinstance(profiles_store, dict) else {}
     repo_paths = load_repo_paths()
+
+    asc_snap_file = read_json(LEDGER_DIR / "asc-snapshot.json", {"products": {}})
+    asc_snap_map = asc_snap_file.get("products", {}) if isinstance(asc_snap_file, dict) else {}
 
     runs_dir = BOTS_DIR / "runs"
     active_runs_by_repo = {}
@@ -155,11 +191,13 @@ def main():
     launch_sprint_queue = []
 
     for prod in CORE_PRODUCTS:
+        pid = prod["productId"]
         rid = prod["repoId"]
         pol = repo_policies.get(rid, {})
         ginfo = git_info(repo_paths.get(rid))
-        prev = prev_by_id.get(prod["productId"], {})
-        asc_snapshot = prev.get("ascSnapshot") or {
+        prev = prev_by_id.get(pid, {})
+        live_snap = asc_snap_map.get(pid)
+        asc_snapshot = live_snap or prev.get("ascSnapshot") or {
             "latestVersion": None,
             "state": "UNPROBED_SYNC_VIA_ASC_PLUGIN",
             "reviewCount": None,
@@ -182,7 +220,7 @@ def main():
 
         if pol.get("releaseRequirementId") or entry["stage"] == "release_converge":
             release_entries.append({
-                "productId": prod["productId"],
+                "productId": pid,
                 "repoId": rid,
                 "releaseRequirementId": pol.get("releaseRequirementId"),
                 "releaseTaskIds": pol.get("releaseTaskIds", []),
@@ -196,7 +234,7 @@ def main():
 
         if asc_snapshot.get("state") == "READY_FOR_SALE" and not asc_snapshot.get("launchPromoted"):
             launch_sprint_queue.append({
-                "productId": prod["productId"],
+                "productId": pid,
                 "version": asc_snapshot.get("latestVersion"),
                 "reason": "ASC READY_FOR_SALE detected without launch promo",
             })
@@ -226,8 +264,9 @@ def main():
             existing = merged_items.get(it["id"], {})
             merged_items[it["id"]] = {**existing, **it}
 
-    now_dt = datetime.datetime.now(datetime.timezone.utc)
     stale_drafts = []
+    metrics_due_24h = []
+    metrics_due_72h = []
     for it in merged_items.values():
         if it.get("status") == "draft" and it.get("createdAt"):
             try:
@@ -237,6 +276,17 @@ def main():
                     stale_drafts.append({"id": it["id"], "product": it.get("product"), "channel": it.get("channel"), "ageHours": round(age_hours, 1)})
             except Exception:
                 pass
+        if it.get("postedAt") and it.get("status") in ("posted", "published", "live"):
+            try:
+                posted_dt = datetime.datetime.fromisoformat(it["postedAt"].replace("Z", "+00:00"))
+                age_hours = (now_dt - posted_dt).total_seconds() / 3600.0
+                metrics = it.get("metrics") or {}
+                if age_hours >= 24.0 and not metrics.get("snapshot24hAt"):
+                    metrics_due_24h.append({"id": it["id"], "product": it.get("product"), "channel": it.get("channel"), "ageHours": round(age_hours, 1)})
+                if age_hours >= 72.0 and not metrics.get("snapshot72hAt"):
+                    metrics_due_72h.append({"id": it["id"], "product": it.get("product"), "channel": it.get("channel"), "ageHours": round(age_hours, 1)})
+            except Exception:
+                pass
 
     growth_ledger = {
         "schemaVersion": 1,
@@ -244,6 +294,9 @@ def main():
         "publishPolicy": "tiered_auto_publish_with_safety_guardrails",
         "launchSprintQueue": launch_sprint_queue,
         "staleDraftsOver48h": stale_drafts,
+        "metricsDue24h": metrics_due_24h,
+        "metricsDue72h": metrics_due_72h,
+        "asoOpsSummary": load_aso_metrics(),
         "items": sorted(merged_items.values(), key=lambda x: x.get("createdAt", ""), reverse=True),
     }
     atomic_write_json(LEDGER_DIR / "growth-ledger.json", growth_ledger)
@@ -257,25 +310,27 @@ def main():
     prev_feedback["updatedAt"] = now
     atomic_write_json(LEDGER_DIR / "feedback-inbox.json", prev_feedback)
 
+    # Preserve session attachment fields & defaultPromotionBrowser in login-health.json
     prev_login = read_json(LEDGER_DIR / "login-health.json", {})
     prev_channels = {c.get("channel"): c for c in prev_login.get("channels", []) if isinstance(c, dict)}
     channel_states = []
     for ch in GROWTH_CHANNELS:
         prev_c = prev_channels.get(ch["channel"], {})
-        default_status = "disabled_by_policy" if ch["channel"] == "v2ex" else (
-            "vault_and_api_ready" if ch["channel"] == "app_store_connect" else prev_c.get("status", "needs_browser_session_probe")
-        )
-        channel_states.append({
-            **ch,
-            "status": default_status,
-            "lastVerifiedAt": prev_c.get("lastVerifiedAt"),
-            "blocker": prev_c.get("blocker"),
-        })
+        merged_ch = {**prev_c, **ch}
+        if ch["channel"] == "v2ex":
+            merged_ch["status"] = "disabled_by_policy"
+        elif ch["channel"] == "app_store_connect":
+            merged_ch["status"] = "vault_and_api_ready"
+        else:
+            merged_ch["status"] = prev_c.get("status", "needs_browser_session_probe")
+        merged_ch["lastVerifiedAt"] = prev_c.get("lastVerifiedAt")
+        merged_ch["blocker"] = prev_c.get("blocker")
+        channel_states.append(merged_ch)
     login_health = {
+        **prev_login,
         "schemaVersion": 1,
         "updatedAt": now,
-        "chromeProfile": "Greyson (Default)",
-        "secretStorage": "forge_local_vault + browser_password_manager (zero plaintext in ledger)",
+        "chromeProfile": prev_login.get("chromeProfile", "Greyson (Default)"),
         "channels": channel_states,
     }
     atomic_write_json(LEDGER_DIR / "login-health.json", login_health)
@@ -283,17 +338,14 @@ def main():
     print(json.dumps({
         "ok": True,
         "updatedAt": now,
-        "ledgers": [
-            str(LEDGER_DIR / "portfolio-ledger.json"),
-            str(LEDGER_DIR / "release-ledger.json"),
-            str(LEDGER_DIR / "growth-ledger.json"),
-            str(LEDGER_DIR / "feedback-inbox.json"),
-            str(LEDGER_DIR / "login-health.json"),
-        ],
         "productCount": len(portfolio_products),
         "activeReleaseCount": len(release_entries),
+        "launchSprintCount": len(launch_sprint_queue),
         "growthItemCount": len(growth_ledger["items"]),
         "staleDraftCount": len(stale_drafts),
+        "metricsDue24h": len(metrics_due_24h),
+        "metricsDue72h": len(metrics_due_72h),
+        "asoOpsSummary": growth_ledger["asoOpsSummary"],
     }, ensure_ascii=False, indent=2))
 
 

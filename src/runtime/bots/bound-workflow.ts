@@ -17,8 +17,18 @@ export function resolveBoundWorkflowSummary(
 ): BoundWorkflowSummary | null {
   if (!workflowId) return null;
   const scope = { kind: 'controller' } as const;
-  const entry = getWorkflowCatalogEntry(controllerHome, scope, workflowId);
   const registry = readWorkflowRegistryEntry(controllerHome, scope, workflowId);
+  let entry: ReturnType<typeof getWorkflowCatalogEntry>;
+  try {
+    entry = getWorkflowCatalogEntry(controllerHome, scope, workflowId);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOENT') {
+      entry = undefined;
+    } else {
+      throw err;
+    }
+  }
   if (!entry) {
     return {
       workflowId,

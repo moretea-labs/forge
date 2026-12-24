@@ -170,3 +170,79 @@ test('reconcile_stage auto-transitions discovery -> beta_hardening and supports 
   });
   expect((relRec.structuredContent as { release?: { guidance?: string } })?.release?.guidance).toContain('自动上传 TestFlight 并提交 App Store 审核');
 });
+
+test('reconcile_stage auto-transitions maintenance -> discovery and clears release lock', () => {
+  upsertBotProfile(home, {
+    botId: 'product-planner',
+    name: 'product-planner',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'audit', title: 'audit', objective: 'plan', writePolicy: 'readonly' }],
+    },
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-M1', title: 'Release M1', status: 'active', outcomeStatement: 'ship', acceptanceCriteria: ['ok'] },
+  );
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    default_bot_id: 'planner',
+    release_requirement_id: 'REQ-M1',
+    auto_transition: true,
+  });
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-M1', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['device:ok'],
+  });
+
+  const rec = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(rec.structuredContent).toMatchObject({
+    transition: { transitioned: true, fromStage: 'maintenance', toStage: 'discovery' },
+    policy: { stage: 'discovery', defaultBotId: 'product-planner' },
+    handoff: { handedOff: false, reason: 'not_release_mode' },
+  });
+  expect(getBotRepoPolicy(home, repoId)?.releaseRequirementId).toBeUndefined();
+});
+
+test('reconcile_stage does not hand off unrelated active requirement artifacts to release-manager', () => {
+  upsertBotProfile(home, {
+    botId: 'product-dev',
+    name: 'product-dev',
+    tier: 'specialist',
+    parentBotId: 'planner',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'core_implementation', title: 'impl', objective: 'impl', writePolicy: 'open' }],
+    },
+  });
+  for (const id of ['REQ-TARGET', 'REQ-OTHER']) {
+    createRequirement(
+      { controllerHome: home },
+      { repoId, requirementId: id, title: id, status: 'active', outcomeStatement: 'ship', acceptanceCriteria: ['ok'] },
+    );
+  }
+  const unrelatedRun = openBotSession(home, { botId: 'product-dev', repoId, requirementId: 'REQ-OTHER' });
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    release_requirement_id: 'REQ-TARGET',
+  });
+
+  const rec = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(rec.structuredContent).toMatchObject({
+    handoff: { handedOff: true, reason: 'opened_fresh' },
+  });
+  expect((rec.structuredContent as { handoff?: { fromRunId?: string } })?.handoff?.fromRunId).toBeUndefined();
+
+  // Subsequent reconcile returns already_active without duplicating release-manager runs.
+  const second = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(second.structuredContent).toMatchObject({
+    handoff: { handedOff: false, reason: 'already_active' },
+  });
+  // Unrelated run stays attached to its own requirement.
+  expect(unrelatedRun.run.activeRequirementId).toBe('REQ-OTHER');
+});

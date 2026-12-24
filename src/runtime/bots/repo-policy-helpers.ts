@@ -98,7 +98,12 @@ export function mergeRepoPolicyFields(existing: BotRepoPolicy | undefined, input
   else if (input.focusScopes !== undefined) nextFocusScopes = normalizeFocusScopes(input.focusScopes);
 
   let nextWipCap: number | undefined =
-    typeof existing?.wipCap === 'number' && Number.isInteger(existing.wipCap) ? existing.wipCap : undefined;
+    typeof existing?.wipCap === 'number' &&
+    Number.isInteger(existing.wipCap) &&
+    existing.wipCap >= 1 &&
+    existing.wipCap <= 50
+      ? existing.wipCap
+      : undefined;
   if (input.wipCap === null) nextWipCap = undefined;
   else if (input.wipCap !== undefined) {
     if (!Number.isInteger(input.wipCap) || input.wipCap < 1 || input.wipCap > 50) {

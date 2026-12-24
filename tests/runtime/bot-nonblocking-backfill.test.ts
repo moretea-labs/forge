@@ -204,4 +204,86 @@ describe('bot non-blocking readonly backfill', () => {
     expect(res.spawned).toHaveLength(0);
     expect(res.skippedReason).toBe('no_assistant_parent');
   });
+
+  it('sanitizes non-finite and out-of-range maxParallelBackfills instead of silently returning empty spawned', () => {
+    const home = makeControllerHome();
+    const repoId = 'repo_backfill_4';
+    const now = new Date('2026-12-21T09:15:00Z');
+
+    upsertBotProfile(
+      home,
+      {
+        botId: 'assistant-sanitize',
+        name: 'Sanitize Assistant',
+        tier: 'assistant',
+        defaultRepoId: repoId,
+        cadencePolicy: {
+          schemaVersion: 2,
+          phases: [
+            {
+              id: 'implement',
+              title: 'Implement',
+              objective: 'Ship slice',
+              writePolicy: 'scoped',
+              maxTurns: 2,
+            },
+          ],
+        },
+      },
+      now,
+    );
+
+    const run = openBotSession(home, {
+      botId: 'assistant-sanitize',
+      repoId,
+      requirementId: 'req_nan',
+      newRun: true,
+      now,
+    }).run;
+    run.blockedReason = 'turn_budget_exhausted';
+    writeBotSessionRun(home, run);
+
+    const nanRes = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      maxParallelBackfills: Number.NaN,
+      now,
+    });
+    expect(nanRes.spawned).toHaveLength(1);
+    expect(nanRes.activeReadonlyBackfillCount).toBe(1);
+    expect(nanRes.skippedReason).toBeUndefined();
+
+    // Subsequent call with Infinity falls back to 1 and reports at_backfill_capacity
+    // once a second blocked run is present.
+    const run2 = openBotSession(home, {
+      botId: 'assistant-sanitize',
+      repoId,
+      requirementId: 'req_inf',
+      newRun: true,
+      now,
+    }).run;
+    run2.blockedReason = 'time_budget_exhausted';
+    writeBotSessionRun(home, run2);
+
+    const infRes = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      maxParallelBackfills: Number.POSITIVE_INFINITY,
+      now,
+    });
+    expect(infRes.spawned).toHaveLength(0);
+    expect(infRes.skippedReason).toBe('at_backfill_capacity');
+
+    // Out-of-range high value clamps to 4 and spawns the remaining candidate.
+    const clampedHigh = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      maxParallelBackfills: 99,
+      now,
+    });
+    expect(clampedHigh.spawned).toHaveLength(1);
+    expect(clampedHigh.activeReadonlyBackfillCount).toBe(2);
+  });
+
+  it('throws BOT_BACKFILL_REPO_ID_REQUIRED when repoId is blank', () => {
+    const home = makeControllerHome();
+    expect(() => listBlockedRunsNeedingReadonlyBackfill(home, '   ')).toThrow('BOT_BACKFILL_REPO_ID_REQUIRED');
+  });
 });

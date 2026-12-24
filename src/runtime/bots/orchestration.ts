@@ -444,7 +444,11 @@ export function reconcileReleaseManagerHandoff(
         run.botId !== RELEASE_MANAGER &&
         run.activeRequirementId &&
         scope.targets.includes(run.activeRequirementId),
-    ) ?? activeRuns.find((run) => run.botId === 'product-dev' || run.botId === 'feature-builder');
+    ) ??
+    activeRuns.find(
+      (run) =>
+        (run.botId === 'product-dev' || run.botId === 'feature-builder') && !run.activeRequirementId,
+    );
 
   if (sourceRun) {
     const res = handoffBotSession(controllerHome, {

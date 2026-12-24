@@ -186,7 +186,11 @@ export function ensureReadonlyBackfillForBlockedRuns(
   },
 ): ReadonlyBackfillResult {
   const now = input.now ?? new Date();
-  const maxParallel = Math.max(1, Math.min(4, Math.trunc(input.maxParallelBackfills ?? 1)));
+  const rawMaxParallel = input.maxParallelBackfills;
+  const maxParallel =
+    typeof rawMaxParallel === 'number' && Number.isFinite(rawMaxParallel)
+      ? Math.max(1, Math.min(4, Math.trunc(rawMaxParallel)))
+      : 1;
   const plan = listBlockedRunsNeedingReadonlyBackfill(controllerHome, input.repoId, now);
 
   if (plan.candidates.length === 0) {
