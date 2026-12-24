@@ -100,7 +100,9 @@ extension NativeWorkspace {
             contextGeneration: contextGeneration
           )
         else { return }
-        batchTransportErrors.append(error.localizedDescription)
+        batchTransportErrors.append(
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
       }
     }
 
@@ -195,7 +197,7 @@ extension NativeWorkspace {
           "\(requirementId)",
           ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
         )
-        : error.localizedDescription
+        : ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
   }

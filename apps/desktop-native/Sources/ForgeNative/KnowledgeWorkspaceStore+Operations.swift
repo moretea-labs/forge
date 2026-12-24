@@ -166,7 +166,7 @@ extension KnowledgeWorkspaceStore {
     } catch {
       guard isCurrent(requestGeneration, targetQuery) else { return }
       result = nil
-      onError(error.localizedDescription)
+      onError(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
@@ -218,7 +218,7 @@ extension KnowledgeWorkspaceStore {
       onError(nil)
     } catch {
       guard searchRequestGeneration == requestGeneration else { return }
-      onError(error.localizedDescription)
+      onError(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 

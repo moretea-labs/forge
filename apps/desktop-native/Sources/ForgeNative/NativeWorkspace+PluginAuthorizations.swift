@@ -23,7 +23,7 @@ extension NativeWorkspace {
       agentExtensionsError = nil
     } catch {
       guard extensionsStore.agentExtensionsGeneration == gen else { return }
-      agentExtensionsError = error.localizedDescription
+      agentExtensionsError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 
@@ -50,7 +50,7 @@ extension NativeWorkspace {
       toolSurfaceError = nil
     } catch {
       guard extensionsStore.toolSurfaceGeneration == gen else { return }
-      toolSurfaceError = error.localizedDescription
+      toolSurfaceError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 
@@ -173,7 +173,9 @@ extension NativeWorkspace {
         pluginAuthorizationRequestedPluginId == pluginId
       else { return }
       guard let snapshot = Self.pluginAuthorizationSnapshot(value, pluginId: pluginId) else {
-        pluginAuthorizationError = "PLUGIN_AUTHORIZATION_RESPONSE_INVALID"
+        pluginAuthorizationError = ForgeBridgeErrorLocalizer.presentableNotice(
+          "PLUGIN_AUTHORIZATION_RESPONSE_INVALID"
+        ).message
         return
       }
       pluginAuthorizationSnapshot = snapshot
@@ -182,7 +184,7 @@ extension NativeWorkspace {
       guard extensionsStore.pluginAuthorizationGeneration == gen,
         pluginAuthorizationRequestedPluginId == pluginId
       else { return }
-      pluginAuthorizationError = error.localizedDescription
+      pluginAuthorizationError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 

@@ -59,7 +59,7 @@ extension NativeWorkspace {
       await openRecord(record.id)
       return id
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return nil
     }
   }

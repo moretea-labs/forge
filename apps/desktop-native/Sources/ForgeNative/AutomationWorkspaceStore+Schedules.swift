@@ -144,7 +144,7 @@ extension AutomationWorkspaceStore {
     } catch {
       guard isCurrent(requestGeneration, repoId) else { return }
       schedules = []
-      schedulesError = error.localizedDescription
+      schedulesError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 

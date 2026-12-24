@@ -173,7 +173,7 @@ extension NativeWorkspace {
     } catch is CancellationError {
       // Preserve last good snapshot on cancellation.
     } catch {
-      globalActivityError = error.localizedDescription
+      globalActivityError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 
@@ -217,7 +217,7 @@ extension NativeWorkspace {
     } catch is CancellationError {
       // Ignore cancellation.
     } catch {
-      globalActivityError = error.localizedDescription
+      globalActivityError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 
@@ -231,7 +231,7 @@ extension NativeWorkspace {
       globalActivityStore.archivedCount += 1
       return true
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
   }
@@ -243,7 +243,7 @@ extension NativeWorkspace {
       globalActivityStore.archivedCount = max(0, globalActivityStore.archivedCount - 1)
       return true
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
   }
@@ -255,7 +255,7 @@ extension NativeWorkspace {
       globalActivityStore.totalCount = max(0, globalActivityStore.totalCount - 1)
       return true
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
   }
@@ -355,7 +355,7 @@ extension NativeWorkspace {
       return true
     } catch {
       if selectedThreadId == originThread, projectContextGeneration == originGeneration {
-        self.error = error.localizedDescription
+        self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       }
       return false
     }
@@ -396,7 +396,7 @@ extension NativeWorkspace {
       await loadGlobalActivity()
       return id
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return nil
     }
   }

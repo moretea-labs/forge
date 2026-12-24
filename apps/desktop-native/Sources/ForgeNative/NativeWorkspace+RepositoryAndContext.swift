@@ -196,7 +196,7 @@ extension NativeWorkspace {
             generation: requestGeneration, sourceThreadId: sourceThreadId
           )
         else { return }
-        self.error = error.localizedDescription
+        self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       }
     }
   }
@@ -244,8 +244,8 @@ extension NativeWorkspace {
       projectRegistrationError = nil
       return true
     } catch {
-      self.error = error.localizedDescription
-      self.projectRegistrationError = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      self.projectRegistrationError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
   }

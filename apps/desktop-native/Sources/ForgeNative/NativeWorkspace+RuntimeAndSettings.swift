@@ -201,7 +201,7 @@ extension NativeWorkspace {
       let value = try await ForgeBridge.request("verify_recovery_runtime")
       runtimeDiagnostics = Self.runtimeDiagnosticsDetail(value)
       error = nil
-    } catch { self.error = error.localizedDescription }
+    } catch { self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message }
   }
 
   func configureInitialControllerConnection(_ controller: String) async {
@@ -221,7 +221,7 @@ extension NativeWorkspace {
       }
       connectionStatus = parsed
       error = nil
-    } catch { self.error = error.localizedDescription }
+    } catch { self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message }
   }
 
   func repairControllerConnection() async {
@@ -235,7 +235,7 @@ extension NativeWorkspace {
       }
       connectionStatus = parsed
       error = nil
-    } catch { self.error = error.localizedDescription }
+    } catch { self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message }
   }
 
   nonisolated static func localApiSettingsDetail(_ result: [String: Any]) -> LocalApiSettingsDetail?
@@ -383,7 +383,7 @@ extension NativeWorkspace {
       self.error =
         message == "FORGE_DESKTOP_API_KEY_MISSING"
         ? L10n.t("workspace.runtime.remoteProfileKeyRequired")
-        : message
+        : ForgeBridgeErrorLocalizer.presentableNotice(message).message
       return false
     }
   }
@@ -553,7 +553,7 @@ extension NativeWorkspace {
       error = nil
       return credentialRef
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return nil
     }
   }
@@ -573,7 +573,7 @@ extension NativeWorkspace {
       error = nil
       return true
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
   }
@@ -595,7 +595,7 @@ extension NativeWorkspace {
       error = nil
       return true
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
   }
@@ -620,7 +620,7 @@ extension NativeWorkspace {
       error = nil
       return true
     } catch {
-      self.error = error.localizedDescription
+      self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       return false
     }
   }
