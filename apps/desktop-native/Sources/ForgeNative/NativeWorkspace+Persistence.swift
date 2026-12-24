@@ -81,7 +81,10 @@ extension NativeWorkspace {
           guard let self else { return }
           self.restoreDirtyState(from: snapshot)
           if surfaceErrors {
-            self.error = L10n.t("workspace.persistence.saveThreadFailed", "\(error.localizedDescription)")
+            self.error = L10n.t(
+              "workspace.persistence.saveThreadFailed",
+              ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+            )
           }
         }
       }

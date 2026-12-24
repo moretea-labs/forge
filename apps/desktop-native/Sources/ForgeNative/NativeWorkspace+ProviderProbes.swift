@@ -260,7 +260,10 @@ extension NativeWorkspace {
       }
       self.error = nil
     } catch {
-      self.error = L10n.t("workspace.providerProbe.consultFailed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "workspace.providerProbe.consultFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 }

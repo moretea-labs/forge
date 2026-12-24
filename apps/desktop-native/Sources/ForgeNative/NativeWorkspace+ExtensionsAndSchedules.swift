@@ -255,7 +255,10 @@ extension NativeWorkspace {
       _ = await refreshExtensionCatalog()
       return nil
     } catch {
-      return L10n.t("workspace.extensions.statusToggleFailed", "\(error.localizedDescription)")
+      return L10n.t(
+        "workspace.extensions.statusToggleFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 }

@@ -296,7 +296,10 @@ extension NativeWorkspace {
       }
       return true
     } catch {
-      self.error = L10n.t("workspace.project.creationUnconfirmed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "workspace.project.creationUnconfirmed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
       return false
     }
   }
@@ -333,7 +336,10 @@ extension NativeWorkspace {
       Task { await refreshSemanticProjects() }
       return true
     } catch {
-      self.error = L10n.t("workspace.project.updateUnconfirmed", "\(error.localizedDescription)")
+      self.error = L10n.t(
+        "workspace.project.updateUnconfirmed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
       return false
     }
   }
