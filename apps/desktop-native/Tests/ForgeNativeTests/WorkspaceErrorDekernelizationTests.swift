@@ -186,4 +186,59 @@ final class WorkspaceErrorDekernelizationTests: XCTestCase {
     XCTAssertFalse(unmappedErr.outcomeUnknown)
     XCTAssertEqual(unmappedErr.message, L10n.t("bridge.error.generic", language: .en))
   }
+
+  func testExtendedPosixSocketAppleDomainsAndWordBoundaryParity() {
+    let extendedSamples = [
+      "EPIPE: broken pipe",
+      "ENETUNREACH: network is unreachable",
+      "ECONNABORTED: software caused connection abort",
+      "EWOULDBLOCK: resource temporarily unavailable",
+      "EADDRNOTAVAIL: cannot assign requested address",
+      "NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork Code=-1009",
+      "WKErrorDomain error 4: TypeError: undefined is not an object",
+    ]
+
+    let pluginEn = L10n.t("workspace.extensions.loadListFailed", language: .en)
+    let pluginZh = L10n.t("workspace.extensions.loadListFailed", language: .zhHans)
+    let genericEn = L10n.t("bridge.error.generic", language: .en)
+    let genericZh = L10n.t("bridge.error.generic", language: .zhHans)
+
+    for raw in extendedSamples {
+      XCTAssertEqual(
+        NativeWorkspace.pluginManagementLoadErrorMessage(raw, language: .en),
+        pluginEn,
+        "Expected EN fallback for plugin load error: \(raw)"
+      )
+      XCTAssertEqual(
+        NativeWorkspace.pluginManagementLoadErrorMessage(raw, language: .zhHans),
+        pluginZh,
+        "Expected ZH fallback for plugin load error: \(raw)"
+      )
+      let actionEn = NativeWorkspace.autopilotActionError(
+        raw, requirementId: "REQ-EXT", language: .en
+      )
+      XCTAssertFalse(actionEn.outcomeUnknown)
+      XCTAssertEqual(actionEn.message, genericEn)
+      let workflowZh = WorkflowGovernanceStore.localizedOperationError(
+        RawTestError(message: raw),
+        templateKey: "workflow.governance.executionFailed",
+        language: .zhHans
+      )
+      XCTAssertEqual(
+        workflowZh,
+        L10n.t("workflow.governance.executionFailed", language: .zhHans, genericZh)
+      )
+    }
+
+    // Word-boundary parity: benign word containing EPIPE must not be rewritten.
+    let safeWord = "PREPIPE check completed."
+    XCTAssertEqual(
+      NativeWorkspace.pluginManagementLoadErrorMessage(safeWord, language: .en),
+      safeWord
+    )
+    let safeNotice = ForgeBridgeErrorLocalizer.presentableNotice(safeWord, language: .en)
+    XCTAssertEqual(safeNotice.message, safeWord)
+    XCTAssertNil(safeNotice.diagnosticDetail)
+  }
 }

@@ -63,6 +63,14 @@ final class AutopilotLoadingErrorDekernelizationTests: XCTestCase {
       "Error Domain=NSCocoaErrorDomain Code=260 \"The file couldn't be opened.\"",
       "Error Domain=NSPOSIXErrorDomain Code=13 \"Permission denied\"",
       "NSURLErrorDomain error -1004",
+      "EPIPE: broken pipe",
+      "ENETUNREACH: network is unreachable",
+      "ECONNABORTED: software caused connection abort",
+      "EWOULDBLOCK: resource temporarily unavailable",
+      "EADDRNOTAVAIL: cannot assign requested address",
+      "NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork Code=-1009",
+      "WKErrorDomain error 4: TypeError: undefined is not an object",
     ] {
       let strEn = NativeWorkspace.autopilotStatusPayloadError(raw, language: .en)
       XCTAssertEqual(strEn, enFallback, "Expected EN fallback for string: \(raw)")

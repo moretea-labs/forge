@@ -110,16 +110,15 @@ extension NativeWorkspace {
     language: ForgeAppLanguage = L10n.currentLanguage
   ) -> String {
     let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.range(
-      of: #"^(?:ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|EIO|EROFS|ENOSPC|EMFILE|EBUSY)(?::|\s|$)"#,
-      options: .regularExpression
-    ) != nil {
-      return L10n.t("workspace.extensions.loadListFailed", language: language)
-    }
+    let fallback = L10n.t("workspace.extensions.loadListFailed", language: language)
+    guard !trimmed.isEmpty else { return fallback }
     let notice = ForgeBridgeErrorLocalizer.presentableNotice(trimmed, language: language)
-    return notice.message.isEmpty
-      ? L10n.t("workspace.extensions.loadListFailed", language: language)
-      : notice.message
+    if notice.message.isEmpty
+      || notice.message == L10n.t("bridge.error.generic", language: language)
+    {
+      return fallback
+    }
+    return notice.message
   }
 
   nonisolated static func toolSurfaceDetail(_ result: [String: Any]) -> ToolSurfaceDetail? {
