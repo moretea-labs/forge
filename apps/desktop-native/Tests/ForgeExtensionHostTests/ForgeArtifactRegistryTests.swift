@@ -96,6 +96,10 @@ final class ForgeArtifactRegistryTests: XCTestCase {
     XCTAssertFalse(figmaRule.matches(host: "notfigma.com"))
     XCTAssertFalse(figmaRule.matches(host: "evil-figma.com"))
     XCTAssertFalse(figmaRule.matches(host: "figma.com.attacker.example"))
+    XCTAssertFalse(figmaRule.matches(host: ".figma.com"))
+    XCTAssertFalse(figmaRule.matches(host: "..figma.com"))
+    XCTAssertFalse(figmaRule.matches(host: "a..figma.com"))
+    XCTAssertFalse(figmaRule.matches(host: ""))
 
     let emptyRule = ForgeExternalHostRule(id: "empty", pattern: "", badge: "Empty")
     XCTAssertFalse(emptyRule.matches(host: "figma.com"))

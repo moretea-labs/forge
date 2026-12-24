@@ -103,7 +103,8 @@ public struct ForgeExternalHostRule: Equatable, Sendable {
   }
 
   public func matches(host: String) -> Bool {
-    let lower = host.lowercased()
+    let lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !lower.isEmpty, !lower.hasPrefix("."), !lower.contains("..") else { return false }
     if isExactHost { return lower == pattern }
     guard !pattern.isEmpty else { return false }
     return lower == pattern || lower.hasSuffix(".\(pattern)")

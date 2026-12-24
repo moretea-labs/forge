@@ -72,7 +72,8 @@ enum ApiProviderConfigHelpers {
       let rawHost = url.host?.lowercased()
     else { return false }
     let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-    if host.count > 6, !host.hasPrefix("."), host.hasSuffix(".local") { return true }
+    if host.isEmpty || host.hasPrefix(".") || host.contains("..") { return false }
+    if host.count > 6, host.hasSuffix(".local") { return true }
     let rawParts = host.split(separator: ".", omittingEmptySubsequences: false)
     guard rawParts.count == 4 else { return false }
     let parts = rawParts.compactMap { segment -> Int? in
