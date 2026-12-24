@@ -33,8 +33,22 @@ final class ForgeNativeErrorFormatAndPlaceholderContractTests: XCTestCase {
       "FORGE_BRIDGE_",
       "SQLITE_",
       "ECONNREFUSED",
+      "ECONNRESET",
+      "ETIMEDOUT",
+      "ENOTFOUND",
+      "EHOSTUNREACH",
+      "EADDRINUSE",
+      "Error Domain=",
+      "NSCocoaErrorDomain",
+      "NSPOSIXErrorDomain",
+      "NSURLErrorDomain",
+      "NSOSStatusErrorDomain",
+      "kCFErrorDomain",
+      "WKErrorDomain",
       "NSError",
     ]
+    let posixPattern =
+      #"(?<![A-Za-z0-9_])(?:ENOENT|EACCES|EPERM|ENOSPC|EROFS|ENOTDIR|EISDIR|EBUSY|EMFILE|EIO|EEXIST|ENOTEMPTY|ENFILE|EPIPE|ENETUNREACH|ECONNABORTED|EAGAIN|EWOULDBLOCK|EADDRNOTAVAIL)(?![A-Za-z0-9_])"#
     for locale in ["en.lproj", "zh-Hans.lproj"] {
       let strings = try parseBridgeErrorStrings(locale: locale)
       for (key, value) in strings.sorted(by: { $0.key < $1.key }) {
@@ -44,6 +58,10 @@ final class ForgeNativeErrorFormatAndPlaceholderContractTests: XCTestCase {
             "\(locale) key \(key) leaked internal token \(token): \(value)"
           )
         }
+        XCTAssertNil(
+          value.range(of: posixPattern, options: .regularExpression),
+          "\(locale) key \(key) leaked POSIX error code: \(value)"
+        )
       }
     }
   }
@@ -115,6 +133,51 @@ final class ForgeNativeErrorFormatAndPlaceholderContractTests: XCTestCase {
         )
         XCTAssertEqual(notice.diagnosticDetail, trimmed)
       }
+    }
+  }
+
+  func testParameterizedDesktopErrorCodesWithExtendedPosixAndAppleDomainsSuppressDetail() {
+    let extendedTokens = [
+      "EPIPE: broken pipe",
+      "ENETUNREACH: network is unreachable",
+      "ECONNABORTED: software caused connection abort",
+      "EWOULDBLOCK: operation would block",
+      "EADDRNOTAVAIL: can't assign requested address",
+      "NSOSStatusErrorDomain Code=-50",
+      "kCFErrorDomainCFNetwork Code=-1009",
+      "WKErrorDomain error 4",
+    ]
+
+    for token in extendedTokens {
+      let raw = "FORGE_DESKTOP_LOCAL_SETTINGS_READ_FAILED: \(token)"
+      for language in [ForgeAppLanguage.en, ForgeAppLanguage.zhHans] {
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(raw, language: language)
+        XCTAssertFalse(notice.message.isEmpty, "Empty notice for \(raw) (\(language))")
+        XCTAssertFalse(
+          notice.message.contains("FORGE_DESKTOP_"),
+          "Leaked FORGE_DESKTOP_ for \(raw) (\(language)): \(notice.message)"
+        )
+        XCTAssertFalse(
+          notice.message.contains(token),
+          "Leaked internal detail \(token) for \(raw) (\(language)): \(notice.message)"
+        )
+        XCTAssertEqual(notice.diagnosticDetail, raw)
+      }
+    }
+
+    let safeMessages = [
+      "MEIO configuration updated.",
+      "PREPIPE validation finished.",
+      "MYEEXIST flag preserved.",
+    ]
+    for msg in safeMessages {
+      let notice = ForgeBridgeErrorLocalizer.presentableNotice(msg, language: .en)
+      XCTAssertEqual(
+        notice.message,
+        msg,
+        "Expected word-bounded safe identifier to pass through unchanged: \(msg)"
+      )
+      XCTAssertNil(notice.diagnosticDetail)
     }
   }
 
