@@ -1991,11 +1991,19 @@ export async function listReleases(config: RecoveryConfig): Promise<Record<strin
 const AUTOMATIC_RELEASE_CUTOVER_QUIET_MS = 30_000;
 const AUTOMATIC_RELEASE_CUTOVER_HEALTH_TIMEOUT_MS = 2_000;
 
-function primaryConnectorHealthEndpoint(config: RecoveryConfig): string | undefined {
+export function primaryConnectorHealthEndpoint(config: RecoveryConfig): string | undefined {
   const localMcpUrl = config.primaryConnectorService?.localMcpUrl?.trim();
   if (!localMcpUrl) return undefined;
   try {
     const url = new URL(localMcpUrl);
+    if (
+      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      url.username ||
+      url.password ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname.toLowerCase())
+    ) {
+      return undefined;
+    }
     url.pathname = '/health';
     url.search = '';
     url.hash = '';

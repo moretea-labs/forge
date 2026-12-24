@@ -155,7 +155,7 @@ export async function repairPrimaryConnectorBinding(
   }
 }
 
-async function probePrimaryConnectorOwnership(
+export async function probePrimaryConnectorOwnership(
   config: RecoveryConfig,
   service: PrimaryConnectorServiceOwner,
   runCommand: CommandRunner = command,
@@ -165,7 +165,15 @@ async function probePrimaryConnectorOwnership(
   let port: number;
   try {
     const parsed = new URL(localMcpUrl);
-    const rawPort = parsed.port || (parsed.protocol === 'https:' ? '443' : parsed.protocol === 'http:' ? '80' : '');
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username ||
+      parsed.password ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname.toLowerCase())
+    ) {
+      throw new Error('non-loopback or unsafe endpoint');
+    }
+    const rawPort = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
     port = Number(rawPort);
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('invalid port');
   } catch {

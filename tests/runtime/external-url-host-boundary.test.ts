@@ -6,6 +6,8 @@ import { normalizeBrowserCdpEndpoint } from '../../adapters/mcp/chatgpt-browser/
 import { chatgptBridgeTargetMatchesPage } from '../../adapters/mcp/chatgpt-browser/bridge-provider';
 import { normalizeWslWindowsBridgeTargetUrl } from '../../adapters/mcp/chatgpt-browser/wsl-windows-bridge';
 import { isLoopbackMcpEndpoint } from '../../adapters/mcp/setup-profile';
+import { canonicalRuntimeEndpoint } from '../../adapters/mcp/server';
+import { isAllowedDispatchOrigin } from '../../adapters/mcp/transports/dispatch-http';
 import {
   assertFirstPartyPluginRepositoryTrusted,
   loadPackagedPluginTrustPolicy,
@@ -13,6 +15,9 @@ import {
 import { classifyRepositoryCommand } from '../../src/core/repository-command/classification';
 import { openAiSecureTunnelConnectArgs } from '../../src/runtime/standalone-recovery/openai-secure-tunnel';
 import { observeOpenAiTunnelLocalHealthFallback } from '../../src/runtime/standalone-recovery/probe-observation';
+import { parsedRequestHost } from '../../src/cli/local-bridge/server';
+import { primaryConnectorHealthEndpoint } from '../../src/runtime/standalone-recovery/core';
+import { probePrimaryConnectorOwnership } from '../../src/runtime/standalone-recovery/primary-connector-recovery';
 
 describe('external URL host boundary hardening', () => {
   describe('chatgptBridgeTargetMatchesPage', () => {
@@ -235,6 +240,120 @@ describe('external URL host boundary hardening', () => {
       expect(classifyRepositoryCommand(['curl', '-fsS', 'http://[::1]:3000/health']).risk).toBe('readonly');
       expect(classifyRepositoryCommand(['curl', '-fsS', 'http://u:p@127.0.0.1:3000/health']).risk).not.toBe('readonly');
       expect(classifyRepositoryCommand(['curl', '-fsS', 'file://localhost/etc/passwd']).risk).not.toBe('readonly');
+    });
+  });
+
+  describe('isAllowedDispatchOrigin loopback and extension boundary', () => {
+    it('accepts omitted origin, loopback http/https including [::1], and clean chrome-extension origins', () => {
+      expect(isAllowedDispatchOrigin(undefined)).toBe(true);
+      expect(isAllowedDispatchOrigin('http://127.0.0.1:8765')).toBe(true);
+      expect(isAllowedDispatchOrigin('https://localhost:8765')).toBe(true);
+      expect(isAllowedDispatchOrigin('http://[::1]:8765')).toBe(true);
+      expect(isAllowedDispatchOrigin('chrome-extension://abcdefghijklmnopabcdefghijklmnop')).toBe(true);
+    });
+
+    it('rejects malformed URLs, userinfo, trailing-dot lookalikes, path/query/hash, and invalid extension origins', () => {
+      expect(isAllowedDispatchOrigin('not-a-url')).toBe(false);
+      expect(isAllowedDispatchOrigin('http://user:pass@127.0.0.1:8765')).toBe(false);
+      expect(isAllowedDispatchOrigin('http://user@[::1]:8765')).toBe(false);
+      expect(isAllowedDispatchOrigin('http://localhost.:8765')).toBe(false);
+      expect(isAllowedDispatchOrigin('http://127.0.0.1:99999')).toBe(false);
+      expect(isAllowedDispatchOrigin('http://example.com:8765')).toBe(false);
+      expect(isAllowedDispatchOrigin('chrome-extension://')).toBe(false);
+      expect(isAllowedDispatchOrigin('chrome-extension://user@abcdefghijklmnop')).toBe(false);
+      expect(isAllowedDispatchOrigin('chrome-extension://abcdefghijklmnop/evil')).toBe(false);
+      expect(isAllowedDispatchOrigin('chrome-extension://abcdefghijklmnop?x=1')).toBe(false);
+      expect(isAllowedDispatchOrigin('chrome-extension://abcdefghijklmnop#frag')).toBe(false);
+    });
+  });
+
+  describe('canonicalRuntimeEndpoint loopback URL boundary', () => {
+    it('accepts http and https canonical loopback endpoints', () => {
+      expect(canonicalRuntimeEndpoint('http://127.0.0.1:8765/mcp').hostname).toBe('127.0.0.1');
+      expect(canonicalRuntimeEndpoint('http://localhost:8765/mcp').hostname).toBe('localhost');
+      expect(canonicalRuntimeEndpoint('https://[::1]:8765/mcp').hostname).toBe('[::1]');
+    });
+
+    it('rejects missing, malformed, non-http/https, userinfo, trailing-dot, and non-loopback endpoints', () => {
+      expect(() => canonicalRuntimeEndpoint(undefined)).toThrow(/CANONICAL_RUNTIME_ENDPOINT_UNAVAILABLE/);
+      expect(() => canonicalRuntimeEndpoint('not-a-url')).toThrow(/CANONICAL_RUNTIME_ENDPOINT_NOT_LOOPBACK/);
+      expect(() => canonicalRuntimeEndpoint('file://localhost/etc/passwd')).toThrow(/CANONICAL_RUNTIME_ENDPOINT_NOT_LOOPBACK/);
+      expect(() => canonicalRuntimeEndpoint('http://user:pass@127.0.0.1:8765/mcp')).toThrow(/CANONICAL_RUNTIME_ENDPOINT_NOT_LOOPBACK/);
+      expect(() => canonicalRuntimeEndpoint('http://user@[::1]:8765/mcp')).toThrow(/CANONICAL_RUNTIME_ENDPOINT_NOT_LOOPBACK/);
+      expect(() => canonicalRuntimeEndpoint('http://localhost.:8765/mcp')).toThrow(/CANONICAL_RUNTIME_ENDPOINT_NOT_LOOPBACK/);
+      expect(() => canonicalRuntimeEndpoint('https://example.com:8765/mcp')).toThrow(/CANONICAL_RUNTIME_ENDPOINT_NOT_LOOPBACK/);
+    });
+  });
+
+  describe('parsedRequestHost boundary', () => {
+    it('accepts clean loopback host headers and rejects userinfo, path, query, hash, and whitespace', () => {
+      expect(parsedRequestHost('127.0.0.1:4100')?.hostname).toBe('127.0.0.1');
+      expect(parsedRequestHost('localhost:4100')?.hostname).toBe('localhost');
+      expect(parsedRequestHost('[::1]:4100')?.hostname).toBe('[::1]');
+
+      expect(parsedRequestHost('evil.com@127.0.0.1:4100')).toBeUndefined();
+      expect(parsedRequestHost('127.0.0.1:4100/evil')).toBeUndefined();
+      expect(parsedRequestHost('127.0.0.1:4100?x=1')).toBeUndefined();
+      expect(parsedRequestHost('127.0.0.1:4100#frag')).toBeUndefined();
+      expect(parsedRequestHost('127.0.0.1:4100 evil')).toBeUndefined();
+    });
+  });
+
+  describe('primaryConnectorHealthEndpoint boundary', () => {
+    it('normalizes loopback http/https endpoints to /health and rejects unsafe/non-loopback URLs', () => {
+      const mkConfig = (localMcpUrl: string) =>
+        ({ primaryConnectorService: { localMcpUrl } }) as Parameters<typeof primaryConnectorHealthEndpoint>[0];
+
+      expect(primaryConnectorHealthEndpoint(mkConfig('http://127.0.0.1:43123/mcp?a=1#h'))).toBe(
+        'http://127.0.0.1:43123/health',
+      );
+      expect(primaryConnectorHealthEndpoint(mkConfig('https://localhost:43123/mcp'))).toBe(
+        'https://localhost:43123/health',
+      );
+      expect(primaryConnectorHealthEndpoint(mkConfig('http://[::1]:43123/mcp'))).toBe(
+        'http://[::1]:43123/health',
+      );
+
+      expect(primaryConnectorHealthEndpoint(mkConfig('ftp://127.0.0.1:43123/mcp'))).toBeUndefined();
+      expect(primaryConnectorHealthEndpoint(mkConfig('http://user:pass@127.0.0.1:43123/mcp'))).toBeUndefined();
+      expect(primaryConnectorHealthEndpoint(mkConfig('http://localhost.:43123/mcp'))).toBeUndefined();
+      expect(primaryConnectorHealthEndpoint(mkConfig('http://example.com:43123/mcp'))).toBeUndefined();
+    });
+  });
+
+  describe('probePrimaryConnectorOwnership boundary', () => {
+    it('rejects non-http, userinfo, trailing-dot, and non-loopback endpoints before calling OS probes', async () => {
+      const calls: string[] = [];
+      const runCommand = async (bin: string) => {
+        calls.push(bin);
+        return { ok: false, status: 1, stdout: '', stderr: '' };
+      };
+      const service = {
+        platform: 'launchd' as const,
+        target: 'gui/501/dev.forge.mcp',
+      };
+      const mkConfig = (localMcpUrl: string) =>
+        ({ primaryConnectorService: { localMcpUrl } }) as Parameters<typeof probePrimaryConnectorOwnership>[0];
+
+      for (const bad of [
+        'ftp://127.0.0.1:43123/mcp',
+        'http://user:pass@127.0.0.1:43123/mcp',
+        'http://localhost.:43123/mcp',
+        'http://example.com:43123/mcp',
+      ]) {
+        const result = await probePrimaryConnectorOwnership(mkConfig(bad), service, runCommand);
+        expect(result.ok).toBe(false);
+        expect(result.detail).toContain('no verifiable TCP port');
+      }
+      expect(calls).toEqual([]);
+
+      const okLoopback = await probePrimaryConnectorOwnership(
+        mkConfig('http://[::1]:43123/mcp'),
+        service,
+        runCommand,
+      );
+      expect(okLoopback.ok).toBe(false);
+      expect(calls).toEqual(['launchctl']);
     });
   });
 });

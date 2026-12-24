@@ -166,10 +166,20 @@ function assertAllowedBindHost(host: string, allowLanMobileIntents: boolean): vo
   throw new Error(`local controller must bind to loopback unless --mobile-lan is enabled, received: ${host}`);
 }
 
-function parsedRequestHost(value: string | undefined): URL | undefined {
-  if (!value) return undefined;
+export function parsedRequestHost(value: string | undefined): URL | undefined {
+  if (!value || /\s|[/@?#]/.test(value)) return undefined;
   try {
-    return new URL(`http://${value}`);
+    const parsed = new URL(`http://${value}`);
+    if (
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return undefined;
+    }
+    return parsed;
   } catch (_error) {
     return undefined;
   }
@@ -978,6 +988,9 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
       try {
         const parsedOrigin = new URL(origin);
         if (
+          (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') ||
+          parsedOrigin.username ||
+          parsedOrigin.password ||
           parsedOrigin.host !== requestHost.host ||
           (!isLoopbackHostname(parsedOrigin.hostname) && !(options.allowLanMobileIntents === true && mobileIntentPath))
         ) {
