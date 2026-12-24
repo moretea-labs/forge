@@ -152,7 +152,13 @@ extension SettingsModelsSection {
           fetched.isEmpty
         ))
       } catch {
-        onNotice((L10n.t("settings.models.fetchModelsFailed", error.localizedDescription), true))
+        onNotice((
+          L10n.t(
+            "settings.models.fetchModelsFailed",
+            ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          ),
+          true
+        ))
       }
       editor.wrappedValue.fetchingModels = false
     }

@@ -116,7 +116,10 @@ struct ProjectCheckoutPolicyStrip: View {
         statusNote = L10n.t("projectWorkspace.isolationSaved")
       } catch {
         statusIsError = true
-        statusNote = L10n.t("projectWorkspace.isolationSaveFailed", error.localizedDescription)
+        statusNote = L10n.t(
+          "projectWorkspace.isolationSaveFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
       }
     }
   }

@@ -101,7 +101,10 @@ struct BotInspectorProcessControlRow: View {
         logOutput = Self.formatLogOutput(from: response)
       } catch {
         statusIsError = true
-        statusMessage = L10n.t("botInspector.processLogsFailed", error.localizedDescription)
+        statusMessage = L10n.t(
+          "botInspector.processLogsFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
       }
     }
   }
@@ -124,7 +127,10 @@ struct BotInspectorProcessControlRow: View {
         statusMessage = L10n.t("botInspector.processCancelled")
       } catch {
         statusIsError = true
-        statusMessage = L10n.t("botInspector.processCancelFailed", error.localizedDescription)
+        statusMessage = L10n.t(
+          "botInspector.processCancelFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
       }
     }
   }

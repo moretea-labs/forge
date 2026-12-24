@@ -401,7 +401,10 @@ struct ForgeSidebarContextList: View {
       do {
         try thread.markdownTranscript.write(to: url, atomically: true, encoding: .utf8)
       } catch {
-        model.error = L10n.t("sidebar.exportFailed", error.localizedDescription)
+        model.error = L10n.t(
+          "sidebar.exportFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
       }
     }
   }

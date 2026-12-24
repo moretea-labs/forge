@@ -146,7 +146,10 @@ struct RecordKnowledgeSheet: View {
       _ = try await ForgeBridge.request("record_user_knowledge", args)
       onSaved()
     } catch {
-      errorMessage = L10n.t("knowledgeWorkspace.saveFailed", error.localizedDescription)
+      errorMessage = L10n.t(
+        "knowledgeWorkspace.saveFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 }

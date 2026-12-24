@@ -221,7 +221,10 @@ struct HistoryCleanupSheet: View {
       matchedRuntimeRows = raw["matchedRuntimeRows"] as? Int ?? 0
       databaseBytes = (raw["databaseBytes"] as? NSNumber)?.int64Value ?? 0
     } catch {
-      errorMessage = L10n.t("historyCleanup.scanFailed", "\(error.localizedDescription)")
+      errorMessage = L10n.t(
+        "historyCleanup.scanFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 
@@ -254,7 +257,10 @@ struct HistoryCleanupSheet: View {
       await loadPreview()
       onCompleted()
     } catch {
-      errorMessage = L10n.t("historyCleanup.cleanupFailed", "\(error.localizedDescription)")
+      errorMessage = L10n.t(
+        "historyCleanup.cleanupFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
   @ViewBuilder

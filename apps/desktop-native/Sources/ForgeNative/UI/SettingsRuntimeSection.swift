@@ -307,7 +307,10 @@ struct SettingsRuntimeSection: View {
       cleanupError =
         message.contains("TOOL_NOT_FOUND")
         ? L10n.t("settings.runtime.cleanupScanUnavailable")
-        : L10n.t("historyCleanup.scanFailed", "\(message)")
+        : L10n.t(
+          "historyCleanup.scanFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(message).message
+        )
     }
   }
 
@@ -358,7 +361,10 @@ struct SettingsRuntimeSection: View {
       cleanupError =
         message.contains("TOOL_NOT_FOUND")
         ? L10n.t("settings.runtime.cleanupExecuteUnavailable")
-        : L10n.t("settings.runtime.cleanupFailed", "\(message)")
+        : L10n.t(
+          "settings.runtime.cleanupFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(message).message
+        )
     }
   }
 }
