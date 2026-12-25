@@ -2,7 +2,15 @@ export type BotPhaseWritePolicy = 'readonly' | 'scoped' | 'open';
 
 export type BotEnforcementMode = 'off' | 'advisory' | 'strict';
 
-export type BotProjectStage = 'discovery' | 'beta_hardening' | 'release_converge' | 'maintenance';
+export type BotWorkflowMode = 'build' | 'harden' | 'release_lock';
+
+export type BotProjectStage =
+  | 'build'
+  | 'harden'
+  | 'release_converge'
+  | 'discovery'
+  | 'beta_hardening'
+  | 'maintenance';
 
 export type BotReleaseSubmitPolicy = 'manual_only' | 'auto_testflight' | 'auto_submit_patch';
 

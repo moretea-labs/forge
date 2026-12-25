@@ -16,6 +16,7 @@ export type {
   BotPhaseWritePolicy,
   BotProfilesStoreFile,
   BotProjectStage,
+  BotWorkflowMode,
   BotRepoPolicy,
   BotSessionDirective,
   BotSessionRun,
@@ -57,7 +58,9 @@ export {
 } from './evolution';
 
 export {
+  BUILD_LOOP_EXCAVATION_DIRECTIVE,
   DEEP_PRODUCT_EXCAVATION_DIRECTIVE,
+  HARDEN_LOOP_EXCAVATION_DIRECTIVE,
   resolveDispatchHint,
 } from './dispatch-hint';
 
@@ -99,6 +102,7 @@ export {
 
 export {
   projectStagePolicy,
+  resolveWorkflowMode,
   type ProjectStagePolicyView,
 } from './stage';
 

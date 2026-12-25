@@ -1,6 +1,6 @@
 import type { BotEnforcementMode, BotProjectStage, BotReleaseSubmitPolicy, BotRepoPolicy } from './types';
 
-export const PROJECT_STAGES = new Set<BotProjectStage>(['discovery', 'beta_hardening', 'release_converge', 'maintenance']);
+export const PROJECT_STAGES = new Set<BotProjectStage>(['build', 'harden', 'release_converge', 'discovery', 'beta_hardening', 'maintenance']);
 export const RELEASE_SUBMIT_POLICIES = new Set<BotReleaseSubmitPolicy>([
   'manual_only',
   'auto_testflight',

@@ -510,7 +510,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
               default_bot_id: { anyOf: [idField, { type: 'null' }] },
               release_requirement_id: { anyOf: [idField, { type: 'null' }] },
               expected_release_requirement_id: { anyOf: [idField, { type: 'null' }] },
-              stage: { anyOf: [{ type: 'string', enum: ['discovery', 'beta_hardening', 'release_converge', 'maintenance'] }, { type: 'null' }] },
+              stage: { anyOf: [{ type: 'string', enum: ['build', 'harden', 'release_converge', 'discovery', 'beta_hardening', 'maintenance'] }, { type: 'null' }] },
               auto_transition: { anyOf: [{ type: 'boolean' }, { type: 'null' }] },
               release_submit_policy: { anyOf: [{ type: 'string', enum: ['manual_only', 'auto_testflight', 'auto_submit_patch'] }, { type: 'null' }] },
               focus_scopes: { anyOf: [{ type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 128 } }, { type: 'null' }] },

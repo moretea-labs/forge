@@ -9,6 +9,12 @@ import type {
 export const DEEP_PRODUCT_EXCAVATION_DIRECTIVE =
   '继续深挖目标模块的产品设计、需求设计问题与实现缺陷（产品定位/商业化边界/信息架构重叠/交互死角/需求与实现漂移），所有有效结果一并登记到 Forge Requirements（planned 池，去重并标 P0/P1/P2）。';
 
+export const BUILD_LOOP_EXCAVATION_DIRECTIVE =
+  '【产品建设闭环】先深挖目标模块的产品定位、商业化边界、信息架构重叠与需求缺口并全部去重登记到 Forge Requirements（planned 池，标 P0/P1/P2），再在同一上下文内严格锁定 1 个最高优切片直接实现并自测关单（多挖单做）。';
+
+export const HARDEN_LOOP_EXCAVATION_DIRECTIVE =
+  '【质量打磨闭环】不再新增大功能；全端深挖 Bug、交互死点、边界态、商业化死点、i18n 与测试稳定性并登记 Forge，P0/P1 就地修复并补测验收关单，P2 或大改留入 planned 池。';
+
 const REVERIFY_SUMMARY_RE = /\b(re-?verified|already verified|clean tree)\b/i;
 
 function countTrailingReadonlyTurns(policy: BotCadencePolicy, run: BotSessionRun): number {
@@ -80,13 +86,14 @@ export function resolveDispatchHint(input: {
   }
 
   const stageFrozen = projectStage === 'release_converge' || projectStage === 'maintenance';
-  const shouldInjectDeepExcavation =
-    !stageFrozen &&
-    !reverifyLoopDetected &&
-    readonlyStreak < 3 &&
-    (mode === 'audit' || mode === 'review' || (isPlanner && phase.id.includes('audit')));
-  if (shouldInjectDeepExcavation) {
-    directives.push(DEEP_PRODUCT_EXCAVATION_DIRECTIVE);
+  if (!stageFrozen && !reverifyLoopDetected && readonlyStreak < 3) {
+    if (projectStage === 'build') {
+      directives.push(BUILD_LOOP_EXCAVATION_DIRECTIVE);
+    } else if (projectStage === 'harden') {
+      directives.push(HARDEN_LOOP_EXCAVATION_DIRECTIVE);
+    } else if (mode === 'audit' || mode === 'review' || (isPlanner && phase.id.includes('audit'))) {
+      directives.push(DEEP_PRODUCT_EXCAVATION_DIRECTIVE);
+    }
   }
 
   return {

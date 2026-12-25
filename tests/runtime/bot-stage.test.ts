@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeBotControlAction, resolveRepoBotGovernanceContext } from '../../adapters/mcp/runtime-gateway/bot-control';
 import { openBotSession } from '../../src/runtime/bots/cadence-engine';
-import { projectStagePolicy } from '../../src/runtime/bots/stage';
+import { projectStagePolicy, resolveWorkflowMode } from '../../src/runtime/bots/stage';
 import { evaluateBotWriteGuard } from '../../src/runtime/bots/write-guard';
 import { getBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
 import { createRequirement, reviseRequirementSemantic } from '../../src/runtime/control-plane/persistence/requirement-store';
@@ -302,4 +302,70 @@ test('directive exposes structured wipCapReached/activeRequirementCount and writ
   });
   expect(guardAtCap.allowed).toBe(true);
   expect(guardAtCap.warnings.some((w) => w.includes('WIP_CAP_REACHED (beta_hardening): 2/2'))).toBe(true);
+});
+
+test('dual-loop build and harden stages map workflowMode and auto-transition build -> harden -> release_converge', () => {
+  expect(resolveWorkflowMode('build')).toBe('build');
+  expect(resolveWorkflowMode('discovery')).toBe('build');
+  expect(resolveWorkflowMode('harden')).toBe('harden');
+  expect(resolveWorkflowMode('beta_hardening')).toBe('harden');
+  expect(resolveWorkflowMode('release_converge')).toBe('release_lock');
+  expect(resolveWorkflowMode('maintenance')).toBe('release_lock');
+
+  upsertBotProfile(home, {
+    botId: 'product-builder',
+    name: '产品建设闭环',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        { id: 'excavate_and_implement', title: '深挖与开发', objective: 'build', writePolicy: 'open', maxTurns: 10 },
+        { id: 'verify_and_close', title: '验证与关单', objective: 'verify', writePolicy: 'open', maxTurns: 3 },
+      ],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'qa-hardener',
+    name: '质量打磨闭环',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        { id: 'hunt_and_fix', title: '深挖缺陷与修复', objective: 'harden', writePolicy: 'open', maxTurns: 8 },
+        { id: 'test_and_accept', title: '补测与验收', objective: 'accept', writePolicy: 'open', maxTurns: 4 },
+      ],
+    },
+  });
+
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-DL-1', title: 'Core flow', status: 'active', outcomeStatement: 'ship', acceptanceCriteria: ['ok'] },
+  );
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    default_bot_id: 'product-builder',
+    stage: 'build',
+    auto_transition: true,
+  });
+
+  const buildView = projectStagePolicy(home, repoId);
+  expect(buildView?.stage).toBe('build');
+  expect(buildView?.workflowMode).toBe('build');
+  expect(buildView?.guidance).toContain('阶段[build]');
+  expect(buildView?.transitionSuggestion).toBeNull();
+
+  // Complete active build requirement -> suggest & auto-transition to harden (qa-hardener)
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-DL-1', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['test:ok'],
+  });
+  const toHarden = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(toHarden.structuredContent).toMatchObject({
+    transition: { transitioned: true, fromStage: 'build', toStage: 'harden' },
+    policy: { stage: 'harden', defaultBotId: 'qa-hardener' },
+  });
+  expect(projectStagePolicy(home, repoId)?.guidance).toContain('阶段[harden]');
 });

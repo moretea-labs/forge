@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DEEP_PRODUCT_EXCAVATION_DIRECTIVE,
+  BUILD_LOOP_EXCAVATION_DIRECTIVE, DEEP_PRODUCT_EXCAVATION_DIRECTIVE, HARDEN_LOOP_EXCAVATION_DIRECTIVE,
   evaluateBotSessionDirective,
   openBotSession,
   checkpointBotSessionTurn,
@@ -207,5 +207,49 @@ describe('BotSessionDirective.dispatchHint', () => {
       repoId: 'repo_frozen',
     });
     expect(frozenOpen.directive?.dispatchHint?.directives).not.toContain(DEEP_PRODUCT_EXCAVATION_DIRECTIVE);
+  });
+
+  it('injects build and harden dual-loop directives directly in open implementation phases', () => {
+    const home = makeControllerHome();
+    upsertBotProfile(home, {
+      botId: 'product-builder',
+      name: '产品建设闭环',
+      cadencePolicy: {
+        schemaVersion: 2,
+        phases: [
+          {
+            id: 'excavate_and_implement',
+            title: '深挖与开发',
+            objective: 'build',
+            writePolicy: 'open',
+            maxTurns: 10,
+          },
+        ],
+      },
+    });
+    upsertBotProfile(home, {
+      botId: 'qa-hardener',
+      name: '质量打磨闭环',
+      cadencePolicy: {
+        schemaVersion: 2,
+        phases: [
+          {
+            id: 'hunt_and_fix',
+            title: '深挖缺陷与修复',
+            objective: 'harden',
+            writePolicy: 'open',
+            maxTurns: 8,
+          },
+        ],
+      },
+    });
+
+    setBotRepoPolicy(home, { repoId: 'repo_build', enforcementMode: 'advisory', stage: 'build' });
+    const buildOpen = openBotSession(home, { botId: 'product-builder', runId: 'run-build', repoId: 'repo_build' });
+    expect(buildOpen.directive?.dispatchHint?.directives).toContain(BUILD_LOOP_EXCAVATION_DIRECTIVE);
+
+    setBotRepoPolicy(home, { repoId: 'repo_harden', enforcementMode: 'advisory', stage: 'harden' });
+    const hardenOpen = openBotSession(home, { botId: 'qa-hardener', runId: 'run-harden', repoId: 'repo_harden' });
+    expect(hardenOpen.directive?.dispatchHint?.directives).toContain(HARDEN_LOOP_EXCAVATION_DIRECTIVE);
   });
 });
