@@ -314,4 +314,31 @@ final class BotLiveFeedbackTests: XCTestCase {
     XCTAssertEqual(receipts.first?.source, .activityPanel)
     XCTAssertEqual(receipts.first?.outcomeLabel, "Approved")
   }
+
+  func testParseFileDiffSectionsSplitsFilesAndCountsChangesWithoutTruncation() {
+    let longLine = "+" + String(repeating: "a", count: 4000)
+    let patch = [
+      "diff --git a/Sources/Alpha.swift b/Sources/Alpha.swift",
+      "--- a/Sources/Alpha.swift",
+      "+++ b/Sources/Alpha.swift",
+      "@@ -1,2 +1,3 @@",
+      "-let old = 1",
+      "+let new = 2",
+      longLine,
+      "diff --git a/Sources/Beta.swift b/Sources/Beta.swift",
+      "--- a/Sources/Beta.swift",
+      "+++ b/Sources/Beta.swift",
+      "@@ -1 +0,0 @@",
+      "-// removed"
+    ].joined(separator: "\n")
+
+    let sections = BotInspectorPanel.parseFileDiffSections(from: patch)
+    XCTAssertEqual(sections.count, 2)
+    XCTAssertEqual(sections["Sources/Alpha.swift"]?.additions, 2)
+    XCTAssertEqual(sections["Sources/Alpha.swift"]?.deletions, 1)
+    XCTAssertTrue(sections["Sources/Alpha.swift"]?.lines.contains(longLine) == true)
+    XCTAssertEqual(sections["Sources/Beta.swift"]?.additions, 0)
+    XCTAssertEqual(sections["Sources/Beta.swift"]?.deletions, 1)
+    XCTAssertTrue(BotInspectorPanel.parseFileDiffSections(from: "").isEmpty)
+  }
 }

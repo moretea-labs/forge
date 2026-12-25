@@ -16,6 +16,7 @@ struct BotInspectorPanel: View {
   let activeAutopilotItems: [DetaillessActivityItem]
   let onChooseImages: () -> Void
   let onChooseContextFiles: () -> Void
+  @State private var expandedDiffPaths: Set<String> = []
 
   init(
     model: NativeWorkspace,
@@ -351,41 +352,131 @@ struct BotInspectorPanel: View {
 
   @ViewBuilder
   private var inspectorChangesBody: some View {
-    let changedPaths =
-      (model.agentChanges?.nameOnly ?? []) + (model.agentChanges?.untrackedFiles ?? [])
+    let trackedPaths = model.agentChanges?.nameOnly ?? []
+    let untrackedSet = Set(model.agentChanges?.untrackedFiles ?? [])
+    let changedPaths = trackedPaths + (model.agentChanges?.untrackedFiles ?? [])
+    let sectionsByPath = Self.parseFileDiffSections(from: model.agentChanges?.patch ?? "")
+    let totalAdditions = sectionsByPath.values.reduce(0) { $0 + $1.additions }
+    let totalDeletions = sectionsByPath.values.reduce(0) { $0 + $1.deletions }
+
     if model.changesLoading {
       ForgeInlineEmptyNotice(L10n.t("botInspector.loadingWorkspaceChanges"))
     } else if !changedPaths.isEmpty {
-      if let branch = model.agentChanges?.branch, !branch.isEmpty {
-        ForgeMetaBadge(text: L10n.t("botInspector.branchName", "\(branch)"), tone: .neutral)
+      HStack(spacing: 8) {
+        if let branch = model.agentChanges?.branch, !branch.isEmpty {
+          ForgeMetaBadge(text: L10n.t("botInspector.branchName", "\(branch)"), tone: .neutral)
+        }
+        if totalAdditions > 0 || totalDeletions > 0 {
+          HStack(spacing: 5) {
+            if totalAdditions > 0 {
+              Text("+\(totalAdditions)")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(theme.semantic.delivered.color)
+            }
+            if totalDeletions > 0 {
+              Text("-\(totalDeletions)")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(theme.semantic.failed.color)
+            }
+          }
+        }
+        Spacer()
       }
       ForgeSectionHeader(L10n.t("botInspector.changedFiles"), count: changedPaths.count)
       ForgeListContainer {
         ForEach(Array(changedPaths.enumerated()), id: \.offset) { idx, path in
-          ForgeListRow(showDivider: idx < changedPaths.count - 1, verticalPadding: 7) {
-            Text(path)
-              .font(.system(size: 11.5, design: .monospaced))
-              .foregroundStyle(theme.ink.primary.color)
-              .lineLimit(1)
-              .truncationMode(.middle)
-              .help(path)
+          let section = sectionsByPath[path]
+          let isUntracked = untrackedSet.contains(path)
+          let isExpanded = expandedDiffPaths.contains(path)
+          let hasExpandableDiff = section.map { !$0.lines.isEmpty } ?? false
+
+          VStack(alignment: .leading, spacing: 0) {
+            Button {
+              guard hasExpandableDiff else { return }
+              if isExpanded {
+                expandedDiffPaths.remove(path)
+              } else {
+                expandedDiffPaths.insert(path)
+              }
+            } label: {
+              ForgeListRow(showDivider: !isExpanded && idx < changedPaths.count - 1, verticalPadding: 7) {
+                HStack(spacing: 6) {
+                  if hasExpandableDiff {
+                    ForgeIcon(systemName: isExpanded ? "chevron.down" : "chevron.right", size: 9.5)
+                      .foregroundStyle(theme.ink.tertiary.color)
+                      .frame(width: 10)
+                  }
+                  Text(path)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(theme.ink.primary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(path)
+                  Spacer(minLength: 4)
+                  if isUntracked {
+                    ForgeMetaBadge(text: L10n.t("botInspector.untracked"), tone: .neutral)
+                  } else if let section {
+                    HStack(spacing: 4) {
+                      if section.additions > 0 {
+                        Text("+\(section.additions)")
+                          .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                          .foregroundStyle(theme.semantic.delivered.color)
+                      }
+                      if section.deletions > 0 {
+                        Text("-\(section.deletions)")
+                          .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                          .foregroundStyle(theme.semantic.failed.color)
+                      }
+                    }
+                  }
+                }
+                .contentShape(Rectangle())
+              }
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded, let section {
+              ForgeScrollView(.horizontal, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                  ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+                    Text(line.isEmpty ? " " : line)
+                      .font(.system(size: 10.5, design: .monospaced))
+                      .foregroundStyle(diffLineColor(line))
+                      .textSelection(.enabled)
+                      .padding(.horizontal, 8)
+                      .padding(.vertical, 1)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                      .background(diffLineBackground(line))
+                  }
+                }
+              }
+              .padding(.bottom, 6)
+              .background(theme.surfaces.canvasRecessed.color.opacity(0.6))
+              if idx < changedPaths.count - 1 {
+                Rectangle().fill(theme.strokes.hairline.color.opacity(0.55)).frame(height: 0.5)
+              }
+            }
           }
         }
       }
-      if let patch = model.agentChanges?.patch, !patch.isEmpty {
+      if sectionsByPath.isEmpty, let patch = model.agentChanges?.patch, !patch.isEmpty {
         ForgeDisclosureRow(showDivider: false) {
           Text(L10n.t("botInspector.viewPatchPreview"))
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
         } detail: {
-          let lines = String(patch.prefix(3500)).components(separatedBy: .newlines)
-          ForgeScrollView(.horizontal, showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 1) {
+          let lines = patch.components(separatedBy: .newlines)
+          ForgeScrollView(.horizontal, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 0) {
               ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line.isEmpty ? " " : line)
                   .font(.system(size: 10.5, design: .monospaced))
                   .foregroundStyle(diffLineColor(line))
                   .textSelection(.enabled)
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 1)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .background(diffLineBackground(line))
               }
             }
           }
@@ -399,17 +490,83 @@ struct BotInspectorPanel: View {
     }
   }
 
+  struct FileDiffSection: Equatable {
+    let path: String
+    let additions: Int
+    let deletions: Int
+    let lines: [String]
+  }
+
+  static func parseFileDiffSections(from patch: String) -> [String: FileDiffSection] {
+    guard !patch.isEmpty else { return [:] }
+    let rawLines = patch.components(separatedBy: .newlines)
+    var sections: [String: FileDiffSection] = [:]
+    var currentPath: String?
+    var currentLines: [String] = []
+    var additions = 0
+    var deletions = 0
+
+    func flush() {
+      guard let path = currentPath else { return }
+      sections[path] = FileDiffSection(
+        path: path,
+        additions: additions,
+        deletions: deletions,
+        lines: currentLines
+      )
+    }
+
+    for line in rawLines {
+      if line.hasPrefix("diff --git ") {
+        flush()
+        let parts = line.split(separator: " ")
+        if parts.count >= 4 {
+          let bPart = String(parts[3])
+          currentPath = bPart.hasPrefix("b/") ? String(bPart.dropFirst(2)) : bPart
+        } else {
+          currentPath = nil
+        }
+        currentLines = []
+        additions = 0
+        deletions = 0
+        continue
+      }
+      guard currentPath != nil else { continue }
+      if line.hasPrefix("+") && !line.hasPrefix("+++") {
+        additions += 1
+      } else if line.hasPrefix("-") && !line.hasPrefix("---") {
+        deletions += 1
+      }
+      currentLines.append(line)
+    }
+    flush()
+    return sections
+  }
+
   private func diffLineColor(_ line: String) -> Color {
     if line.hasPrefix("+") && !line.hasPrefix("+++") {
       return theme.semantic.delivered.color
     }
     if line.hasPrefix("-") && !line.hasPrefix("---") {
-      return theme.semantic.decision.color
+      return theme.semantic.failed.color
     }
     if line.hasPrefix("@@") {
       return theme.semantic.accent.color
     }
     return theme.ink.secondary.color
+  }
+
+  private func diffLineBackground(_ line: String) -> Color {
+    if line.hasPrefix("+") && !line.hasPrefix("+++") {
+      return theme.semantic.delivered.color.opacity(theme.isDark ? 0.14 : 0.08)
+    }
+    if line.hasPrefix("-") && !line.hasPrefix("---") {
+      return theme.semantic.failed.color.opacity(theme.isDark ? 0.14 : 0.08)
+    }
+    if line.hasPrefix("@@") {
+      return theme.semantic.accent.color.opacity(theme.isDark ? 0.12 : 0.06)
+    }
+    return .clear
   }
 
   @ViewBuilder

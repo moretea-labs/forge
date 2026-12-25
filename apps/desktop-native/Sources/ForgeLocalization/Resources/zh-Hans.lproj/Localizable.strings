@@ -1164,6 +1164,7 @@
 "botInspector.branchName" = "分支 · %@";
 "botInspector.refreshInspector" = "刷新检查栏";
 "botInspector.changedFiles" = "变更文件";
+"botInspector.untracked" = "未跟踪";
 "botInspector.runningLive" = "实时执行中";
 "botInspector.quoteToInput" = "引用到输入框";
 "botInspector.currentSession" = "当前会话";

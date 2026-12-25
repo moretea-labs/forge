@@ -1164,6 +1164,7 @@
 "botInspector.branchName" = "Branch · %@";
 "botInspector.refreshInspector" = "Refresh Inspector";
 "botInspector.changedFiles" = "Changed Files";
+"botInspector.untracked" = "Untracked";
 "botInspector.runningLive" = "Running Live";
 "botInspector.quoteToInput" = "Insert into Input";
 "botInspector.currentSession" = "Current Session";
