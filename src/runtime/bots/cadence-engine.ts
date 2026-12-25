@@ -8,6 +8,7 @@ import {
   assertValidRunId,
   BOT_SCHEMA_VERSION,
   getBotProfile,
+  getBotRepoPolicy,
   listBotSessionRuns,
   readBotSessionRun,
   writeBotSessionRun,
@@ -238,13 +239,26 @@ export function openBotSession(
   previousPhaseId: string | null;
   directive: BotSessionDirective | null;
 } {
-  const botId = assertValidBotId(input.botId);
-  const bot = getBotProfile(controllerHome, botId);
+  let botId = assertValidBotId(input.botId);
+  let bot = getBotProfile(controllerHome, botId);
   if (!bot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${botId}`);
 
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
   const effectiveRepoId = input.repoId?.trim() || bot.defaultRepoId;
+
+  if (bot.lifecycle === 'archived' && !input.runId) {
+    const repoPolicy = effectiveRepoId ? getBotRepoPolicy(controllerHome, effectiveRepoId) : null;
+    const redirectBotId = repoPolicy?.defaultBotId?.trim();
+    const redirectTarget =
+      redirectBotId && redirectBotId !== botId ? getBotProfile(controllerHome, redirectBotId) : null;
+    if (redirectTarget && redirectTarget.lifecycle !== 'archived') {
+      botId = redirectTarget.botId;
+      bot = redirectTarget;
+    } else {
+      throw new Error(`BOT_PROFILE_ARCHIVED: ${botId}`);
+    }
+  }
   const scope = releaseScope(controllerHome, effectiveRepoId);
   const requestedReqId = input.requirementId?.trim() || (scope?.mode === 'release' ? scope.id : undefined);
   if (botId === RELEASE_MANAGER && (!scope || requestedReqId !== scope.id || scope.mode !== 'release'))

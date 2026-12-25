@@ -369,3 +369,45 @@ test('dual-loop build and harden stages map workflowMode and auto-transition bui
   });
   expect(projectStagePolicy(home, repoId)?.guidance).toContain('阶段[harden]');
 });
+
+test('archived bot redirects to repoPolicy defaultBotId and blocks when no redirect target exists', () => {
+  upsertBotProfile(home, {
+    botId: 'feature-builder',
+    name: 'Legacy Builder',
+    tier: 'assistant',
+    lifecycle: 'archived',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'impl', title: 'Impl', objective: 'Do work', writePolicy: 'open' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'product-builder',
+    name: 'Canonical Builder',
+    tier: 'assistant',
+    lifecycle: 'pinned',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'excavate_and_implement', title: 'Build', objective: 'Build loop', writePolicy: 'open' }],
+    },
+  });
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'strict',
+    stage: 'build',
+    default_bot_id: 'product-builder',
+  });
+
+  const redirected = openBotSession(home, {
+    botId: 'feature-builder',
+    repoId,
+  });
+  expect(redirected.run.botId).toBe('product-builder');
+  expect(redirected.run.repoId).toBe(repoId);
+
+  expect(() =>
+    openBotSession(home, {
+      botId: 'feature-builder',
+    }),
+  ).toThrow('BOT_PROFILE_ARCHIVED: feature-builder');
+});
