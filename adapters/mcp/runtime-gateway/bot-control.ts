@@ -38,7 +38,12 @@ import {
 } from '../../../src/runtime/bots';
 import { result } from './result-adapter';
 import { tryAutoBroadcastBotOutcome, type AutoBroadcastStatus } from './bot-broadcast';
-import { syncBotClosedRequirementsToAuthority, type BotRequirementClosureReceipt } from './bot-requirement-closure';
+import {
+  syncBotClosedRequirementsToAuthority,
+  syncBotDiscoveredIssuesToAuthority,
+  type BotDiscoveredIssuesSyncReceipt,
+  type BotRequirementClosureReceipt,
+} from './bot-requirement-closure';
 
 const MAX_BOUND_MCP_SESSIONS = 512;
 const mcpSessionBotRuns = new Map<string, Map<string, string>>();
@@ -406,6 +411,13 @@ export function executeBotControlAction(
     const artifacts = optionalStringMap(input, 'artifacts');
     const closedRequirementIds = optionalStringArray(input, 'closed_requirement_ids');
     const selectedRequirementId = optionalString(input, 'selected_requirement_id');
+    const preCheckpointRun = (() => {
+      try {
+        return readBotSessionRun(controllerHome, runId);
+      } catch {
+        return null;
+      }
+    })();
     const checkpointed = checkpointBotSessionTurn(controllerHome, {
       runId,
       summary,
@@ -458,10 +470,30 @@ export function executeBotControlAction(
         requirementId: selectedRequirementId ?? checkpointed.run.activeRequirementId ?? undefined,
       });
     }
+    let discoveredIssuesSyncStatus: BotDiscoveredIssuesSyncReceipt | undefined;
+    if (artifacts?.discoveredIssues?.trim()) {
+      const targetRequirementId =
+        selectedRequirementId ??
+        latestTurn?.selectedRequirementId ??
+        preCheckpointRun?.activeRequirementId ??
+        checkpointed.run.activeRequirementId ??
+        undefined;
+      discoveredIssuesSyncStatus = syncBotDiscoveredIssuesToAuthority(controllerHome, {
+        repoId: checkpointed.run.repoId,
+        requirementId: targetRequirementId,
+        botId: checkpointed.run.botId,
+        runId,
+        phaseId: latestTurn?.phaseId ?? preCheckpointRun?.activePhaseId ?? checkpointed.run.activePhaseId,
+        discoveredIssues: artifacts.discoveredIssues,
+        evidenceRefs: latestTurn?.evidenceRefs,
+        recordedAt: latestTurn?.recordedAt,
+      });
+    }
     return result({
       ...checkpointed,
       broadcastStatus,
       ...(requirementClosureStatus ? { requirementClosureStatus } : {}),
+      ...(discoveredIssuesSyncStatus ? { discoveredIssuesSyncStatus } : {}),
     });
   }
 
@@ -707,6 +739,18 @@ export function guardBotDirectEditApply(
   };
 }
 
+function isReadonlyVerificationCommand(rawCmd: string | string[]): boolean {
+  const cmd = Array.isArray(rawCmd) ? rawCmd.join(' ') : rawCmd;
+  const trimmed = cmd.trim();
+  if (!trimmed) return false;
+  if (/[;&]|>>?|\btee\b|\bsed\s+-i\b|\brm\s+|\bgit\s+(?:add|commit|push|reset|checkout|restore|clean)\b|--update-baseline|--fix\b/i.test(trimmed)) {
+    return false;
+  }
+  return /^(?:python3?\s+scripts\/(?:check_[a-z0-9_]+|audit_[a-z0-9_]+)\.py|swift\s+scripts\/[a-z0-9_]+_regression\.swift|bun\s+test\b|swift\s+test\b)(?:\s|$)/i.test(
+    trimmed,
+  );
+}
+
 export function guardBotExecuteCommand(
   ctx: MultiRepositoryMcpToolContext,
   args: Record<string, unknown>,
@@ -728,7 +772,8 @@ export function guardBotExecuteCommand(
         ? args.shell_command
         : '';
   const cmdClass = rawCmd ? classifyRepositoryCommand(rawCmd) : { risk: 'local_write' as const };
-  const isMutating = cmdClass.risk !== 'readonly' || mutationPaths.length > 0;
+  const isMutating =
+    (cmdClass.risk !== 'readonly' && !isReadonlyVerificationCommand(rawCmd)) || mutationPaths.length > 0;
   const guard = evaluateBotWriteGuard({
     controllerHome: ctx.controllerHome,
     botRunId,

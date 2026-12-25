@@ -1,5 +1,5 @@
 import { RELEASE_MANAGER, releaseAllows, releaseEvidence, releaseScope } from './release';
-import { applyAutoStageTransition, projectStagePolicy, type AutoStageTransitionResult } from './stage';
+import { applyAutoStageTransition, projectStagePolicy, stageDirectiveFields, type AutoStageTransitionResult } from './stage';
 import { randomUUID } from 'node:crypto';
 import { resolveBoundWorkflowSummary, type BoundWorkflowSummary } from './bound-workflow';
 export { resolveBoundWorkflowSummary, type BoundWorkflowSummary };
@@ -95,15 +95,7 @@ export function projectDirective(home: string, bot: BotExecutionProfile, run: Bo
   const scope = releaseScope(home, run.repoId);
   const stagePolicy = projectStagePolicy(home, run.repoId);
   if (!scope && !stagePolicy) return directive;
-  const stageFields = stagePolicy
-    ? {
-        projectStage: stagePolicy.stage,
-        ...(stagePolicy.focusScopes.length > 0 ? { focusScopes: stagePolicy.focusScopes } : {}),
-        ...(stagePolicy.wipCap !== undefined ? { wipCap: stagePolicy.wipCap } : {}),
-        ...(stagePolicy.stageDirective ? { stageDirective: stagePolicy.stageDirective } : {}),
-        stageTransitionSuggestion: stagePolicy.transitionSuggestion,
-      }
-    : {};
+  const stageFields = stageDirectiveFields(stagePolicy);
   if (scope) {
     const objective =
       bot.botId === RELEASE_MANAGER && scope.mode === 'release'
@@ -208,6 +200,7 @@ export function computeDirectiveForRun(
     shiftReason,
     nextPhaseId: policy.phases.length > 1 ? next.phase.id : phase.id,
     nextPhaseTitle: policy.phases.length > 1 ? next.phase.title : phase.title,
+    ...(run.lastReview ? { lastReview: run.lastReview } : {}),
   };
 }
 
@@ -474,7 +467,13 @@ function applyPhaseTransition(
   const nextPhase = policy.phases[nextIndex]!;
   const nextWritePolicy = nextPhase.writePolicy ?? 'open';
   const prevWritePolicy = prevPhase.writePolicy ?? 'open';
-  const nextReqId = nextIndex === 0 ? (releaseScope(controllerHome, run.repoId)?.id ?? null) : run.activeRequirementId;
+  const prevPhaseArtifacts = run.phaseArtifacts?.[previousPhaseId] ?? {};
+  const carriedDiscoveredIssues = prevPhaseArtifacts.discoveredIssues?.trim() || "";
+  const carriedVerdict = prevPhaseArtifacts.reviewVerdict?.trim() || "";
+  const scopeReqId = releaseScope(controllerHome, run.repoId)?.id ?? null;
+  const nextReqId = nextIndex === 0
+    ? (scopeReqId ?? (carriedDiscoveredIssues ? (run.activeRequirementId ?? null) : null))
+    : run.activeRequirementId;
   if (nextWritePolicy !== 'readonly' && nextReqId && (nextIndex === 0 || prevWritePolicy === 'readonly')) {
     assertRequirementExclusive(controllerHome, { repoId: run.repoId, requirementId: nextReqId, excludeRunIds: [run.runId], incomingWritePolicy: nextWritePolicy, now });
   }
@@ -492,6 +491,15 @@ function applyPhaseTransition(
   run.blockedReason = null;
   if (bot.botId === RELEASE_MANAGER && run.phaseArtifacts) delete run.phaseArtifacts[nextPhase.id];
   if (nextIndex === 0) {
+    if (carriedDiscoveredIssues) {
+      run.lastReview = {
+        sourcePhaseId: previousPhaseId,
+        ...(carriedVerdict ? { verdict: carriedVerdict.slice(0, 400) } : {}),
+        discoveredIssues: carriedDiscoveredIssues.slice(0, 1200),
+        requirementId: run.activeRequirementId ?? null,
+        recordedAt: nowIso,
+      };
+    }
     run.activeRequirementId = nextReqId;
     run.allowedPaths = [];
     if (!shouldPreservePhaseArtifactsOnReset(previousPhaseId, nextPhase.id, prevWritePolicy)) run.phaseArtifacts = {};
@@ -690,6 +698,9 @@ export function checkpointBotSessionTurn(
   }
 
   if (selectedRequirementId) run.activeRequirementId = selectedRequirementId;
+  if (closedRequirementIds.length > 0 && run.lastReview?.requirementId && closedRequirementIds.includes(run.lastReview.requirementId)) {
+    run.lastReview = null;
+  }
   if (allowedPathsInput.length > 0) run.allowedPaths = allowedPathsInput;
   if (requirementSwitched) {
     const nextPhaseArtifacts = { ...(run.phaseArtifacts ?? {}) };

@@ -94,3 +94,128 @@ export function syncBotClosedRequirementsToAuthority(
   }
   return receipts;
 }
+
+export interface BotDiscoveredIssuesSyncReceipt {
+  status: 'appended' | 'created' | 'already_recorded' | 'skipped' | 'failed';
+  requirementId?: string;
+  addedCount: number;
+  totalRemainingWork?: number;
+  reason?: string;
+}
+
+function parseDiscoveredIssueItems(raw: string): string[] {
+  return raw
+    .split(/\r?\n|[;；]+/)
+    .map((line) => line.replace(/^\s*(?:[-*•]+|\d+[.)、])\s*/, '').trim())
+    .filter((line) => line.length >= 4)
+    .map((line) => line.slice(0, 360))
+    .slice(0, 8);
+}
+
+/**
+ * Closed-loop authority sync for review_optimize / audit discoveredIssues:
+ * - When an open requirementId is active, idempotently appends findings to its
+ *   remainingWork (zero wipCap inflation).
+ * - Otherwise registers a deterministic planned requirement in the pool.
+ */
+export function syncBotDiscoveredIssuesToAuthority(
+  controllerHome: string,
+  input: {
+    repoId?: string;
+    requirementId?: string | null;
+    botId: string;
+    runId: string;
+    phaseId?: string | null;
+    discoveredIssues?: string;
+    evidenceRefs?: string[];
+    recordedAt?: string;
+  },
+): BotDiscoveredIssuesSyncReceipt {
+  const raw = input.discoveredIssues?.trim() ?? '';
+  if (!raw) return { status: 'skipped', addedCount: 0, reason: 'EMPTY_DISCOVERED_ISSUES' };
+  const items = parseDiscoveredIssueItems(raw);
+  if (items.length === 0) return { status: 'skipped', addedCount: 0, reason: 'NO_ACTIONABLE_ITEMS' };
+
+  const repoId = input.repoId?.trim() || undefined;
+  const targetReqId = input.requirementId?.trim() || undefined;
+  const mergedEvidence = Array.from(new Set((input.evidenceRefs ?? []).map((e) => e.trim()).filter(Boolean))).slice(0, 12);
+
+  try {
+    if (targetReqId) {
+      const existing = readRequirement({ controllerHome }, targetReqId);
+      if (existing && existing.value.state !== 'done' && existing.value.state !== 'cancelled') {
+        if (existing.value.repoId && repoId && existing.value.repoId !== repoId) {
+          return { status: 'failed', requirementId: targetReqId, addedCount: 0, reason: 'BOT_DISCOVERY_REPO_MISMATCH' };
+        }
+        const currentRemaining = existing.value.remainingWork ?? [];
+        const seen = new Set(currentRemaining.map((s) => s.trim().toLowerCase()));
+        const additions = items.filter((item) => !seen.has(item.toLowerCase()));
+        if (additions.length === 0) {
+          return {
+            status: 'already_recorded',
+            requirementId: targetReqId,
+            addedCount: 0,
+            totalRemainingWork: currentRemaining.length,
+          };
+        }
+        const nextRemaining = [...currentRemaining, ...additions].slice(0, 24);
+        const revised = reviseRequirementSemantic({ controllerHome }, targetReqId, {
+          expectedRevision: currentRequirementSemanticRevision(existing.value),
+          remainingWork: nextRemaining,
+        });
+        return {
+          status: 'appended',
+          requirementId: targetReqId,
+          addedCount: additions.length,
+          totalRemainingWork: revised.remainingWork.length,
+        };
+      }
+    }
+
+    if (!repoId) {
+      return { status: 'skipped', addedCount: 0, reason: 'NO_REPO_ID_FOR_NEW_REQUIREMENT' };
+    }
+    const { createHash } = require('node:crypto') as typeof import('node:crypto');
+    const hash = createHash('sha256')
+      .update([repoId, input.phaseId ?? 'audit', items.join('|')].join(':'))
+      .digest('hex')
+      .slice(0, 8)
+      .toUpperCase();
+    const newReqId = 'REQ-BOT-DISCOVERY-' + hash;
+    const already = readRequirement({ controllerHome }, newReqId);
+    if (already) {
+      const currentRemaining = already.value.remainingWork ?? [];
+      const seen = new Set(currentRemaining.map((s) => s.trim().toLowerCase()));
+      const additions = items.filter((item) => !seen.has(item.toLowerCase()));
+      if (additions.length === 0) {
+        return { status: 'already_recorded', requirementId: newReqId, addedCount: 0, totalRemainingWork: currentRemaining.length };
+      }
+      const nextRemaining = [...currentRemaining, ...additions].slice(0, 24);
+      const revised = reviseRequirementSemantic({ controllerHome }, newReqId, {
+        expectedRevision: currentRequirementSemanticRevision(already.value),
+        remainingWork: nextRemaining,
+      });
+      return { status: 'appended', requirementId: newReqId, addedCount: additions.length, totalRemainingWork: revised.remainingWork.length };
+    }
+
+    const { createRequirement } = require('../../../src/runtime/control-plane/persistence/requirement-store') as typeof import('../../../src/runtime/control-plane/persistence/requirement-store');
+    const priority = /\bP[01]\b/i.test(raw) ? 'p1' : 'p2';
+    const created = createRequirement({ controllerHome }, {
+      requirementId: newReqId,
+      repoId,
+      priority,
+      status: 'planned',
+      title: '[Bot 发现] ' + items[0]!.slice(0, 80),
+      outcomeStatement: '由 Bot ' + input.botId + ' (' + input.runId + (input.phaseId ? ' / ' + input.phaseId : '') + ') 审计发现并自动登记至需求池：' + raw.slice(0, 1200),
+      acceptanceCriteria: items.slice(0, 8),
+      auditRefs: mergedEvidence,
+    });
+    reviseRequirementSemantic({ controllerHome }, created.requirementId, {
+      expectedRevision: currentRequirementSemanticRevision(created),
+      remainingWork: items,
+    });
+    return { status: 'created', requirementId: created.requirementId, addedCount: items.length, totalRemainingWork: items.length };
+  } catch (err) {
+    return { status: 'failed', requirementId: targetReqId, addedCount: 0, reason: err instanceof Error ? err.message : String(err) };
+  }
+}

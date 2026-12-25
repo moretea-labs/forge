@@ -222,6 +222,13 @@ export interface BotSessionRun {
   consecutiveNoProgressTurns: number;
   lastTargets: string[];
   lastFocusTag?: string | null;
+  lastReview?: {
+    sourcePhaseId: string;
+    verdict?: string;
+    discoveredIssues: string;
+    requirementId?: string | null;
+    recordedAt?: string;
+  } | null;
   turns: BotSessionTurnRecord[];
   shifts: BotSessionShiftRecord[];
   completedAt?: string;
@@ -267,9 +274,18 @@ export interface BotSessionDirective {
   shiftReason: BotShiftReason | null;
   nextPhaseId: string | null;
   nextPhaseTitle: string | null;
+  lastReview?: {
+    sourcePhaseId: string;
+    verdict?: string;
+    discoveredIssues: string;
+    requirementId?: string | null;
+    recordedAt?: string;
+  } | null;
   projectStage?: BotProjectStage;
   focusScopes?: string[];
   wipCap?: number;
+  activeRequirementCount?: number;
+  wipCapReached?: boolean;
   stageDirective?: string;
   stageTransitionSuggestion?: BotStageTransitionSuggestion | null;
 }

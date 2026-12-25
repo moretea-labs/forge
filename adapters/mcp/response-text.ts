@@ -250,6 +250,23 @@ function compactBotDirective(value: unknown): Record<string, unknown> | undefine
     ...(typeof dir.nextPhaseId === 'string' ? { nextPhaseId: dir.nextPhaseId } : {}),
     ...(typeof dir.nextPhaseTitle === 'string' ? { nextPhaseTitle: dir.nextPhaseTitle } : {}),
     ...(allowedPaths && allowedPaths.length > 0 ? { allowedPaths } : {}),
+    ...(asRecord(dir.lastReview) && typeof asRecord(dir.lastReview)!.discoveredIssues === 'string'
+      ? {
+          lastReview: {
+            ...(typeof asRecord(dir.lastReview)!.sourcePhaseId === 'string'
+              ? { sourcePhaseId: asRecord(dir.lastReview)!.sourcePhaseId }
+              : {}),
+            ...(typeof asRecord(dir.lastReview)!.requirementId === 'string' ||
+            asRecord(dir.lastReview)!.requirementId === null
+              ? { requirementId: asRecord(dir.lastReview)!.requirementId }
+              : {}),
+            ...(typeof asRecord(dir.lastReview)!.verdict === 'string'
+              ? { verdict: excerptUtf8HeadTail(asRecord(dir.lastReview)!.verdict as string, 240) }
+              : {}),
+            discoveredIssues: excerptUtf8HeadTail(asRecord(dir.lastReview)!.discoveredIssues as string, 600),
+          },
+        }
+      : {}),
   };
 }
 
@@ -286,6 +303,9 @@ function compactBotControlProjection(structuredContent: Record<string, unknown>)
   if (typeof structuredContent.writePolicy === 'string') projection.writePolicy = structuredContent.writePolicy;
   if (typeof structuredContent.shouldShift === 'boolean') projection.shouldShift = structuredContent.shouldShift;
   if (typeof structuredContent.shiftReason === 'string') projection.shiftReason = structuredContent.shiftReason;
+  if (structuredContent.discoveredIssuesSyncStatus && typeof structuredContent.discoveredIssuesSyncStatus === 'object') {
+    projection.discoveredIssuesSyncStatus = structuredContent.discoveredIssuesSyncStatus;
+  }
   if (typeof structuredContent.directive === 'string') {
     projection.directive = excerptUtf8HeadTail(structuredContent.directive, 1200);
   } else {
