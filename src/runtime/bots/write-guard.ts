@@ -1,4 +1,5 @@
 import { releaseAllows } from './release';
+import { projectStagePolicy } from './stage';
 import { matchPathPattern } from './gate-telemetry';
 import {
   getBotProfile,
@@ -270,6 +271,13 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
         `SCOPED_SCOPE_ADVISORY (${phase.id}): ${outOfBounds.slice(0, 5).join(', ')} (hinted: ${run.allowedPaths.join(', ')})`,
       );
     }
+  }
+
+  const stagePolicy = projectStagePolicy(input.controllerHome, run.repoId ?? input.repoId);
+  if (stagePolicy?.wipCapReached && stagePolicy.wipCap !== undefined) {
+    warnings.push(
+      `WIP_CAP_REACHED (${stagePolicy.stage}): ${stagePolicy.activeRequirementCount}/${stagePolicy.wipCap} active requirements; prioritize closure over new scope.`,
+    );
   }
 
   return {

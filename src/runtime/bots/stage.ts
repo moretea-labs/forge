@@ -187,3 +187,16 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
     stagePolicy: projectStagePolicy(home, cleanRepoId),
   };
 }
+
+export function stageDirectiveFields(stagePolicy: ProjectStagePolicyView | undefined) {
+  if (!stagePolicy) return {};
+  return {
+    projectStage: stagePolicy.stage,
+    ...(stagePolicy.focusScopes.length > 0 ? { focusScopes: stagePolicy.focusScopes } : {}),
+    ...(stagePolicy.wipCap !== undefined ? { wipCap: stagePolicy.wipCap } : {}),
+    activeRequirementCount: stagePolicy.activeRequirementCount,
+    wipCapReached: stagePolicy.wipCapReached,
+    ...(stagePolicy.stageDirective ? { stageDirective: stagePolicy.stageDirective } : {}),
+    stageTransitionSuggestion: stagePolicy.transitionSuggestion,
+  };
+}
