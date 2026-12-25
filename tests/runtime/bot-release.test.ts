@@ -930,3 +930,231 @@ test('shiftBotSessionPhase rejects completed runs without mutating persisted sta
   expect(after.cycleStats).toEqual(before.cycleStats);
   expect(after.updatedAt).toBe(before.updatedAt);
 });
+
+test('configureRelease enforces target, task, bug, and rebind validation guards', () => {
+  expect(() =>
+    configureRelease(home, {
+      repoId,
+      enforcementMode: 'advisory',
+      releaseTaskIds: ['REQ-T1'],
+    }),
+  ).toThrow('BOT_RELEASE_TARGET_REQUIRED');
+
+  expect(() =>
+    configureRelease(home, {
+      repoId,
+      enforcementMode: 'advisory',
+      releaseBugIds: ['REQ-BUG1'],
+    }),
+  ).toThrow('BOT_RELEASE_TARGET_REQUIRED');
+
+  // Target without acceptance criteria is rejected.
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-NO-AC',
+      title: 'No AC',
+      status: 'active',
+      outcomeStatement: 'none',
+      acceptanceCriteria: [],
+    },
+  );
+  expect(() =>
+    configureRelease(home, {
+      repoId,
+      enforcementMode: 'advisory',
+      releaseRequirementId: 'REQ-NO-AC',
+    }),
+  ).toThrow('BOT_RELEASE_TARGET_INVALID');
+
+  // Non-active target on initial bind is rejected.
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-PLANNED',
+      title: 'Planned',
+      status: 'planned',
+      outcomeStatement: 'plan',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  expect(() =>
+    configureRelease(home, {
+      repoId,
+      enforcementMode: 'advisory',
+      releaseRequirementId: 'REQ-PLANNED',
+    }),
+  ).toThrow('BOT_RELEASE_TARGET_INVALID');
+
+  // Valid target bind succeeds; switching target or passing invalid task/bug fails.
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-RC-ALT',
+      title: 'Alt RC',
+      status: 'active',
+      outcomeStatement: 'ship alt',
+      acceptanceCriteria: ['verified'],
+    },
+  );
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId: 'other_repo',
+      requirementId: 'REQ-OTHER-REPO-TASK',
+      title: 'Other repo task',
+      status: 'active',
+      outcomeStatement: 'other',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  configureRelease(home, policy);
+
+  expect(() =>
+    configureRelease(home, {
+      repoId,
+      enforcementMode: 'advisory',
+      releaseRequirementId: 'REQ-RC-ALT',
+    }),
+  ).toThrow('BOT_RELEASE_ALREADY_BOUND');
+
+  expect(() =>
+    configureRelease(home, {
+      repoId,
+      enforcementMode: 'advisory',
+      releaseRequirementId: rc,
+      releaseTaskIds: [rc],
+    }),
+  ).toThrow('BOT_RELEASE_TASK_INVALID');
+
+  expect(() =>
+    configureRelease(home, {
+      repoId,
+      enforcementMode: 'advisory',
+      releaseRequirementId: rc,
+      releaseTaskIds: ['REQ-OTHER-REPO-TASK'],
+    }),
+  ).toThrow('BOT_RELEASE_TASK_INVALID');
+
+  expect(() =>
+    configureRelease(home, {
+      repoId,
+      enforcementMode: 'advisory',
+      releaseRequirementId: rc,
+      releaseBugIds: [rc],
+    }),
+  ).toThrow('BOT_RELEASE_BUG_INVALID');
+});
+
+test('releaseScope maps tiered submit policies and waiting_for_user/done modes accurately', () => {
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-TASK-1',
+      title: 'Release Task 1',
+      status: 'active',
+      outcomeStatement: 'verify task',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+
+  // Default submit policy is manual_only.
+  configureRelease(home, { ...policy, releaseTaskIds: ['REQ-TASK-1'] });
+  const manualScope = releaseScope(home, repoId);
+  expect(manualScope?.mode).toBe('release');
+  expect(manualScope?.submitPolicy).toBe('manual_only');
+  expect(manualScope?.guidance).toContain('禁止扩项和自动发布');
+
+  // auto_testflight permits TestFlight upload with manual submission confirmation.
+  configureRelease(home, {
+    ...policy,
+    releaseTaskIds: ['REQ-TASK-1'],
+    releaseSubmitPolicy: 'auto_testflight',
+  });
+  const tfScope = releaseScope(home, repoId);
+  expect(tfScope?.submitPolicy).toBe('auto_testflight');
+  expect(tfScope?.guidance).toContain('允许自动归档并上传 TestFlight');
+
+  // auto_submit_patch permits automated patch review submission.
+  configureRelease(home, {
+    ...policy,
+    releaseTaskIds: ['REQ-TASK-1'],
+    releaseSubmitPolicy: 'auto_submit_patch',
+  });
+  const patchScope = releaseScope(home, repoId);
+  expect(patchScope?.submitPolicy).toBe('auto_submit_patch');
+  expect(patchScope?.guidance).toContain('允许自动上传 TestFlight 并提交 App Store 审核');
+
+  // Transitioning all targets out of active into waiting_for_user blocks the release scope.
+  reviseRequirementSemantic({ controllerHome: home }, rc, {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['device:ok'],
+  });
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-TASK-1', {
+    expectedRevision: 1,
+    status: 'waiting_for_user',
+  });
+  expect(releaseScope(home, repoId)?.mode).toBe('blocked');
+
+  // Completing the remaining task transitions mode to maintenance.
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-TASK-1', {
+    expectedRevision: 2,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['device:ok'],
+  });
+  expect(releaseScope(home, repoId)?.mode).toBe('maintenance');
+});
+
+test('releaseAllows scopes child requirements to active release targets and blocks null/flagged tasks', () => {
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-CHILD-OK',
+      title: 'Child OK',
+      status: 'planned',
+      parentRequirementId: rc,
+      outcomeStatement: 'child ok',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-CHILD-FLAGGED',
+      title: 'Child Flagged',
+      status: 'active',
+      parentRequirementId: rc,
+      outcomeStatement: 'child flagged',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-CHILD-FLAGGED', {
+    expectedRevision: 1,
+    reconcileRequired: true,
+  });
+
+  configureRelease(home, policy);
+  expect(releaseAllows(home, repoId, null)).toBe(false);
+  expect(releaseAllows(home, repoId, undefined)).toBe(false);
+  expect(releaseAllows(home, repoId, 'REQ-CHILD-OK')).toBe(true);
+  expect(releaseAllows(home, repoId, 'REQ-CHILD-FLAGGED')).toBe(false);
+
+  // Once the release target completes (maintenance mode), child requirements are no longer allowed.
+  reviseRequirementSemantic({ controllerHome: home }, rc, {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['device:ok'],
+  });
+  expect(releaseScope(home, repoId)?.mode).toBe('maintenance');
+  expect(releaseAllows(home, repoId, 'REQ-CHILD-OK')).toBe(false);
+});

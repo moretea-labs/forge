@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { listBotProfiles, listBotSessionRuns } from './store';
 import { computeDirectiveForRun } from './cadence-engine';
 import { spawnSpecialist } from './orchestration';
@@ -230,7 +231,8 @@ export function ensureReadonlyBackfillForBlockedRuns(
 
   for (const candidate of plan.candidates.slice(0, remainingSlots)) {
     const safeSuffix = candidate.runId.replace(/[^a-zA-Z0-9_-]/g, '').slice(-12) || 'run';
-    const specialistId = `backfill-ro-${safeSuffix}`.toLowerCase();
+    const runHash = createHash('sha256').update(candidate.runId).digest('hex').slice(0, 8);
+    const specialistId = `backfill-ro-${safeSuffix}-${runHash}`.toLowerCase();
     const res = spawnSpecialist(controllerHome, {
       parentBotId,
       parentRunId: candidate.runId,

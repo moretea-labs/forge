@@ -524,6 +524,20 @@ function normalizeArtifacts(raw: Record<string, string> | undefined): Record<str
   return out;
 }
 
+function tryAutoStageTransition(
+  controllerHome: string,
+  repoId: string | undefined,
+  now: Date,
+): { stageTransition?: AutoStageTransitionResult; stageTransitionError?: string } {
+  if (!repoId) return {};
+  try {
+    const autoRes = applyAutoStageTransition(controllerHome, repoId, now);
+    return autoRes.transitioned ? { stageTransition: autoRes } : {};
+  } catch (err) {
+    return { stageTransitionError: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export function checkpointBotSessionTurn(
   controllerHome: string,
   input: {
@@ -796,21 +810,10 @@ export function checkpointBotSessionTurn(
   run.updatedAt = nowIso;
   writeBotSessionRun(controllerHome, run);
 
-  let stageTransition: AutoStageTransitionResult | undefined;
-  let finalRun = run;
-  if (run.repoId) {
-    try {
-      const autoRes = applyAutoStageTransition(controllerHome, run.repoId, now);
-      if (autoRes.transitioned) {
-        stageTransition = autoRes;
-        if (autoRes.closedRunIds?.includes(run.runId)) {
-          finalRun = readBotSessionRun(controllerHome, run.runId) ?? run;
-        }
-      }
-    } catch {
-      // Never block a valid turn checkpoint if auto stage transition fails.
-    }
-  }
+  const { stageTransition, stageTransitionError } = tryAutoStageTransition(controllerHome, run.repoId, now);
+  const finalRun = stageTransition?.closedRunIds?.includes(run.runId)
+    ? (readBotSessionRun(controllerHome, run.runId) ?? run)
+    : run;
 
   return {
     run: finalRun,
@@ -824,6 +827,7 @@ export function checkpointBotSessionTurn(
     gateViolations: gateEval.reasons,
     scopeWarnings: gateEval.warnings,
     ...(stageTransition ? { stageTransition } : {}),
+    ...(stageTransitionError ? { stageTransitionError } : {}),
     directive: projectDirective(controllerHome, bot, finalRun, now),
   };
 }
@@ -887,7 +891,7 @@ export function shiftBotSessionPhase(
 export function completeBotSessionRun(
   controllerHome: string,
   input: { runId: string; summary?: string; outcome?: 'clean' | 'failed' | 'cancelled'; now?: Date },
-): { run: BotSessionRun; completed: boolean; autoRolledBackFromRevision: number | null; stageTransition?: AutoStageTransitionResult } {
+): { run: BotSessionRun; completed: boolean; autoRolledBackFromRevision: number | null; stageTransition?: AutoStageTransitionResult; stageTransitionError?: string } {
   const run = readBotSessionRun(controllerHome, input.runId);
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
   const now = input.now ?? new Date();
@@ -915,19 +919,13 @@ export function completeBotSessionRun(
       now,
     }).autoRolledBackFromRevision;
   }
-  let stageTransition: AutoStageTransitionResult | undefined;
-  if (!alreadyCompleted && outcome === 'clean' && run.repoId) {
-    try {
-      const autoRes = applyAutoStageTransition(controllerHome, run.repoId, now);
-      if (autoRes.transitioned) stageTransition = autoRes;
-    } catch {
-      // Never fail session completion if auto stage transition fails.
-    }
-  }
+  const { stageTransition, stageTransitionError } =
+    !alreadyCompleted && outcome === 'clean' ? tryAutoStageTransition(controllerHome, run.repoId, now) : {};
   return {
     run,
     completed: !alreadyCompleted,
     autoRolledBackFromRevision,
     ...(stageTransition ? { stageTransition } : {}),
+    ...(stageTransitionError ? { stageTransitionError } : {}),
   };
 }

@@ -8,7 +8,7 @@ import {
   normalizeFocusScopes,
 } from '../../src/runtime/bots/repo-policy-helpers';
 import { applyAutoStageTransition, projectStagePolicy } from '../../src/runtime/bots/stage';
-import { checkpointBotSessionTurn, openBotSession } from '../../src/runtime/bots/cadence-engine';
+import { checkpointBotSessionTurn, completeBotSessionRun, openBotSession } from '../../src/runtime/bots/cadence-engine';
 import { readBotSessionRun } from '../../src/runtime/bots/store';
 import { getBotRepoPolicy, setBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
 import { createRequirement, reviseRequirementSemantic } from '../../src/runtime/control-plane/persistence/requirement-store';
@@ -378,4 +378,112 @@ test('checkpointBotSessionTurn automatically transitions discovery -> beta_harde
   expect(cp.run.status).toBe('completed');
   expect(getBotRepoPolicy(home, repoA)?.stage).toBe('beta_hardening');
   expect(getBotRepoPolicy(home, repoA)?.defaultBotId).toBe('product-dev');
+});
+
+
+test('completeBotSessionRun auto-transitions beta_hardening -> release_converge on clean outcome only and skips already-completed runs', () => {
+  upsertBotProfile(home, {
+    botId: 'product-dev',
+    name: 'product-dev',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'impl', title: 'impl', objective: 'impl', writePolicy: 'open' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'release-manager',
+    name: 'release-manager',
+    tier: 'specialist',
+    parentBotId: 'product-dev',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'freeze', title: 'freeze', objective: 'freeze', writePolicy: 'readonly' }],
+    },
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId: repoA, requirementId: 'REQ-COMP-1', title: 'Req Comp 1', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  setBotRepoPolicy(home, {
+    repoId: repoA,
+    enforcementMode: 'strict',
+    stage: 'beta_hardening',
+    defaultBotId: 'product-dev',
+    autoTransition: true,
+  });
+
+  const failedRun = openBotSession(home, {
+    botId: 'product-dev',
+    repoId: repoA,
+    runId: 'complete-failed-run-a',
+  }).run;
+  const cancelledRun = openBotSession(home, {
+    botId: 'product-dev',
+    repoId: repoA,
+    runId: 'complete-cancelled-run-a',
+    newRun: true,
+  }).run;
+  const cleanRun = openBotSession(home, {
+    botId: 'product-dev',
+    repoId: repoA,
+    runId: 'complete-clean-run-a',
+    newRun: true,
+  }).run;
+  const otherRepoRun = openBotSession(home, {
+    botId: 'product-dev',
+    repoId: repoB,
+    runId: 'complete-other-repo-run-b',
+  }).run;
+
+  // Mark last active requirement done so auto-transition is eligible.
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-COMP-1', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['check:ok'],
+  });
+
+  // Failed outcome must not trigger auto-transition.
+  const failedRes = completeBotSessionRun(home, {
+    runId: failedRun.runId,
+    outcome: 'failed',
+    summary: 'Failed before transition.',
+  });
+  expect(failedRes.completed).toBe(true);
+  expect(failedRes.stageTransition).toBeUndefined();
+  expect(getBotRepoPolicy(home, repoA)?.stage).toBe('beta_hardening');
+
+  // Cancelled outcome must not trigger auto-transition.
+  const cancelledRes = completeBotSessionRun(home, {
+    runId: cancelledRun.runId,
+    outcome: 'cancelled',
+    summary: 'Cancelled before transition.',
+  });
+  expect(cancelledRes.completed).toBe(true);
+  expect(cancelledRes.stageTransition).toBeUndefined();
+  expect(getBotRepoPolicy(home, repoA)?.stage).toBe('beta_hardening');
+
+  // Clean outcome triggers auto-transition and updates defaultBotId.
+  const cleanRes = completeBotSessionRun(home, {
+    runId: cleanRun.runId,
+    outcome: 'clean',
+    summary: 'Finished final beta_hardening work.',
+  });
+  expect(cleanRes.completed).toBe(true);
+  expect(cleanRes.stageTransition?.transitioned).toBe(true);
+  expect(cleanRes.stageTransition?.fromStage).toBe('beta_hardening');
+  expect(cleanRes.stageTransition?.toStage).toBe('release_converge');
+  expect(getBotRepoPolicy(home, repoA)?.stage).toBe('release_converge');
+  expect(getBotRepoPolicy(home, repoA)?.defaultBotId).toBe('release-manager');
+  expect(readBotSessionRun(home, otherRepoRun.runId)?.status).toBe('active');
+
+  // Re-completing an already completed run is idempotent and does not re-trigger transition.
+  const replayRes = completeBotSessionRun(home, {
+    runId: cleanRun.runId,
+    outcome: 'clean',
+    summary: 'Duplicate completion.',
+  });
+  expect(replayRes.completed).toBe(false);
+  expect(replayRes.stageTransition).toBeUndefined();
 });

@@ -9,9 +9,6 @@ import { result } from './result-adapter';
 function optStr(input: Record<string, unknown>, key: string): string | undefined {
   return typeof input[key] === 'string' && input[key].trim() ? input[key].trim() : undefined;
 }
-function optNum(input: Record<string, unknown>, key: string): number | undefined {
-  return typeof input[key] === 'number' && Number.isFinite(input[key]) ? input[key] : undefined;
-}
 function optDate(raw: unknown): Date | undefined {
   if (typeof raw !== 'string' || !raw.trim()) return undefined;
   const ms = Date.parse(raw);
@@ -75,7 +72,7 @@ export function executeBotRepoPolicyAction(
         : Array.isArray(input.focus_scopes)
           ? (input.focus_scopes as string[])
           : undefined,
-    wipCap: input.wip_cap === null ? null : optNum(input, 'wip_cap'),
+    wipCap: input.wip_cap === null ? null : (input.wip_cap as number | undefined),
     stageDirective:
       input.stage_directive === null ? null : typeof input.stage_directive === 'string' ? input.stage_directive : undefined,
     now: optDate(input.now),

@@ -282,6 +282,69 @@ describe('bot non-blocking readonly backfill', () => {
     expect(clampedHigh.activeReadonlyBackfillCount).toBe(2);
   });
 
+  it('assigns distinct deterministic specialistIds when blocked runIds share the same 12-char suffix', () => {
+    const home = makeControllerHome();
+    const repoId = 'repo_backfill_collision';
+    const now = new Date('2026-12-21T09:20:00Z');
+
+    upsertBotProfile(
+      home,
+      {
+        botId: 'assistant-collision',
+        name: 'Collision Assistant',
+        tier: 'assistant',
+        defaultRepoId: repoId,
+        cadencePolicy: {
+          schemaVersion: 2,
+          phases: [
+            {
+              id: 'implement',
+              title: 'Implement',
+              objective: 'Ship slice',
+              writePolicy: 'scoped',
+              maxTurns: 2,
+            },
+          ],
+        },
+      },
+      now,
+    );
+
+    const runA = openBotSession(home, {
+      botId: 'assistant-collision',
+      runId: 'alpha-writer-shared-suffix',
+      repoId,
+      requirementId: 'req_col_a',
+      newRun: true,
+      now,
+    }).run;
+    runA.blockedReason = 'turn_budget_exhausted';
+    writeBotSessionRun(home, runA);
+
+    const runB = openBotSession(home, {
+      botId: 'assistant-collision',
+      runId: 'beta-writer-shared-suffix',
+      repoId,
+      requirementId: 'req_col_b',
+      newRun: true,
+      now,
+    }).run;
+    runB.blockedReason = 'time_budget_exhausted';
+    writeBotSessionRun(home, runB);
+
+    const res = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      maxParallelBackfills: 2,
+      now,
+    });
+    expect(res.spawned).toHaveLength(2);
+    const ids = new Set(res.spawned.map((entry) => entry.specialistId));
+    expect(ids.size).toBe(2);
+    for (const id of ids) {
+      expect(id).toMatch(/^backfill-ro-hared-suffix-[0-9a-f]{8}$/);
+    }
+  });
+
   it('throws BOT_BACKFILL_REPO_ID_REQUIRED when repoId is blank', () => {
     const home = makeControllerHome();
     expect(() => listBlockedRunsNeedingReadonlyBackfill(home, '   ')).toThrow('BOT_BACKFILL_REPO_ID_REQUIRED');

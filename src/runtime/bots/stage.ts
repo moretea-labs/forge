@@ -40,7 +40,10 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
   const wipCap = policy?.wipCap;
   const stageDirective = policy?.stageDirective;
 
-  const repoRequirements = listRequirements({ controllerHome: home }, 500).filter(
+  const REQUIREMENTS_SCAN_LIMIT = 5000;
+  const allRequirements = listRequirements({ controllerHome: home }, REQUIREMENTS_SCAN_LIMIT);
+  const requirementsTruncated = allRequirements.length >= REQUIREMENTS_SCAN_LIMIT;
+  const repoRequirements = allRequirements.filter(
     (rec) => rec.value.repoId === cleanRepoId && !rec.value.archivedAt,
   );
   const activeRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'active').length;
@@ -82,7 +85,12 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
       targetStage: 'beta_hardening',
       reason: `当前已有 ${activeRequirementCount} 条活跃需求，建议切入 beta_hardening 受控实现与攻坚期。`,
     };
-  } else if (effectiveStage === 'beta_hardening' && activeRequirementCount === 0 && doneRequirementCount > 0) {
+  } else if (
+    effectiveStage === 'beta_hardening' &&
+    !requirementsTruncated &&
+    activeRequirementCount === 0 &&
+    doneRequirementCount > 0
+  ) {
     transitionSuggestion = {
       targetStage: 'release_converge',
       reason: `本版活跃开发需求已全部清零（已完成 ${doneRequirementCount} 条），建议冻结范围并切入 release_converge 提审收口期。`,
@@ -147,21 +155,23 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
     now,
   });
 
-  // Auto-retire stale active runs from the previous stage so they do not keep spinning on obsolete scope.
+  // Auto-retire stale active runs from the previous stage only when a concrete target bot owns the next stage.
   const nowIso = (now ?? new Date()).toISOString();
   const closedRunIds: string[] = [];
-  const activeRuns = listBotSessionRuns(home, { repoId: cleanRepoId, status: 'active', unbounded: true });
-  for (const run of activeRuns) {
-    if (targetDefaultBotId && run.botId === targetDefaultBotId) continue;
-    writeBotSessionRun(home, {
-      ...run,
-      status: 'completed',
-      outcome: 'clean',
-      completedAt: nowIso,
-      updatedAt: nowIso,
-      completionSummary: `阶段自动跃迁（${fromStage} -> ${toStage}）：自动收口旧阶段会话，避免继续在过期需求上空转。`,
-    });
-    closedRunIds.push(run.runId);
+  if (targetDefaultBotId) {
+    const activeRuns = listBotSessionRuns(home, { repoId: cleanRepoId, status: 'active', unbounded: true });
+    for (const run of activeRuns) {
+      if (run.botId === targetDefaultBotId) continue;
+      writeBotSessionRun(home, {
+        ...run,
+        status: 'completed',
+        outcome: 'clean',
+        completedAt: nowIso,
+        updatedAt: nowIso,
+        completionSummary: `阶段自动跃迁（${fromStage} -> ${toStage}）：自动收口旧阶段会话，避免继续在过期需求上空转。`,
+      });
+      closedRunIds.push(run.runId);
+    }
   }
 
   return {
