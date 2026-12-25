@@ -288,3 +288,78 @@ test('completeBotSessionRun transitions discovery -> beta_hardening only once ac
   expect(getBotRepoPolicy(home, repoA)?.stage).toBe('beta_hardening');
   expect(getBotRepoPolicy(home, repoA)?.defaultBotId).toBe('product-dev');
 });
+
+test('applyAutoStageTransition preserves concurrent readonly-auditor runs while retiring stage owner runs', () => {
+  upsertBotProfile(home, {
+    botId: 'mocha',
+    name: 'Mocha',
+    tier: 'assistant',
+  });
+  upsertBotProfile(home, {
+    botId: 'product-planner',
+    name: 'Planner',
+    tier: 'specialist',
+    parentBotId: 'mocha',
+    metadata: { collaborationRole: 'planner' },
+  });
+  upsertBotProfile(home, {
+    botId: 'product-dev',
+    name: 'Dev',
+    tier: 'specialist',
+    parentBotId: 'mocha',
+    metadata: { collaborationRole: 'fullstack-solo' },
+  });
+  upsertBotProfile(home, {
+    botId: 'bug-hunter',
+    name: 'Bug Hunter',
+    tier: 'specialist',
+    parentBotId: 'mocha',
+    metadata: { collaborationRole: 'readonly-auditor' },
+  });
+  setBotRepoPolicy(home, {
+    repoId: repoA,
+    enforcementMode: 'advisory',
+    stage: 'discovery',
+    autoTransition: true,
+    defaultBotId: 'product-planner',
+  });
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId: repoA,
+      requirementId: 'REQ-AUDIT-KEEP-1',
+      title: 'Keep Auditor 1',
+      status: 'active',
+      outcomeStatement: 'ok',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId: repoA,
+      requirementId: 'REQ-AUDIT-KEEP-2',
+      title: 'Keep Auditor 2',
+      status: 'active',
+      outcomeStatement: 'ok',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  const plannerRun = openBotSession(home, {
+    botId: 'product-planner',
+    repoId: repoA,
+    runId: 'planner-retire-on-shift',
+  }).run;
+  const auditorRun = openBotSession(home, {
+    botId: 'bug-hunter',
+    repoId: repoA,
+    runId: 'auditor-stay-active',
+  }).run;
+
+  const res = applyAutoStageTransition(home, repoA);
+  expect(res.transitioned).toBe(true);
+  expect(res.toStage).toBe('beta_hardening');
+  expect(res.closedRunIds).toEqual([plannerRun.runId]);
+  expect(readBotSessionRun(home, plannerRun.runId)?.status).toBe('completed');
+  expect(readBotSessionRun(home, auditorRun.runId)?.status).toBe('active');
+});

@@ -162,6 +162,9 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
     const activeRuns = listBotSessionRuns(home, { repoId: cleanRepoId, status: 'active', unbounded: true });
     for (const run of activeRuns) {
       if (run.botId === targetDefaultBotId) continue;
+      // Preserve concurrent continuous read-only auditor runs (e.g. bug-hunter) across stage shifts.
+      const runBot = getBotProfile(home, run.botId);
+      if (runBot?.metadata?.collaborationRole === 'readonly-auditor') continue;
       writeBotSessionRun(home, {
         ...run,
         status: 'completed',
