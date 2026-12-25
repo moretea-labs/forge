@@ -1,3 +1,6 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
 import SwiftUI
 
 /// Canonical workspace authority, workflow permission matrix, and local security scan (#649 C06).
@@ -5,6 +8,8 @@ struct SettingsPermissionsSection: View {
   let model: NativeWorkspace
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @ObservedObject private var projectCatalogStore: ProjectCatalogStore
+  @State private var accessibilityGranted: Bool = AXIsProcessTrusted()
+  @State private var screenRecordingGranted: Bool = CGPreflightScreenCaptureAccess()
   @Environment(\.forgeTheme) private var theme
 
   init(model: NativeWorkspace) {
@@ -13,11 +18,50 @@ struct SettingsPermissionsSection: View {
     self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
   }
 
+  private func refreshMacOSPermissions() {
+    accessibilityGranted = AXIsProcessTrusted()
+    screenRecordingGranted = CGPreflightScreenCaptureAccess()
+  }
+
+  private func openSystemSettings(pane: String) {
+    let urlString = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
+    if let url = URL(string: urlString) {
+      NSWorkspace.shared.open(url)
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
       ForgeOpenSection(
+        L10n.t("settings.permissions.macos.title"),
+        subtitle: L10n.t("settings.permissions.macos.subtitle")
+      ) {
+        ForgeListContainer {
+          macOSPermissionRow(
+            title: L10n.t("settings.permissions.macos.accessibilityTitle"),
+            subtitle: L10n.t("settings.permissions.macos.accessibilityDesc"),
+            granted: accessibilityGranted,
+            settingsPane: "Privacy_Accessibility",
+            showDivider: true
+          )
+          macOSPermissionRow(
+            title: L10n.t("settings.permissions.macos.screenRecordingTitle"),
+            subtitle: L10n.t("settings.permissions.macos.screenRecordingDesc"),
+            granted: screenRecordingGranted,
+            settingsPane: "Privacy_ScreenCapture",
+            showDivider: false
+          )
+        }
+        .onAppear { refreshMacOSPermissions() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+          refreshMacOSPermissions()
+        }
+      }
+
+      ForgeOpenSection(
         L10n.t("settings.permissions.workspaceExecutionPolicy"),
-        subtitle: L10n.t("settings.permissions.sharedAuthorityNote")
+        subtitle: L10n.t("settings.permissions.sharedAuthorityNote"),
+        showTopDivider: true
       ) {
         HStack(spacing: 8) {
           Button(L10n.t("settings.bot.askConfirmation")) {
@@ -183,6 +227,69 @@ struct SettingsPermissionsSection: View {
               }
             }
           }
+        }
+      }
+    }
+  }
+
+  private func macOSPermissionRow(
+    title: String,
+    subtitle: String,
+    granted: Bool,
+    settingsPane: String,
+    showDivider: Bool
+  ) -> some View {
+    ForgeListRow(showDivider: showDivider, verticalPadding: 10) {
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 6) {
+            Text(title)
+              .font(.system(size: 12.5, weight: .semibold))
+              .foregroundStyle(theme.ink.primary.color)
+            ForgeMetaBadge(
+              text: L10n.t(granted ? "settings.permissions.macos.granted" : "settings.permissions.macos.missing"),
+              tone: granted ? .positive : .caution,
+              showDot: true
+            )
+          }
+          Text(subtitle)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Spacer(minLength: 8)
+
+        if !granted {
+          HStack(spacing: 5) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+              .resizable()
+              .frame(width: 16, height: 16)
+            Text(L10n.t("settings.permissions.macos.dragToSettings"))
+              .font(.system(size: 11, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+          .padding(.horizontal, 8)
+          .padding(.vertical, 5)
+          .background(
+            theme.surfaces.controlSecondary.color,
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+              .strokeBorder(theme.strokes.hairline.color, style: StrokeStyle(lineWidth: 0.75, dash: [3, 2]))
+          )
+          .help(L10n.t("settings.permissions.macos.dragHelp"))
+          .onDrag {
+            NSItemProvider(object: Bundle.main.bundleURL as NSURL)
+          }
+          .accessibilityIdentifier("settings.permissions.macos.drag.\(settingsPane)")
+
+          Button(L10n.t("settings.permissions.macos.openSettings")) {
+            openSystemSettings(pane: settingsPane)
+          }
+          .buttonStyle(.forgeSecondary)
+          .accessibilityIdentifier("settings.permissions.macos.open.\(settingsPane)")
         }
       }
     }

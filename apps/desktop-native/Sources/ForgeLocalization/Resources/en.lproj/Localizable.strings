@@ -2265,6 +2265,17 @@
 "settings.permissions.autoLoginToggle" = "Allow Auto-Login";
 "settings.permissions.policySaved" = "Workflow policy saved";
 "settings.permissions.policySaveFailed" = "Failed to save workflow policy: %@";
+"settings.permissions.macos.title" = "macOS System Permissions";
+"settings.permissions.macos.subtitle" = "Required for desktop automation and screen recognition. Open System Settings or drag the Forge icon straight into the permission list.";
+"settings.permissions.macos.accessibilityTitle" = "Accessibility";
+"settings.permissions.macos.accessibilityDesc" = "Allow clicking, typing, and controlling authorized desktop windows.";
+"settings.permissions.macos.screenRecordingTitle" = "Screen Recording";
+"settings.permissions.macos.screenRecordingDesc" = "Allow capturing active surfaces for visual targeting and live in-app preview.";
+"settings.permissions.macos.granted" = "Granted";
+"settings.permissions.macos.missing" = "Required";
+"settings.permissions.macos.dragToSettings" = "Drag to Settings";
+"settings.permissions.macos.dragHelp" = "Drag the Forge app icon directly into the open System Settings permission list";
+"settings.permissions.macos.openSettings" = "Open Settings";
 "palette.action.openKnowledge" = "Open Knowledge & Memory";
 "projectWorkspace.isolationPolicy" = "Worktree Isolation";
 "projectWorkspace.isolationCurrent" = "Current";

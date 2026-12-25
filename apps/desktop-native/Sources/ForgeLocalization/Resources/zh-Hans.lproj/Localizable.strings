@@ -2265,6 +2265,17 @@
 "settings.permissions.autoLoginToggle" = "允许自动登录";
 "settings.permissions.policySaved" = "已保存工作流策略";
 "settings.permissions.policySaveFailed" = "保存工作流策略失败：%@";
+"settings.permissions.macos.title" = "macOS 系统权限";
+"settings.permissions.macos.subtitle" = "用于桌面自动化与画面识别。可点击打开系统设置，或直接拖动 Forge 图标放入对应权限列表。";
+"settings.permissions.macos.accessibilityTitle" = "辅助功能";
+"settings.permissions.macos.accessibilityDesc" = "允许协助点击、输入及操作受控桌面窗口。";
+"settings.permissions.macos.screenRecordingTitle" = "屏幕录制";
+"settings.permissions.macos.screenRecordingDesc" = "允许读取受控画面用于视觉定位与客户端内实时预览。";
+"settings.permissions.macos.granted" = "已授权";
+"settings.permissions.macos.missing" = "待授权";
+"settings.permissions.macos.dragToSettings" = "拖动到设置";
+"settings.permissions.macos.dragHelp" = "将 Forge 应用图标直接拖入打开的系统设置权限列表中";
+"settings.permissions.macos.openSettings" = "打开系统设置";
 "palette.action.openKnowledge" = "打开知识库与记忆";
 "projectWorkspace.isolationPolicy" = "工作区隔离策略";
 "projectWorkspace.isolationCurrent" = "当前目录";
