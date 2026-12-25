@@ -1,0 +1,135 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  evaluateBotSessionDirective,
+  openBotSession,
+  checkpointBotSessionTurn,
+  upsertBotProfile,
+} from '../../src/runtime/bots/index.js';
+
+const tempDirs: string[] = [];
+
+function makeControllerHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-dispatch-hint-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('BotSessionDirective.dispatchHint', () => {
+  it('detects re-verification loops in writable phases and switches prefix to 上轮已验证', () => {
+    const home = makeControllerHome();
+    upsertBotProfile(home, {
+      botId: 'product-dev',
+      name: '产品开发',
+      cadencePolicy: {
+        schemaVersion: 1,
+        phases: [
+          {
+            id: 'requirement_audit',
+            title: '需求审计',
+            objective: 'audit',
+            writePolicy: 'readonly',
+            maxTurns: 2,
+          },
+          {
+            id: 'core_implementation',
+            title: '核心实现',
+            objective: 'implement',
+            writePolicy: 'open',
+            maxTurns: 10,
+          },
+          {
+            id: 'review_optimize',
+            title: '复审收口',
+            objective: 'review',
+            writePolicy: 'readonly',
+            maxTurns: 2,
+          },
+        ],
+      },
+    });
+
+    const opened = openBotSession(home, {
+      botId: 'product-dev',
+      runId: 'avela-test-run',
+      repoId: 'repo_avela',
+      requirementId: 'REQ-1',
+    });
+    expect(opened.directive?.dispatchHint?.mode).toBe('audit');
+    expect(opened.directive?.dispatchHint?.prefix).toBe('当前重点');
+
+    checkpointBotSessionTurn(home, {
+      runId: 'avela-test-run',
+      summary: 'Audited REQ-1 and ready to implement.',
+      selectedRequirementId: 'REQ-1',
+      forceShift: true,
+      nextPhaseId: 'core_implementation',
+    });
+
+    checkpointBotSessionTurn(home, {
+      runId: 'avela-test-run',
+      summary: 'Re-verified REQ-1 on ios/integration (clean tree, ahead 1). Passed: check_perf_hygiene.py.',
+      focusTag: 'req-1-gates-verified',
+    });
+
+    const dir = evaluateBotSessionDirective(home, 'avela-test-run').directive;
+    expect(dir?.phaseId).toBe('core_implementation');
+    expect(dir?.dispatchHint?.reverifyLoopDetected).toBe(true);
+    expect(dir?.dispatchHint?.mode).toBe('close_verified');
+    expect(dir?.dispatchHint?.prefix).toBe('上轮已验证');
+    expect(dir?.dispatchHint?.directives.join(' ')).toContain('勿重复重跑门禁');
+  });
+
+  it('flags trailing readonly streak >= 3 so executors escape audit loops', () => {
+    const home = makeControllerHome();
+    upsertBotProfile(home, {
+      botId: 'product-dev',
+      name: '产品开发',
+      cadencePolicy: {
+        schemaVersion: 1,
+        phases: [
+          {
+            id: 'requirement_audit',
+            title: '需求审计',
+            objective: 'audit',
+            writePolicy: 'readonly',
+            maxTurns: 5,
+          },
+          {
+            id: 'core_implementation',
+            title: '核心实现',
+            objective: 'implement',
+            writePolicy: 'open',
+            maxTurns: 5,
+          },
+        ],
+      },
+    });
+
+    openBotSession(home, {
+      botId: 'product-dev',
+      runId: 'streak-run',
+      repoId: 'repo_test',
+      requirementId: 'REQ-2',
+    });
+    for (let i = 1; i <= 3; i += 1) {
+      checkpointBotSessionTurn(home, {
+        runId: 'streak-run',
+        summary: `Readonly audit pass ${i}`,
+        focusTag: `audit-${i}`,
+      });
+    }
+
+    const dir = evaluateBotSessionDirective(home, 'streak-run').directive;
+    expect(dir?.dispatchHint?.readonlyStreak).toBe(3);
+    expect(dir?.dispatchHint?.directives.join(' ')).toContain('已连续3轮只读阶段');
+  });
+});

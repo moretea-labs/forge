@@ -238,6 +238,23 @@ export interface BotSessionRun {
   updatedAt: string;
 }
 
+export type BotDispatchHintMode =
+  | 'implement'
+  | 'audit'
+  | 'design'
+  | 'review'
+  | 'close_verified'
+  | 'handoff';
+
+export interface BotDispatchHint {
+  mode: BotDispatchHintMode;
+  prefix: '当前重点' | '上轮已验证';
+  summary: string | null;
+  directives: string[];
+  reverifyLoopDetected: boolean;
+  readonlyStreak: number;
+}
+
 export interface BotSessionDirective {
   phaseId: string;
   phaseIndex: number;
@@ -288,6 +305,7 @@ export interface BotSessionDirective {
   wipCapReached?: boolean;
   stageDirective?: string;
   stageTransitionSuggestion?: BotStageTransitionSuggestion | null;
+  dispatchHint?: BotDispatchHint;
 }
 
 export interface UpsertBotProfileInput {
