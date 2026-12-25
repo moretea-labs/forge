@@ -449,8 +449,14 @@ struct BotUserMessageRow: View {
   }
 
   static func extractBrowserPageReference(from text: String) -> BrowserPageReference? {
-    let titlePrefixes = ["标题：", "Title: "]
-    let urlPrefixes = ["链接：", "URL: "]
+    let titlePrefixes = [
+      L10n.t("bot.browser.pageTitle", language: .zhHans).replacingOccurrences(of: "%@", with: ""),
+      L10n.t("bot.browser.pageTitle", language: .en).replacingOccurrences(of: "%@", with: ""),
+    ]
+    let urlPrefixes = [
+      L10n.t("bot.browser.pageUrl", language: .zhHans).replacingOccurrences(of: "%@", with: ""),
+      L10n.t("bot.browser.pageUrl", language: .en).replacingOccurrences(of: "%@", with: ""),
+    ]
     var foundTitle: String?
     var foundURL: String?
 

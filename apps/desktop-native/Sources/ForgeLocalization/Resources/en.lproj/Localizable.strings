@@ -2715,3 +2715,7 @@
 "workspace.inbox.resultUnconfirmedGeneric" = "Unable to confirm request result. Please refresh to verify before continuing.";
 "settings.runtime.mcp.loadFailed" = "Couldn't load MCP service status. Try again or expand technical details.";
 "settings.runtime.mcp.toggleFailed" = "Couldn't update MCP service state. Try again or expand technical details.";
+
+/* Browser Controlled Surface Overlay */
+"browser.overlay.agentControlling" = "Assistant controlling this page";
+"browser.overlay.awaitingTakeover" = "Waiting for your takeover";

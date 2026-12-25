@@ -2715,3 +2715,7 @@
 "workspace.inbox.resultUnconfirmedGeneric" = "无法确认请求结果，请刷新核对后再操作。";
 "settings.runtime.mcp.loadFailed" = "无法读取 MCP 服务状态，请重试或展开技术详情。";
 "settings.runtime.mcp.toggleFailed" = "无法更新 MCP 服务状态，请重试或展开技术详情。";
+
+/* Browser Controlled Surface Overlay */
+"browser.overlay.agentControlling" = "助手正在操作此页面";
+"browser.overlay.awaitingTakeover" = "等待你接管操作";

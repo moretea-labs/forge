@@ -622,31 +622,9 @@ struct RequirementsWorkspaceView: View {
         }
       },
       isArchived: item.record.archivedAt != nil || selectedDetail?.archivedAt != nil,
-      onArchive: {
-        Task {
-          if await model.archiveRequirement(item.id) {
-            selectedTaskId = nil
-            refreshScope()
-          }
-        }
-      },
-      onUnarchive: {
-        Task {
-          if await model.unarchiveRequirement(item.id) {
-            selectedTaskId = nil
-            refreshScope()
-          }
-        }
-      },
-      onDelete: {
-        Task {
-          if await model.deleteRequirement(item.id) {
-            selectedTaskId = nil
-            refreshScope()
-          }
-        }
-      }
+      onArchive: { Task { if await model.archiveRequirement(item.id) { selectedTaskId = nil; refreshScope() } } },
+      onUnarchive: { Task { if await model.unarchiveRequirement(item.id) { selectedTaskId = nil; refreshScope() } } },
+      onDelete: { Task { if await model.deleteRequirement(item.id) { selectedTaskId = nil; refreshScope() } } }
     )
   }
-
 }

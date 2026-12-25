@@ -131,6 +131,9 @@ struct BrowserWorkspaceView: View {
         if let active = store.activeTab {
           ForgeBrowserWebViewContainer(store: store, tabId: active.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+              BrowserControlSurfaceOverlay(controlState: active.controlState)
+            }
         } else {
           emptyBrowserState
         }
@@ -468,5 +471,74 @@ struct BrowserNoticeBanner: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 6)
     .background(theme.surfaces.controlSecondary.color)
+  }
+}
+
+/// Cursor/Gemini-inspired non-blocking visual indicator rendered over an active browser surface
+/// when the assistant is controlling the page or waiting for human takeover.
+struct BrowserControlSurfaceOverlay: View {
+  let controlState: ForgeBrowserControlState
+  @State private var pulsing = false
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    if controlState != .idle {
+      let isHandoff = controlState == .awaitingHandoff
+      let tint = isHandoff ? theme.semantic.decision.color : theme.semantic.accent.color
+      let labelKey = isHandoff
+        ? "browser.overlay.awaitingTakeover"
+        : "browser.overlay.agentControlling"
+
+      ZStack(alignment: .topTrailing) {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .strokeBorder(
+            tint.opacity(pulsing && !isHandoff ? 0.85 : 0.62),
+            lineWidth: isHandoff ? 2.5 : 2
+          )
+          .shadow(color: tint.opacity(0.28), radius: pulsing ? 8 : 4)
+          .padding(1.5)
+
+        HStack(spacing: 6) {
+          Circle()
+            .fill(tint)
+            .frame(width: 6.5, height: 6.5)
+            .opacity(pulsing && !isHandoff ? 0.45 : 1)
+          Text(L10n.t(labelKey))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+          theme.surfaces.cardElevated.color.opacity(0.92),
+          in: Capsule()
+        )
+        .overlay(
+          Capsule().strokeBorder(tint.opacity(0.45), lineWidth: 0.75)
+        )
+        .shadow(color: Color.black.opacity(theme.isDark ? 0.25 : 0.08), radius: 6, y: 2)
+        .padding(10)
+      }
+      .allowsHitTesting(false)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(L10n.t(labelKey))
+      .accessibilityIdentifier("browser.controlSurfaceOverlay")
+      .onAppear {
+        guard !reduceMotion, !isHandoff else { return }
+        withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+          pulsing = true
+        }
+      }
+      .onChange(of: controlState) { next in
+        if next == .agentRunning && !reduceMotion {
+          withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+            pulsing = true
+          }
+        } else {
+          pulsing = false
+        }
+      }
+    }
   }
 }

@@ -75,6 +75,9 @@ struct BrowserSplitDrawerView: View {
         if let active = store.activeTab {
           ForgeBrowserWebViewContainer(store: store, tabId: active.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+              BrowserControlSurfaceOverlay(controlState: active.controlState)
+            }
         } else {
           compactEmptyState
         }

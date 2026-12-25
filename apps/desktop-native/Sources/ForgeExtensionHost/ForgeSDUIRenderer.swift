@@ -1,4 +1,5 @@
 import Foundation
+import ForgeLocalization
 import SwiftUI
 
 public struct ForgeSDUIRenderView: View {
@@ -379,7 +380,7 @@ public struct ForgeSDUIRenderView: View {
     if type == "copy", let text = spec.text ?? spec.prompt {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
-      copiedFeedback = "已复制"
+      copiedFeedback = L10n.t("notice.copied")
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(1.5))
         copiedFeedback = nil
