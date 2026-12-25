@@ -24,7 +24,7 @@ extension BotChatView {
       .help(L10n.t("agentSession.toggleBotAgentMode"))
       .accessibilityIdentifier("bot.header.modeToggle")
 
-      if canStartNewThread {
+      if clientMode == .agent && canStartNewThread {
         ForgeFlatIconButton(
           systemName: "square.and.pencil",
           helpText: L10n.t("nav.newChatShortcut")
@@ -155,12 +155,6 @@ extension BotChatView {
     editingBotSheet: Binding<ForgeBotProfile?>
   ) -> some View {
     let threadCounts = model.threadCountsByBot()
-    let activeSpecialists: [RuntimeBotProfileSummary] = {
-      guard let groups = try? RuntimeBotProfilesStoreIO.loadGroups() else { return [] }
-      return groups
-        .flatMap(\.specialists)
-        .filter { $0.lifecycle != .archived }
-    }()
     return BotSwitcherPopoverView(
       rows: model.bots.map { bot in
         BotSwitcherPopoverView.BotRow(
@@ -170,7 +164,6 @@ extension BotChatView {
           threadCount: threadCounts[bot.id] ?? 0
         )
       },
-      specialists: activeSpecialists,
       totalPendingDecisions: model.bots.reduce(0) { $0 + model.totalPendingDecisionCount(forBot: $1.id) },
       canStartNewThread: false,
       hasThreadHistory: false,
@@ -188,17 +181,6 @@ extension BotChatView {
       onEditBot: { bot in
         showBotSwitcher.wrappedValue = false
         editingBotSheet.wrappedValue = bot
-      },
-      onSummonSpecialist: { specialist in
-        showBotSwitcher.wrappedValue = false
-        if model.selectedBotId != ForgeBotProfile.defaultId {
-          model.selectBot(ForgeBotProfile.defaultId)
-        }
-        let mention = "@\(specialist.botId) "
-        if !model.draft.hasPrefix(mention) {
-          model.draft = mention + model.draft
-        }
-        model.composerState.requestFocus()
       },
       onCreateBot: {
         showBotSwitcher.wrappedValue = false
