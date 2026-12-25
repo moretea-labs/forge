@@ -199,7 +199,7 @@ export function syncBotDiscoveredIssuesToAuthority(
     }
 
     const { createRequirement } = require('../../../src/runtime/control-plane/persistence/requirement-store') as typeof import('../../../src/runtime/control-plane/persistence/requirement-store');
-    const priority = /\bP[01]\b/i.test(raw) ? 'p1' : 'p2';
+    const priority = /\bP0\b/i.test(raw) ? 'urgent' : /\bP1\b/i.test(raw) ? 'high' : 'normal';
     const created = createRequirement({ controllerHome }, {
       requirementId: newReqId,
       repoId,
