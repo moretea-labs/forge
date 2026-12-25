@@ -57,6 +57,11 @@ export {
 } from './evolution';
 
 export {
+  DEEP_PRODUCT_EXCAVATION_DIRECTIVE,
+  resolveDispatchHint,
+} from './dispatch-hint';
+
+export {
   checkpointBotSessionTurn,
   completeBotSessionRun,
   computeDirectiveForRun,

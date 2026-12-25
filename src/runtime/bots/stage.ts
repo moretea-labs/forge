@@ -52,10 +52,10 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
 
   const parts: string[] = [];
   if (effectiveStage === 'discovery') {
-    parts.push('阶段[discovery]：聚焦产品设计审查、交互走查与下一版需求提案（写入 planned 池）。严禁在无需求的情况下机械拆分文件或纯刷静态指标。');
+    parts.push('阶段[discovery]：聚焦深度需求与产品设计挖掘（产品定位、商业化契约与免费/Pro 边界、信息架构与入口重叠、主链路交互死角、需求与实现漂移），所有有效产品设计/需求设计/实现问题一并登记入 Forge Requirements（planned 池，去重标级）。严禁在无需求的情况下机械拆分文件或纯刷静态指标。');
   } else if (effectiveStage === 'beta_hardening') {
     const scopeText = focusScopes.length > 0 ? `焦点模块（${focusScopes.join(', ')}）` : '当前核心模块';
-    parts.push(`阶段[beta_hardening]：聚焦${scopeText}的半成品补齐与实现设计攻坚，允许受控扩项并主动立案。`);
+    parts.push(`阶段[beta_hardening]：聚焦${scopeText}的半成品补齐与实现设计攻坚，允许受控扩项并主动立案；只读审计与复审阶段顺带深挖相邻主链路的产品设计与需求设计问题并登记入 planned 池。`);
     if (wipCap !== undefined) {
       parts.push(
         wipCapReached

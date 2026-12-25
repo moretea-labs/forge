@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  DEEP_PRODUCT_EXCAVATION_DIRECTIVE,
   evaluateBotSessionDirective,
   openBotSession,
   checkpointBotSessionTurn,
+  setBotRepoPolicy,
   upsertBotProfile,
 } from '../../src/runtime/bots/index.js';
 
@@ -131,5 +133,79 @@ describe('BotSessionDirective.dispatchHint', () => {
     const dir = evaluateBotSessionDirective(home, 'streak-run').directive;
     expect(dir?.dispatchHint?.readonlyStreak).toBe(3);
     expect(dir?.dispatchHint?.directives.join(' ')).toContain('已连续3轮只读阶段');
+  });
+
+  it('injects deep product & requirement excavation directive on audit/review phases except frozen stages', () => {
+    const home = makeControllerHome();
+    upsertBotProfile(home, {
+      botId: 'bug-hunter',
+      name: '缺陷与设计巡检专员',
+      cadencePolicy: {
+        schemaVersion: 1,
+        phases: [
+          {
+            id: 'bug_design_audit',
+            title: '只读巡检',
+            objective: 'audit',
+            writePolicy: 'readonly',
+            maxTurns: 3,
+          },
+        ],
+      },
+    });
+    upsertBotProfile(home, {
+      botId: 'product-planner',
+      name: '产品规划师',
+      cadencePolicy: {
+        schemaVersion: 1,
+        phases: [
+          {
+            id: 'requirement_audit',
+            title: '需求审计',
+            objective: 'audit',
+            writePolicy: 'readonly',
+            maxTurns: 2,
+          },
+          {
+            id: 'plan_handoff',
+            title: '切片冻结',
+            objective: 'handoff',
+            writePolicy: 'readonly',
+            maxTurns: 2,
+          },
+        ],
+      },
+    });
+
+    setBotRepoPolicy(home, {
+      repoId: 'repo_discovery',
+      enforcementMode: 'advisory',
+      stage: 'discovery',
+    });
+    const hunterOpen = openBotSession(home, {
+      botId: 'bug-hunter',
+      runId: 'hunter-discovery',
+      repoId: 'repo_discovery',
+    });
+    expect(hunterOpen.directive?.dispatchHint?.directives).toContain(DEEP_PRODUCT_EXCAVATION_DIRECTIVE);
+
+    const plannerOpen = openBotSession(home, {
+      botId: 'product-planner',
+      runId: 'planner-discovery',
+      repoId: 'repo_discovery',
+    });
+    expect(plannerOpen.directive?.dispatchHint?.directives).toContain(DEEP_PRODUCT_EXCAVATION_DIRECTIVE);
+
+    setBotRepoPolicy(home, {
+      repoId: 'repo_frozen',
+      enforcementMode: 'advisory',
+      stage: 'release_converge',
+    });
+    const frozenOpen = openBotSession(home, {
+      botId: 'bug-hunter',
+      runId: 'hunter-frozen',
+      repoId: 'repo_frozen',
+    });
+    expect(frozenOpen.directive?.dispatchHint?.directives).not.toContain(DEEP_PRODUCT_EXCAVATION_DIRECTIVE);
   });
 });
