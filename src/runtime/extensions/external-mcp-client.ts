@@ -3,9 +3,10 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import type {
-  ExternalMcpBearerTokenFileRef,
-  ExternalMcpServerConfig,
+import {
+  assertValidExternalMcpHttpUrl,
+  type ExternalMcpBearerTokenFileRef,
+  type ExternalMcpServerConfig,
 } from '../../../packages/protocols/client/external-mcp-contract';
 import { getExternalMcpServer } from './external-mcp-store';
 
@@ -243,7 +244,7 @@ async function withExternalMcpClient<T>(
       throw new Error(`EXTERNAL_MCP_DIRECT_TRANSPORT_UNSUPPORTED: ${id} (${server.transport})`);
     }
     const headers = buildHttpHeaders(server, sourceEnv);
-    transport = new StreamableHTTPClientTransport(new URL(server.url), {
+    transport = new StreamableHTTPClientTransport(assertValidExternalMcpHttpUrl(server.url), {
       requestInit: {
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
         signal: controller.signal,

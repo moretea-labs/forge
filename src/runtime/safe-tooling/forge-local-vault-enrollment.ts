@@ -86,7 +86,16 @@ export function normalizeEnrollmentOrigin(rawOrigin: string): string {
   } catch {
     fail('VAULT_ORIGIN_INVALID');
   }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+  const host = parsed.hostname.toLowerCase();
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    !host ||
+    host.startsWith('.') ||
+    host.endsWith('.') ||
+    host.includes('..')
+  ) {
     fail('VAULT_ORIGIN_INVALID');
   }
   return parsed.origin;

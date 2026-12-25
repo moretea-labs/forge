@@ -58,7 +58,18 @@ export function normalizeProviderEndpoint(endpoint: string): string | undefined 
   if (typeof endpoint !== 'string' || !endpoint.trim()) return undefined;
   try {
     const url = new URL(endpoint.trim());
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    const host = url.hostname.toLowerCase();
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !host ||
+      host.startsWith('.') ||
+      host.endsWith('.') ||
+      host.split('.').some((label) => !label)
+    ) {
       return undefined;
     }
     return url.toString().replace(/\/$/, '');

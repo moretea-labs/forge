@@ -64,17 +64,10 @@ import {
 import { isProcessAlive } from '../../runtime/shared/process-tree';
 import { systemdUserServicePid, systemdUserUnitName, systemdUserUnitPath } from '../../runtime/platform/systemd-user';
 import { installWindowsHostRecoveryPlugin } from '../../runtime/plugins/windows-host-recovery-install';
+import { normalizeRecoveryEndpointOption as endpoint, parseRecoveryOAuthCallback } from './recovery-url-boundary';
 
 function output(value: unknown, json = true): void {
   console.log(json ? JSON.stringify(value, null, 2) : String(value));
-}
-
-function endpoint(value: string | undefined, optionName: string): string | undefined {
-  if (!value) return undefined;
-  const parsed = new URL(value);
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error(`${optionName}_INVALID`);
-  parsed.hash = '';
-  return parsed.toString();
 }
 
 function launchdService(
@@ -682,7 +675,7 @@ export async function verifyRecoveryConnector(
         }),
       });
       const location = authorization.headers.get('location');
-      const callback = location ? new URL(location) : undefined;
+      const callback = parseRecoveryOAuthCallback(location, redirectUri);
       const code = callback?.searchParams.get('code') ?? '';
       if (authorization.status !== 302 || !callback || callback.searchParams.get('state') !== state || !code) {
         throw new Error(`authorization HTTP ${authorization.status}`);

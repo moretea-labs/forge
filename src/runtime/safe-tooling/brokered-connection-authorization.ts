@@ -142,6 +142,17 @@ export function normalizeCredentialOrigin(endpoint: string): string {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('CREDENTIAL_ENDPOINT_PROTOCOL_UNSUPPORTED');
   }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    parsed.username ||
+    parsed.password ||
+    !host ||
+    host.startsWith('.') ||
+    host.endsWith('.') ||
+    host.includes('..')
+  ) {
+    throw new Error('CREDENTIAL_ENDPOINT_INVALID');
+  }
   return parsed.origin;
 }
 

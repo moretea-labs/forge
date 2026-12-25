@@ -453,9 +453,18 @@ function stdoutOnlyCurlClaims(command: string | readonly string[]): ResourceClai
   }
   if (urls.length !== 1) return undefined;
   try {
-    const url = new URL(urls[0]!);
+    const rawUrl = urls[0]!;
+    if (/[\s\u0000-\u001f\u007f\\]/.test(rawUrl)) return undefined;
+    const schemeSep = rawUrl.indexOf('://');
+    if (schemeSep < 0) return undefined;
+    const authority = rawUrl.slice(schemeSep + 3).split(/[/?#]/, 1)[0] ?? '';
+    if (!authority || authority.includes('@')) return undefined;
+    const url = new URL(rawUrl);
     if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) return undefined;
-    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname.toLowerCase());
+    if (url.username || url.password) return undefined;
+    const hostname = url.hostname.toLowerCase();
+    if (hostname.startsWith('.') || hostname.endsWith('.') || hostname.includes('..')) return undefined;
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(hostname);
     return [claimHostService(loopback ? 'tcp-client:loopback' : 'tcp-client:http', 'read')];
   } catch {
     return undefined;

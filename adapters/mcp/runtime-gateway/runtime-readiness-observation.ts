@@ -31,18 +31,43 @@ export function ageMs(value: string | undefined): number | undefined {
   return Number.isFinite(parsed) ? Math.max(0, Date.now() - parsed) : undefined;
 }
 
+const LOCAL_HEALTH_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+export function validateLocalControllerHealthUrl(endpoint: string | undefined): URL | null {
+  if (!endpoint) return null;
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== 'http:' ||
+    url.username ||
+    url.password ||
+    !LOCAL_HEALTH_LOOPBACK_HOSTS.has(url.hostname.toLowerCase())
+  ) {
+    return null;
+  }
+  url.pathname = '/health';
+  url.search = '';
+  url.hash = '';
+  return url;
+}
+
 export async function probeLocalControllerHealth(
   endpoint: string | undefined,
 ): Promise<Record<string, unknown> | null> {
-  if (!endpoint) return null;
+  const url = validateLocalControllerHealthUrl(endpoint);
+  if (!url) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 1_500);
   try {
-    const url = new URL(endpoint);
-    url.pathname = '/health';
-    url.search = '';
-    url.hash = '';
-    const response = await fetch(url, { signal: controller.signal, headers: { accept: 'application/json' } });
+    const response = await fetch(url, {
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: { accept: 'application/json' },
+    });
     if (!response.ok) return null;
     return (await response.json()) as Record<string, unknown>;
   } catch {

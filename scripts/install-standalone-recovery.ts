@@ -29,9 +29,25 @@ function integerOption(name: string, fallback: number, minimum: number, maximum:
 function endpointOption(name: string): string | undefined {
   const value = option(name);
   if (!value) return undefined;
-  const parsed = new URL(value);
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
-    throw new Error(`${name.slice(2).replace(/-/g, '_').toUpperCase()}_INVALID`);
+  const errorCode = `${name.slice(2).replace(/-/g, '_').toUpperCase()}_INVALID`;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(errorCode);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.username ||
+    parsed.password ||
+    !host ||
+    host.startsWith('.') ||
+    host.endsWith('.') ||
+    host.includes('..')
+  ) {
+    throw new Error(errorCode);
+  }
   parsed.hash = '';
   return parsed.toString();
 }

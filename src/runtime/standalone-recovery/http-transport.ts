@@ -44,6 +44,35 @@ const MAX_REDIRECTS = 3;
 
 function error(code: string): Error { return new Error(code); }
 
+function hasMalformedDotHostname(hostname: string): boolean {
+  return !hostname || hostname.startsWith('.') || hostname.endsWith('.') || hostname.includes('..');
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  return ['127.0.0.1', 'localhost', '[::1]'].includes(hostname.toLowerCase());
+}
+
+function hasAuthorizationHeader(headers?: Record<string, string>): boolean {
+  if (!headers) return false;
+  return Object.entries(headers).some(([name, value]) => name.toLowerCase() === 'authorization' && Boolean(value));
+}
+
+export function validateExternalRecoveryHttpsUrl(rawUrl: string): URL {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'https:') throw error('RECOVERY_HTTP_HTTPS_REQUIRED');
+  if (parsed.username || parsed.password) throw error('RECOVERY_HTTP_USERINFO_REFUSED');
+  if (hasMalformedDotHostname(parsed.hostname)) throw error('RECOVERY_HTTP_HOST_INVALID');
+  return parsed;
+}
+
+export function validateLocalRecoveryHttpUrl(rawUrl: string): URL {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'http:') throw error('RECOVERY_HTTP_LOCAL_SCHEME_REFUSED');
+  if (parsed.username || parsed.password) throw error('RECOVERY_HTTP_USERINFO_REFUSED');
+  if (!isLoopbackHostname(parsed.hostname)) throw error('RECOVERY_HTTP_LOCAL_LOOPBACK_REQUIRED');
+  return parsed;
+}
+
 function appendChunk(chunks: Buffer[], size: { value: number }, chunk: Buffer, maximum: number): boolean {
   size.value += chunk.length;
   if (size.value > maximum) return false;
@@ -223,8 +252,7 @@ export class ExternalHttpsRecoveryTransport implements RecoveryHttpTransport {
   }
 
   async request(request: RecoveryHttpRequest): Promise<RecoveryHttpResponse> {
-    const initial = new URL(request.url);
-    if (initial.protocol !== 'https:') throw error('RECOVERY_HTTP_HTTPS_REQUIRED');
+    const initial = validateExternalRecoveryHttpsUrl(request.url);
     const platform = this.options.platform ?? process.platform;
     const systemRoot = this.options.systemRoot ?? process.env.SystemRoot ?? process.env.WINDIR;
     const executable = this.options.resolveCurlExecutable
@@ -242,7 +270,9 @@ export class ExternalHttpsRecoveryTransport implements RecoveryHttpTransport {
       if (redirects === MAX_REDIRECTS) throw error('RECOVERY_HTTP_REDIRECT_LIMIT');
       const next = new URL(location, url);
       if (next.protocol !== 'https:') throw error('RECOVERY_HTTP_REDIRECT_SCHEME_REFUSED');
-      if (request.headers?.authorization && next.origin !== initial.origin) throw error('RECOVERY_HTTP_CROSS_ORIGIN_REDIRECT_REFUSED');
+      if (next.username || next.password) throw error('RECOVERY_HTTP_REDIRECT_USERINFO_REFUSED');
+      if (hasMalformedDotHostname(next.hostname)) throw error('RECOVERY_HTTP_REDIRECT_HOST_INVALID');
+      if (hasAuthorizationHeader(request.headers) && next.origin !== initial.origin) throw error('RECOVERY_HTTP_CROSS_ORIGIN_REDIRECT_REFUSED');
       url = next;
     }
     throw error('RECOVERY_HTTP_REDIRECT_LIMIT');
@@ -296,10 +326,12 @@ export class ExternalHttpsRecoveryTransport implements RecoveryHttpTransport {
 
 class LocalFetchRecoveryTransport implements RecoveryHttpTransport {
   async request(request: RecoveryHttpRequest): Promise<RecoveryHttpResponse> {
-    const response = await fetch(request.url, {
+    const parsed = validateLocalRecoveryHttpUrl(request.url);
+    const response = await fetch(parsed.toString(), {
       method: request.method,
       headers: request.headers,
       body: request.body,
+      redirect: 'manual',
       signal: request.signal,
     });
     const headers: Record<string, string> = {};
@@ -312,6 +344,11 @@ export function createRecoveryHttpTransport(controllerHome: string, options?: Re
   const external = new ExternalHttpsRecoveryTransport(controllerHome, options);
   const local = new LocalFetchRecoveryTransport();
   return {
-    request: async (request) => new URL(request.url).protocol === 'https:' ? external.request(request) : local.request(request),
+    request: async (request) => {
+      const parsed = new URL(request.url);
+      if (parsed.protocol === 'https:') return external.request(request);
+      if (parsed.protocol === 'http:') return local.request(request);
+      throw error('RECOVERY_HTTP_SCHEME_REFUSED');
+    },
   };
 }

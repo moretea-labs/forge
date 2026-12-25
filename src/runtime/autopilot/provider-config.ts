@@ -47,7 +47,7 @@ function profilePath(homeDir: string): string {
 
 export function isLocalOrPrivateHost(host: string): boolean {
   const h = host.trim().replace(/^\[|\]$/g, '').toLowerCase();
-  if (!h || h.startsWith('.') || h.includes('..')) return false;
+  if (!h || h.startsWith('.') || h.endsWith('.') || h.includes('..')) return false;
   if (
     h === 'localhost' ||
     h === '127.0.0.1' ||
@@ -72,9 +72,16 @@ export function isLocalOrPrivateHost(host: string): boolean {
 
 function validatedEndpoint(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined;
+  const trimmed = value.trim();
+  const authority = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]*)/.exec(trimmed)?.[1] ?? '';
+  if (authority.includes('@')) return undefined;
   try {
-    const url = new URL(value.trim());
-    const allowHttp = url.protocol === 'http:' && isLocalOrPrivateHost(url.hostname);
+    const url = new URL(trimmed);
+    const host = url.hostname.toLowerCase();
+    if (!host || host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
+      return undefined;
+    }
+    const allowHttp = url.protocol === 'http:' && isLocalOrPrivateHost(host);
     if ((url.protocol !== 'https:' && !allowHttp) || url.username || url.password || url.search || url.hash) {
       return undefined;
     }

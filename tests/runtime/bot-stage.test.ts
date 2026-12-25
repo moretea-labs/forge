@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { executeBotControlAction, resolveRepoBotGovernanceContext } from '../../adapters/mcp/runtime-gateway/bot-control';
 import { openBotSession } from '../../src/runtime/bots/cadence-engine';
 import { projectStagePolicy } from '../../src/runtime/bots/stage';
+import { evaluateBotWriteGuard } from '../../src/runtime/bots/write-guard';
 import { getBotRepoPolicy, upsertBotProfile } from '../../src/runtime/bots/store';
 import { createRequirement, reviseRequirementSemantic } from '../../src/runtime/control-plane/persistence/requirement-store';
 
@@ -245,4 +246,60 @@ test('reconcile_stage does not hand off unrelated active requirement artifacts t
   });
   // Unrelated run stays attached to its own requirement.
   expect(unrelatedRun.run.activeRequirementId).toBe('REQ-OTHER');
+});
+
+test('directive exposes structured wipCapReached/activeRequirementCount and write guard warns without blocking', () => {
+  upsertBotProfile(home, {
+    botId: 'dev',
+    name: 'dev',
+    tier: 'specialist',
+    parentBotId: 'planner',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'impl', title: 'impl', objective: 'impl', writePolicy: 'open' }],
+    },
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-W1', title: 'W1', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    stage: 'beta_hardening',
+    wip_cap: 2,
+  });
+
+  const openedBelow = openBotSession(home, { botId: 'dev', repoId, requirementId: 'REQ-W1' });
+  expect(openedBelow.directive?.wipCap).toBe(2);
+  expect(openedBelow.directive?.activeRequirementCount).toBe(1);
+  expect(openedBelow.directive?.wipCapReached).toBe(false);
+  const guardBelow = evaluateBotWriteGuard({
+    controllerHome: home,
+    botRunId: openedBelow.run.runId,
+    repoId,
+    targetPaths: ['src/runtime/bots/stage.ts'],
+    isMutating: true,
+    operation: 'direct_edit',
+  });
+  expect(guardBelow.allowed).toBe(true);
+  expect(guardBelow.warnings.some((w) => w.includes('WIP_CAP_REACHED'))).toBe(false);
+
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-W2', title: 'W2', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  const openedAtCap = openBotSession(home, { botId: 'dev', repoId, requirementId: 'REQ-W1' });
+  expect(openedAtCap.directive?.activeRequirementCount).toBe(2);
+  expect(openedAtCap.directive?.wipCapReached).toBe(true);
+  const guardAtCap = evaluateBotWriteGuard({
+    controllerHome: home,
+    botRunId: openedAtCap.run.runId,
+    repoId,
+    targetPaths: ['src/runtime/bots/stage.ts'],
+    isMutating: true,
+    operation: 'direct_edit',
+  });
+  expect(guardAtCap.allowed).toBe(true);
+  expect(guardAtCap.warnings.some((w) => w.includes('WIP_CAP_REACHED (beta_hardening): 2/2'))).toBe(true);
 });

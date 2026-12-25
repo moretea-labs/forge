@@ -1,3 +1,4 @@
+import { validateRecoveryProbeUrl } from './url-boundary';
 import {
   measureRuntimePerformance,
   type RuntimePerformanceDependencies,
@@ -1897,11 +1898,8 @@ async function observeBoundedRuntimeHealth(
   const recoveryPublicUrl = configuredRecoveryPublicUrl(config);
   if (recoveryPublicUrl && configuredRecoveryTunnel(config)?.platform !== 'openai-secure-tunnel') {
     try {
-      const recoveryHealthUrl = new URL(recoveryPublicUrl);
-      recoveryHealthUrl.pathname = '/recovery/health';
-      recoveryHealthUrl.search = '';
-      recoveryHealthUrl.hash = '';
-      probes.recovery_external_http = await probe(transport, recoveryHealthUrl.toString());
+      const recoveryHealthUrl = recoveryExternalHealthEndpoint(config)!;
+      probes.recovery_external_http = await probe(transport, recoveryHealthUrl);
     } catch (error) {
       probes.recovery_external_http = {
         ok: false,
@@ -1990,6 +1988,16 @@ export async function listReleases(config: RecoveryConfig): Promise<Record<strin
 
 const AUTOMATIC_RELEASE_CUTOVER_QUIET_MS = 30_000;
 const AUTOMATIC_RELEASE_CUTOVER_HEALTH_TIMEOUT_MS = 2_000;
+
+export function recoveryExternalHealthEndpoint(config: RecoveryConfig): string | undefined {
+  const recoveryPublicUrl = configuredRecoveryPublicUrl(config);
+  if (!recoveryPublicUrl) return undefined;
+  const recoveryHealthUrl = validateRecoveryProbeUrl(recoveryPublicUrl);
+  recoveryHealthUrl.pathname = '/recovery/health';
+  recoveryHealthUrl.search = '';
+  recoveryHealthUrl.hash = '';
+  return recoveryHealthUrl.toString();
+}
 
 export function primaryConnectorHealthEndpoint(config: RecoveryConfig): string | undefined {
   const localMcpUrl = config.primaryConnectorService?.localMcpUrl?.trim();

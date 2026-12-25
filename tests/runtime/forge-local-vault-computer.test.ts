@@ -199,4 +199,30 @@ describe('Forge Computer local-vault secret boundary', () => {
     expect(mock.ready()).toBe(false);
     expect(() => assertForgeLocalVaultUnlocked(input.controllerHome)).toThrow();
   });
+
+  test('malformed, userinfo, dotted, and non-http(s) page URLs are rejected at origin boundary', async () => {
+    if (process.platform !== 'darwin') return;
+    const { input, authorize } = fixture();
+    authorize();
+    const mock = mockOwner(true);
+    attachForgeLocalVaultNativeOwner(input.controllerHome, mock.owner);
+    const badUrls = [
+      'not-a-valid-url',
+      'https://user:pass@login.example.test/login',
+      'https://login.example.test./login',
+      'https://login..example.test/login',
+      'https://.login.example.test/login',
+      'data:text/html,<input type="password">',
+      'javascript:void(0)',
+    ];
+    for (const badUrl of badUrls) {
+      await expect(
+        fillForgeVaultPasswordInComputer({
+          ...input,
+          page: { ...input.page, url: () => badUrl },
+        }),
+      ).rejects.toMatchObject({ code: 'FORGE_VAULT_BROWSER_ORIGIN_MISMATCH' });
+    }
+    expect(mock.calls()).toBe(0);
+  });
 });

@@ -1,17 +1,26 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
   getAllowedMcpOAuthRedirectOrigins,
+  getConfiguredPublicOrigin,
   isAllowedMcpOAuthRedirectUri,
+  isRegisteredExternalHttpsRedirectUri,
+  isSafeOAuthFallbackRedirectUri,
 } from '../../adapters/mcp/transports/oauth-http';
 import { normalizeChatgptUrl } from '../../adapters/mcp/chatgpt-browser/binding';
 
 const originalAllowedOrigins = process.env.FORGE_MCP_OAUTH_ALLOWED_ORIGINS;
+const originalPublicOrigin = process.env.FORGE_MCP_PUBLIC_ORIGIN;
 
 afterEach(() => {
   if (originalAllowedOrigins === undefined) {
     delete process.env.FORGE_MCP_OAUTH_ALLOWED_ORIGINS;
   } else {
     process.env.FORGE_MCP_OAUTH_ALLOWED_ORIGINS = originalAllowedOrigins;
+  }
+  if (originalPublicOrigin === undefined) {
+    delete process.env.FORGE_MCP_PUBLIC_ORIGIN;
+  } else {
+    process.env.FORGE_MCP_PUBLIC_ORIGIN = originalPublicOrigin;
   }
 });
 
@@ -53,6 +62,44 @@ describe('MCP OAuth redirect origin and URI host boundaries', () => {
     ].join(',');
 
     expect(getAllowedMcpOAuthRedirectOrigins()).toEqual(['https://oauth.example.com']);
+  });
+
+  test('rejects malformed dot hostnames in registered and fallback HTTPS redirect URIs', () => {
+    const client = {
+      redirect_uris: [
+        'https://oauth.example.com/callback',
+        'https://.example.com/callback',
+        'https://example.com./callback',
+        'https://a..b.example.com/callback',
+      ],
+    };
+
+    expect(isRegisteredExternalHttpsRedirectUri('https://oauth.example.com/callback', client)).toBe(true);
+    expect(isRegisteredExternalHttpsRedirectUri('https://.example.com/callback', client)).toBe(false);
+    expect(isRegisteredExternalHttpsRedirectUri('https://example.com./callback', client)).toBe(false);
+    expect(isRegisteredExternalHttpsRedirectUri('https://a..b.example.com/callback', client)).toBe(false);
+
+    expect(isSafeOAuthFallbackRedirectUri('https://oauth.example.com/callback')).toBe(true);
+    expect(isSafeOAuthFallbackRedirectUri('http://127.0.0.1:3000/callback')).toBe(true);
+    expect(isSafeOAuthFallbackRedirectUri('https://.example.com/callback')).toBe(false);
+    expect(isSafeOAuthFallbackRedirectUri('https://example.com./callback')).toBe(false);
+    expect(isSafeOAuthFallbackRedirectUri('https://a..b.example.com/callback')).toBe(false);
+  });
+
+  test('rejects non-http(s), userinfo, and malformed dot hostnames in configured public origin', () => {
+    process.env.FORGE_MCP_PUBLIC_ORIGIN = 'https://example.com.';
+    expect(getConfiguredPublicOrigin({ chatgpt: { endpoint: 'https://valid.example.com/mcp' } } as never)).toBe(
+      'https://valid.example.com',
+    );
+
+    process.env.FORGE_MCP_PUBLIC_ORIGIN = 'https://user@public.example.com';
+    expect(getConfiguredPublicOrigin({ chatgpt: { endpoint: 'https://a..b.example.com/mcp' } } as never)).toBeUndefined();
+
+    process.env.FORGE_MCP_PUBLIC_ORIGIN = 'javascript:alert(1)';
+    expect(getConfiguredPublicOrigin(null)).toBeUndefined();
+
+    process.env.FORGE_MCP_PUBLIC_ORIGIN = 'https://public.example.com/mcp';
+    expect(getConfiguredPublicOrigin(null)).toBe('https://public.example.com');
   });
 });
 

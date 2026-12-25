@@ -105,13 +105,20 @@ function isPrivateOrLocalIPv6(hostname: string): boolean {
     normalized.startsWith('fe8') ||
     normalized.startsWith('fe9') ||
     normalized.startsWith('fea') ||
-    normalized.startsWith('feb')
+    normalized.startsWith('feb') ||
+    normalized.startsWith('::ffff:')
   );
 }
 
 function isPrivateOrLocalHost(hostname: string): boolean {
-  const normalized = hostname.toLowerCase().replace(/\.$/, '');
-  if (!normalized || normalized === 'localhost' || normalized.endsWith('.localhost') || normalized.endsWith('.local')) {
+  const normalized = hostname.toLowerCase().replace(/\.+$/, '');
+  if (
+    !normalized ||
+    normalized === 'localhost' ||
+    normalized.endsWith('.localhost') ||
+    normalized.endsWith('.local') ||
+    normalized.endsWith('.internal')
+  ) {
     return true;
   }
   const ipCandidate = normalized.replace(/^\[|\]$/g, '');

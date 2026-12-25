@@ -321,6 +321,29 @@ const DEFAULT_AUTHORIZATION_CODE_TTL_SECONDS = 10 * 60;
 const DEFAULT_MAX_PENDING_AUTHORIZATION_CODES = 512;
 const DEFAULT_MAX_PENDING_AUTHORIZATION_CODES_PER_CLIENT = 32;
 
+export function parseSafeOAuthRedirectUrl(rawRedirectUri: string): URL {
+  if (typeof rawRedirectUri !== 'string' || rawRedirectUri.length === 0 || /[\s\u0000-\u001f\u007f]/.test(rawRedirectUri)) {
+    throw new Error('MCP_OAUTH_REDIRECT_URI_INVALID: redirect URI must not be empty or contain whitespace or control characters');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawRedirectUri);
+  } catch {
+    throw new Error('MCP_OAUTH_REDIRECT_URI_INVALID: malformed redirect URI');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`MCP_OAUTH_REDIRECT_URI_INVALID: unsupported redirect protocol "${parsed.protocol}"`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('MCP_OAUTH_REDIRECT_URI_INVALID: redirect URI must not contain embedded credentials');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
+    throw new Error(`MCP_OAUTH_REDIRECT_URI_INVALID: malformed redirect hostname "${parsed.hostname}"`);
+  }
+  return parsed;
+}
+
 export function createMcpOAuthProvider(
   store: McpOAuthTokenStore,
   options: McpOAuthProviderOptions = {},
@@ -417,6 +440,7 @@ export function createMcpOAuthProvider(
     },
 
     async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res): Promise<void> {
+      const redirectUrl = parseSafeOAuthRedirectUrl(params.redirectUri);
       const now = currentTime();
       reserveAuthorizationCodeCapacity(client.client_id, now);
       const code = issueToken();
@@ -426,7 +450,6 @@ export function createMcpOAuthProvider(
         issuedAt: now,
         expiresAt: now + ttlSeconds,
       });
-      const redirectUrl = new URL(params.redirectUri);
       redirectUrl.searchParams.set('code', code);
       if (params.state) redirectUrl.searchParams.set('state', params.state);
       res.redirect(302, redirectUrl.toString());

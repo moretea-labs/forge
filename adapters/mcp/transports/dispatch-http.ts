@@ -13,9 +13,21 @@ export interface RegisterForgeDispatchRoutesOptions {
   serverVersion?: string;
 }
 
-function isAllowedDispatchOrigin(origin: string | undefined): boolean {
+export function isAllowedDispatchOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
-  return origin.startsWith('chrome-extension://') || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(origin);
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  if (parsed.pathname !== '' && parsed.pathname !== '/') return false;
+  if (parsed.protocol === 'chrome-extension:') {
+    return Boolean(parsed.hostname) && !parsed.port;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  return ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname.toLowerCase());
 }
 
 function applyDispatchCors(req: Request, res: Response, next: NextFunction): void {

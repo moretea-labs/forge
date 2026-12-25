@@ -71,6 +71,15 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     // Non-auth redirect on same site must remain rejected
     expect(isSameSiteHttpsAuthRedirect('https://chatgpt.com/c/exact', 'https://chatgpt.com/c/other')).toBe(false);
     expect(nativeReplacementUrlMatchesTarget('https://chatgpt.com/c/exact', 'https://chatgpt.com/c/other')).toBe(false);
+
+    // Userinfo smuggling and malformed dot hostnames must fail closed
+    expect(isDetectedAuthPageUrl('https://user@idmsa.apple.com/IDMSWebAuth/signin.html')).toBe(false);
+    expect(isDetectedAuthPageUrl('https://idmsa.apple.com./IDMSWebAuth/signin.html')).toBe(false);
+    expect(isDetectedAuthPageUrl('https://idmsa.apple..com/IDMSWebAuth/signin.html')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect(appleContact, 'https://user@idmsa.apple.com/IDMSWebAuth/signin.html')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect(appleContact, 'https://idmsa.apple.com./IDMSWebAuth/signin.html')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://developer.apple.com./contact/', appleSignIn)).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect(appleContact, 'https://idmsa.apple..com/IDMSWebAuth/signin.html')).toBe(false);
   });
 
   test('buildBrowserAuthHints stays silent on non-auth pages and surfaces secret-free recommendations on login pages', () => {

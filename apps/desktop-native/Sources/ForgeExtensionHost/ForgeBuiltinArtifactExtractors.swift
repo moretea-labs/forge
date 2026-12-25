@@ -151,8 +151,31 @@ struct ForgeExternalURLArtifactExtractor: ForgeArtifactExtractor {
   let id = "builtin.external_url"
   let priority = 40
 
+  /// Trims trailing sentence punctuation and only removes trailing `)` when unbalanced.
+  static func trimTrailingURLPunctuation(_ raw: String) -> String {
+    var result = raw
+    let trailingPunctuation: Set<Character> = [".", ",", ";", ":"]
+    while let last = result.last {
+      if trailingPunctuation.contains(last) {
+        result.removeLast()
+        continue
+      }
+      if last == ")" {
+        let openCount = result.filter { $0 == "(" }.count
+        let closeCount = result.filter { $0 == ")" }.count
+        if closeCount > openCount {
+          result.removeLast()
+          continue
+        }
+      }
+      break
+    }
+    return result
+  }
+
+
   private static let urlRegex = try? NSRegularExpression(
-    pattern: "https?://[^\\s\\)\\]\"'<>]+",
+    pattern: "https?://[^\\s\\]\"'<>]+",
     options: [.caseInsensitive]
   )
 
@@ -167,7 +190,7 @@ struct ForgeExternalURLArtifactExtractor: ForgeArtifactExtractor {
     var items: [ForgeArtifactDescriptor] = []
     for (idx, match) in regex.matches(in: text, range: nsRange).enumerated() {
       guard let range = Range(match.range, in: text) else { continue }
-      let rawURL = String(text[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:)"))
+      let rawURL = Self.trimTrailingURLPunctuation(String(text[range]))
       guard let parsed = URL(string: rawURL), let host = parsed.host?.lowercased(),
         let rule = hostRules.first(where: { $0.matches(host: host) })
       else { continue }

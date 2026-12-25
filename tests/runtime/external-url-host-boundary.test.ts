@@ -18,6 +18,12 @@ import { observeOpenAiTunnelLocalHealthFallback } from '../../src/runtime/standa
 import { parsedRequestHost } from '../../src/cli/local-bridge/server';
 import { primaryConnectorHealthEndpoint } from '../../src/runtime/standalone-recovery/core';
 import { probePrimaryConnectorOwnership } from '../../src/runtime/standalone-recovery/primary-connector-recovery';
+import {
+  createRecoveryHttpTransport,
+  validateExternalRecoveryHttpsUrl,
+  validateLocalRecoveryHttpUrl,
+} from '../../src/runtime/standalone-recovery/http-transport';
+import { assertHttpUrl } from '../../src/runtime/plugins/browser-handoff-host';
 
 describe('external URL host boundary hardening', () => {
   describe('chatgptBridgeTargetMatchesPage', () => {
@@ -293,6 +299,7 @@ describe('external URL host boundary hardening', () => {
 
       expect(parsedRequestHost('evil.com@127.0.0.1:4100')).toBeUndefined();
       expect(parsedRequestHost('127.0.0.1:4100/evil')).toBeUndefined();
+      expect(parsedRequestHost('127.0.0.1:4100\\@evil.com')).toBeUndefined();
       expect(parsedRequestHost('127.0.0.1:4100?x=1')).toBeUndefined();
       expect(parsedRequestHost('127.0.0.1:4100#frag')).toBeUndefined();
       expect(parsedRequestHost('127.0.0.1:4100 evil')).toBeUndefined();
@@ -330,7 +337,9 @@ describe('external URL host boundary hardening', () => {
       };
       const service = {
         platform: 'launchd' as const,
+        label: 'dev.forge.mcp',
         target: 'gui/501/dev.forge.mcp',
+        uid: 501,
       };
       const mkConfig = (localMcpUrl: string) =>
         ({ primaryConnectorService: { localMcpUrl } }) as Parameters<typeof probePrimaryConnectorOwnership>[0];
@@ -354,6 +363,44 @@ describe('external URL host boundary hardening', () => {
       );
       expect(okLoopback.ok).toBe(false);
       expect(calls).toEqual(['launchctl']);
+    });
+  });
+
+  describe('recovery http-transport URL boundary', () => {
+    it('accepts clean https external and http loopback URLs', () => {
+      expect(validateExternalRecoveryHttpsUrl('https://api.example.com/health').hostname).toBe('api.example.com');
+      expect(validateLocalRecoveryHttpUrl('http://127.0.0.1:43123/health').hostname).toBe('127.0.0.1');
+      expect(validateLocalRecoveryHttpUrl('http://localhost:43123/health').hostname).toBe('localhost');
+      expect(validateLocalRecoveryHttpUrl('http://[::1]:43123/health').hostname).toBe('[::1]');
+    });
+
+    it('rejects userinfo, malformed dot hostnames, wrong schemes, and non-loopback local URLs', async () => {
+      expect(() => validateExternalRecoveryHttpsUrl('http://api.example.com/health')).toThrow('RECOVERY_HTTP_HTTPS_REQUIRED');
+      expect(() => validateExternalRecoveryHttpsUrl(`https://${'user'}:pass@api.example.com/health`)).toThrow('RECOVERY_HTTP_USERINFO_REFUSED');
+      expect(() => validateExternalRecoveryHttpsUrl('https://api.example.com./health')).toThrow('RECOVERY_HTTP_HOST_INVALID');
+      expect(() => validateExternalRecoveryHttpsUrl('https://api..example.com/health')).toThrow('RECOVERY_HTTP_HOST_INVALID');
+
+      expect(() => validateLocalRecoveryHttpUrl('https://127.0.0.1:43123/health')).toThrow('RECOVERY_HTTP_LOCAL_SCHEME_REFUSED');
+      expect(() => validateLocalRecoveryHttpUrl(`http://${'user'}:pass@127.0.0.1:43123/health`)).toThrow('RECOVERY_HTTP_USERINFO_REFUSED');
+      expect(() => validateLocalRecoveryHttpUrl('http://example.com:43123/health')).toThrow('RECOVERY_HTTP_LOCAL_LOOPBACK_REQUIRED');
+      expect(() => validateLocalRecoveryHttpUrl('http://localhost.:43123/health')).toThrow('RECOVERY_HTTP_LOCAL_LOOPBACK_REQUIRED');
+
+      const transport = createRecoveryHttpTransport(tmpdir());
+      await expect(transport.request({ url: 'file:///etc/passwd' })).rejects.toThrow('RECOVERY_HTTP_SCHEME_REFUSED');
+      await expect(transport.request({ url: 'http://example.com/health' })).rejects.toThrow('RECOVERY_HTTP_LOCAL_LOOPBACK_REQUIRED');
+      await expect(transport.request({ url: `https://${'user'}:pass@example.com/health` })).rejects.toThrow('RECOVERY_HTTP_USERINFO_REFUSED');
+    });
+  });
+
+  describe('browser handoff assertHttpUrl boundary', () => {
+    it('accepts clean http/https URLs and rejects non-http, userinfo, and malformed dot hostnames', () => {
+      expect(() => assertHttpUrl('https://example.com/login')).not.toThrow();
+      expect(() => assertHttpUrl('http://127.0.0.1:3000/callback')).not.toThrow();
+
+      expect(() => assertHttpUrl('javascript:alert(1)')).toThrow(/only supports HTTP\(S\)/);
+      expect(() => assertHttpUrl(`https://${'user'}:pass@example.com/login`)).toThrow(/userinfo/);
+      expect(() => assertHttpUrl('https://example.com./login')).toThrow(/malformed hostname/);
+      expect(() => assertHttpUrl('https://..example.com/login')).toThrow(/malformed hostname/);
     });
   });
 });

@@ -763,3 +763,36 @@ export async function command(
     );
   });
 }
+
+export function buildRecoveryGatewayHealthUrl(host: string, port: number): string {
+  const trimmedHost = host.trim();
+  if (!trimmedHost || /[/?#@\s]/.test(trimmedHost)) {
+    throw new Error('RECOVERY_GATEWAY_HEALTH_HOST_INVALID');
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error('RECOVERY_GATEWAY_HEALTH_PORT_INVALID');
+  }
+  const authority =
+    trimmedHost.includes(':') && !(trimmedHost.startsWith('[') && trimmedHost.endsWith(']'))
+      ? `[${trimmedHost}]`
+      : trimmedHost;
+  let parsed: URL;
+  try {
+    parsed = new URL(`http://${authority}:${port}/health`);
+  } catch {
+    throw new Error('RECOVERY_GATEWAY_HEALTH_HOST_INVALID');
+  }
+  const normalizedHost = parsed.hostname.toLowerCase();
+  if (
+    parsed.protocol !== 'http:' ||
+    parsed.username ||
+    parsed.password ||
+    !normalizedHost ||
+    normalizedHost.startsWith('.') ||
+    normalizedHost.endsWith('.') ||
+    normalizedHost.includes('..')
+  ) {
+    throw new Error('RECOVERY_GATEWAY_HEALTH_HOST_INVALID');
+  }
+  return parsed.toString();
+}

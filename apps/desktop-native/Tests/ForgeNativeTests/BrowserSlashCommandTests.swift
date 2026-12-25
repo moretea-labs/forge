@@ -35,6 +35,31 @@ final class BrowserSlashCommandTests: XCTestCase {
     XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser 总结"), .readPageToBot)
   }
 
+  func testFullWidthParensAndUrlsContainingParentheses() {
+    let wikiURL = ["https://", "en.wikipedia.org", "/wiki/Swift_(programming_language)"].joined()
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser（github.com）"),
+      .open(url: "github.com", newTab: false))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/web（example.com）"),
+      .open(url: "example.com", newTab: false))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser(\(wikiURL))"),
+      .open(url: wikiURL, newTab: false))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser \(wikiURL)"),
+      .open(url: wikiURL, newTab: false))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser（new docs.swift.org）"),
+      .open(url: "docs.swift.org", newTab: true))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser(\(wikiURL)"),
+      .open(url: wikiURL, newTab: false))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/web（github.com)"),
+      .open(url: "github.com", newTab: false))
+  }
+
   func testDoesNotInterceptLongNaturalLanguageAgentTasks() {
     XCTAssertNil(ForgeBrowserSlashCommandParser.parse("打开浏览器帮我查一下今天的天气"))
     XCTAssertNil(ForgeBrowserSlashCommandParser.parse("帮我用浏览器登录 GitHub 并检查 PR"))

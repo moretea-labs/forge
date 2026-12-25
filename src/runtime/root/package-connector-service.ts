@@ -283,7 +283,13 @@ export function packageConnectorEndpointStatusHealthy(
 
 export function packageConnectorReadinessEndpoint(endpoint: string): string {
   const parsed = new URL(endpoint);
-  if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/mcp') {
+  if (
+    parsed.protocol !== 'http:' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.hostname !== '127.0.0.1' ||
+    parsed.pathname !== '/mcp'
+  ) {
     throw new Error('FORGE_PACKAGE_CONNECTOR_ENDPOINT_INVALID');
   }
   parsed.pathname = '/transport-ready';
@@ -441,6 +447,8 @@ export function packageConnectorLaunchSpec(input: {
   const port = Number(parsed.port);
   if (
     parsed.protocol !== 'http:' ||
+    parsed.username ||
+    parsed.password ||
     parsed.hostname !== '127.0.0.1' ||
     parsed.pathname !== '/mcp' ||
     !Number.isInteger(port) ||

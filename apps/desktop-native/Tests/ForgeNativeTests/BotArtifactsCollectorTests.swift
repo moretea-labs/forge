@@ -81,4 +81,29 @@ final class BotArtifactsCollectorTests: XCTestCase {
     XCTAssertTrue(ids.contains("component"))
     XCTAssertTrue(ids.contains("externalDesign"))
   }
+  func testExternalURLExtractorPreservesBalancedParentheses() {
+    let figmaURL = "https://www.figma.com/file/abc123/Design-Spec-(v2)"
+    let assistantText = """
+      Updated mockups: [Design Spec](\(figmaURL)).
+      Also check (see https://www.figma.com/file/def456/Overview).
+      """
+    let thread = ChatThread(
+      id: "t-3",
+      title: "External URL Parens",
+      messages: [
+        ChatMessage(id: "m-3", role: "assistant", text: assistantText)
+      ]
+    )
+    let collected = BotArtifactsCollector.collect(
+      thread: thread,
+      botName: "Architect",
+      browserTabs: []
+    )
+    let urls = collected.compactMap(\.url)
+    XCTAssertTrue(urls.contains(figmaURL), "Expected balanced-paren URL, got \(urls)")
+    XCTAssertTrue(
+      urls.contains("https://www.figma.com/file/def456/Overview"),
+      "Expected trailing unbalanced paren to be trimmed, got \(urls)"
+    )
+  }
 }

@@ -161,7 +161,6 @@ export function importVaultCredentialsFromBrowser(
   const platform = options?.platform ?? process.platform;
   if (platform !== 'darwin') fail('BROWSER_IMPORT_UNAVAILABLE');
   const origin = normalizeEnrollmentOrigin(input.origin);
-  const targetHost = new URL(origin).hostname.toLowerCase();
   const profileName = input.profileName?.trim() || 'Default';
   const requestedBrowser: SupportedBrowserKind = input.browser ?? 'auto';
   const home = homedir();
@@ -233,9 +232,19 @@ export function importVaultCredentialsFromBrowser(
       }
       try {
         const rowUrl = new URL(row.origin_url);
-        if (rowUrl.protocol !== 'https:') return false;
-        const hostMatches = rowUrl.origin === origin || rowUrl.hostname.toLowerCase() === targetHost;
-        if (!hostMatches) return false;
+        const rowHost = rowUrl.hostname.toLowerCase();
+        if (
+          rowUrl.protocol !== 'https:' ||
+          rowUrl.username ||
+          rowUrl.password ||
+          !rowHost ||
+          rowHost.startsWith('.') ||
+          rowHost.endsWith('.') ||
+          rowHost.split('.').some((label) => !label)
+        ) {
+          return false;
+        }
+        if (rowUrl.origin !== origin) return false;
         if (accountFilter && row.username_value.trim() !== accountFilter) return false;
         return true;
       } catch {

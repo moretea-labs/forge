@@ -5,22 +5,31 @@ import { clientRegistrationHandler, redirectUriMatches, revocationHandler, token
 import type { McpLocalConfig } from '../auth';
 import { createMcpOAuthProvider } from '../oauth';
 
-export function getConfiguredPublicOrigin(config: McpLocalConfig | null): string | undefined {
-  const configured = process.env.FORGE_MCP_PUBLIC_ORIGIN?.trim();
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch (_error) {
-      // Fall through to service or legacy config.
-    }
-  }
-  const endpoint = config?.chatgpt?.endpoint?.trim();
-  if (!endpoint) return undefined;
+function hasValidOAuthHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return Boolean(host) && !host.startsWith('.') && !host.endsWith('.') && !host.includes('..');
+}
+
+function parseConfiguredPublicOrigin(value: string): string | undefined {
   try {
-    return new URL(endpoint).origin;
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+    if (url.username || url.password || !hasValidOAuthHostname(url.hostname)) return undefined;
+    return url.origin;
   } catch (_error) {
     return undefined;
   }
+}
+
+export function getConfiguredPublicOrigin(config: McpLocalConfig | null): string | undefined {
+  const configured = process.env.FORGE_MCP_PUBLIC_ORIGIN?.trim();
+  if (configured) {
+    const parsed = parseConfiguredPublicOrigin(configured);
+    if (parsed) return parsed;
+  }
+  const endpoint = config?.chatgpt?.endpoint?.trim();
+  if (!endpoint) return undefined;
+  return parseConfiguredPublicOrigin(endpoint);
 }
 
 export function getPublicOrigin(req: Request, configuredOrigin: string | undefined): string {
@@ -42,9 +51,7 @@ export function getAllowedMcpOAuthRedirectOrigins(): string[] {
     .flatMap((entry) => {
       try {
         const url = new URL(entry);
-        if (url.protocol !== 'https:' || url.username || url.password) return [];
-        const host = url.hostname.toLowerCase();
-        if (!host || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return [];
+        if (url.protocol !== 'https:' || url.username || url.password || !hasValidOAuthHostname(url.hostname)) return [];
         return [url.origin];
       } catch {
         return [];
@@ -71,21 +78,27 @@ function isRegisteredRedirectUri(redirectUri: string, client: { redirect_uris?: 
   return (client.redirect_uris ?? []).some((registered) => redirectUriMatches(redirectUri, registered));
 }
 
-function isRegisteredExternalHttpsRedirectUri(redirectUri: string, client: { redirect_uris?: string[] }): boolean {
+export function isRegisteredExternalHttpsRedirectUri(redirectUri: string, client: { redirect_uris?: string[] }): boolean {
   try {
     const url = new URL(redirectUri);
-    return url.protocol === 'https:' && !url.username && !url.password && isRegisteredRedirectUri(redirectUri, client);
+    return (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      hasValidOAuthHostname(url.hostname) &&
+      isRegisteredRedirectUri(redirectUri, client)
+    );
   } catch (_error) {
     return false;
   }
 }
 
-function isSafeOAuthFallbackRedirectUri(redirectUri: string): boolean {
+export function isSafeOAuthFallbackRedirectUri(redirectUri: string): boolean {
   try {
     const url = new URL(redirectUri);
     if (url.username || url.password) return false;
     if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return true;
-    return url.protocol === 'https:';
+    return url.protocol === 'https:' && hasValidOAuthHostname(url.hostname);
   } catch (_error) {
     return false;
   }

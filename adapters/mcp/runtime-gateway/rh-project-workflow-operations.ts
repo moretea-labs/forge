@@ -88,6 +88,7 @@ export async function callRhProjectWorkflowOperation(
         !/^[A-Za-z0-9_]{1,15}$/.test(account) ||
         commentUrl.protocol !== 'https:' ||
         commentUrl.hostname !== 'x.com' ||
+        commentUrl.port ||
         commentUrl.username ||
         commentUrl.password ||
         commentUrl.search ||

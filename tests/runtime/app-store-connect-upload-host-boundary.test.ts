@@ -19,6 +19,8 @@ describe('isAllowedAppleUploadUrl', () => {
       'https://northamerica-1.object-storage.apple.com./part-1',
       'https://evil-apple.com/part-1',
       'https://apple.com.attacker.example/part-1',
+      'https://apple.com:8443/upload',
+      'https://northamerica-1.object-storage.apple.com:80/part-1',
       'https://bucket.s3.amazonaws.com/part-1',
       'not-a-url',
     ]) {

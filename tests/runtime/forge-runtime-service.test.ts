@@ -1117,6 +1117,38 @@ describe('Forge Runtime service', () => {
     expect(packageConnectorReadinessEndpoint('http://127.0.0.1:8767/mcp')).toBe(
       'http://127.0.0.1:8767/transport-ready',
     );
+    expect(() =>
+      packageConnectorReadinessEndpoint('http://user:pass@127.0.0.1:8767/mcp'),
+    ).toThrow(/FORGE_PACKAGE_CONNECTOR_ENDPOINT_INVALID/);
+    expect(() =>
+      packageConnectorReadinessEndpoint('https://127.0.0.1:8767/mcp'),
+    ).toThrow(/FORGE_PACKAGE_CONNECTOR_ENDPOINT_INVALID/);
+    expect(() =>
+      packageConnectorReadinessEndpoint('http://localhost.:8767/mcp'),
+    ).toThrow(/FORGE_PACKAGE_CONNECTOR_ENDPOINT_INVALID/);
+    expect(() =>
+      packageConnectorReadinessEndpoint('http://example.com:8767/mcp'),
+    ).toThrow(/FORGE_PACKAGE_CONNECTOR_ENDPOINT_INVALID/);
+
+    const stubRelease = {
+      releaseId: 'rel-stub',
+      releaseRoot: '/tmp/forge-rel-stub',
+      packageRoot: '/tmp/forge-rel-stub/package',
+    };
+    for (const badEndpoint of [
+      'http://user:pass@127.0.0.1:8767/mcp',
+      'https://127.0.0.1:8767/mcp',
+      'http://localhost.:8767/mcp',
+      'http://example.com:8767/mcp',
+    ]) {
+      expect(() =>
+        packageConnectorLaunchSpec({
+          release: stubRelease,
+          controllerHome: '/tmp/forge-home-stub',
+          endpoint: badEndpoint,
+        }),
+      ).toThrow(/FORGE_PACKAGE_CONNECTOR_ENDPOINT_INVALID/);
+    }
   });
 
   test('waits for the package Connector OAuth listener before declaring cutover ready', async () => {

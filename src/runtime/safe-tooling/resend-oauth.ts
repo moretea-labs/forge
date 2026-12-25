@@ -126,10 +126,19 @@ function readRequest(controllerHome: string, state: string): { path: string; rec
   return { path, record };
 }
 
-function validateRedirectUri(value: string): string {
+export function validateRedirectUri(value: string): string {
+  const trimmed = value.trim();
+  const authority = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]*)/.exec(trimmed)?.[1] ?? '';
+  if (authority.includes('@')) {
+    throw new Error('RESEND_OAUTH_REDIRECT_INVALID: userinfo is not allowed in redirect URI');
+  }
   let parsed: URL;
-  try { parsed = new URL(value); } catch { throw new Error('RESEND_OAUTH_REDIRECT_INVALID: redirect URI must be a URL'); }
-  if (parsed.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(parsed.hostname)) {
+  try { parsed = new URL(trimmed); } catch { throw new Error('RESEND_OAUTH_REDIRECT_INVALID: redirect URI must be a URL'); }
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
+    throw new Error('RESEND_OAUTH_REDIRECT_NOT_LOCAL: redirect URI must use loopback HTTP');
+  }
+  if (parsed.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(host)) {
     throw new Error('RESEND_OAUTH_REDIRECT_NOT_LOCAL: redirect URI must use loopback HTTP');
   }
   if (parsed.pathname !== '/oauth/resend/callback' || parsed.username || parsed.password || parsed.hash) {

@@ -48,6 +48,7 @@ export function normalizeChatgptUrl(input: string | undefined): string {
     parsed.protocol !== 'https:' ||
     parsed.username ||
     parsed.password ||
+    parsed.port ||
     !['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname)
   ) {
     throw new Error(`invalid --chatgpt-url "${input}" (expected https://chatgpt.com/)`);

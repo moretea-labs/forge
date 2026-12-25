@@ -20,6 +20,7 @@ import {
 } from './probe-observation';
 import {
   audit,
+  buildRecoveryGatewayHealthUrl,
   command,
   configuredPrimaryPublicTunnel,
   configuredRecoveryTunnel,
@@ -536,7 +537,7 @@ async function probeRecoveryGateway(config: RecoveryConfig): Promise<{ ok: boole
   if (!config.gateway) return { ok: false, detail: 'Recovery Gateway is not configured' };
   return probe(
     createRecoveryHttpTransport(config.controllerHome),
-    `http://${config.gateway.host}:${config.gateway.port}/health`,
+    buildRecoveryGatewayHealthUrl(config.gateway.host, config.gateway.port),
   );
 }
 

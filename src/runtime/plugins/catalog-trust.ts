@@ -25,6 +25,7 @@ function normalizeRepositoryUrl(value: string): string {
     parsed.protocol !== 'https:' ||
     parsed.username ||
     parsed.password ||
+    parsed.port ||
     parsed.search ||
     parsed.hash ||
     hasMalformedHostname(parsed.hostname) ||
@@ -47,6 +48,7 @@ export function loadPackagedPluginTrustPolicy(path: string): PackagedPluginTrust
       parsed.protocol !== 'https:' ||
       parsed.username ||
       parsed.password ||
+      parsed.port ||
       parsed.search ||
       parsed.hash ||
       hasMalformedHostname(parsed.hostname) ||

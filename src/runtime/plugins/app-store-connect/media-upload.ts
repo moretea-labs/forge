@@ -290,7 +290,7 @@ export function isAllowedAppleUploadUrl(url: string): boolean {
   } catch {
     return false;
   }
-  if (target.protocol !== 'https:' || target.username || target.password) return false;
+  if (target.protocol !== 'https:' || target.username || target.password || target.port) return false;
   const host = target.hostname.toLowerCase();
   if (!host || host.startsWith('.') || host.endsWith('.') || host.split('.').some((label) => !label)) {
     return false;

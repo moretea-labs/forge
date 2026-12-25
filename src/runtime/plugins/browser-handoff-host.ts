@@ -19,10 +19,21 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function assertHttpUrl(url: string): void {
+export function assertHttpUrl(url: string): void {
   const parsed = new URL(url);
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     throw new Error(`Browser handoff only supports HTTP(S) URLs: ${url}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`Browser handoff rejects URLs with userinfo: ${url}`);
+  }
+  if (
+    !parsed.hostname ||
+    parsed.hostname.startsWith('.') ||
+    parsed.hostname.endsWith('.') ||
+    parsed.hostname.includes('..')
+  ) {
+    throw new Error(`Browser handoff rejects malformed hostname: ${url}`);
   }
 }
 
@@ -270,7 +281,13 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch((error) => {
-  console.error('[forge browser handoff]', error);
-  process.exitCode = 1;
-});
+if (
+  typeof process !== 'undefined' &&
+  typeof process.argv[1] === 'string' &&
+  (process.argv[1].endsWith('browser-handoff-host.ts') || process.argv[1].endsWith('browser-handoff-host.js'))
+) {
+  void main().catch((error) => {
+    console.error('[forge browser handoff]', error);
+    process.exitCode = 1;
+  });
+}

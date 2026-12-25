@@ -7,6 +7,8 @@ interface BrowserPluginCdpConfig {
   cdpEndpoint?: string;
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
 export function normalizeBrowserCdpEndpoint(rawEndpoint: string): string {
   let endpoint: URL;
   try {
@@ -18,11 +20,38 @@ export function normalizeBrowserCdpEndpoint(rawEndpoint: string): string {
     endpoint.protocol !== 'http:' ||
     endpoint.username ||
     endpoint.password ||
-    !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
+    endpoint.search ||
+    endpoint.hash ||
+    (endpoint.pathname !== '/' && endpoint.pathname !== '') ||
+    !LOOPBACK_HOSTS.has(endpoint.hostname.toLowerCase())
   ) {
     throw new Error('CHATGPT_BRIDGE_BROWSER_CDP_ENDPOINT_INVALID');
   }
   return endpoint.toString().replace(/\/+$/, '');
+}
+
+export function validateBrowserCdpWebSocketUrl(rawUrl: string, endpoint?: string): string {
+  let wsUrl: URL;
+  try {
+    wsUrl = new URL(rawUrl);
+  } catch {
+    throw new Error('CHATGPT_BRIDGE_CDP_WEBSOCKET_INVALID');
+  }
+  if (
+    wsUrl.protocol !== 'ws:' ||
+    wsUrl.username ||
+    wsUrl.password ||
+    !LOOPBACK_HOSTS.has(wsUrl.hostname.toLowerCase())
+  ) {
+    throw new Error('CHATGPT_BRIDGE_CDP_WEBSOCKET_INVALID');
+  }
+  if (endpoint) {
+    const base = new URL(endpoint);
+    if (wsUrl.host.toLowerCase() !== base.host.toLowerCase()) {
+      throw new Error('CHATGPT_BRIDGE_CDP_WEBSOCKET_ORIGIN_MISMATCH');
+    }
+  }
+  return wsUrl.toString();
 }
 
 export function resolveBrowserCdpEndpoint(repoRoot: string): string {
@@ -51,11 +80,15 @@ interface BridgeCdpConnection {
 }
 
 async function connectBridgeCdp(endpoint: string): Promise<BridgeCdpConnection> {
+  const normalizedEndpoint = normalizeBrowserCdpEndpoint(endpoint);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   let response: Response;
   try {
-    response = await fetch(new URL('/json/version', endpoint), { signal: controller.signal });
+    response = await fetch(new URL('/json/version', normalizedEndpoint), {
+      redirect: 'manual',
+      signal: controller.signal,
+    });
   } catch {
     throw new Error('CHATGPT_BRIDGE_CDP_UNAVAILABLE');
   } finally {
@@ -65,7 +98,8 @@ async function connectBridgeCdp(endpoint: string): Promise<BridgeCdpConnection> 
   const version = (await response.json()) as { webSocketDebuggerUrl?: string };
   if (!version.webSocketDebuggerUrl) throw new Error('CHATGPT_BRIDGE_CDP_WEBSOCKET_MISSING');
 
-  const socket = new WebSocket(version.webSocketDebuggerUrl);
+  const safeWsUrl = validateBrowserCdpWebSocketUrl(version.webSocketDebuggerUrl, normalizedEndpoint);
+  const socket = new WebSocket(safeWsUrl);
   await new Promise<void>((resolveConnection, rejectConnection) => {
     const timer = setTimeout(() => {
       socket.close();

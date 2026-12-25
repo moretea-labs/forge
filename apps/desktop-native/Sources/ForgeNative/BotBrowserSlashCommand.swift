@@ -36,18 +36,28 @@ enum ForgeBrowserSlashCommandParser {
     }
 
     let prefixLength: Int
-    if lower == "/browser" || lower.hasPrefix("/browser ") || lower.hasPrefix("/browser(") {
+    let isParenInvocation: Bool
+    if lower == "/browser" || lower.hasPrefix("/browser ") {
       prefixLength = 8
-    } else if lower == "/web" || lower.hasPrefix("/web ") || lower.hasPrefix("/web(") {
+      isParenInvocation = false
+    } else if lower.hasPrefix("/browser(") || lower.hasPrefix("/browser（") {
+      prefixLength = 8
+      isParenInvocation = true
+    } else if lower == "/web" || lower.hasPrefix("/web ") {
       prefixLength = 4
+      isParenInvocation = false
+    } else if lower.hasPrefix("/web(") || lower.hasPrefix("/web（") {
+      prefixLength = 4
+      isParenInvocation = true
     } else {
       return nil
     }
 
-    let rawArg = String(trimmed.dropFirst(prefixLength))
+    var rawArg = String(trimmed.dropFirst(prefixLength))
       .trimmingCharacters(in: .whitespacesAndNewlines)
-      .trimmingCharacters(in: CharacterSet(charactersIn: "()（）"))
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if isParenInvocation {
+      rawArg = ForgeSubsSlashCommandParser.unwrapOuterParens(rawArg)
+    }
 
     if rawArg.isEmpty {
       return .open(url: nil, newTab: false)

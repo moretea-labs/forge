@@ -445,7 +445,8 @@ export function cdpEndpoints(config: BrowserPluginConfig): string[] {
 }
 
 export function isLoopbackHostname(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
+  const normalized = hostname.trim().toLowerCase();
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1' || normalized === '[::1]';
 }
 
 export function cdpEndpointValidationError(endpoint: string): string | undefined {
@@ -457,6 +458,10 @@ export function cdpEndpointValidationError(endpoint: string): string | undefined
   }
   if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) {
     return `CDP endpoint must use http, https, ws, or wss: ${endpoint}`;
+  }
+  const authority = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]*)/.exec(endpoint.trim())?.[1] ?? '';
+  if (authority.includes('@')) {
+    return `CDP endpoint must not contain userinfo: ${endpoint}`;
   }
   if (parsed.username || parsed.password) {
     return `CDP endpoint must not contain credentials: ${endpoint}`;

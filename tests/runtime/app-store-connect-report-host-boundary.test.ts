@@ -22,6 +22,9 @@ describe('isAllowedAppleReportDownloadUrl', () => {
       'https://bucket.s3.amazonaws.com./segment.gz',
       'https://evil-apple.com/report.gz',
       'https://apple.com.attacker.example/report.gz',
+      'https://api.appstoreconnect.apple.com:8443/v1/salesReports',
+      'https://analytics-segments.apple.com:80/data.gz',
+      'https://apple-analytics.s3.amazonaws.com:8443/segment.gz',
       'https://evil-amazonaws.com/segment.gz',
       'not-a-url',
     ]) {

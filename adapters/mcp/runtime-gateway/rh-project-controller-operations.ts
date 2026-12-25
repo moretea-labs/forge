@@ -106,7 +106,7 @@ function observedConversationUrl(value: CallToolResult | undefined): string | un
     if (typeof candidate !== 'string') continue;
     try {
       const url = new URL(candidate);
-      if (url.protocol === 'https:' && url.hostname === 'chatgpt.com') return url.href;
+      if (url.protocol === 'https:' && url.hostname === 'chatgpt.com' && !url.username && !url.password && !url.port) return url.href;
     } catch {
       /* bounded provider result */
     }

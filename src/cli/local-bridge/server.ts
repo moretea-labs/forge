@@ -167,7 +167,7 @@ function assertAllowedBindHost(host: string, allowLanMobileIntents: boolean): vo
 }
 
 export function parsedRequestHost(value: string | undefined): URL | undefined {
-  if (!value || /\s|[/@?#]/.test(value)) return undefined;
+  if (!value || /\s|[\\/@?#]/.test(value)) return undefined;
   try {
     const parsed = new URL(`http://${value}`);
     if (
@@ -989,8 +989,7 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
         const parsedOrigin = new URL(origin);
         if (
           (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') ||
-          parsedOrigin.username ||
-          parsedOrigin.password ||
+          parsedOrigin.username || parsedOrigin.password || parsedOrigin.pathname !== '/' || parsedOrigin.search || parsedOrigin.hash ||
           parsedOrigin.host !== requestHost.host ||
           (!isLoopbackHostname(parsedOrigin.hostname) && !(options.allowLanMobileIntents === true && mobileIntentPath))
         ) {

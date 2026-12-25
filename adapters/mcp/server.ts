@@ -330,11 +330,11 @@ export function createMcpToolContext(opts: McpServerOptions): ServerToolContext 
   return createMultiRepositoryToolContext({ ...opts, repo });
 }
 
-function canonicalRuntimeEndpoint(endpoint: string | undefined): URL {
+export function canonicalRuntimeEndpoint(endpoint: string | undefined): URL {
   if (!endpoint) throw new Error('CANONICAL_RUNTIME_ENDPOINT_UNAVAILABLE');
-  const url = new URL(endpoint);
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
+  const url = (() => { try { return new URL(endpoint); } catch { throw new Error(`CANONICAL_RUNTIME_ENDPOINT_NOT_LOOPBACK: ${endpoint}`); } })();
+  const ok = (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password;
+  if (!ok || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname.toLowerCase())) {
     throw new Error(`CANONICAL_RUNTIME_ENDPOINT_NOT_LOOPBACK: ${url.origin}`);
   }
   return url;

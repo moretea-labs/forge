@@ -12,7 +12,12 @@ function endpointFromArgs(): string {
   const endpoint = process.argv[2] ?? process.env.FORGE_BROWSER_CDP_ENDPOINT;
   if (!endpoint) throw new Error('Pass a loopback CDP endpoint as argv[2] or FORGE_BROWSER_CDP_ENDPOINT.');
   const parsed = new URL(endpoint);
-  if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsed.hostname)) {
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.username ||
+    parsed.password ||
+    !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname.toLowerCase())
+  ) {
     throw new Error('Live Browser CDP smoke accepts loopback endpoints only.');
   }
   return endpoint;

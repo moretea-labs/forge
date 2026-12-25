@@ -122,7 +122,7 @@ function normalizeTunnelId(value: string | undefined): string | undefined {
   return trimmed;
 }
 
-function normalizeEndpoint(value: string | undefined): string | undefined {
+export function normalizeEndpoint(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   if (!trimmed) return undefined;
   let parsed: URL;
@@ -131,13 +131,18 @@ function normalizeEndpoint(value: string | undefined): string | undefined {
   } catch {
     throw new Error(`invalid setup endpoint "${value}": expected HTTPS URL ending in /mcp`);
   }
+  const hostname = parsed.hostname.toLowerCase();
   if (
     parsed.protocol !== 'https:' ||
     parsed.pathname !== '/mcp' ||
     parsed.search ||
     parsed.hash ||
     parsed.username ||
-    parsed.password
+    parsed.password ||
+    !hostname ||
+    hostname.startsWith('.') ||
+    hostname.endsWith('.') ||
+    hostname.includes('..')
   ) {
     throw new Error(`invalid setup endpoint "${value}": expected HTTPS URL ending in /mcp`);
   }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
-import { createMcpOAuthProvider, McpOAuthTokenStore } from '../../adapters/mcp/oauth';
+import { createMcpOAuthProvider, McpOAuthTokenStore, parseSafeOAuthRedirectUrl } from '../../adapters/mcp/oauth';
 import { mcpServiceOAuthTokenStorePath } from '../../adapters/mcp/auth';
 
 const roots: string[] = [];
@@ -104,5 +104,51 @@ describe('MCP OAuth token store single-owner integrity', () => {
     afterRevoke.load();
     expect(afterRevoke.getAccessToken('access-1')).toBeUndefined();
     expect(afterRevoke.getRefreshToken('refresh-1')).toBeUndefined();
+  });
+});
+
+describe('MCP OAuth authorize redirect URI boundary', () => {
+  test('rejects unsafe schemes, userinfo, whitespace/control chars, and malformed dot hostnames before issuing codes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'forge-oauth-redirect-')); roots.push(root);
+    const store = new McpOAuthTokenStore(join(root, 'oauth.json'));
+    const provider = createMcpOAuthProvider(store, { maxPendingAuthorizationCodesPerClient: 1 });
+    const client = testClient(store, 'redirect-guard-client');
+
+    const badUris = [
+      '',
+      'not-a-url',
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'file:///etc/passwd',
+      'ftp://example.com/cb',
+      'https://user:pass@example.com/cb',
+      'https://user@example.com/cb',
+      'https://example.com/cb ',
+      'https://example.com/cb\nX-Injected: 1',
+      'https://.example.com/cb',
+      'https://example.com./cb',
+      'https://a..b.example.com/cb',
+    ];
+
+    for (const redirectUri of badUris) {
+      expect(() => parseSafeOAuthRedirectUrl(redirectUri)).toThrow('MCP_OAUTH_REDIRECT_URI_INVALID');
+      let redirected = false;
+      await expect(
+        provider.authorize(client, {
+          redirectUri,
+          codeChallenge: 'challenge',
+          state: 'state',
+          scopes: ['forge'],
+        } as any, { redirect: () => { redirected = true; } } as any),
+      ).rejects.toThrow('MCP_OAUTH_REDIRECT_URI_INVALID');
+      expect(redirected).toBe(false);
+    }
+
+    expect(provider.authorizationCodeDiagnostics()).toEqual({ pending: 0, expired: 0, evicted: 0 });
+
+    const good = parseSafeOAuthRedirectUrl('https://chatgpt.com/connector_platform_oauth_redirect');
+    expect(good.origin).toBe('https://chatgpt.com');
+    const loopbackIpv6 = parseSafeOAuthRedirectUrl('http://[::1]:8787/callback');
+    expect(loopbackIpv6.hostname).toBe('[::1]');
   });
 });

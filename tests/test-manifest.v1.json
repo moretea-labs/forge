@@ -529,6 +529,14 @@
       "module": "ios",
       "resource": "temp-isolated"
     },
+    "tests/runtime/app-store-connect-report-host-boundary.test.ts": {
+      "module": "core",
+      "resource": "pure"
+    },
+    "tests/runtime/app-store-connect-upload-host-boundary.test.ts": {
+      "module": "core",
+      "resource": "pure"
+    },
     "tests/runtime/architecture-health.test.ts": {
       "module": "architecture",
       "resource": "temp-isolated",
@@ -610,13 +618,17 @@
       "module": "controller",
       "resource": "pure"
     },
-    "tests/runtime/bot-release.test.ts": {
+    "tests/runtime/bot-adaptive-budget-and-readonly-progress.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
     },
-    "tests/runtime/local-bridge-surface.test.ts": {
+    "tests/runtime/bot-auto-stage-transition-edge-cases.test.ts": {
       "module": "controller",
-      "resource": "temp-isolated"
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-bound-workflow.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/bot-control.test.ts": {
       "module": "controller",
@@ -625,6 +637,14 @@
     "tests/runtime/bot-deterministic-dispatch-743.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/bot-evolution.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-gate-telemetry.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/bot-hierarchy-v2.test.ts": {
       "module": "controller",
@@ -641,6 +661,34 @@
     "tests/runtime/bot-nonblocking-backfill.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/bot-policy-actions.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-reconcile-handoff-isolation.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-release.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-repo-policy-and-stage-isolation.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-repo-policy-helpers-edge.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-stage.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-write-guard-and-exclusivity.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/brokered-keychain-store.test.ts": {
       "module": "controller",
@@ -1018,6 +1066,10 @@
       "module": "controller",
       "resource": "process-tree"
     },
+    "tests/runtime/external-url-host-boundary.test.ts": {
+      "module": "core",
+      "resource": "pure"
+    },
     "tests/runtime/facade-contracts.test.ts": {
       "module": "workflow",
       "resource": "pure"
@@ -1166,6 +1218,10 @@
       "module": "release",
       "resource": "temp-isolated"
     },
+    "tests/runtime/local-bridge-surface.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/local-recovery-plugin.test.ts": {
       "module": "process-runtime",
       "resource": "pure"
@@ -1209,6 +1265,10 @@
     "tests/runtime/mcp-http-transport-timing.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/mcp-oauth-redirect-boundary.test.ts": {
+      "module": "core",
+      "resource": "pure"
     },
     "tests/runtime/mcp-runtime-http-timing.test.ts": {
       "module": "controller",

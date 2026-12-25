@@ -59,6 +59,47 @@ export function assertValidExternalMcpServerId(id: string): void {
   }
 }
 
+export function assertValidExternalMcpHttpUrl(rawUrl: string): URL {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new Error(`EXTERNAL_MCP_INVALID_URL: ${trimmed}`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`EXTERNAL_MCP_INVALID_URL: ${trimmed}`);
+  }
+  const schemeSep = trimmed.indexOf('://');
+  if (schemeSep >= 0) {
+    const afterScheme = trimmed.slice(schemeSep + 3);
+    const authorityEnd = afterScheme.search(/[/?#]/);
+    const rawAuthority = authorityEnd >= 0 ? afterScheme.slice(0, authorityEnd) : afterScheme;
+    if (rawAuthority.includes('\\')) {
+      throw new Error(`EXTERNAL_MCP_INVALID_URL: ${trimmed}`);
+    }
+    if (rawAuthority.includes('@')) {
+      throw new Error(`EXTERNAL_MCP_URL_CREDENTIALS_FORBIDDEN: ${trimmed}`);
+    }
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`EXTERNAL_MCP_URL_CREDENTIALS_FORBIDDEN: ${trimmed}`);
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (hostname && !hostname.startsWith('[') && (hostname.startsWith('.') || hostname.endsWith('.') || hostname.includes('..'))) {
+    throw new Error(`EXTERNAL_MCP_INVALID_URL: ${trimmed}`);
+  }
+  const isHttps = parsed.protocol === 'https:';
+  const isLoopbackHttp = parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(hostname);
+  if (!isHttps && !isLoopbackHttp) {
+    throw new Error(`EXTERNAL_MCP_INSECURE_URL: ${trimmed}`);
+  }
+  if (!hostname) {
+    throw new Error(`EXTERNAL_MCP_INVALID_URL: ${trimmed}`);
+  }
+  return parsed;
+}
+
 export function validateExternalMcpServerConfig(config: ExternalMcpServerConfig): void {
   if (config.schemaVersion !== 1) {
     throw new Error(`UNSUPPORTED_EXTERNAL_MCP_SCHEMA_VERSION: ${String(config.schemaVersion)}`);
@@ -76,20 +117,7 @@ export function validateExternalMcpServerConfig(config: ExternalMcpServerConfig)
     if (!rawUrl) {
       throw new Error(`EXTERNAL_MCP_URL_REQUIRED: ${config.id}`);
     }
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      throw new Error(`EXTERNAL_MCP_INVALID_URL: ${rawUrl}`);
-    }
-    if (parsed.username || parsed.password) {
-      throw new Error(`EXTERNAL_MCP_URL_CREDENTIALS_FORBIDDEN: ${config.id}`);
-    }
-    const isHttps = parsed.protocol === 'https:';
-    const isLoopbackHttp = parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
-    if (!isHttps && !isLoopbackHttp) {
-      throw new Error(`EXTERNAL_MCP_INSECURE_URL: ${rawUrl}`);
-    }
+    assertValidExternalMcpHttpUrl(rawUrl);
     if (config.bearerTokenEnvVar !== undefined) {
       const envVar = config.bearerTokenEnvVar.trim();
       if (!VALID_ENV_VAR_NAME.test(envVar)) {

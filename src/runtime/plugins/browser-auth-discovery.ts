@@ -40,6 +40,11 @@ export interface BrowserAuthHints {
  * Heuristic check for login / SSO / identity-provider URLs.
  * Used only to surface non-secret authHints and validate same-site HTTPS auth redirects.
  */
+function isValidHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return Boolean(host) && !host.startsWith('.') && !host.endsWith('.') && !host.includes('..');
+}
+
 export function isDetectedAuthPageUrl(rawUrl: string): boolean {
   let parsed: URL;
   try {
@@ -48,6 +53,7 @@ export function isDetectedAuthPageUrl(rawUrl: string): boolean {
     return false;
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (parsed.username || parsed.password || !isValidHostname(parsed.hostname)) return false;
   const host = parsed.hostname.toLowerCase();
   if (AUTH_HOST_PREFIXES.some((prefix) => host.startsWith(prefix))) return true;
   if (AUTH_PATH_PATTERN.test(parsed.pathname)) return true;
@@ -68,6 +74,8 @@ export function isSameSiteHttpsAuthRedirect(requestedUrl: string, actualUrl: str
     return false;
   }
   if (requested.protocol !== 'https:' || actual.protocol !== 'https:') return false;
+  if (requested.username || requested.password || actual.username || actual.password) return false;
+  if (!isValidHostname(requested.hostname) || !isValidHostname(actual.hostname)) return false;
   if (!isDetectedAuthPageUrl(actualUrl)) return false;
   const reqHost = requested.hostname.toLowerCase();
   const actHost = actual.hostname.toLowerCase();
@@ -95,7 +103,7 @@ export function buildBrowserAuthHints(input: {
   } catch {
     return undefined;
   }
-  if (parsed.protocol !== 'https:') return undefined;
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !isValidHostname(parsed.hostname)) return undefined;
 
   const origin = parsed.origin;
   const detectedAuthPage = isDetectedAuthPageUrl(input.url);
@@ -119,7 +127,7 @@ export function buildBrowserAuthHints(input: {
   let recommendedAction: BrowserAuthRecommendedAction;
   let guidance: string;
 
-  if (hasVaultGrant && vaultStatus.unlocked) {
+  if (hasVaultGrant && vaultStatus.unlocked && input.browserProvider !== 'macos-apple-events') {
     recommendedAction = 'autofill_forge_vault_password';
     guidance =
       'An active Forge local vault grant is ready and the local vault is unlocked. Call autofill_forge_vault_password with the exact origin, credential_ref, and password selector (plus frame_url/frame_name if inside an iframe).';

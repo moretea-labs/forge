@@ -62,6 +62,9 @@ GROWTH_CHANNELS = [
     {"channel": "app_store_connect", "origin": "https://idmsa.apple.com", "tier": "auto_submit_patch", "loginMethod": "forge_local_vault + asc_api_key"},
     {"channel": "x", "origin": "https://x.com", "tier": "auto_publish_post_plus_reply_link", "loginMethod": "chrome_greyson_profile"},
     {"channel": "xiaohongshu", "origin": "https://creator.xiaohongshu.com", "tier": "auto_draft_box_3x4_no_url", "loginMethod": "chrome_greyson_profile"},
+    {"channel": "zhihu", "origin": "https://www.zhihu.com", "tier": "auto_draft_box_after_login", "loginMethod": "chrome_greyson_profile"},
+    {"channel": "douyin_channels_video", "origin": "https://creator.douyin.com", "tier": "auto_draft_box_after_login", "loginMethod": "chrome_greyson_profile"},
+    {"channel": "weixin_channels", "origin": "https://channels.weixin.qq.com", "tier": "auto_draft_box_after_login", "loginMethod": "chrome_greyson_profile"},
     {"channel": "reddit", "origin": "https://www.reddit.com", "tier": "human_confirm_required", "loginMethod": "chrome_greyson_profile"},
     {"channel": "jike", "origin": "https://web.okjike.com", "tier": "human_confirm_required", "loginMethod": "chrome_greyson_profile"},
     {"channel": "v2ex", "origin": "https://www.v2ex.com", "tier": "hard_banned_unless_explicit_auth", "loginMethod": "disabled"},
@@ -116,14 +119,23 @@ def load_repo_paths() -> dict:
 
 def git_info(repo_path: str | None) -> dict:
     if not repo_path or not os.path.isdir(repo_path):
-        return {"head": None, "branch": None, "dirtyCount": None}
+        return {"head": None, "branch": None, "dirtyCount": None, "latestTag": None, "headAtTag": False}
     try:
         head = subprocess.check_output(["git", "-C", repo_path, "rev-parse", "--short", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
         branch = subprocess.check_output(["git", "-C", repo_path, "rev-parse", "--abbrev-ref", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
         dirty = subprocess.check_output(["git", "-C", repo_path, "status", "--porcelain"], text=True, stderr=subprocess.DEVNULL).splitlines()
-        return {"head": head, "branch": branch, "dirtyCount": len(dirty)}
+        tags = subprocess.check_output(["git", "-C", repo_path, "tag", "--sort=-creatordate"], text=True, stderr=subprocess.DEVNULL).splitlines()
+        latest_tag = tags[0].strip() if tags else None
+        head_tags = subprocess.check_output(["git", "-C", repo_path, "tag", "--points-at", "HEAD"], text=True, stderr=subprocess.DEVNULL).splitlines()
+        return {
+            "head": head,
+            "branch": branch,
+            "dirtyCount": len(dirty),
+            "latestTag": latest_tag,
+            "headAtTag": bool(head_tags),
+        }
     except Exception:
-        return {"head": None, "branch": None, "dirtyCount": None}
+        return {"head": None, "branch": None, "dirtyCount": None, "latestTag": None, "headAtTag": False}
 
 
 def load_aso_metrics() -> dict:
@@ -189,6 +201,7 @@ def main():
     portfolio_products = []
     release_entries = []
     launch_sprint_queue = []
+    pending_stage_transitions = []
 
     for prod in CORE_PRODUCTS:
         pid = prod["productId"]
@@ -218,7 +231,13 @@ def main():
         }
         portfolio_products.append(entry)
 
+        asc_state = asc_snapshot.get("state")
         if pol.get("releaseRequirementId") or entry["stage"] == "release_converge":
+            rel_signal = (
+                "tagged_and_submitted_ready_for_next_version"
+                if (ginfo.get("latestTag") and asc_state in ("WAITING_FOR_REVIEW", "IN_REVIEW", "READY_FOR_SALE"))
+                else "awaiting_tag_or_asc_submit"
+            )
             release_entries.append({
                 "productId": pid,
                 "repoId": rid,
@@ -227,10 +246,22 @@ def main():
                 "releaseBugIds": pol.get("releaseBugIds", []),
                 "submitPolicy": entry["releaseSubmitPolicy"],
                 "candidateCommit": ginfo.get("head"),
+                "latestTag": ginfo.get("latestTag"),
+                "headAtTag": ginfo.get("headAtTag"),
+                "ascState": asc_state,
+                "releaseSignal": rel_signal,
                 "activeRuns": entry["activeRuns"],
-                "status": "converging",
+                "status": "ready_for_next_cycle" if rel_signal == "tagged_and_submitted_ready_for_next_version" else "converging",
                 "updatedAt": now,
             })
+            if rel_signal == "tagged_and_submitted_ready_for_next_version":
+                pending_stage_transitions.append({
+                    "productId": pid,
+                    "repoId": rid,
+                    "fromStage": entry["stage"],
+                    "toStage": "discovery",
+                    "reason": f"Release tag {ginfo.get('latestTag')} detected with ASC state {asc_state}",
+                })
 
         if asc_snapshot.get("state") == "READY_FOR_SALE" and not asc_snapshot.get("launchPromoted"):
             launch_sprint_queue.append({
@@ -244,6 +275,7 @@ def main():
         "updatedAt": now,
         "products": portfolio_products,
         "launchSprintQueue": launch_sprint_queue,
+        "pendingStageTransitions": pending_stage_transitions,
     }
     atomic_write_json(LEDGER_DIR / "portfolio-ledger.json", portfolio_ledger)
 
@@ -335,17 +367,34 @@ def main():
     }
     atomic_write_json(LEDGER_DIR / "login-health.json", login_health)
 
+    # Refresh automated growth publish queue & markdown report
+    dispatcher_summary = None
+    dispatcher_path = pathlib.Path(__file__).with_name("growth-publish-dispatcher.py")
+    if dispatcher_path.exists():
+        try:
+            disp_out = subprocess.check_output(
+                ["/usr/bin/python3", str(dispatcher_path), "sync"],
+                text=True,
+                stderr=subprocess.STDOUT,
+                timeout=30,
+            ).strip()
+            dispatcher_summary = json.loads(disp_out) if disp_out else None
+        except Exception as exc:
+            dispatcher_summary = {"ok": False, "error": str(exc)}
+
     print(json.dumps({
         "ok": True,
         "updatedAt": now,
         "productCount": len(portfolio_products),
         "activeReleaseCount": len(release_entries),
         "launchSprintCount": len(launch_sprint_queue),
+        "pendingStageTransitionCount": len(pending_stage_transitions),
         "growthItemCount": len(growth_ledger["items"]),
         "staleDraftCount": len(stale_drafts),
         "metricsDue24h": len(metrics_due_24h),
         "metricsDue72h": len(metrics_due_72h),
         "asoOpsSummary": growth_ledger["asoOpsSummary"],
+        "publishDispatcher": dispatcher_summary,
     }, ensure_ascii=False, indent=2))
 
 

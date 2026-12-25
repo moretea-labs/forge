@@ -317,6 +317,30 @@ exit 1
     }
   });
 
+  test('rejects private, trailing-dot, .internal, and IPv4-mapped IPv6 public MCP endpoints', () => {
+    const root = temp('forge-setup-endpoint-boundary-');
+    try {
+      const controllerHome = join(root, 'controller');
+      for (const endpoint of [
+        'https://localhost./mcp',
+        'https://localhost../mcp',
+        'https://127.0.0.1./mcp',
+        'https://127.0.0.1../mcp',
+        'https://sub.localhost../mcp',
+        'https://mac-mini.local../mcp',
+        'https://metadata.google.internal./mcp',
+        'https://service.internal/mcp',
+        'https://[::ffff:127.0.0.1]/mcp',
+        'https://[::ffff:169.254.169.254]/mcp',
+      ]) {
+        expect(() => runMcpSetupChatgpt({ controllerHome, userLevel: true, endpoint })).toThrow('invalid --endpoint');
+      }
+      runMcpSetupChatgpt({ controllerHome, userLevel: true, endpoint: 'https://forge.example.com/mcp' });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('closes only after the selected controller path is ready', () => {
     const root = temp('forge-setup-close-'); try {
       mkdirSync(join(root, '.codex'), { recursive: true });

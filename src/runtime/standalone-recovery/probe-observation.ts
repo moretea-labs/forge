@@ -4,6 +4,8 @@ import { hostname } from 'os';
 import { join, resolve } from 'path';
 import { systemdUserUnitName } from '../platform/systemd-user';
 import { observeRuntimeStatus } from '../root/status';
+import { validateRecoveryProbeUrl } from './url-boundary';
+export { validateRecoveryProbeUrl };
 import {
   createRecoveryHttpTransport,
   type RecoveryHttpTransport,
@@ -216,11 +218,9 @@ export async function probeExternalMcp(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort('RECOVERY_HTTP_TIMEOUT'), 4_000);
   try {
-    // The MCP transport is POST-based. A GET on the MCP path returns 404 on
-    // some gateway implementations, so probe with an initialize request and
-    // accept the unauthenticated OAuth Bearer challenge.
+    // Probe MCP with initialize (POST) and accept unauthenticated OAuth Bearer challenges.
     const response = await transport.request({
-      url,
+      url: validateRecoveryProbeUrl(url).toString(),
       method: 'POST',
       headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -254,7 +254,7 @@ export async function probeExternalMcp(
 }
 
 export function publicGatewayReadinessEndpoint(endpoint: string): string {
-  const url = new URL(endpoint);
+  const url = validateRecoveryProbeUrl(endpoint);
   url.pathname = '/transport-ready';
   url.search = '';
   url.hash = '';

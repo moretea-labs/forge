@@ -79,6 +79,34 @@ const deny = (code: string): never => {
   throw new ForgeLocalVaultBridgeError(code);
 };
 
+function parseStrictVaultPageOrigin(rawUrl: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return undefined;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+    parsed.username ||
+    parsed.password ||
+    !host ||
+    host.startsWith('.') ||
+    host.endsWith('.') ||
+    host.split('.').some((label) => !label)
+  ) {
+    return undefined;
+  }
+  return parsed.origin;
+}
+
+function pageMatchesAuthorizedOrigin(pageUrl: string, expectedOrigin: string): boolean {
+  const expected = parseStrictVaultPageOrigin(expectedOrigin);
+  if (!expected || expected !== expectedOrigin) return false;
+  return parseStrictVaultPageOrigin(pageUrl) === expected;
+}
+
 /**
  * Composition-only API, deliberately not exported as a tool, plugin action,
  * CLI command, or remote endpoint. The native UI/composition must supply a
@@ -146,7 +174,7 @@ export async function fillForgeVaultPasswordInComputer(input: VaultFillInput): P
   };
   canonicalGrant();
   const owner = requireUnlockedOwner(input.controllerHome);
-  if (new URL(input.page.url()).origin !== input.origin) {
+  if (!pageMatchesAuthorizedOrigin(input.page.url(), input.origin)) {
     return deny('FORGE_VAULT_BROWSER_ORIGIN_MISMATCH');
   }
 
@@ -173,7 +201,7 @@ export async function fillForgeVaultPasswordInComputer(input: VaultFillInput): P
         if (requireUnlockedOwner(input.controllerHome) !== owner) {
           return deny('FORGE_VAULT_LOCAL_OWNER_UNAVAILABLE');
         }
-        if (new URL(input.page.url()).origin !== input.origin) {
+        if (!pageMatchesAuthorizedOrigin(input.page.url(), input.origin)) {
           return deny('FORGE_VAULT_BROWSER_ORIGIN_MISMATCH');
         }
         return {

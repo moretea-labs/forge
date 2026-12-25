@@ -1089,20 +1089,58 @@ function readBody(request: IncomingMessage): Promise<string> {
   });
 }
 
+function hasValidRecoveryHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return Boolean(host) && !host.startsWith('.') && !host.endsWith('.') && !host.includes('..');
+}
+
+function isLoopbackRecoveryHostname(hostname: string): boolean {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname.toLowerCase());
+}
+
+export function resolveRecoveryRequestProto(rawForwardedProto: string, host: string): 'http' | 'https' {
+  const forwardedProto = rawForwardedProto.split(',')[0].trim().toLowerCase();
+  if (forwardedProto === 'http' || forwardedProto === 'https') return forwardedProto;
+  return /^(?:localhost|127\.0\.0\.1|\[?::1\]?)(?::\d+)?$/i.test(host) ? 'http' : 'https';
+}
+
+export function parseRecoveryPublicOrigin(rawUrl: string): string | undefined {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    if (parsed.username || parsed.password || !hasValidRecoveryHostname(parsed.hostname)) return undefined;
+    return parsed.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isSafeRecoveryOAuthRedirectUri(redirectUri: string): boolean {
+  try {
+    const parsed = new URL(redirectUri);
+    if (parsed.username || parsed.password) return false;
+    if (!hasValidRecoveryHostname(parsed.hostname)) return false;
+    if (parsed.protocol === 'http:') return isLoopbackRecoveryHostname(parsed.hostname);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function requestUrl(request: IncomingMessage): URL {
   const host =
     String(request.headers['x-forwarded-host'] ?? request.headers.host ?? '')
       .split(',')[0]
       .trim() || '127.0.0.1';
-  const forwardedProto = String(request.headers['x-forwarded-proto'] ?? '')
-    .split(',')[0]
-    .trim();
-  const proto = forwardedProto || (/^(?:localhost|127\.0\.0\.1|\[?::1\]?)(?::\d+)?$/i.test(host) ? 'http' : 'https');
+  const proto = resolveRecoveryRequestProto(String(request.headers['x-forwarded-proto'] ?? ''), host);
   return new URL(request.url ?? '/', `${proto}://${host}`);
 }
 
 function publicOrigin(request: IncomingMessage, config?: Pick<RecoveryConfig, 'recoveryPublicUrl'>): string {
-  if (config?.recoveryPublicUrl) return new URL(config.recoveryPublicUrl).origin;
+  if (config?.recoveryPublicUrl) {
+    const origin = parseRecoveryPublicOrigin(config.recoveryPublicUrl);
+    if (origin) return origin;
+  }
   const url = requestUrl(request);
   return `${url.protocol}//${url.host}`;
 }
@@ -2213,7 +2251,7 @@ async function startGateway(config: RecoveryConfig, daemonIdentity?: RecoveryRun
       const redirectUri = params.get('redirect_uri');
       const clientId = params.get('client_id');
       const responseType = params.get('response_type');
-      if (!redirectUri || !clientId || responseType !== 'code') {
+      if (!redirectUri || !clientId || responseType !== 'code' || !isSafeRecoveryOAuthRedirectUri(redirectUri)) {
         json(response, 400, { error: 'invalid_request' });
         return;
       }

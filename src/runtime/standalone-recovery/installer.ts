@@ -14,10 +14,7 @@ import {
 import { dirname, join, relative, resolve } from 'path';
 import { homedir } from 'os';
 import { runProcess, type ProcessRunResult } from '../../effects/process-runner';
-import {
-  RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY,
-  resolveBunExecutable,
-} from '../shared/process-environment';
+import { RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY, resolveBunExecutable } from '../shared/process-environment';
 import {
   installLaunchAgent,
   launchAgentPath,
@@ -51,6 +48,7 @@ import {
 } from './core';
 import { RECOVERY_DAEMON_LABEL, RECOVERY_GATEWAY_LABEL, RECOVERY_WATCHDOG_LABEL } from './service-labels';
 import { acquireRecoveryOperationLock } from './operation-lock';
+import { buildRecoveryGatewayHealthUrl } from './recovery-shared';
 export { RECOVERY_DAEMON_LABEL, RECOVERY_GATEWAY_LABEL, RECOVERY_WATCHDOG_LABEL } from './service-labels';
 import {
   RECOVERY_RELEASE_BINARIES,
@@ -642,7 +640,7 @@ export async function verifyRecoveryReleaseActivation(
     if ([...selectedRoles].some(recoveryRoleServesGateway)) {
       try {
         const response = await fetch(
-          `http://${input.config.gateway?.host ?? '127.0.0.1'}:${input.config.gateway?.port ?? 8787}/health`,
+          buildRecoveryGatewayHealthUrl(input.config.gateway?.host ?? '127.0.0.1', input.config.gateway?.port ?? 8787),
           {
             signal: AbortSignal.timeout(3_000),
           },
