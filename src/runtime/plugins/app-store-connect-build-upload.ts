@@ -53,9 +53,9 @@ const runLocal: Run = async (file, args, options) =>
     maxBuffer: 2 * 1024 * 1024,
     ...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
   });
-const reject = (message: string): never => {
+function reject(message: string): never {
   throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', message, { retryable: false });
-};
+}
 const attr = (r: Row | Row[] | undefined) => (!Array.isArray(r) && r ? (r.attributes ?? {}) : {});
 function required(args: Record<string, unknown>, key: string, pattern: RegExp): string {
   const value = args[key];
