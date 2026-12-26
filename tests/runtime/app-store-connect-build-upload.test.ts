@@ -140,3 +140,91 @@ test('ambiguous export failure requires explicit reconciliation and is not retri
   expect(JSON.stringify(result)).not.toContain('raw diagnostic');
   expect(f.authCalls()).toBe(1);
 });
+
+test('verifies and uploads a signed macOS .pkg via altool with API_PRIVATE_KEYS_DIR', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'forge-asc-pkg-test-'));
+  const pkg = join(root, 'Sample-macOS.pkg');
+  await writeFile(pkg, 'fake-pkg');
+  const calls: { file: string; args: string[]; env?: NodeJS.ProcessEnv }[] = [];
+  let authCalls = 0;
+  const result = await uploadSignedArchive({
+    args: {
+      app_id: '12345',
+      version_id: 'mac-version-1',
+      build_number: '16',
+      archive_path: 'Sample-macOS.pkg',
+      dry_run: false,
+    },
+    repoRoot: root,
+    teamId: 'TEAM123456',
+    read: (async (path: string) => {
+      if (path === '/v1/apps/12345') return { data: { id: '12345', attributes: { bundleId: 'org.example.Sample' } } };
+      if (path === '/v1/apps/12345/appStoreVersions')
+        return { data: [{ id: 'mac-version-1', attributes: { versionString: '1.5', platform: 'MAC_OS' } }] };
+      return { data: [] };
+    }) as Parameters<typeof uploadSignedArchive>[0]['read'],
+    auth: () => {
+      ++authCalls;
+      return { privateKeyPath: '/tmp/AuthKey_test.p8', keyId: 'test-key', issuerId: 'test-issuer' };
+    },
+    run: async (file, args, options) => {
+      calls.push({ file, args, env: options?.env });
+      if (file.endsWith('/pkgutil') && args[0] === '--check-signature') {
+        return {
+          stdout: '   1. 3rd Party Mac Developer Installer: Example (TEAM123456)\n',
+          stderr: '',
+        };
+      }
+      if (file.endsWith('/pkgutil') && args[0] === '--expand') {
+        const dest = args[2]!;
+        await mkdir(dest, { recursive: true });
+        await writeFile(
+          join(dest, 'Distribution'),
+          '<installer-gui-script><bundle CFBundleShortVersionString="1.5" CFBundleVersion="16" id="org.example.Sample" path="Sample.app"/></installer-gui-script>',
+        );
+        return { stdout: '', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    },
+  });
+  expect(result).toMatchObject({
+    state: 'delivered_to_altool',
+    platform: 'MAC_OS',
+    version: '1.5',
+    buildNumber: '16',
+  });
+  expect(JSON.stringify(result)).not.toContain('test-key');
+  const altool = calls.find((c) => c.file.endsWith('/xcrun'));
+  expect(altool?.args).toContain('altool');
+  expect(altool?.args).toContain('--upload-package');
+  expect(altool?.args).toContain('--type');
+  expect(altool?.args).toContain('macos');
+  expect(altool?.env?.API_PRIVATE_KEYS_DIR).toBeTruthy();
+  expect(authCalls).toBe(1);
+});
+
+test('rejects macOS .pkg with mismatched installer team signature', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'forge-asc-pkg-bad-'));
+  const pkg = join(root, 'Sample-macOS.pkg');
+  await writeFile(pkg, 'fake-pkg');
+  await expect(
+    uploadSignedArchive({
+      args: {
+        app_id: '12345',
+        version_id: 'mac-version-1',
+        build_number: '16',
+        archive_path: 'Sample-macOS.pkg',
+      },
+      repoRoot: root,
+      teamId: 'TEAM123456',
+      read: (async () => ({ data: [] })) as Parameters<typeof uploadSignedArchive>[0]['read'],
+      auth: () => {
+        throw Error('must not call auth');
+      },
+      run: async () => ({
+        stdout: '   1. 3rd Party Mac Developer Installer: Other (OTHER00000)\n',
+        stderr: '',
+      }),
+    }),
+  ).rejects.toThrow('Package signature does not match');
+});
