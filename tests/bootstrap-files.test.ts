@@ -30,7 +30,7 @@ describe("Bootstrap Script Contracts", () => {
     const agents = read("AGENTS.md");
 
     expect(claude).toContain("@AGENTS.md");
-    expect(agents).toContain("GitHub Issues and GitHub Project are the ONLY development progress ledger");
+    expect(agents).toContain("Forge-native Requirements are the only user-task progress authority.");
     expect(agents).toContain("Work / WorkHandle / WorkContract requires complete physical removal");
     for (const content of [claude, agents]) {
       expect(content).not.toContain("Durable progress lives under");
