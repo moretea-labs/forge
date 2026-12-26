@@ -576,4 +576,37 @@ final class ForgeBrowserHostTests: XCTestCase {
     let n = recv(fd, &buf, buf.count, 0)
     XCTAssertLessThanOrEqual(n, 0, "Expected stalled RPC connection to be closed by read timeout")
   }
+
+  @MainActor
+  func testControlStateActionSummaryAndHandoffLifecycle() throws {
+    let store = ForgeBrowserStore(ephemeral: true)
+    let tab = try store.openTab(urlString: "about:blank", background: false, profile: "default")
+
+    XCTAssertEqual(tab.controlState, .idle)
+    XCTAssertNil(tab.lastActionSummary)
+    XCTAssertNil(tab.handoffReason)
+
+    let running = try store.setControlState(tabId: tab.id, state: .agentRunning)
+    XCTAssertEqual(running.controlState, .agentRunning)
+
+    let longTarget = String(repeating: "x", count: 90)
+    store.recordAction(tabId: tab.id, action: "click", target: longTarget)
+    let afterAction = try XCTUnwrap(store.tabs.first(where: { $0.id == tab.id }))
+    XCTAssertEqual(afterAction.lastActionSummary, "click " + String(repeating: "x", count: 64))
+
+    let handoff = try store.requestHandoff(tabId: tab.id, reason: "需要人工完成验证码")
+    XCTAssertEqual(handoff.controlState, .awaitingHandoff)
+    XCTAssertEqual(handoff.handoffReason, "需要人工完成验证码")
+    XCTAssertFalse(handoff.background)
+
+    let resumed = try store.resolveHandoff(tabId: tab.id)
+    XCTAssertEqual(resumed.controlState, .agentRunning)
+    XCTAssertNil(resumed.handoffReason)
+    XCTAssertEqual(resumed.lastActionSummary, "click " + String(repeating: "x", count: 64))
+
+    let idle = try store.setControlState(tabId: tab.id, state: .idle)
+    XCTAssertEqual(idle.controlState, .idle)
+    XCTAssertNil(idle.handoffReason)
+    XCTAssertNil(idle.lastActionSummary)
+  }
 }

@@ -512,7 +512,7 @@ struct BrowserControlSurfaceOverlay: View {
             tint.opacity(pulsing && !isHandoff ? 0.85 : 0.62),
             lineWidth: isHandoff ? 2.5 : 2
           )
-          .shadow(color: tint.opacity(0.28), radius: pulsing ? 8 : 4)
+          .shadow(color: tint.opacity(0.28), radius: pulsing && !isHandoff ? 8 : 4)
           .padding(1.5)
 
         HStack(spacing: 6) {
@@ -552,19 +552,27 @@ struct BrowserControlSurfaceOverlay: View {
       .accessibilityLabel(accessibilityText)
       .accessibilityIdentifier("browser.controlSurfaceOverlay")
       .onAppear {
-        guard !reduceMotion, !isHandoff else { return }
-        withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
-          pulsing = true
-        }
+        syncPulseAnimation(for: controlState)
       }
       .onChange(of: controlState) { next in
-        if next == .agentRunning && !reduceMotion {
-          withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
-            pulsing = true
-          }
-        } else {
-          pulsing = false
-        }
+        syncPulseAnimation(for: next)
+      }
+      .onChange(of: reduceMotion) { _ in
+        syncPulseAnimation(for: controlState)
+      }
+    }
+  }
+
+  private func syncPulseAnimation(for state: ForgeBrowserControlState) {
+    if state == .agentRunning && !reduceMotion {
+      withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+        pulsing = true
+      }
+    } else {
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        pulsing = false
       }
     }
   }

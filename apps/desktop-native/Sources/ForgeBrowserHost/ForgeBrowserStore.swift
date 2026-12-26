@@ -332,6 +332,9 @@ public final class ForgeBrowserStore: ObservableObject {
     if state != .awaitingHandoff {
       session.snapshot.handoffReason = nil
     }
+    if state == .idle {
+      session.snapshot.lastActionSummary = nil
+    }
     session.syncMetadata()
     return session.snapshot
   }
