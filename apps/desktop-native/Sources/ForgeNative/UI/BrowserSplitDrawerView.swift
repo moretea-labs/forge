@@ -79,7 +79,20 @@ struct BrowserSplitDrawerView: View {
               BrowserControlSurfaceOverlay(
                 controlState: active.controlState,
                 actionSummary: active.lastActionSummary,
-                handoffReason: active.handoffReason
+                handoffReason: active.handoffReason,
+                highlight: active.lastActionHighlight,
+                onTakeOver: {
+                  _ = try? store.setControlState(tabId: active.id, state: .idle)
+                },
+                onHandBack: {
+                  do {
+                    _ = try store.resolveHandoff(tabId: active.id)
+                    let label = active.title.isEmpty ? active.url : active.title
+                    infoNotice = L10n.t("browser.handoff.resolvedReceipt", label)
+                  } catch {
+                    errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                  }
+                }
               )
             }
         } else {

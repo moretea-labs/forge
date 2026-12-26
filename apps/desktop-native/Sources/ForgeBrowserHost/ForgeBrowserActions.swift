@@ -8,13 +8,22 @@ enum ForgeBrowserActions {
     return String(arrayStr.dropFirst().dropLast())
   }
 
-  /// Injects a sleek, non-intrusive visual highlight ring + badge over the element Forge is acting on.
+  /// Injects a sleek, non-intrusive visual highlight ring + badge over the element Forge is acting on
+  /// and returns its normalized viewport rect (`0...1`) for native SwiftUI overlay feedback.
   static let highlightHelperJS = """
     function __forgeHighlight(el, label) {
       try {
-        if (!el || !el.getBoundingClientRect) return;
+        if (!el || !el.getBoundingClientRect) return null;
         const r = el.getBoundingClientRect();
-        if (r.width <= 0 && r.height <= 0) return;
+        if (r.width <= 0 && r.height <= 0) return null;
+        const vw = Math.max(window.innerWidth || 1, 1);
+        const vh = Math.max(window.innerHeight || 1, 1);
+        const norm = {
+          x: Math.max(0, Math.min(1, r.left / vw)),
+          y: Math.max(0, Math.min(1, r.top / vh)),
+          width: Math.max(0, Math.min(1, r.width / vw)),
+          height: Math.max(0, Math.min(1, r.height / vh))
+        };
         const box = document.createElement('div');
         box.setAttribute('data-forge-highlight', '1');
         box.style.cssText = [
@@ -47,7 +56,10 @@ enum ForgeBrowserActions {
         document.documentElement.appendChild(box);
         setTimeout(() => { box.style.opacity = '0'; }, 850);
         setTimeout(() => { box.remove(); }, 1180);
-      } catch (_) {}
+        return norm;
+      } catch (_) {
+        return null;
+      }
     }
     """
 
@@ -62,49 +74,49 @@ enum ForgeBrowserActions {
         const el = document.querySelector(\(selJSON));
         if (!el) throw new Error('ELEMENT_NOT_FOUND');
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
-        __forgeHighlight(el, \(actJSON));
+        const __rect = __forgeHighlight(el, \(actJSON));
         el.click();
-        return { ok: true, tag: el.tagName };
+        return { ok: true, tag: el.tagName, rect: __rect };
         """
     case "double_click":
       body = """
         const el = document.querySelector(\(selJSON));
         if (!el) throw new Error('ELEMENT_NOT_FOUND');
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
-        __forgeHighlight(el, \(actJSON));
+        const __rect = __forgeHighlight(el, \(actJSON));
         el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-        return { ok: true, tag: el.tagName };
+        return { ok: true, tag: el.tagName, rect: __rect };
         """
     case "hover":
       body = """
         const el = document.querySelector(\(selJSON));
         if (!el) throw new Error('ELEMENT_NOT_FOUND');
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
-        __forgeHighlight(el, \(actJSON));
+        const __rect = __forgeHighlight(el, \(actJSON));
         el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
         el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-        return { ok: true, tag: el.tagName };
+        return { ok: true, tag: el.tagName, rect: __rect };
         """
     case "focus":
       body = """
         const el = document.querySelector(\(selJSON));
         if (!el) throw new Error('ELEMENT_NOT_FOUND');
-        __forgeHighlight(el, \(actJSON));
+        const __rect = __forgeHighlight(el, \(actJSON));
         el.focus();
-        return { ok: true, tag: el.tagName };
+        return { ok: true, tag: el.tagName, rect: __rect };
         """
     case "fill", "type":
       body = """
         const el = document.querySelector(\(selJSON));
         if (!el) throw new Error('ELEMENT_NOT_FOUND');
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
-        __forgeHighlight(el, \(actJSON));
+        const __rect = __forgeHighlight(el, \(actJSON));
         el.focus();
         if (el.isContentEditable) {
           el.textContent = \(valJSON);
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
-          return { ok: true, tag: el.tagName, length: String(el.textContent || '').length };
+          return { ok: true, tag: el.tagName, length: String(el.textContent || '').length, rect: __rect };
         }
         const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype
           : (el.tagName === 'INPUT' ? HTMLInputElement.prototype : null);
@@ -112,7 +124,7 @@ enum ForgeBrowserActions {
         if (setter) setter.call(el, \(valJSON)); else el.value = \(valJSON);
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
-        return { ok: true, tag: el.tagName, length: String(el.value || '').length };
+        return { ok: true, tag: el.tagName, length: String(el.value || '').length, rect: __rect };
         """
     case "check", "uncheck":
       let checked = action == "check" ? "true" : "false"
@@ -159,9 +171,9 @@ enum ForgeBrowserActions {
         });
         if (!match) throw new Error('TEXT_NOT_FOUND');
         match.scrollIntoView({ block: 'center', behavior: 'instant' });
-        __forgeHighlight(match, 'click');
+        const __rect = __forgeHighlight(match, 'click');
         match.click();
-        return { ok: true, tag: match.tagName, text: String(match.innerText || match.value || '').trim().slice(0, 120) };
+        return { ok: true, tag: match.tagName, text: String(match.innerText || match.value || '').trim().slice(0, 120), rect: __rect };
         """
     case "scroll":
       body = """
@@ -170,8 +182,8 @@ enum ForgeBrowserActions {
           const el = document.querySelector(\(selJSON));
           if (!el) throw new Error('ELEMENT_NOT_FOUND');
           el.scrollIntoView({ block: 'center', behavior: 'instant' });
-          __forgeHighlight(el, 'scroll');
-          return { ok: true, scrollY: window.scrollY };
+          const __rect = __forgeHighlight(el, 'scroll');
+          return { ok: true, scrollY: window.scrollY, rect: __rect };
         }
         if (dir === 'top') window.scrollTo(0, 0);
         else if (dir === 'bottom') window.scrollTo(0, document.body.scrollHeight);

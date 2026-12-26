@@ -135,7 +135,20 @@ struct BrowserWorkspaceView: View {
               BrowserControlSurfaceOverlay(
                 controlState: active.controlState,
                 actionSummary: active.lastActionSummary,
-                handoffReason: active.handoffReason
+                handoffReason: active.handoffReason,
+                highlight: active.lastActionHighlight,
+                onTakeOver: {
+                  _ = try? store.setControlState(tabId: active.id, state: .idle)
+                },
+                onHandBack: {
+                  do {
+                    _ = try store.resolveHandoff(tabId: active.id)
+                    let label = active.title.isEmpty ? active.url : active.title
+                    infoNotice = L10n.t("browser.handoff.resolvedReceipt", label)
+                  } catch {
+                    errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                  }
+                }
               )
             }
         } else {
@@ -484,6 +497,9 @@ struct BrowserControlSurfaceOverlay: View {
   let controlState: ForgeBrowserControlState
   var actionSummary: String? = nil
   var handoffReason: String? = nil
+  var highlight: ForgeBrowserActionHighlight? = nil
+  var onTakeOver: (() -> Void)? = nil
+  var onHandBack: (() -> Void)? = nil
   @State private var pulsing = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -494,6 +510,11 @@ struct BrowserControlSurfaceOverlay: View {
       return nil
     }
     return trimmed
+  }
+
+  private var activeHighlight: ForgeBrowserActionHighlight? {
+    guard controlState == .agentRunning, let highlight, highlight.isValidRect else { return nil }
+    return highlight
   }
 
   var body: some View {
@@ -507,6 +528,39 @@ struct BrowserControlSurfaceOverlay: View {
       let accessibilityText = trimmedDetail.map { "\(baseLabel): \($0)" } ?? baseLabel
 
       ZStack(alignment: .topTrailing) {
+        if let target = activeHighlight {
+          GeometryReader { proxy in
+            let w = max(20, CGFloat(target.width) * proxy.size.width + 6)
+            let h = max(20, CGFloat(target.height) * proxy.size.height + 6)
+            let cx = min(max(CGFloat(target.x + target.width / 2) * proxy.size.width, w / 2), max(w / 2, proxy.size.width - w / 2))
+            let cy = min(max(CGFloat(target.y + target.height / 2) * proxy.size.height, h / 2), max(h / 2, proxy.size.height - h / 2))
+
+            ZStack {
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(tint.opacity(0.9), lineWidth: 2)
+                .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .frame(width: w, height: h)
+
+              if !reduceMotion {
+                Circle()
+                  .stroke(tint.opacity(pulsing ? 0.0 : 0.72), lineWidth: 2)
+                  .frame(width: pulsing ? 36 : 14, height: pulsing ? 36 : 14)
+              }
+
+              Text(target.intentLabel)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .lineLimit(1)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(tint, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .offset(y: cy < 28 ? (h / 2 + 12) : -(h / 2 + 12))
+            }
+            .position(x: cx, y: cy)
+          }
+          .allowsHitTesting(false)
+        }
+
         RoundedRectangle(cornerRadius: 8, style: .continuous)
           .strokeBorder(
             tint.opacity(pulsing && !isHandoff ? 0.85 : 0.62),
@@ -514,6 +568,7 @@ struct BrowserControlSurfaceOverlay: View {
           )
           .shadow(color: tint.opacity(0.28), radius: pulsing && !isHandoff ? 8 : 4)
           .padding(1.5)
+          .allowsHitTesting(false)
 
         HStack(spacing: 6) {
           Circle()
@@ -532,13 +587,32 @@ struct BrowserControlSurfaceOverlay: View {
               .foregroundStyle(theme.ink.secondary.color)
               .lineLimit(1)
               .truncationMode(.tail)
-              .frame(maxWidth: 220, alignment: .leading)
+              .frame(maxWidth: 200, alignment: .leading)
+          }
+          if isHandoff, let onHandBack {
+            Button(L10n.t("browser.splitDrawer.handBack"), action: onHandBack)
+              .buttonStyle(.plain)
+              .font(.system(size: 10.5, weight: .semibold))
+              .foregroundStyle(tint)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 2)
+              .background(tint.opacity(0.14), in: Capsule())
+              .accessibilityIdentifier("browser.overlay.handBackButton")
+          } else if !isHandoff, let onTakeOver {
+            Button(L10n.t("browser.splitDrawer.takeOver"), action: onTakeOver)
+              .buttonStyle(.plain)
+              .font(.system(size: 10.5, weight: .semibold))
+              .foregroundStyle(theme.ink.primary.color)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 2)
+              .background(theme.surfaces.controlSecondary.color, in: Capsule())
+              .accessibilityIdentifier("browser.overlay.takeOverButton")
           }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(
-          theme.surfaces.cardElevated.color.opacity(0.92),
+          theme.surfaces.cardElevated.color.opacity(0.94),
           in: Capsule()
         )
         .overlay(
@@ -546,9 +620,9 @@ struct BrowserControlSurfaceOverlay: View {
         )
         .shadow(color: Color.black.opacity(theme.isDark ? 0.25 : 0.08), radius: 6, y: 2)
         .padding(10)
+        .allowsHitTesting(onTakeOver != nil || onHandBack != nil)
       }
-      .allowsHitTesting(false)
-      .accessibilityElement(children: .ignore)
+      .accessibilityElement(children: .contain)
       .accessibilityLabel(accessibilityText)
       .accessibilityIdentifier("browser.controlSurfaceOverlay")
       .onAppear {

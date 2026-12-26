@@ -102,7 +102,8 @@ public final class ForgeBrowserStore: ObservableObject {
     action: String,
     target: String,
     ok: Bool = true,
-    markAgentControlled: Bool = false
+    markAgentControlled: Bool = false,
+    highlight: ForgeBrowserActionHighlight? = nil
   ) {
     guard let session = sessions[tabId] else { return }
     let baseSummary = target.isEmpty ? action : "\(action) \(target.prefix(64))"
@@ -118,6 +119,11 @@ public final class ForgeBrowserStore: ObservableObject {
     if list.count > 30 { list.removeFirst(list.count - 30) }
     actionLogs[tabId] = list
     session.snapshot.lastActionSummary = summary
+    if let highlight {
+      session.snapshot.lastActionHighlight = highlight
+    } else if !ok {
+      session.snapshot.lastActionHighlight = nil
+    }
     if markAgentControlled && session.snapshot.controlState == .idle {
       session.snapshot.controlState = .agentRunning
     }
@@ -264,7 +270,18 @@ public final class ForgeBrowserStore: ObservableObject {
     let script = try ForgeBrowserActions.interactScript(
       action: action, selector: selector, value: value)
     let result = try await evaluateScript(tabId: tabId, script: script)
-    return (result as? [String: Any]) ?? ["ok": true]
+    let payload = (result as? [String: Any]) ?? ["ok": true]
+    if let highlight = ForgeBrowserActionHighlight.from(
+      rectDictionary: payload["rect"] as? [String: Any],
+      action: action,
+      intentLabel: selector.isEmpty ? action : "\(action) \(selector.prefix(48))"
+    ) {
+      if let session = sessions[tabId] {
+        session.snapshot.lastActionHighlight = highlight
+        if let idx = tabs.firstIndex(where: { $0.id == tabId }) { tabs[idx] = session.snapshot }
+      }
+    }
+    return payload
   }
 
   public func query(
@@ -344,6 +361,7 @@ public final class ForgeBrowserStore: ObservableObject {
     }
     if state == .idle {
       session.snapshot.lastActionSummary = nil
+      session.snapshot.lastActionHighlight = nil
     }
     session.syncMetadata()
     return session.snapshot

@@ -24,6 +24,66 @@ public enum ForgeBrowserControlState: String, Codable, Equatable, Sendable {
   case awaitingHandoff = "awaiting_handoff"
 }
 
+public struct ForgeBrowserActionHighlight: Codable, Equatable, Sendable {
+  public let x: Double
+  public let y: Double
+  public let width: Double
+  public let height: Double
+  public let action: String
+  public let intentLabel: String
+  public let timestamp: String
+
+  public init(
+    x: Double,
+    y: Double,
+    width: Double,
+    height: Double,
+    action: String,
+    intentLabel: String,
+    timestamp: String = ForgeBrowserISO8601.nowString()
+  ) {
+    let clampedX = min(max(x, 0), 1)
+    let clampedY = min(max(y, 0), 1)
+    self.x = clampedX
+    self.y = clampedY
+    self.width = min(max(width, 0), 1 - clampedX)
+    self.height = min(max(height, 0), 1 - clampedY)
+    self.action = action
+    self.intentLabel = intentLabel
+    self.timestamp = timestamp
+  }
+
+  public var isValidRect: Bool {
+    width > 0.001 && height > 0.001
+  }
+
+  public static func from(
+    rectDictionary dict: [String: Any]?,
+    action: String,
+    intentLabel: String,
+    timestamp: String = ForgeBrowserISO8601.nowString()
+  ) -> ForgeBrowserActionHighlight? {
+    guard let dict,
+      let x = (dict["x"] as? NSNumber)?.doubleValue,
+      let y = (dict["y"] as? NSNumber)?.doubleValue,
+      let width = (dict["width"] as? NSNumber)?.doubleValue,
+      let height = (dict["height"] as? NSNumber)?.doubleValue
+    else {
+      return nil
+    }
+    let highlight = ForgeBrowserActionHighlight(
+      x: x,
+      y: y,
+      width: width,
+      height: height,
+      action: action,
+      intentLabel: intentLabel,
+      timestamp: timestamp
+    )
+    return highlight.isValidRect ? highlight : nil
+  }
+}
+
 public struct ForgeBrowserTabSnapshot: Identifiable, Codable, Equatable, Sendable {
   public let id: String
   public let profile: String
@@ -36,6 +96,7 @@ public struct ForgeBrowserTabSnapshot: Identifiable, Codable, Equatable, Sendabl
   public var controlState: ForgeBrowserControlState
   public var handoffReason: String?
   public var lastActionSummary: String?
+  public var lastActionHighlight: ForgeBrowserActionHighlight?
   public var createdAt: String
   public var updatedAt: String
 
@@ -51,6 +112,7 @@ public struct ForgeBrowserTabSnapshot: Identifiable, Codable, Equatable, Sendabl
     controlState: ForgeBrowserControlState = .idle,
     handoffReason: String? = nil,
     lastActionSummary: String? = nil,
+    lastActionHighlight: ForgeBrowserActionHighlight? = nil,
     createdAt: String,
     updatedAt: String
   ) {
@@ -65,6 +127,7 @@ public struct ForgeBrowserTabSnapshot: Identifiable, Codable, Equatable, Sendabl
     self.controlState = controlState
     self.handoffReason = handoffReason
     self.lastActionSummary = lastActionSummary
+    self.lastActionHighlight = lastActionHighlight
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
