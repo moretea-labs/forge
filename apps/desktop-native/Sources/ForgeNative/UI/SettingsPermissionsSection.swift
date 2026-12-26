@@ -1,6 +1,4 @@
 import AppKit
-import ApplicationServices
-import CoreGraphics
 import SwiftUI
 
 /// Canonical workspace authority, workflow permission matrix, and local security scan (#649 C06).
@@ -8,26 +6,18 @@ struct SettingsPermissionsSection: View {
   let model: NativeWorkspace
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @ObservedObject private var projectCatalogStore: ProjectCatalogStore
-  @State private var accessibilityGranted: Bool = AXIsProcessTrusted()
-  @State private var screenRecordingGranted: Bool = CGPreflightScreenCaptureAccess()
+  @ObservedObject private var permissionMonitor: MacOSPermissionMonitor
   @Environment(\.forgeTheme) private var theme
 
-  init(model: NativeWorkspace) {
+  init(model: NativeWorkspace, permissionMonitor: MacOSPermissionMonitor? = nil) {
     self.model = model
     self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
+    self._permissionMonitor = ObservedObject(wrappedValue: permissionMonitor ?? .shared)
   }
 
   private func refreshMacOSPermissions() {
-    accessibilityGranted = AXIsProcessTrusted()
-    screenRecordingGranted = CGPreflightScreenCaptureAccess()
-  }
-
-  private func openSystemSettings(pane: String) {
-    let urlString = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
-    if let url = URL(string: urlString) {
-      NSWorkspace.shared.open(url)
-    }
+    _ = permissionMonitor.refresh()
   }
 
   var body: some View {
@@ -38,24 +28,51 @@ struct SettingsPermissionsSection: View {
       ) {
         ForgeListContainer {
           macOSPermissionRow(
+            kind: .accessibility,
             title: L10n.t("settings.permissions.macos.accessibilityTitle"),
             subtitle: L10n.t("settings.permissions.macos.accessibilityDesc"),
-            granted: accessibilityGranted,
-            settingsPane: "Privacy_Accessibility",
+            granted: permissionMonitor.snapshot.accessibilityGranted,
             showDivider: true
           )
           macOSPermissionRow(
+            kind: .screenRecording,
             title: L10n.t("settings.permissions.macos.screenRecordingTitle"),
             subtitle: L10n.t("settings.permissions.macos.screenRecordingDesc"),
-            granted: screenRecordingGranted,
-            settingsPane: "Privacy_ScreenCapture",
+            granted: permissionMonitor.snapshot.screenRecordingGranted,
             showDivider: false
           )
         }
-        .onAppear { refreshMacOSPermissions() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-          refreshMacOSPermissions()
+        if let resumed = permissionMonitor.lastResumedTaskLabel, !resumed.isEmpty {
+          HStack(spacing: 6) {
+            ForgeMetaBadge(
+              text: L10n.t("settings.permissions.macos.resumedBadge"),
+              tone: .positive,
+              showDot: true
+            )
+            Text(L10n.t("settings.permissions.macos.resumedNotice", resumed))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(1)
+          }
+          .padding(.top, 2)
+        } else if permissionMonitor.isPolling && !permissionMonitor.snapshot.allGranted {
+          Text(L10n.t("settings.permissions.macos.autoDetecting"))
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.top, 2)
         }
+      }
+      .onAppear {
+        refreshMacOSPermissions()
+        permissionMonitor.startPollingIfNeeded()
+      }
+      .onDisappear {
+        if permissionMonitor.pendingTaskLabel == nil {
+          permissionMonitor.stopPolling()
+        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        refreshMacOSPermissions()
       }
 
       ForgeOpenSection(
@@ -233,13 +250,14 @@ struct SettingsPermissionsSection: View {
   }
 
   private func macOSPermissionRow(
+    kind: MacOSPermissionKind,
     title: String,
     subtitle: String,
     granted: Bool,
-    settingsPane: String,
     showDivider: Bool
   ) -> some View {
-    ForgeListRow(showDivider: showDivider, verticalPadding: 10) {
+    let settingsPane = kind.settingsPane
+    return ForgeListRow(showDivider: showDivider, verticalPadding: 10) {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
@@ -286,7 +304,7 @@ struct SettingsPermissionsSection: View {
           .accessibilityIdentifier("settings.permissions.macos.drag.\(settingsPane)")
 
           Button(L10n.t("settings.permissions.macos.openSettings")) {
-            openSystemSettings(pane: settingsPane)
+            permissionMonitor.openSystemSettings(for: kind)
           }
           .buttonStyle(.forgeSecondary)
           .accessibilityIdentifier("settings.permissions.macos.open.\(settingsPane)")

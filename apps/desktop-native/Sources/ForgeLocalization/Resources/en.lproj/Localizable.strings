@@ -2282,6 +2282,9 @@
 "settings.permissions.macos.dragToSettings" = "Drag to Settings";
 "settings.permissions.macos.dragHelp" = "Drag the Forge app icon directly into the open System Settings permission list";
 "settings.permissions.macos.openSettings" = "Open Settings";
+"settings.permissions.macos.autoDetecting" = "Watching for permission changes…";
+"settings.permissions.macos.resumedBadge" = "Resumed";
+"settings.permissions.macos.resumedNotice" = "Permissions granted — automatically resumed: %@";
 "palette.action.openKnowledge" = "Open Knowledge & Memory";
 "projectWorkspace.isolationPolicy" = "Worktree Isolation";
 "projectWorkspace.isolationCurrent" = "Current";

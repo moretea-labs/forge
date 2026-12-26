@@ -2282,6 +2282,9 @@
 "settings.permissions.macos.dragToSettings" = "拖动到设置";
 "settings.permissions.macos.dragHelp" = "将 Forge 应用图标直接拖入打开的系统设置权限列表中";
 "settings.permissions.macos.openSettings" = "打开系统设置";
+"settings.permissions.macos.autoDetecting" = "正在自动检测授权状态…";
+"settings.permissions.macos.resumedBadge" = "已恢复";
+"settings.permissions.macos.resumedNotice" = "授权已生效，已自动继续执行：%@";
 "palette.action.openKnowledge" = "打开知识库与记忆";
 "projectWorkspace.isolationPolicy" = "工作区隔离策略";
 "projectWorkspace.isolationCurrent" = "当前目录";
