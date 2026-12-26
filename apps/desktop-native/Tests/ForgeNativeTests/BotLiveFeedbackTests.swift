@@ -341,4 +341,35 @@ final class BotLiveFeedbackTests: XCTestCase {
     XCTAssertEqual(sections["Sources/Beta.swift"]?.deletions, 1)
     XCTAssertTrue(BotInspectorPanel.parseFileDiffSections(from: "").isEmpty)
   }
+
+  func testParseFileDiffSectionsHandlesSpacesRenamesAndDeletions() {
+    let patch = [
+      "diff --git a/Sources/My File.swift b/Sources/My File.swift",
+      "--- a/Sources/My File.swift",
+      "+++ b/Sources/My File.swift",
+      "@@ -1 +1,2 @@",
+      " let a = 1",
+      "+let b = 2",
+      "diff --git a/Sources/Old Name.swift b/Sources/New Name.swift",
+      "--- a/Sources/Old Name.swift",
+      "+++ b/Sources/New Name.swift",
+      "@@ -1 +1 @@",
+      "-let oldName = true",
+      "+let newName = true",
+      "diff --git a/Sources/Removed File.swift b/Sources/Removed File.swift",
+      "--- a/Sources/Removed File.swift",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-let gone = 1"
+    ].joined(separator: "\n")
+
+    let sections = BotInspectorPanel.parseFileDiffSections(from: patch)
+    XCTAssertEqual(sections.count, 3)
+    XCTAssertEqual(sections["Sources/My File.swift"]?.additions, 1)
+    XCTAssertEqual(sections["Sources/My File.swift"]?.deletions, 0)
+    XCTAssertEqual(sections["Sources/New Name.swift"]?.additions, 1)
+    XCTAssertEqual(sections["Sources/New Name.swift"]?.deletions, 1)
+    XCTAssertEqual(sections["Sources/Removed File.swift"]?.additions, 0)
+    XCTAssertEqual(sections["Sources/Removed File.swift"]?.deletions, 1)
+  }
 }

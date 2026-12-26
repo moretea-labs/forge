@@ -1177,6 +1177,11 @@
 "botInspector.searchingMemories" = "Searching memories…";
 "botInspector.loadingWorkspaceChanges" = "Loading workspace changes…";
 "botInspector.projectMemory" = "Project Memory";
+"botInspector.revertFile" = "Revert";
+"botInspector.revertFileHelp" = "Revert uncommitted changes to this file";
+"botInspector.revertConfirmTitle" = "Revert Changes?";
+"botInspector.revertConfirmMessage" = "This will discard uncommitted changes to %@ and restore it to HEAD.";
+"botInspector.revertCancel" = "Cancel";
 "botManagement.noWorkspaceBound" = "No Workspace Bound";
 "botManagement.defaultModelHint" = "Specify the default model and service for this Bot";
 "botManagement.save" = "Save";

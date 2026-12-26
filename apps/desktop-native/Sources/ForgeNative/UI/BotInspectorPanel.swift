@@ -17,6 +17,8 @@ struct BotInspectorPanel: View {
   let onChooseImages: () -> Void
   let onChooseContextFiles: () -> Void
   @State private var expandedDiffPaths: Set<String> = []
+  @State private var pendingRevertTarget: AgentGitDiff?
+  @State private var revertingPath: String?
 
   init(
     model: NativeWorkspace,
@@ -107,6 +109,31 @@ struct BotInspectorPanel: View {
       }
     }
     .background(theme.surfaces.canvasOpaque.color)
+    .alert(
+      L10n.t("botInspector.revertConfirmTitle"),
+      isPresented: Binding(
+        get: { pendingRevertTarget != nil },
+        set: { if !$0 { pendingRevertTarget = nil } }
+      ),
+      presenting: pendingRevertTarget
+    ) { target in
+      Button(L10n.t("botInspector.revertCancel"), role: .cancel) {
+        pendingRevertTarget = nil
+      }
+      Button(L10n.t("botInspector.revertFile"), role: .destructive) {
+        pendingRevertTarget = nil
+        let targetPath = target.nameOnly.first
+        revertingPath = targetPath
+        Task {
+          _ = await model.restoreAgentChanges(target)
+          if revertingPath == targetPath {
+            revertingPath = nil
+          }
+        }
+      }
+    } message: { target in
+      Text(L10n.t("botInspector.revertConfirmMessage", target.nameOnly.joined(separator: ", ")))
+    }
   }
 
   @ViewBuilder
@@ -389,51 +416,83 @@ struct BotInspectorPanel: View {
           let isUntracked = untrackedSet.contains(path)
           let isExpanded = expandedDiffPaths.contains(path)
           let hasExpandableDiff = section.map { !$0.lines.isEmpty } ?? false
+          let canRevertFile = !isUntracked && hasExpandableDiff
+            && (model.agentChanges.map { !$0.staged && !$0.truncated } ?? false)
 
           VStack(alignment: .leading, spacing: 0) {
-            Button {
-              guard hasExpandableDiff else { return }
-              if isExpanded {
-                expandedDiffPaths.remove(path)
-              } else {
-                expandedDiffPaths.insert(path)
-              }
-            } label: {
-              ForgeListRow(showDivider: !isExpanded && idx < changedPaths.count - 1, verticalPadding: 7) {
-                HStack(spacing: 6) {
-                  if hasExpandableDiff {
-                    ForgeIcon(systemName: isExpanded ? "chevron.down" : "chevron.right", size: 9.5)
-                      .foregroundStyle(theme.ink.tertiary.color)
-                      .frame(width: 10)
+            ForgeListRow(showDivider: !isExpanded && idx < changedPaths.count - 1, verticalPadding: 7) {
+              HStack(spacing: 6) {
+                Button {
+                  guard hasExpandableDiff else { return }
+                  if isExpanded {
+                    expandedDiffPaths.remove(path)
+                  } else {
+                    expandedDiffPaths.insert(path)
                   }
-                  Text(path)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(theme.ink.primary.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(path)
-                  Spacer(minLength: 4)
-                  if isUntracked {
-                    ForgeMetaBadge(text: L10n.t("botInspector.untracked"), tone: .neutral)
-                  } else if let section {
-                    HStack(spacing: 4) {
-                      if section.additions > 0 {
-                        Text("+\(section.additions)")
-                          .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                          .foregroundStyle(theme.semantic.delivered.color)
-                      }
-                      if section.deletions > 0 {
-                        Text("-\(section.deletions)")
-                          .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                          .foregroundStyle(theme.semantic.failed.color)
+                } label: {
+                  HStack(spacing: 6) {
+                    if hasExpandableDiff {
+                      ForgeIcon(systemName: isExpanded ? "chevron.down" : "chevron.right", size: 9.5)
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .frame(width: 10)
+                    }
+                    Text(path)
+                      .font(.system(size: 11.5, design: .monospaced))
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                      .help(path)
+                    Spacer(minLength: 4)
+                    if isUntracked {
+                      ForgeMetaBadge(text: L10n.t("botInspector.untracked"), tone: .neutral)
+                    } else if let section {
+                      HStack(spacing: 4) {
+                        if section.additions > 0 {
+                          Text("+\(section.additions)")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(theme.semantic.delivered.color)
+                        }
+                        if section.deletions > 0 {
+                          Text("-\(section.deletions)")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(theme.semantic.failed.color)
+                        }
                       }
                     }
                   }
+                  .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+
+                if canRevertFile {
+                  if revertingPath == path {
+                    ProgressView()
+                      .controlSize(.mini)
+                      .frame(width: 22, height: 22)
+                  } else {
+                    ForgeFlatIconButton(
+                      systemName: "arrow.uturn.backward",
+                      helpText: L10n.t("botInspector.revertFileHelp")
+                    ) {
+                      revertingPath = path
+                      Task {
+                        let reviewed = await model.reviewAgentChanges(paths: [path], staged: false)
+                        if revertingPath == path {
+                          revertingPath = nil
+                        }
+                        guard let reviewed,
+                          NativeWorkspace.reviewedChangesAreRestorable(
+                            reviewed, repoId: model.repoId, checkoutId: model.checkoutId
+                          )
+                        else { return }
+                        pendingRevertTarget = reviewed
+                      }
+                    }
+                    .disabled(revertingPath != nil || model.changesLoading)
+                  }
+                }
               }
             }
-            .buttonStyle(.plain)
 
             if isExpanded, let section {
               ForgeScrollView(.horizontal, showsIndicators: true) {
@@ -497,17 +556,27 @@ struct BotInspectorPanel: View {
     let lines: [String]
   }
 
+  static func parseDiffHeaderPath(from diffGitLine: String) -> String? {
+    guard diffGitLine.hasPrefix("diff --git a/") else { return nil }
+    let remainder = diffGitLine.dropFirst("diff --git a/".count)
+    guard let splitRange = remainder.range(of: " b/", options: .backwards) else { return nil }
+    let bPath = String(remainder[splitRange.upperBound...])
+    return bPath.isEmpty ? nil : bPath
+  }
+
   static func parseFileDiffSections(from patch: String) -> [String: FileDiffSection] {
     guard !patch.isEmpty else { return [:] }
     let rawLines = patch.components(separatedBy: .newlines)
     var sections: [String: FileDiffSection] = [:]
     var currentPath: String?
+    var fallbackOldPath: String?
+    var sawHunk = false
     var currentLines: [String] = []
     var additions = 0
     var deletions = 0
 
     func flush() {
-      guard let path = currentPath else { return }
+      guard let path = currentPath ?? fallbackOldPath else { return }
       sections[path] = FileDiffSection(
         path: path,
         additions: additions,
@@ -519,19 +588,27 @@ struct BotInspectorPanel: View {
     for line in rawLines {
       if line.hasPrefix("diff --git ") {
         flush()
-        let parts = line.split(separator: " ")
-        if parts.count >= 4 {
-          let bPart = String(parts[3])
-          currentPath = bPart.hasPrefix("b/") ? String(bPart.dropFirst(2)) : bPart
-        } else {
-          currentPath = nil
-        }
+        currentPath = parseDiffHeaderPath(from: line)
+        fallbackOldPath = nil
+        sawHunk = false
         currentLines = []
         additions = 0
         deletions = 0
         continue
       }
-      guard currentPath != nil else { continue }
+      guard currentPath != nil || fallbackOldPath != nil else { continue }
+      if !sawHunk {
+        if line.hasPrefix("@@") {
+          sawHunk = true
+        } else if line.hasPrefix("--- a/") {
+          fallbackOldPath = String(line.dropFirst("--- a/".count))
+        } else if line.hasPrefix("+++ b/") {
+          let nextPath = String(line.dropFirst("+++ b/".count))
+          if !nextPath.isEmpty { currentPath = nextPath }
+        } else if line == "+++ /dev/null", let fallbackOldPath, !fallbackOldPath.isEmpty {
+          currentPath = fallbackOldPath
+        }
+      }
       if line.hasPrefix("+") && !line.hasPrefix("+++") {
         additions += 1
       } else if line.hasPrefix("-") && !line.hasPrefix("---") {

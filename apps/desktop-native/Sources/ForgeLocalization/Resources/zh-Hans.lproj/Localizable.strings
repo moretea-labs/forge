@@ -1177,6 +1177,11 @@
 "botInspector.searchingMemories" = "正在检索记忆…";
 "botInspector.loadingWorkspaceChanges" = "正在读取工作区改动…";
 "botInspector.projectMemory" = "项目记忆";
+"botInspector.revertFile" = "回退";
+"botInspector.revertFileHelp" = "回退该文件的未提交改动";
+"botInspector.revertConfirmTitle" = "确认回退改动？";
+"botInspector.revertConfirmMessage" = "这将丢弃 %@ 的未提交改动并恢复至 HEAD。";
+"botInspector.revertCancel" = "取消";
 "botManagement.noWorkspaceBound" = "不绑定工作区";
 "botManagement.defaultModelHint" = "为该 Bot 指定默认模型与服务";
 "botManagement.save" = "保存";
