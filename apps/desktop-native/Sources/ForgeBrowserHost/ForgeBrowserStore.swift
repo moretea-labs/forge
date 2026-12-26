@@ -97,9 +97,16 @@ public final class ForgeBrowserStore: ObservableObject {
     await profileStore.clearData(for: profile)
   }
 
-  public func recordAction(tabId: String, action: String, target: String, ok: Bool = true) {
+  public func recordAction(
+    tabId: String,
+    action: String,
+    target: String,
+    ok: Bool = true,
+    markAgentControlled: Bool = false
+  ) {
     guard let session = sessions[tabId] else { return }
-    let summary = target.isEmpty ? action : "\(action) \(target.prefix(64))"
+    let baseSummary = target.isEmpty ? action : "\(action) \(target.prefix(64))"
+    let summary = ok ? baseSummary : "failed: \(baseSummary)"
     let entry = ForgeBrowserActionLogEntry(
       action: action,
       target: String(target.prefix(160)),
@@ -111,6 +118,9 @@ public final class ForgeBrowserStore: ObservableObject {
     if list.count > 30 { list.removeFirst(list.count - 30) }
     actionLogs[tabId] = list
     session.snapshot.lastActionSummary = summary
+    if markAgentControlled && session.snapshot.controlState == .idle {
+      session.snapshot.controlState = .agentRunning
+    }
     if let idx = tabs.firstIndex(where: { $0.id == tabId }) { tabs[idx] = session.snapshot }
   }
 

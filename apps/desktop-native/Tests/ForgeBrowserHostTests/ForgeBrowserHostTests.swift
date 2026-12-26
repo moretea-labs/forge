@@ -609,4 +609,83 @@ final class ForgeBrowserHostTests: XCTestCase {
     XCTAssertNil(idle.handoffReason)
     XCTAssertNil(idle.lastActionSummary)
   }
+
+  @MainActor
+  func testRecordActionTransitionsIdleToAgentRunningWithoutOverridingHandoff() throws {
+    let store = ForgeBrowserStore(ephemeral: true)
+    let tab = try store.openTab(urlString: "about:blank", background: false, profile: "default")
+    XCTAssertEqual(tab.controlState, .idle)
+
+    // Default UI/download action must not flip an idle tab into agentRunning.
+    store.recordAction(tabId: tab.id, action: "download", target: "report.pdf")
+    let afterDownload = try XCTUnwrap(store.tabs.first(where: { $0.id == tab.id }))
+    XCTAssertEqual(afterDownload.controlState, .idle)
+    XCTAssertEqual(afterDownload.lastActionSummary, "download report.pdf")
+
+    // Agent RPC action must activate agentRunning on an idle foreground tab.
+    store.recordAction(
+      tabId: tab.id, action: "click", target: "#submit", markAgentControlled: true)
+    let afterAgent = try XCTUnwrap(store.tabs.first(where: { $0.id == tab.id }))
+    XCTAssertEqual(afterAgent.controlState, .agentRunning)
+    XCTAssertEqual(afterAgent.lastActionSummary, "click #submit")
+
+    // Failed action records an explicit failure prefix.
+    store.recordAction(tabId: tab.id, action: "click", target: "#missing", ok: false)
+    let afterFail = try XCTUnwrap(store.tabs.first(where: { $0.id == tab.id }))
+    XCTAssertEqual(afterFail.lastActionSummary, "failed: click #missing")
+    XCTAssertEqual(store.actionLog(tabId: tab.id).last?.ok, false)
+
+    // Human takeover lock must never be overridden by recordAction.
+    _ = try store.requestHandoff(tabId: tab.id, reason: "2FA required")
+    store.recordAction(tabId: tab.id, action: "click", target: "#next", markAgentControlled: true)
+    let duringHandoff = try XCTUnwrap(store.tabs.first(where: { $0.id == tab.id }))
+    XCTAssertEqual(duringHandoff.controlState, .awaitingHandoff)
+    XCTAssertEqual(duringHandoff.handoffReason, "2FA required")
+  }
+
+  func testHighlightHelperClampsTagNearTopAndScrollHighlightsSelector() throws {
+    XCTAssertTrue(
+      ForgeBrowserActions.highlightHelperJS.contains("r.top < 24 ? '4px' : '-20px'"),
+      "Intent badge must clamp inside viewport when target element is near top edge"
+    )
+    let scrollScript = try ForgeBrowserActions.interactScript(
+      action: "scroll", selector: "#target", value: "down")
+    XCTAssertTrue(scrollScript.contains("__forgeHighlight(el, 'scroll')"))
+  }
+
+  func testRpcSetControlStateTransitionsAndRejectsInvalidState() async throws {
+    let store = await MainActor.run { ForgeBrowserStore(ephemeral: true) }
+    let tab = try await MainActor.run {
+      try store.openTab(urlString: "about:blank", background: false, profile: "default")
+    }
+    let manifestURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-browser-ctrl-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: manifestURL) }
+
+    let server = ForgeBrowserRpcServer(store: store, manifestURL: manifestURL)
+    let manifest = try await server.start()
+    defer { server.stop() }
+    let rpcURL = try XCTUnwrap(URL(string: manifest.endpoint))
+
+    await MainActor.run {
+      store.recordAction(tabId: tab.id, action: "navigate", target: "https://example.com")
+    }
+    let runningResp = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.set_control_state",
+      params: ["tabId": tab.id, "state": "agent_running"])
+    let runningResult = try XCTUnwrap(runningResp["result"] as? [String: Any])
+    XCTAssertEqual(runningResult["controlState"] as? String, "agent_running")
+
+    let idleResp = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.set_control_state",
+      params: ["tabId": tab.id, "state": "idle"])
+    let idleResult = try XCTUnwrap(idleResp["result"] as? [String: Any])
+    XCTAssertEqual(idleResult["controlState"] as? String, "idle")
+    XCTAssertTrue(idleResult["lastActionSummary"] is NSNull || idleResult["lastActionSummary"] == nil)
+
+    let badResp = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.set_control_state",
+      params: ["tabId": tab.id, "state": "bogus"])
+    XCTAssertNotNil(badResp["error"])
+  }
 }

@@ -305,6 +305,14 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       let tabId = try requireString(params, "tabId")
       let entries = await MainActor.run { store.actionLog(tabId: tabId) }
       return try encodeToJSONObject(entries)
+    case "tab.set_control_state":
+      let tabId = try requireString(params, "tabId")
+      let rawState = try requireString(params, "state")
+      guard let state = ForgeBrowserControlState(rawValue: rawState) else {
+        throw ForgeBrowserError.unsupportedAction("controlState:\(rawState)")
+      }
+      let tab = try await MainActor.run { try store.setControlState(tabId: tabId, state: state) }
+      return try encodeToJSONObject(tab)
     case "tab.open":
       let url = params["url"] as? String ?? "about:blank"
       let background = params["background"] as? Bool ?? true
@@ -396,10 +404,19 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       let url = try requireString(params, "url")
       let waitUntil = (params["waitUntil"] as? String) != nil
       let timeoutMs = params["timeoutMs"] as? Int ?? 15_000
-      await MainActor.run { store.recordAction(tabId: tabId, action: "navigate", target: url) }
-      let tab = try await store.navigate(
-        tabId: tabId, urlString: url, waitUntilLoad: waitUntil, timeoutMs: timeoutMs)
-      return try encodeToJSONObject(tab)
+      await MainActor.run {
+        store.recordAction(tabId: tabId, action: "navigate", target: url, markAgentControlled: true)
+      }
+      do {
+        let tab = try await store.navigate(
+          tabId: tabId, urlString: url, waitUntilLoad: waitUntil, timeoutMs: timeoutMs)
+        return try encodeToJSONObject(tab)
+      } catch {
+        await MainActor.run {
+          store.recordAction(tabId: tabId, action: "navigate", target: url, ok: false)
+        }
+        throw error
+      }
     case "page.reload":
       let tabId = try requireString(params, "tabId")
       let tab = try await MainActor.run { try store.reload(tabId: tabId) }
@@ -423,9 +440,19 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       let action = try requireString(params, "action")
       let selector = params["selector"] as? String ?? ""
       let value = params["value"] as? String
-      await MainActor.run { store.recordAction(tabId: tabId, action: action, target: selector) }
-      return try await store.interact(
-        tabId: tabId, action: action, selector: selector, value: value)
+      await MainActor.run {
+        store.recordAction(
+          tabId: tabId, action: action, target: selector, markAgentControlled: true)
+      }
+      do {
+        return try await store.interact(
+          tabId: tabId, action: action, selector: selector, value: value)
+      } catch {
+        await MainActor.run {
+          store.recordAction(tabId: tabId, action: action, target: selector, ok: false)
+        }
+        throw error
+      }
     case "page.query":
       let tabId = try requireString(params, "tabId")
       let mode = try requireString(params, "mode")

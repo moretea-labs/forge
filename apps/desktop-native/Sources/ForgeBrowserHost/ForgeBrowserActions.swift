@@ -34,7 +34,7 @@ enum ForgeBrowserActions {
         tag.textContent = 'Forge · ' + String(label || 'act');
         tag.style.cssText = [
           'position:absolute',
-          'top:-20px',
+          'top:' + (r.top < 24 ? '4px' : '-20px'),
           'left:0',
           'background:#16a34a',
           'color:#fff',
@@ -170,6 +170,7 @@ enum ForgeBrowserActions {
           const el = document.querySelector(\(selJSON));
           if (!el) throw new Error('ELEMENT_NOT_FOUND');
           el.scrollIntoView({ block: 'center', behavior: 'instant' });
+          __forgeHighlight(el, 'scroll');
           return { ok: true, scrollY: window.scrollY };
         }
         if (dir === 'top') window.scrollTo(0, 0);
