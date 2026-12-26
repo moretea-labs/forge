@@ -495,12 +495,17 @@ struct BotInspectorPanel: View {
             }
 
             if isExpanded, let section {
+              let lang = ForgeSyntaxHighlighter.detectLanguage(filePath: section.path)
               ForgeScrollView(.horizontal, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                   ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
-                    Text(line.isEmpty ? " " : line)
+                    let kind = ForgeInlineDiffHelper.classifyLine(line)
+                    Text(ForgeSyntaxHighlighter.diffAttributedLine(
+                      line, kind: kind, language: lang, isDark: theme.isDark,
+                      baseColor: kind == .added || kind == .removed ? theme.ink.primary.color : diffLineColor(line),
+                      prefixColor: diffLineColor(line)
+                    ))
                       .font(.system(size: 10.5, design: .monospaced))
-                      .foregroundStyle(diffLineColor(line))
                       .textSelection(.enabled)
                       .padding(.horizontal, 8)
                       .padding(.vertical, 1)

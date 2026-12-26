@@ -452,28 +452,56 @@ public struct ForgeContentRenderView: View, Equatable {
         }
         if isDiff {
           let lines = code.components(separatedBy: .newlines)
+          let highlightedLines = diffLinesWithLanguages(lines)
           ScrollView(.horizontal, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
-              ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                let kind = ForgeInlineDiffHelper.classifyLine(line)
-                Text(line.isEmpty ? " " : line)
+              ForEach(Array(highlightedLines.enumerated()), id: \.offset) { _, entry in
+                Text(
+                  ForgeSyntaxHighlighter.diffAttributedLine(
+                    entry.line,
+                    kind: entry.kind,
+                    language: entry.language,
+                    isDark: style.isDark,
+                    baseColor: diffCodeBaseColor(for: entry.kind),
+                    prefixColor: diffForeground(for: entry.kind)
+                  )
+                )
                   .font(.system(size: style.compact ? 11 : 11.5, design: .monospaced))
-                  .foregroundStyle(diffForeground(for: kind))
                   .textSelection(.enabled)
                   .padding(.horizontal, 6)
                   .padding(.vertical, 1)
                   .frame(maxWidth: .infinity, alignment: .leading)
-                  .background(diffBackground(for: kind))
+                  .background(diffBackground(for: entry.kind))
               }
             }
           }
         } else {
+          let codeLanguage = ForgeSyntaxHighlighter.detectLanguage(hint: language)
           ScrollView(.horizontal, showsIndicators: false) {
-            Text(code)
-              .font(.system(size: 12, design: .monospaced))
-              .foregroundStyle(style.primaryInk)
-              .textSelection(.enabled)
-              .frame(maxWidth: .infinity, alignment: .leading)
+            if let codeLanguage {
+              let lines = code.components(separatedBy: .newlines)
+              LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                  Text(
+                    ForgeSyntaxHighlighter.attributedLine(
+                      line,
+                      language: codeLanguage,
+                      isDark: style.isDark,
+                      baseColor: style.primaryInk
+                    )
+                  )
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+              }
+            } else {
+              Text(code)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(style.primaryInk)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
           }
         }
       }
@@ -482,6 +510,26 @@ public struct ForgeContentRenderView: View, Equatable {
         style.recessedSurface,
         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
       )
+    }
+  }
+
+  private func diffLinesWithLanguages(
+    _ lines: [String]
+  ) -> [(line: String, kind: ForgeInlineDiffHelper.LineKind, language: ForgeSyntaxHighlighter.Language?)] {
+    var activePath: String?
+    return lines.map { line in
+      activePath = ForgeSyntaxHighlighter.updatedFilePath(fromDiffHeaderLine: line, current: activePath)
+      let kind = ForgeInlineDiffHelper.classifyLine(line)
+      return (line: line, kind: kind, language: ForgeSyntaxHighlighter.detectLanguage(filePath: activePath))
+    }
+  }
+
+  private func diffCodeBaseColor(for kind: ForgeInlineDiffHelper.LineKind) -> Color {
+    switch kind {
+    case .added, .removed: return style.primaryInk
+    case .hunkHeader: return style.accent
+    case .metaHeader: return style.tertiaryInk
+    case .context: return style.secondaryInk
     }
   }
 

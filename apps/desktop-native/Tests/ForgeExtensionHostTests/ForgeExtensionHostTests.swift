@@ -340,4 +340,44 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertEqual(deletedSummary.deletions, 1)
     XCTAssertEqual(deletedSummary.filePaths, ["Sources/Legacy.swift"])
   }
+
+  func testSyntaxHighlighterDetectsLanguagesAndFilePaths() {
+    XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(hint: "swift"), .swift)
+    XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(hint: "tsx"), .typescript)
+    XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(hint: "py"), .python)
+    XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(filePath: "src/app/index.ts"), .typescript)
+    XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(filePath: "apps/Native/Main.swift"), .swift)
+    XCTAssertNil(ForgeSyntaxHighlighter.detectLanguage(hint: "unknownlang"))
+    XCTAssertEqual(
+      ForgeSyntaxHighlighter.updatedFilePath(fromDiffHeaderLine: "+++ b/Sources/App.swift", current: nil),
+      "Sources/App.swift"
+    )
+    XCTAssertEqual(
+      ForgeSyntaxHighlighter.updatedFilePath(fromDiffHeaderLine: "+++ /dev/null", current: "Sources/Old.swift"),
+      "Sources/Old.swift"
+    )
+  }
+
+  func testSyntaxHighlighterTokenizesSwiftAndDiffLines() {
+    let tokens = ForgeSyntaxHighlighter.tokenize("public func greet() { let msg = \"hi\" // note", language: .swift)
+    XCTAssertTrue(tokens.contains(ForgeSyntaxHighlighter.Token(kind: .keyword, text: "public")))
+    XCTAssertTrue(tokens.contains(ForgeSyntaxHighlighter.Token(kind: .keyword, text: "func")))
+    XCTAssertTrue(tokens.contains(ForgeSyntaxHighlighter.Token(kind: .string, text: "\"hi\"")))
+    XCTAssertTrue(tokens.contains(ForgeSyntaxHighlighter.Token(kind: .comment, text: "// note")))
+
+    let attrTokens = ForgeSyntaxHighlighter.tokenize("@MainActor final class ViewModel { var count = 42 }", language: .swift)
+    XCTAssertTrue(attrTokens.contains(ForgeSyntaxHighlighter.Token(kind: .directive, text: "@MainActor")))
+    XCTAssertTrue(attrTokens.contains(ForgeSyntaxHighlighter.Token(kind: .type, text: "ViewModel")))
+    XCTAssertTrue(attrTokens.contains(ForgeSyntaxHighlighter.Token(kind: .number, text: "42")))
+
+    let rendered = ForgeSyntaxHighlighter.diffAttributedLine(
+      "+let x = \"ok\"",
+      kind: .added,
+      language: .swift,
+      isDark: true,
+      baseColor: .primary,
+      prefixColor: .green
+    )
+    XCTAssertEqual(String(rendered.characters), "+let x = \"ok\"")
+  }
 }
