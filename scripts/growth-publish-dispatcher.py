@@ -104,14 +104,14 @@ CHANNEL_POLICY = {
     "douban_tieba": {
         "origin": "https://www.douban.com",
         "publishUrl": "https://www.douban.com/group/",
-        "tier": "human_confirm_required",
+        "tier": "auto_publish_direct_after_nurturing",
         "dailyLimit": 1,
         "minCooldownHours": 36,
         "allowExternalUrl": False,
-        "autoExecuteWhenLoggedIn": False,
-        "defaultAction": "prepare_for_review",
+        "autoExecuteWhenLoggedIn": True,
+        "defaultAction": "publish_direct_after_nurturing",
         "browserMode": "attach_preferred",
-        "note": "Real patient/caregiver communities (Douban groups, Tieba); zero hard promo or URLs.",
+        "note": "Direct publish authorized (2026-12-26) in real patient/caregiver communities (Douban groups, Tieba); mandatory nurturing; zero hard promo, URLs, or political/sensitive topics.",
     },
     "jike": {
         "origin": "https://web.okjike.com",
@@ -166,6 +166,36 @@ BANNED_PHRASES = [
     "#indiedev",
     "练习链路",
     "学习流",
+]
+
+# Political, legal, and high-risk medical safety guardrails (2026-12-26, user-explicit)
+SENSITIVE_SAFETY_PHRASES = [
+    "政治",
+    "党派",
+    "政府",
+    "国家领导",
+    "领导人",
+    "上访",
+    "维权",
+    "游行",
+    "抗议",
+    "选举",
+    "台独",
+    "港独",
+    "疆独",
+    "藏独",
+    "翻墙",
+    "科学上网",
+    "VPN",
+    "包治百病",
+    "根治",
+    "保证治愈",
+    "治愈率",
+    "代替医生",
+    "不用去医院",
+    "擅自停药",
+    "停药",
+    "保过",
 ]
 
 READY_LOGIN_STATES = {"attached_ready", "authenticated", "logged_in", "vault_and_api_ready"}
@@ -223,6 +253,9 @@ def lint_draft_file(channel: str, rel_file: str | None) -> dict:
     for phrase in BANNED_PHRASES:
         if phrase in text:
             issues.append(f"banned_ai_or_blogger_phrase:{phrase}")
+    for phrase in SENSITIVE_SAFETY_PHRASES:
+        if phrase in text:
+            issues.append(f"sensitive_or_risk_phrase:{phrase}")
 
     # Check numbered list template smell on Xiaohongshu
     if channel == "xiaohongshu":
