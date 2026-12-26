@@ -132,7 +132,11 @@ struct BrowserWorkspaceView: View {
           ForgeBrowserWebViewContainer(store: store, tabId: active.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
-              BrowserControlSurfaceOverlay(controlState: active.controlState)
+              BrowserControlSurfaceOverlay(
+                controlState: active.controlState,
+                actionSummary: active.lastActionSummary,
+                handoffReason: active.handoffReason
+              )
             }
         } else {
           emptyBrowserState
@@ -478,9 +482,19 @@ struct BrowserNoticeBanner: View {
 /// when the assistant is controlling the page or waiting for human takeover.
 struct BrowserControlSurfaceOverlay: View {
   let controlState: ForgeBrowserControlState
+  var actionSummary: String? = nil
+  var handoffReason: String? = nil
   @State private var pulsing = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var trimmedDetail: String? {
+    let raw = controlState == .awaitingHandoff ? handoffReason : actionSummary
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+      return nil
+    }
+    return trimmed
+  }
 
   var body: some View {
     if controlState != .idle {
@@ -489,6 +503,8 @@ struct BrowserControlSurfaceOverlay: View {
       let labelKey = isHandoff
         ? "browser.overlay.awaitingTakeover"
         : "browser.overlay.agentControlling"
+      let baseLabel = L10n.t(labelKey)
+      let accessibilityText = trimmedDetail.map { "\(baseLabel): \($0)" } ?? baseLabel
 
       ZStack(alignment: .topTrailing) {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -504,9 +520,20 @@ struct BrowserControlSurfaceOverlay: View {
             .fill(tint)
             .frame(width: 6.5, height: 6.5)
             .opacity(pulsing && !isHandoff ? 0.45 : 1)
-          Text(L10n.t(labelKey))
+          Text(baseLabel)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
+          if let detail = trimmedDetail {
+            Rectangle()
+              .fill(theme.strokes.hairline.color.opacity(0.8))
+              .frame(width: 0.75, height: 11)
+            Text(detail)
+              .font(.system(size: 11, weight: .regular))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(1)
+              .truncationMode(.tail)
+              .frame(maxWidth: 220, alignment: .leading)
+          }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -522,7 +549,7 @@ struct BrowserControlSurfaceOverlay: View {
       }
       .allowsHitTesting(false)
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel(L10n.t(labelKey))
+      .accessibilityLabel(accessibilityText)
       .accessibilityIdentifier("browser.controlSurfaceOverlay")
       .onAppear {
         guard !reduceMotion, !isHandoff else { return }
