@@ -67,15 +67,15 @@ CHANNEL_POLICY = {
     },
     "douyin_channels_video": {
         "origin": "https://creator.douyin.com",
-        "publishUrl": "https://creator.douyin.com/creator-micro/content/upload",
-        "tier": "auto_draft_box_after_login",
-        "dailyLimit": 1,
-        "minCooldownHours": 36,
+        "publishUrl": None,
+        "tier": "disabled_by_policy",
+        "dailyLimit": 0,
+        "minCooldownHours": 9999,
         "allowExternalUrl": False,
-        "autoExecuteWhenLoggedIn": True,
-        "defaultAction": "stage_draft_box",
-        "browserMode": "attach_preferred",
-        "note": "Low-freq (<=1/36h); requires rendered video; mix with normal browsing/likes.",
+        "autoExecuteWhenLoggedIn": False,
+        "defaultAction": "blocked_by_policy",
+        "browserMode": "disabled",
+        "note": "User explicitly disabled Douyin posting (2026-12-26: 抖音不发帖).",
     },
     "weixin_channels": {
         "origin": "https://channels.weixin.qq.com",
@@ -315,7 +315,7 @@ def build_queue(now_dt: datetime.datetime | None = None) -> dict:
             buckets["completed"].append(enriched)
             continue
 
-        if ch == "v2ex" or pol.get("tier") == "hard_banned_unless_explicit_auth":
+        if ch == "v2ex" or pol.get("tier") in ("hard_banned_unless_explicit_auth", "disabled_by_policy"):
             enriched["reason"] = "channel_hard_banned_by_policy"
             buckets["blockedByPolicy"].append(enriched)
             continue
