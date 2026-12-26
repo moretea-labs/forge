@@ -187,6 +187,46 @@ export interface AutoStageTransitionResult {
   stagePolicy: ProjectStagePolicyView | undefined;
 }
 
+export function retireStaleRunsForStagePolicy(
+  home: string,
+  repoId: string,
+  targetDefaultBotId: string,
+  completionSummary: string,
+  options?: {
+    now?: Date;
+    previousReleaseReqId?: string | null;
+    leavingRelease?: boolean;
+  },
+): string[] {
+  const cleanRepoId = repoId.trim();
+  const nowIso = (options?.now ?? new Date()).toISOString();
+  const closedRunIds: string[] = [];
+  const previousReleaseReqId = options?.previousReleaseReqId ?? null;
+  const leavingRelease = options?.leavingRelease ?? false;
+  const activeRuns = listBotSessionRuns(home, { repoId: cleanRepoId, status: 'active', unbounded: true });
+  for (const run of activeRuns) {
+    // Preserve concurrent continuous read-only auditor runs (e.g. bug-hunter) across stage shifts.
+    const runBot = getBotProfile(home, run.botId);
+    if (runBot?.metadata?.collaborationRole === 'readonly-auditor') continue;
+    if (run.botId === targetDefaultBotId) {
+      const boundToPreviousRelease =
+        Boolean(previousReleaseReqId) && run.activeRequirementId === previousReleaseReqId;
+      const unboundOnReleaseExit = leavingRelease && !run.activeRequirementId;
+      if (!boundToPreviousRelease && !unboundOnReleaseExit) continue;
+    }
+    writeBotSessionRun(home, {
+      ...run,
+      status: 'completed',
+      outcome: 'clean',
+      completedAt: nowIso,
+      updatedAt: nowIso,
+      completionSummary,
+    });
+    closedRunIds.push(run.runId);
+  }
+  return closedRunIds;
+}
+
 export function applyAutoStageTransition(home: string, repoId: string, now?: Date): AutoStageTransitionResult {
   const cleanRepoId = repoId.trim();
   const policy = getBotRepoPolicy(home, cleanRepoId);
@@ -224,26 +264,19 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
   });
 
   // Auto-retire stale active runs from the previous stage only when a concrete target bot owns the next stage.
-  const nowIso = (now ?? new Date()).toISOString();
-  const closedRunIds: string[] = [];
-  if (targetDefaultBotId) {
-    const activeRuns = listBotSessionRuns(home, { repoId: cleanRepoId, status: 'active', unbounded: true });
-    for (const run of activeRuns) {
-      if (run.botId === targetDefaultBotId) continue;
-      // Preserve concurrent continuous read-only auditor runs (e.g. bug-hunter) across stage shifts.
-      const runBot = getBotProfile(home, run.botId);
-      if (runBot?.metadata?.collaborationRole === 'readonly-auditor') continue;
-      writeBotSessionRun(home, {
-        ...run,
-        status: 'completed',
-        outcome: 'clean',
-        completedAt: nowIso,
-        updatedAt: nowIso,
-        completionSummary: `阶段自动跃迁（${fromStage} -> ${toStage}）：自动收口旧阶段会话，避免继续在过期需求上空转。`,
-      });
-      closedRunIds.push(run.runId);
-    }
-  }
+  const closedRunIds = targetDefaultBotId
+    ? retireStaleRunsForStagePolicy(
+        home,
+        cleanRepoId,
+        targetDefaultBotId,
+        `阶段自动跃迁（${fromStage} -> ${toStage}）：自动收口旧阶段会话，避免继续在过期需求上空转。`,
+        {
+          now,
+          previousReleaseReqId: policy.releaseRequirementId ?? null,
+          leavingRelease: fromStage === 'maintenance' || fromStage === 'release_converge',
+        },
+      )
+    : [];
 
   return {
     transitioned: true,

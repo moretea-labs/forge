@@ -363,3 +363,56 @@ test('applyAutoStageTransition preserves concurrent readonly-auditor runs while 
   expect(readBotSessionRun(home, plannerRun.runId)?.status).toBe('completed');
   expect(readBotSessionRun(home, auditorRun.runId)?.status).toBe('active');
 });
+
+test('applyAutoStageTransition retires unbound or release-bound same-bot runs when leaving maintenance', () => {
+  upsertBotProfile(home, {
+    botId: 'product-builder',
+    name: 'Product Builder',
+    tier: 'assistant',
+  });
+  upsertBotProfile(home, {
+    botId: 'release-manager',
+    name: 'Release Manager',
+    tier: 'specialist',
+    parentBotId: 'product-builder',
+    metadata: { releaseWorkflow: true },
+  });
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId: repoA,
+      requirementId: 'REQ-REL-DONE-1',
+      title: 'Release 1.5',
+      status: 'active',
+      outcomeStatement: 'shipped',
+      acceptanceCriteria: ['shipped'],
+    },
+  );
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-REL-DONE-1', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['commit:ok'],
+  });
+  setBotRepoPolicy(home, {
+    repoId: repoA,
+    enforcementMode: 'strict',
+    stage: 'build',
+    autoTransition: true,
+    defaultBotId: 'product-builder',
+    releaseRequirementId: 'REQ-REL-DONE-1',
+  });
+  const unboundRun = openBotSession(home, {
+    botId: 'product-builder',
+    repoId: repoA,
+    runId: 'pb-unbound-stale',
+  }).run;
+
+  const res = applyAutoStageTransition(home, repoA);
+  expect(res.transitioned).toBe(true);
+  expect(res.fromStage).toBe('maintenance');
+  expect(res.toStage).toBe('build');
+  expect(res.closedRunIds).toContain(unboundRun.runId);
+  expect(readBotSessionRun(home, unboundRun.runId)?.status).toBe('completed');
+  expect(getBotRepoPolicy(home, repoA)?.releaseRequirementId).toBeUndefined();
+});
