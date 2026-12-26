@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeBotRepoPolicyAction } from '../../adapters/mcp/runtime-gateway/bot-policy-actions';
-import { getBotRepoPolicy } from '../../src/runtime/bots/store';
+import { openBotSession } from '../../src/runtime/bots/cadence-engine';
+import { getBotRepoPolicy, readBotSessionRun, upsertBotProfile } from '../../src/runtime/bots/store';
 
 let home: string;
 const repoId = 'repo_policy_actions_test';
@@ -108,4 +109,95 @@ test('reconcile_stage returns expected no-op payload when policy is absent', () 
   expect(payload.repoId).toBe(repoId);
   expect((payload.transition as { transitioned: boolean }).transitioned).toBe(false);
   expect(payload.policy).toBeNull();
+});
+
+function registerBot(botId: string, collaborationRole?: string) {
+  upsertBotProfile(home, {
+    botId,
+    name: botId,
+    tier: 'assistant',
+    ...(collaborationRole ? { metadata: { collaborationRole } } : {}),
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'work', title: 'work', objective: 'work', writePolicy: 'open' }],
+    },
+  });
+}
+
+test('set_repo_policy retires stale active runs on stage/default_bot_id switch while preserving defaultBotId and readonly-auditor', () => {
+  registerBot('qa-hardener');
+  registerBot('product-builder');
+  registerBot('bug-hunter', 'readonly-auditor');
+
+  executeBotRepoPolicyAction(
+    home,
+    'set_repo_policy',
+    { enforcement_mode: 'strict', stage: 'harden', default_bot_id: 'qa-hardener', auto_transition: true },
+    repoId,
+  );
+
+  const staleQaRun = openBotSession(home, {
+    botId: 'qa-hardener',
+    repoId,
+    runId: 'stale-qa-run',
+  }).run;
+  const builderRun = openBotSession(home, {
+    botId: 'product-builder',
+    repoId,
+    runId: 'target-builder-run',
+    newRun: true,
+  }).run;
+  const auditorRun = openBotSession(home, {
+    botId: 'bug-hunter',
+    repoId,
+    runId: 'readonly-auditor-run',
+    newRun: true,
+  }).run;
+
+  const payload = parsePayload(
+    executeBotRepoPolicyAction(
+      home,
+      'set_repo_policy',
+      { enforcement_mode: 'strict', stage: 'build', default_bot_id: 'product-builder' },
+      repoId,
+    ),
+  );
+
+  expect(payload.closedRunIds).toEqual([staleQaRun.runId]);
+  expect(readBotSessionRun(home, staleQaRun.runId)?.status).toBe('completed');
+  expect(readBotSessionRun(home, staleQaRun.runId)?.outcome).toBe('clean');
+  expect(readBotSessionRun(home, builderRun.runId)?.status).toBe('active');
+  expect(readBotSessionRun(home, auditorRun.runId)?.status).toBe('active');
+});
+
+test('reconcile_stage retires stale non-default active runs even when no stage transitionSuggestion exists', () => {
+  registerBot('qa-hardener');
+  registerBot('product-builder');
+  registerBot('bug-hunter', 'readonly-auditor');
+
+  executeBotRepoPolicyAction(
+    home,
+    'set_repo_policy',
+    { enforcement_mode: 'strict', stage: 'build', default_bot_id: 'product-builder', auto_transition: true },
+    repoId,
+  );
+
+  const staleQaRun = openBotSession(home, {
+    botId: 'qa-hardener',
+    repoId,
+    runId: 'orphan-qa-run',
+  }).run;
+  const auditorRun = openBotSession(home, {
+    botId: 'bug-hunter',
+    repoId,
+    runId: 'auditor-stays-active',
+    newRun: true,
+  }).run;
+
+  const payload = parsePayload(executeBotRepoPolicyAction(home, 'reconcile_stage', {}, repoId));
+  expect((payload.transition as { transitioned: boolean }).transitioned).toBe(false);
+  expect(payload.closedRunIds).toEqual([staleQaRun.runId]);
+  expect(readBotSessionRun(home, staleQaRun.runId)?.status).toBe('completed');
+  expect(readBotSessionRun(home, staleQaRun.runId)?.outcome).toBe('clean');
+  expect(readBotSessionRun(home, auditorRun.runId)?.status).toBe('active');
 });
