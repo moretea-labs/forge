@@ -167,7 +167,7 @@ export function syncBotDiscoveredIssuesToAuthority(
           status: 'appended',
           requirementId: targetReqId,
           addedCount: additions.length,
-          totalRemainingWork: revised.remainingWork.length,
+          totalRemainingWork: (revised.remainingWork ?? nextRemaining).length,
         };
       }
     }
@@ -195,7 +195,7 @@ export function syncBotDiscoveredIssuesToAuthority(
         expectedRevision: currentRequirementSemanticRevision(already.value),
         remainingWork: nextRemaining,
       });
-      return { status: 'appended', requirementId: newReqId, addedCount: additions.length, totalRemainingWork: revised.remainingWork.length };
+      return { status: 'appended', requirementId: newReqId, addedCount: additions.length, totalRemainingWork: (revised.remainingWork ?? nextRemaining).length };
     }
 
     const { createRequirement } = require('../../../src/runtime/control-plane/persistence/requirement-store') as typeof import('../../../src/runtime/control-plane/persistence/requirement-store');

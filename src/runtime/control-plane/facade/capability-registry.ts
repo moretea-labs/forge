@@ -161,7 +161,7 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     exposedVia: 'capability_execute',
     schemaExposure: 'stable_static',
     summary:
-      'Read and mutate Project, Requirement, Plan, Autopilot, Schedule, Workflow and advisory learning semantics through the canonical semantic owner; exact arguments are loaded only on demand.',
+      'Read and mutate Project, Requirement, Plan, Autopilot, Schedule, Workflow and advisory learning semantics through the canonical semantic owner; requirement_revise must rewrite requirement_outcome into a single latest canonical state (refactoring superseded items in place rather than chronologically appending waves, as Forge revision history preserves prior versions; override only if project rules explicitly request append mode); exact arguments are loaded only on demand.',
   },
   {
     capabilityId: 'controller.self_healing',

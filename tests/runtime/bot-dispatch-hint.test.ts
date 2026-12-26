@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import {
   BUILD_LOOP_EXCAVATION_DIRECTIVE, DEEP_PRODUCT_EXCAVATION_DIRECTIVE, HARDEN_LOOP_EXCAVATION_DIRECTIVE,
   evaluateBotSessionDirective,
@@ -32,7 +32,7 @@ describe('BotSessionDirective.dispatchHint', () => {
       botId: 'product-dev',
       name: '产品开发',
       cadencePolicy: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         phases: [
           {
             id: 'requirement_audit',
@@ -96,7 +96,7 @@ describe('BotSessionDirective.dispatchHint', () => {
       botId: 'product-dev',
       name: '产品开发',
       cadencePolicy: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         phases: [
           {
             id: 'requirement_audit',
@@ -141,7 +141,7 @@ describe('BotSessionDirective.dispatchHint', () => {
       botId: 'bug-hunter',
       name: '缺陷与设计巡检专员',
       cadencePolicy: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         phases: [
           {
             id: 'bug_design_audit',
@@ -157,7 +157,7 @@ describe('BotSessionDirective.dispatchHint', () => {
       botId: 'product-planner',
       name: '产品规划师',
       cadencePolicy: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         phases: [
           {
             id: 'requirement_audit',
