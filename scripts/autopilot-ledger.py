@@ -66,6 +66,7 @@ GROWTH_CHANNELS = [
     {"channel": "douyin_channels_video", "origin": "https://creator.douyin.com", "tier": "auto_draft_box_after_login", "loginMethod": "chrome_greyson_profile"},
     {"channel": "weixin_channels", "origin": "https://channels.weixin.qq.com", "tier": "auto_draft_box_after_login", "loginMethod": "chrome_greyson_profile"},
     {"channel": "reddit", "origin": "https://www.reddit.com", "tier": "human_confirm_required", "loginMethod": "chrome_greyson_profile"},
+    {"channel": "douban_tieba", "origin": "https://www.douban.com", "tier": "human_confirm_required", "loginMethod": "chrome_greyson_profile"},
     {"channel": "jike", "origin": "https://web.okjike.com", "tier": "human_confirm_required", "loginMethod": "chrome_greyson_profile"},
     {"channel": "v2ex", "origin": "https://www.v2ex.com", "tier": "hard_banned_unless_explicit_auth", "loginMethod": "disabled"},
 ]

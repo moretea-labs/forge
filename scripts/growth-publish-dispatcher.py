@@ -101,6 +101,18 @@ CHANNEL_POLICY = {
         "browserMode": "attach_preferred",
         "note": "Low-freq auto-publish (<=1/48h); do non-promo browsing/upvoting/genuine replies first; avoid dev echo chambers.",
     },
+    "douban_tieba": {
+        "origin": "https://www.douban.com",
+        "publishUrl": "https://www.douban.com/group/",
+        "tier": "human_confirm_required",
+        "dailyLimit": 1,
+        "minCooldownHours": 36,
+        "allowExternalUrl": False,
+        "autoExecuteWhenLoggedIn": False,
+        "defaultAction": "prepare_for_review",
+        "browserMode": "attach_preferred",
+        "note": "Real patient/caregiver communities (Douban groups, Tieba); zero hard promo or URLs.",
+    },
     "jike": {
         "origin": "https://web.okjike.com",
         "publishUrl": "https://web.okjike.com",
@@ -271,14 +283,15 @@ def build_queue(now_dt: datetime.datetime | None = None) -> dict:
         login_status = login_rec.get("status", "needs_login")
         logged_in = login_status in READY_LOGIN_STATES
 
-        lint = lint_draft_file(ch, it.get("file"))
+        rel_file = it.get("file") or it.get("path")
+        lint = lint_draft_file(ch, rel_file)
         enriched = {
             "id": it.get("id"),
             "product": it.get("product"),
             "channel": ch,
             "status": st,
             "title": it.get("title"),
-            "file": it.get("file"),
+            "file": rel_file,
             "browserMode": pol.get("browserMode", "attach_preferred"),
             "chromeProfile": login_data.get("chromeProfile", "Greyson (Default)"),
             "loginStatus": login_status,
@@ -429,7 +442,7 @@ def cmd_lint(_args) -> int:
     results = []
     for it in status_data.get("items", []):
         if isinstance(it, dict) and it.get("id"):
-            res = lint_draft_file(it.get("channel", ""), it.get("file"))
+            res = lint_draft_file(it.get("channel", ""), it.get("file") or it.get("path"))
             results.append({"id": it["id"], "channel": it.get("channel"), "status": it.get("status"), **res})
     print(json.dumps({"ok": True, "results": results}, ensure_ascii=False, indent=2))
     return 0
