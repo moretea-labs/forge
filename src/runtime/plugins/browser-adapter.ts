@@ -1900,6 +1900,7 @@ async function executeBrowserPluginActionInternal(
                 await executeClientWebViewAction({
                   actionId: routedInput.actionId,
                   args: routedInput.args,
+                  controllerHome: routedInput.controllerHome,
                   manifest: clientWebViewHost.manifest,
                 }),
             },

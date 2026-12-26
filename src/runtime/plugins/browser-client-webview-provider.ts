@@ -4,6 +4,7 @@ import {
   probeClientBrowserHost,
   type ClientBrowserHostManifest,
 } from './browser-client-webview-client';
+import { buildBrowserAuthHints, type BrowserAuthHints } from './browser-auth-discovery';
 import { browserInteractiveSnapshotScript, EXTRACTION_SCRIPTS } from './browser-dom-scripts';
 
 export const CLIENT_WEBVIEW_CAPABILITIES: readonly BrowserProviderCapability[] = [
@@ -70,17 +71,63 @@ export const CLIENT_WEBVIEW_SUPPORTED_ACTIONS = new Set<string>([
   'wait_for_url',
   'wait_for_function',
   'extract_article',
+  'set_control_state',
 ]);
 
 export function supportsClientWebViewAction(actionId: string): boolean {
   return CLIENT_WEBVIEW_SUPPORTED_ACTIONS.has(actionId);
 }
 
+export type ClientWebViewControlState = 'idle' | 'agent_running' | 'awaiting_handoff';
+
+const VALID_CONTROL_STATES = new Set<string>(['idle', 'agent_running', 'awaiting_handoff']);
+
 export interface ClientWebViewActionInput {
   actionId: string;
   args: Record<string, unknown>;
+  controllerHome?: string;
   manifest?: ClientBrowserHostManifest;
   manifestPath?: string;
+}
+
+function resolveTabAuthHints(
+  controllerHome: string | undefined,
+  urlOrTab: unknown,
+): BrowserAuthHints | undefined {
+  if (!controllerHome) return undefined;
+  const rawUrl =
+    typeof urlOrTab === 'string'
+      ? urlOrTab
+      : urlOrTab && typeof urlOrTab === 'object' && typeof (urlOrTab as Record<string, unknown>).url === 'string'
+        ? String((urlOrTab as Record<string, unknown>).url)
+        : '';
+  if (!rawUrl) return undefined;
+  return buildBrowserAuthHints({
+    controllerHome,
+    url: rawUrl,
+    browserProvider: 'forge-client-webview',
+  });
+}
+
+export async function setClientWebViewControlState(input: {
+  tabId: string;
+  state: ClientWebViewControlState;
+  manifest?: ClientBrowserHostManifest;
+  manifestPath?: string;
+}): Promise<Record<string, unknown>> {
+  const manifest = input.manifest ?? (await probeClientBrowserHost({ manifestPath: input.manifestPath }))?.manifest;
+  if (!manifest) {
+    throw new Error('CLIENT_BROWSER_HOST_UNAVAILABLE');
+  }
+  if (!VALID_CONTROL_STATES.has(input.state)) {
+    throw new Error(`CLIENT_WEBVIEW_INVALID_CONTROL_STATE:${input.state}`);
+  }
+  const tab = await callClientBrowserRpc<Record<string, unknown>>(
+    'tab.set_control_state',
+    { tabId: input.tabId, state: input.state },
+    { manifest },
+  );
+  return { ok: true, provider: 'forge-client-webview', tab };
 }
 
 export async function executeClientWebViewAction(input: ClientWebViewActionInput): Promise<Record<string, unknown>> {
@@ -114,26 +161,31 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
         background,
         ...(profile ? { profile } : {}),
       });
-      return { ok: true, provider: 'forge-client-webview', tab };
+      const authHints = resolveTabAuthHints(input.controllerHome, tab) ?? resolveTabAuthHints(input.controllerHome, url);
+      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
     }
     case 'navigate': {
       const url = String(args.url ?? '');
       const waitUntil = typeof args.wait_until === 'string' ? args.wait_until : 'load';
       const tab = await rpc<Record<string, unknown>>('page.navigate', { tabId, url, waitUntil });
-      return { ok: true, provider: 'forge-client-webview', tab };
+      const authHints = resolveTabAuthHints(input.controllerHome, tab) ?? resolveTabAuthHints(input.controllerHome, url);
+      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
     }
     case 'reload': {
       const tab = await rpc<Record<string, unknown>>('page.reload', { tabId });
-      return { ok: true, provider: 'forge-client-webview', tab };
+      const authHints = resolveTabAuthHints(input.controllerHome, tab);
+      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
     }
     case 'go_back': {
       const tab = await rpc<Record<string, unknown>>('page.go_back', { tabId });
-      return { ok: true, provider: 'forge-client-webview', tab };
+      const authHints = resolveTabAuthHints(input.controllerHome, tab);
+      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
     }
     case 'wait_for_load_state': {
       const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 15_000;
       const tab = await rpc<Record<string, unknown>>('page.wait_for_load', { tabId, timeoutMs });
-      return { ok: true, provider: 'forge-client-webview', tab };
+      const authHints = resolveTabAuthHints(input.controllerHome, tab);
+      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
     }
     case 'wait_for_selector': {
       const selector = String(args.selector ?? '');
@@ -378,7 +430,8 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
       const contains = typeof args.contains === 'string' ? args.contains : String(args.url ?? '');
       const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 10_000;
       const res = await rpc<Record<string, unknown>>('page.wait_for_url', { tabId, contains, timeoutMs });
-      return { ok: true, provider: 'forge-client-webview', ...res };
+      const authHints = resolveTabAuthHints(input.controllerHome, res);
+      return { ok: true, provider: 'forge-client-webview', ...res, ...(authHints ? { authHints } : {}) };
     }
     case 'wait_for_function': {
       const script = typeof args.script === 'string' ? args.script : String(args.expression ?? '');
@@ -390,6 +443,17 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
       const maxChars = typeof args.max_chars === 'number' ? args.max_chars : 12_000;
       const res = await rpc<Record<string, unknown>>('page.reader_extract', { tabId, maxChars });
       return { ok: true, provider: 'forge-client-webview', ...res };
+    }
+    case 'set_control_state': {
+      const rawState = typeof args.state === 'string' ? args.state.trim() : '';
+      if (!VALID_CONTROL_STATES.has(rawState)) {
+        throw new Error(`CLIENT_WEBVIEW_INVALID_CONTROL_STATE:${rawState}`);
+      }
+      const tab = await rpc<Record<string, unknown>>('tab.set_control_state', {
+        tabId,
+        state: rawState,
+      });
+      return { ok: true, provider: 'forge-client-webview', tab };
     }
     default:
       throw new Error(`CLIENT_WEBVIEW_ACTION_UNSUPPORTED:${input.actionId}`);

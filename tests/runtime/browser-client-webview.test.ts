@@ -9,6 +9,7 @@ import {
 } from '../../src/runtime/plugins/browser-client-webview-client';
 import {
   executeClientWebViewAction,
+  setClientWebViewControlState,
   supportsClientWebViewAction,
 } from '../../src/runtime/plugins/browser-client-webview-provider';
 
@@ -36,6 +37,7 @@ describe('browser-client-webview runtime bridge', () => {
     expect(supportsClientWebViewAction('wait_for_url')).toBe(true);
     expect(supportsClientWebViewAction('wait_for_function')).toBe(true);
     expect(supportsClientWebViewAction('extract_article')).toBe(true);
+    expect(supportsClientWebViewAction('set_control_state')).toBe(true);
 
     // Must remain on Playwright fallback:
     expect(supportsClientWebViewAction('attach_local_file')).toBe(false);
@@ -115,6 +117,20 @@ describe('browser-client-webview runtime bridge', () => {
               jsonrpc: '2.0',
               id: body.id,
               result: { title: 'Doc', text: 'Clean body', wordCount: 2 },
+            });
+          }
+          if (body.method === 'tab.set_control_state') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: { id: body.params.tabId, controlState: body.params.state },
+            });
+          }
+          if (body.method === 'page.navigate') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: { id: body.params.tabId, url: body.params.url },
             });
           }
           return Response.json({ jsonrpc: '2.0', id: body.id, result: { ok: true } });
@@ -230,6 +246,53 @@ describe('browser-client-webview runtime bridge', () => {
       });
       expect(artRes.text).toBe('Clean body');
 
+      const stateRes = await executeClientWebViewAction({
+        actionId: 'set_control_state',
+        args: { tab_id: 'tab_001', state: 'idle' },
+        manifestPath,
+      });
+      expect((stateRes.tab as { controlState: string }).controlState).toBe('idle');
+
+      const helperRes = await setClientWebViewControlState({
+        tabId: 'tab_001',
+        state: 'agent_running',
+        manifestPath,
+      });
+      expect((helperRes.tab as { controlState: string }).controlState).toBe('agent_running');
+
+      await expect(
+        executeClientWebViewAction({
+          actionId: 'set_control_state',
+          args: { tab_id: 'tab_001', state: 'bogus_state' },
+          manifestPath,
+        }),
+      ).rejects.toThrow('CLIENT_WEBVIEW_INVALID_CONTROL_STATE:bogus_state');
+
+      const nonAuthNav = await executeClientWebViewAction({
+        actionId: 'navigate',
+        args: { tab_id: 'tab_001', url: 'https://example.com/docs' },
+        controllerHome: dir,
+        manifestPath,
+      });
+      expect(nonAuthNav.authHints).toBeUndefined();
+
+      const authNav = await executeClientWebViewAction({
+        actionId: 'navigate',
+        args: { tab_id: 'tab_001', url: 'https://idmsa.apple.com/IDMSWebAuth/signin.html' },
+        controllerHome: dir,
+        manifestPath,
+      });
+      const hints = authNav.authHints as {
+        detectedAuthPage: boolean;
+        browserProvider: string;
+        origin: string;
+        credentialMaterialReturned: boolean;
+      };
+      expect(hints?.detectedAuthPage).toBe(true);
+      expect(hints?.browserProvider).toBe('forge-client-webview');
+      expect(hints?.origin).toBe('https://idmsa.apple.com');
+      expect(hints?.credentialMaterialReturned).toBe(false);
+
       expect(calls.map((c) => c.method)).toEqual([
         'tab.open',
         'page.eval',
@@ -243,6 +306,10 @@ describe('browser-client-webview runtime bridge', () => {
         'page.wait_for_url',
         'page.wait_for_function',
         'page.reader_extract',
+        'tab.set_control_state',
+        'tab.set_control_state',
+        'page.navigate',
+        'page.navigate',
       ]);
     } finally {
       server.stop(true);
