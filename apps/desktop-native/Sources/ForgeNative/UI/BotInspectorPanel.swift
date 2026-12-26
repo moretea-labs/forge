@@ -499,18 +499,7 @@ struct BotInspectorPanel: View {
               ForgeScrollView(.horizontal, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                   ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
-                    let kind = ForgeInlineDiffHelper.classifyLine(line)
-                    Text(ForgeSyntaxHighlighter.diffAttributedLine(
-                      line, kind: kind, language: lang, isDark: theme.isDark,
-                      baseColor: kind == .added || kind == .removed ? theme.ink.primary.color : diffLineColor(line),
-                      prefixColor: diffLineColor(line)
-                    ))
-                      .font(.system(size: 10.5, design: .monospaced))
-                      .textSelection(.enabled)
-                      .padding(.horizontal, 8)
-                      .padding(.vertical, 1)
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                      .background(diffLineBackground(line))
+                    diffLineRow(line, language: lang, hPad: 8)
                   }
                 }
               }
@@ -533,14 +522,7 @@ struct BotInspectorPanel: View {
           ForgeScrollView(.horizontal, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
               ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                Text(line.isEmpty ? " " : line)
-                  .font(.system(size: 10.5, design: .monospaced))
-                  .foregroundStyle(diffLineColor(line))
-                  .textSelection(.enabled)
-                  .padding(.horizontal, 6)
-                  .padding(.vertical, 1)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .background(diffLineBackground(line))
+                diffLineRow(line, language: nil, hPad: 6)
               }
             }
           }
@@ -613,16 +595,27 @@ struct BotInspectorPanel: View {
         } else if line == "+++ /dev/null", let fallbackOldPath, !fallbackOldPath.isEmpty {
           currentPath = fallbackOldPath
         }
-      }
-      if line.hasPrefix("+") && !line.hasPrefix("+++") {
+      } else if line.hasPrefix("+") {
         additions += 1
-      } else if line.hasPrefix("-") && !line.hasPrefix("---") {
+      } else if line.hasPrefix("-") {
         deletions += 1
       }
       currentLines.append(line)
     }
     flush()
     return sections
+  }
+
+  private func diffLineRow(_ line: String, language: ForgeSyntaxHighlighter.Language?, hPad: CGFloat) -> some View {
+    let kind = ForgeInlineDiffHelper.classifyLine(line)
+    let color = diffLineColor(line)
+    return Text(ForgeSyntaxHighlighter.diffAttributedLine(
+      line, kind: kind, language: language, isDark: theme.isDark,
+      baseColor: kind == .added || kind == .removed ? theme.ink.primary.color : color, prefixColor: color
+    ))
+    .font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
+    .padding(.horizontal, hPad).padding(.vertical, 1)
+    .frame(maxWidth: .infinity, alignment: .leading).background(diffLineBackground(line))
   }
 
   private func diffLineColor(_ line: String) -> Color {

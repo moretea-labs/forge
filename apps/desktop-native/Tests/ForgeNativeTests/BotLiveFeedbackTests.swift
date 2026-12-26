@@ -372,4 +372,21 @@ final class BotLiveFeedbackTests: XCTestCase {
     XCTAssertEqual(sections["Sources/Removed File.swift"]?.additions, 0)
     XCTAssertEqual(sections["Sources/Removed File.swift"]?.deletions, 1)
   }
+
+  func testParseFileDiffSectionsCountsTriplePrefixLinesInsideHunks() {
+    let patch = [
+      "diff --git a/docs/note.md b/docs/note.md",
+      "--- a/docs/note.md",
+      "+++ b/docs/note.md",
+      "@@ -1,2 +1,2 @@",
+      "----",
+      "+++++",
+      "+// comment"
+    ].joined(separator: "\n")
+
+    let sections = BotInspectorPanel.parseFileDiffSections(from: patch)
+    XCTAssertEqual(sections.count, 1)
+    XCTAssertEqual(sections["docs/note.md"]?.additions, 2)
+    XCTAssertEqual(sections["docs/note.md"]?.deletions, 1)
+  }
 }
