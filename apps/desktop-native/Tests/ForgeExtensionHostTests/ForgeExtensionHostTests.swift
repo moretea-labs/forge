@@ -296,4 +296,48 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertTrue(script.contains("root.style.setProperty('--forge-safe', \"1px solid #000\");"))
     XCTAssertFalse(script.contains("bad;key"))
   }
+
+  func testInlineDiffHelperDetectsClassifiesAndSummarizesUnifiedDiff() {
+    let diff = [
+      "diff --git a/Sources/App.swift b/Sources/App.swift",
+      "index 1111111..2222222 100644",
+      "--- a/Sources/App.swift",
+      "+++ b/Sources/App.swift",
+      "@@ -1,3 +1,4 @@",
+      " import Foundation",
+      "-let old = true",
+      "+let old = false",
+      "+let added = 1",
+    ].joined(separator: "\n")
+
+    XCTAssertTrue(ForgeInlineDiffHelper.isDiffBlock(language: "diff", code: "x"))
+    XCTAssertTrue(ForgeInlineDiffHelper.isDiffBlock(language: "patch", code: "x"))
+    XCTAssertTrue(ForgeInlineDiffHelper.isDiffBlock(language: nil, code: diff))
+    XCTAssertFalse(ForgeInlineDiffHelper.isDiffBlock(language: "swift", code: diff))
+    XCTAssertFalse(ForgeInlineDiffHelper.isDiffBlock(language: nil, code: "let a = 1 + 2\nlet b = 3 - 1"))
+
+    XCTAssertEqual(ForgeInlineDiffHelper.classifyLine("diff --git a/x b/x"), .metaHeader)
+    XCTAssertEqual(ForgeInlineDiffHelper.classifyLine("--- a/x"), .metaHeader)
+    XCTAssertEqual(ForgeInlineDiffHelper.classifyLine("+++ b/x"), .metaHeader)
+    XCTAssertEqual(ForgeInlineDiffHelper.classifyLine("@@ -1,2 +1,3 @@"), .hunkHeader)
+    XCTAssertEqual(ForgeInlineDiffHelper.classifyLine("+added"), .added)
+    XCTAssertEqual(ForgeInlineDiffHelper.classifyLine("-removed"), .removed)
+    XCTAssertEqual(ForgeInlineDiffHelper.classifyLine(" context"), .context)
+
+    let summary = ForgeInlineDiffHelper.summarize(diff)
+    XCTAssertEqual(summary.additions, 2)
+    XCTAssertEqual(summary.deletions, 1)
+    XCTAssertEqual(summary.filePaths, ["Sources/App.swift"])
+
+    let deletedDiff = [
+      "--- a/Sources/Legacy.swift",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-let gone = true",
+    ].joined(separator: "\n")
+    let deletedSummary = ForgeInlineDiffHelper.summarize(deletedDiff)
+    XCTAssertEqual(deletedSummary.additions, 0)
+    XCTAssertEqual(deletedSummary.deletions, 1)
+    XCTAssertEqual(deletedSummary.filePaths, ["Sources/Legacy.swift"])
+  }
 }

@@ -621,29 +621,22 @@ struct BotInspectorPanel: View {
   }
 
   private func diffLineColor(_ line: String) -> Color {
-    if line.hasPrefix("+") && !line.hasPrefix("+++") {
-      return theme.semantic.delivered.color
+    switch ForgeInlineDiffHelper.classifyLine(line) {
+    case .added: return theme.semantic.delivered.color
+    case .removed: return theme.semantic.failed.color
+    case .hunkHeader: return theme.semantic.accent.color
+    case .metaHeader: return theme.ink.tertiary.color
+    case .context: return theme.ink.secondary.color
     }
-    if line.hasPrefix("-") && !line.hasPrefix("---") {
-      return theme.semantic.failed.color
-    }
-    if line.hasPrefix("@@") {
-      return theme.semantic.accent.color
-    }
-    return theme.ink.secondary.color
   }
 
   private func diffLineBackground(_ line: String) -> Color {
-    if line.hasPrefix("+") && !line.hasPrefix("+++") {
-      return theme.semantic.delivered.color.opacity(theme.isDark ? 0.14 : 0.08)
+    switch ForgeInlineDiffHelper.classifyLine(line) {
+    case .added: return theme.semantic.delivered.color.opacity(theme.isDark ? 0.14 : 0.08)
+    case .removed: return theme.semantic.failed.color.opacity(theme.isDark ? 0.14 : 0.08)
+    case .hunkHeader: return theme.semantic.accent.color.opacity(theme.isDark ? 0.12 : 0.06)
+    case .metaHeader, .context: return .clear
     }
-    if line.hasPrefix("-") && !line.hasPrefix("---") {
-      return theme.semantic.failed.color.opacity(theme.isDark ? 0.14 : 0.08)
-    }
-    if line.hasPrefix("@@") {
-      return theme.semantic.accent.color.opacity(theme.isDark ? 0.12 : 0.06)
-    }
-    return .clear
   }
 
   @ViewBuilder

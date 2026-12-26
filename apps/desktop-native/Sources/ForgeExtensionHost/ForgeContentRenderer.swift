@@ -7,6 +7,9 @@ public struct ForgeContentStyle: Sendable, Equatable {
   public let secondaryInk: Color
   public let tertiaryInk: Color
   public let accent: Color
+  public let positiveInk: Color
+  public let negativeInk: Color
+  public let isDark: Bool
   public let recessedSurface: Color
   public let hairline: Color
   public let bodyFontSize: CGFloat
@@ -18,6 +21,9 @@ public struct ForgeContentStyle: Sendable, Equatable {
     secondaryInk: Color = .secondary,
     tertiaryInk: Color = Color.secondary.opacity(0.72),
     accent: Color = .accentColor,
+    positiveInk: Color = .green,
+    negativeInk: Color = .red,
+    isDark: Bool = true,
     recessedSurface: Color = Color.primary.opacity(0.045),
     hairline: Color = Color.primary.opacity(0.10),
     bodyFontSize: CGFloat = 13,
@@ -28,6 +34,9 @@ public struct ForgeContentStyle: Sendable, Equatable {
     self.secondaryInk = secondaryInk
     self.tertiaryInk = tertiaryInk
     self.accent = accent
+    self.positiveInk = positiveInk
+    self.negativeInk = negativeInk
+    self.isDark = isDark
     self.recessedSurface = recessedSurface
     self.hairline = hairline
     self.bodyFontSize = bodyFontSize
@@ -37,6 +46,111 @@ public struct ForgeContentStyle: Sendable, Equatable {
 
   public static let `default` = ForgeContentStyle()
   public static let compact = ForgeContentStyle(bodyFontSize: 12, blockSpacing: 6, compact: true)
+}
+
+/// Shared inline unified-diff classifier and summarizer used by both
+/// message-stream diff cards (`ForgeContentRenderView`) and the inspector Changes workbench.
+public enum ForgeInlineDiffHelper {
+  public enum LineKind: Equatable, Sendable {
+    case added
+    case removed
+    case hunkHeader
+    case metaHeader
+    case context
+  }
+
+  public struct Summary: Equatable, Sendable {
+    public let additions: Int
+    public let deletions: Int
+    public let filePaths: [String]
+  }
+
+  public static func isDiffBlock(language: String?, code: String) -> Bool {
+    if let normalized = language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      !normalized.isEmpty
+    {
+      if normalized == "diff" || normalized == "patch" || normalized == "udiff" {
+        return true
+      }
+      return false
+    }
+    let lines = code.components(separatedBy: .newlines)
+    if lines.contains(where: { $0.hasPrefix("diff --git ") }) {
+      return true
+    }
+    var sawHunk = false
+    var sawChange = false
+    for line in lines {
+      if line.hasPrefix("@@ ") && line.contains(" @@") {
+        sawHunk = true
+      } else if (line.hasPrefix("+") && !line.hasPrefix("+++"))
+        || (line.hasPrefix("-") && !line.hasPrefix("---"))
+      {
+        sawChange = true
+      }
+      if sawHunk && sawChange { return true }
+    }
+    return false
+  }
+
+  public static func classifyLine(_ line: String) -> LineKind {
+    if line.hasPrefix("@@") {
+      return .hunkHeader
+    }
+    if line.hasPrefix("diff --git ")
+      || line.hasPrefix("index ")
+      || line.hasPrefix("+++ ")
+      || line.hasPrefix("--- ")
+      || line.hasPrefix("new file mode ")
+      || line.hasPrefix("deleted file mode ")
+      || line.hasPrefix("rename from ")
+      || line.hasPrefix("rename to ")
+      || line.hasPrefix("similarity index ")
+    {
+      return .metaHeader
+    }
+    if line.hasPrefix("+") {
+      return .added
+    }
+    if line.hasPrefix("-") {
+      return .removed
+    }
+    return .context
+  }
+
+  public static func summarize(_ code: String) -> Summary {
+    guard !code.isEmpty else { return Summary(additions: 0, deletions: 0, filePaths: []) }
+    let lines = code.components(separatedBy: .newlines)
+    var additions = 0
+    var deletions = 0
+    var paths: [String] = []
+    var seen: Set<String> = []
+    var pendingOldPath: String?
+
+    func appendUnique(_ path: String) {
+      let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, trimmed != "/dev/null", seen.insert(trimmed).inserted else { return }
+      paths.append(trimmed)
+    }
+
+    for line in lines {
+      if line.hasPrefix("--- a/") {
+        pendingOldPath = String(line.dropFirst("--- a/".count))
+      } else if line.hasPrefix("+++ b/") {
+        appendUnique(String(line.dropFirst("+++ b/".count)))
+        pendingOldPath = nil
+      } else if line == "+++ /dev/null", let old = pendingOldPath {
+        appendUnique(old)
+        pendingOldPath = nil
+      }
+      switch classifyLine(line) {
+      case .added: additions += 1
+      case .removed: deletions += 1
+      default: break
+      }
+    }
+    return Summary(additions: additions, deletions: deletions, filePaths: paths)
+  }
 }
 
 private final class ForgeContentBlocksBox: NSObject {
@@ -289,11 +403,39 @@ public struct ForgeContentRenderView: View, Equatable {
       )
     case .code(let language, let code):
       let codeKey = "\(blockIndex):\(code.hashValue)"
+      let isDiff = ForgeInlineDiffHelper.isDiffBlock(language: language, code: code)
+      let diffSummary = isDiff ? ForgeInlineDiffHelper.summarize(code) : nil
       VStack(alignment: .leading, spacing: 6) {
-        HStack {
-          Text(language?.isEmpty == false ? (language ?? "code") : "code")
+        HStack(spacing: 6) {
+          Text(
+            language?.isEmpty == false
+              ? (language ?? "code")
+              : (isDiff ? "diff" : "code")
+          )
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
             .foregroundStyle(style.tertiaryInk)
+          if let diffSummary {
+            if let firstPath = diffSummary.filePaths.first {
+              let label = diffSummary.filePaths.count > 1
+                ? "\((firstPath as NSString).lastPathComponent) +\(diffSummary.filePaths.count - 1)"
+                : firstPath
+              Text(label)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(style.secondaryInk)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            }
+            if diffSummary.additions > 0 {
+              Text("+\(diffSummary.additions)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(style.positiveInk)
+            }
+            if diffSummary.deletions > 0 {
+              Text("-\(diffSummary.deletions)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(style.negativeInk)
+            }
+          }
           Spacer()
           Button(copiedCodeKey == codeKey ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("extension.renderer.copyCode")) {
             NSPasteboard.general.clearContents()
@@ -308,12 +450,31 @@ public struct ForgeContentRenderView: View, Equatable {
           .font(.system(size: 10.5, weight: .medium))
           .foregroundStyle(style.secondaryInk)
         }
-        ScrollView(.horizontal, showsIndicators: false) {
-          Text(code)
-            .font(.system(size: 12, design: .monospaced))
-            .foregroundStyle(style.primaryInk)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if isDiff {
+          let lines = code.components(separatedBy: .newlines)
+          ScrollView(.horizontal, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+              ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                let kind = ForgeInlineDiffHelper.classifyLine(line)
+                Text(line.isEmpty ? " " : line)
+                  .font(.system(size: style.compact ? 11 : 11.5, design: .monospaced))
+                  .foregroundStyle(diffForeground(for: kind))
+                  .textSelection(.enabled)
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 1)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .background(diffBackground(for: kind))
+              }
+            }
+          }
+        } else {
+          ScrollView(.horizontal, showsIndicators: false) {
+            Text(code)
+              .font(.system(size: 12, design: .monospaced))
+              .foregroundStyle(style.primaryInk)
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
         }
       }
       .padding(10)
@@ -321,6 +482,25 @@ public struct ForgeContentRenderView: View, Equatable {
         style.recessedSurface,
         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
       )
+    }
+  }
+
+  private func diffForeground(for kind: ForgeInlineDiffHelper.LineKind) -> Color {
+    switch kind {
+    case .added: return style.positiveInk
+    case .removed: return style.negativeInk
+    case .hunkHeader: return style.accent
+    case .metaHeader: return style.tertiaryInk
+    case .context: return style.secondaryInk
+    }
+  }
+
+  private func diffBackground(for kind: ForgeInlineDiffHelper.LineKind) -> Color {
+    switch kind {
+    case .added: return style.positiveInk.opacity(style.isDark ? 0.14 : 0.08)
+    case .removed: return style.negativeInk.opacity(style.isDark ? 0.14 : 0.08)
+    case .hunkHeader: return style.accent.opacity(style.isDark ? 0.12 : 0.06)
+    case .metaHeader, .context: return .clear
     }
   }
 
