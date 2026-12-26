@@ -160,6 +160,12 @@ BANNED_PHRASES = [
     "私信我领",
     "记得点赞关注",
     "关注不迷路",
+    "评论区聊聊",
+    "#独立开发",
+    "#iOSDev",
+    "#indiedev",
+    "练习链路",
+    "学习流",
 ]
 
 READY_LOGIN_STATES = {"attached_ready", "authenticated", "logged_in", "vault_and_api_ready"}
