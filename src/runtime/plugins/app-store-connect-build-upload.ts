@@ -46,7 +46,11 @@ type Read = (
   path: string,
   query?: Record<string, string | number>,
 ) => Promise<{ data?: Row | Row[]; included?: Row[]; links?: { next?: string } }>;
-type Run = (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr: string }>;
+type Run = (
+  file: string,
+  args: string[],
+  options?: { env?: NodeJS.ProcessEnv },
+) => Promise<{ stdout: string; stderr: string }>;
 const runLocal: Run = async (file, args, options) =>
   promisify(execFile)(file, args, {
     timeout: 540_000,
@@ -95,8 +99,7 @@ export async function uploadSignedArchive(input: {
   const buildNumber = required(args, 'build_number', /^\d+(?:\.\d+){0,2}$/);
   const archivePath = required(args, 'archive_path', /^[^\0\r\n]{1,4096}$/);
   const ext = extname(archivePath);
-  if (ext !== '.xcarchive' && ext !== '.pkg')
-    reject('Use a .xcarchive or .pkg path inside an authorized checkout.');
+  if (ext !== '.xcarchive' && ext !== '.pkg') reject('Use a .xcarchive or .pkg path inside an authorized checkout.');
   const isPkg = ext === '.pkg';
   const expectedPlatform = isPkg ? 'MAC_OS' : 'IOS';
   const roots: string[] = [];
@@ -246,7 +249,17 @@ export async function uploadSignedArchive(input: {
       try {
         await run(
           '/usr/bin/xcrun',
-          ['altool', '--upload-package', artifact, '--type', 'macos', '--api-key', credentials.keyId, '--api-issuer', credentials.issuerId],
+          [
+            'altool',
+            '--upload-package',
+            artifact,
+            '--type',
+            'macos',
+            '--api-key',
+            credentials.keyId,
+            '--api-issuer',
+            credentials.issuerId,
+          ],
           { env: { API_PRIVATE_KEYS_DIR: temp } },
         );
       } catch {
