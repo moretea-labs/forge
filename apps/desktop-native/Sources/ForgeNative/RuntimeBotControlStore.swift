@@ -374,7 +374,13 @@ final class RuntimeBotControlStore: ObservableObject {
   @Published private(set) var groups: [RuntimeAssistantGroup] = []
   @Published private(set) var workflowMemories: [RuntimeBotWorkflowMemoryItem] = []
   @Published private(set) var recalledWorkflowMemories: [RuntimeBotWorkflowMemoryItem] = []
+  struct ActiveWorkflowMemoryAction: Equatable {
+    let memoryId: String
+    let mode: RuntimeBotWorkflowReplayAction.Mode
+  }
+
   @Published private(set) var isLoadingWorkflowMemories = false
+  @Published private(set) var activeWorkflowMemoryAction: ActiveWorkflowMemoryAction?
   @Published private(set) var lastReusedWorkflowLabel: String?
   @Published private(set) var isLoading = false
   @Published private(set) var isMutating = false
@@ -681,12 +687,19 @@ final class RuntimeBotControlStore: ObservableObject {
   }
 
   @discardableResult
-  func executeWorkflowMemoryActionAsync(_ action: RuntimeBotWorkflowReplayAction) async -> Bool {
+  func executeWorkflowMemoryActionAsync(
+    _ action: RuntimeBotWorkflowReplayAction,
+    memoryId: String? = nil
+  ) async -> Bool {
     isMutating = true
+    activeWorkflowMemoryAction = memoryId.map { ActiveWorkflowMemoryAction(memoryId: $0, mode: action.mode) }
     errorMessage = nil
     errorDiagnostic = nil
     lastReusedWorkflowLabel = nil
-    defer { isMutating = false }
+    defer {
+      isMutating = false
+      activeWorkflowMemoryAction = nil
+    }
     do {
       let response = try await transport(action.action, action.rpcArguments)
       if let recalled = RuntimeBotWorkflowMemoryIO.parseRecalledMemoriesIfPresent(fromResponse: response) {
@@ -704,10 +717,17 @@ final class RuntimeBotControlStore: ObservableObject {
     }
   }
 
-  func executeWorkflowMemoryAction(_ action: RuntimeBotWorkflowReplayAction) {
+  func executeWorkflowMemoryAction(
+    _ action: RuntimeBotWorkflowReplayAction,
+    memoryId: String? = nil
+  ) {
     Task { [weak self] in
-      _ = await self?.executeWorkflowMemoryActionAsync(action)
+      _ = await self?.executeWorkflowMemoryActionAsync(action, memoryId: memoryId)
     }
+  }
+
+  func dismissLastReusedWorkflowBanner() {
+    lastReusedWorkflowLabel = nil
   }
 
   private func performRpcMutation(action: String, arguments: [String: Any]) async -> Bool {

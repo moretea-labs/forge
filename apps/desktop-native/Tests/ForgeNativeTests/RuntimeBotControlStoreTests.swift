@@ -535,4 +535,79 @@ final class RuntimeBotControlStoreTests: XCTestCase {
     XCTAssertEqual(store.recalledWorkflowMemories.map(\.id), ["wfmem-recalled-2"])
     XCTAssertEqual(state.directiveRunIds.last, "botrun-next")
   }
+
+  @MainActor
+  func testWorkflowMemoryActionTracksActiveActionAndDismissesBanner() async throws {
+    let gate = AsyncGate()
+    let tempDir = try makeTempProfilesURL().deletingLastPathComponent()
+    let store = RuntimeBotControlStore(
+      profilesURL: tempDir.appendingPathComponent("profiles.json"),
+      workflowMemoriesURL: tempDir.appendingPathComponent("workflow-memories.json")
+    ) { action, _ in
+      if action == "session_open" {
+        await gate.wait()
+        return ["run": ["runId": "botrun-active"], "recalledWorkflowMemories": []]
+      }
+      return [:]
+    }
+
+    let refineAction = RuntimeBotWorkflowReplayAction(
+      capabilityId: "bot.control",
+      action: "session_open",
+      mode: .refine,
+      label: "Refine build-loop",
+      botId: "product-builder",
+      repoId: "repo_123",
+      allowedPaths: [],
+      newRun: true
+    )
+
+    let task = Task {
+      await store.executeWorkflowMemoryActionAsync(refineAction, memoryId: "wfmem-1")
+    }
+    try await Task.sleep(nanoseconds: 30_000_000)
+
+    let inFlightAction = store.activeWorkflowMemoryAction
+    let inFlightMutating = store.isMutating
+    XCTAssertEqual(
+      inFlightAction,
+      RuntimeBotControlStore.ActiveWorkflowMemoryAction(memoryId: "wfmem-1", mode: .refine)
+    )
+    XCTAssertTrue(inFlightMutating)
+
+    await gate.open()
+    let ok = await task.value
+    XCTAssertTrue(ok)
+    let afterAction = store.activeWorkflowMemoryAction
+    let afterMutating = store.isMutating
+    let afterLabel = store.lastReusedWorkflowLabel
+    XCTAssertNil(afterAction)
+    XCTAssertFalse(afterMutating)
+    XCTAssertEqual(afterLabel, "Refine build-loop")
+
+    store.dismissLastReusedWorkflowBanner()
+    let dismissedLabel = store.lastReusedWorkflowLabel
+    XCTAssertNil(dismissedLabel)
+  }
+}
+
+private actor AsyncGate {
+  private var isOpen = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    if isOpen { return }
+    await withCheckedContinuation { continuation in
+      waiters.append(continuation)
+    }
+  }
+
+  func open() {
+    isOpen = true
+    let pending = waiters
+    waiters.removeAll()
+    for waiter in pending {
+      waiter.resume()
+    }
+  }
 }

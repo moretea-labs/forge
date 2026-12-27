@@ -77,6 +77,19 @@ struct RuntimeWorkflowMemoriesSection: View {
           Text(L10n.t("settings.workflowMemories.launched", reused))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          Button {
+            store.dismissLastReusedWorkflowBanner()
+          } label: {
+            ForgeIcon(systemName: "xmark", size: 9.5)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 18, height: 18)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t("designSystem.card.dismissNotice"))
+          .accessibilityIdentifier("settings.bot.workflowMemories.launched.dismiss")
         }
         .padding(.leading, 18)
       }
@@ -138,6 +151,8 @@ struct RuntimeWorkflowMemoriesSection: View {
     showDivider: Bool
   ) -> some View {
     let memory = item.memory
+    let isReplaying = store.activeWorkflowMemoryAction == .init(memoryId: memory.memoryId, mode: .replay)
+    let isRefining = store.activeWorkflowMemoryAction == .init(memoryId: memory.memoryId, mode: .refine)
     return ForgeListRow(showDivider: showDivider) {
       HStack(alignment: .top, spacing: 10) {
         VStack(alignment: .leading, spacing: 4) {
@@ -190,10 +205,16 @@ struct RuntimeWorkflowMemoriesSection: View {
 
         HStack(spacing: 6) {
           Button {
-            store.executeWorkflowMemoryAction(item.replayAction)
+            store.executeWorkflowMemoryAction(item.replayAction, memoryId: memory.memoryId)
           } label: {
             HStack(spacing: 4) {
-              ForgeIcon(systemName: "play.fill", size: 9.5)
+              if isReplaying {
+                ProgressView()
+                  .controlSize(.mini)
+                  .frame(width: 10, height: 10)
+              } else {
+                ForgeIcon(systemName: "play.fill", size: 9.5)
+              }
               Text(L10n.t("settings.workflowMemories.replay"))
                 .font(.system(size: 11.5, weight: .medium))
             }
@@ -204,10 +225,16 @@ struct RuntimeWorkflowMemoriesSection: View {
           .accessibilityIdentifier("settings.bot.workflowMemories.replay.\(memory.memoryId)")
 
           Button {
-            store.executeWorkflowMemoryAction(item.refineAction)
+            store.executeWorkflowMemoryAction(item.refineAction, memoryId: memory.memoryId)
           } label: {
             HStack(spacing: 4) {
-              ForgeIcon(systemName: "arrow.triangle.branch", size: 10)
+              if isRefining {
+                ProgressView()
+                  .controlSize(.mini)
+                  .frame(width: 10, height: 10)
+              } else {
+                ForgeIcon(systemName: "arrow.triangle.branch", size: 10)
+              }
               Text(L10n.t("settings.workflowMemories.refine"))
                 .font(.system(size: 11.5, weight: .medium))
             }
