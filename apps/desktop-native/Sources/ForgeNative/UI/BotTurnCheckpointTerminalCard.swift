@@ -21,7 +21,12 @@ struct BotTurnCheckpointTerminalCard: View {
   @State private var rewinding = false
   @State private var rewindFeedback: String?
   @State private var rewindFeedbackIsError = false
+  @State private var showAllRestorablePaths = false
+  @State private var showAllUntrackedPaths = false
   @Environment(\.forgeTheme) private var theme
+
+  private static let collapsedRestorablePathLimit = 4
+  private static let collapsedUntrackedPathLimit = 3
 
   private var commandSummaries: [TurnCommandOutputSummary] {
     TurnCheckpointSnapshot.commandOutputSummaries(from: message.activityEvents ?? [])
@@ -335,6 +340,8 @@ struct BotTurnCheckpointTerminalCard: View {
       revertCode = plan.hasCodeToRevert
       restoreBrowser = plan.browserRestoreURL != nil
       rewindConversation = !plan.hasCodeToRevert && plan.browserRestoreURL == nil
+      showAllRestorablePaths = false
+      showAllUntrackedPaths = false
       showRewindSheet = true
     }
   }
@@ -355,14 +362,28 @@ struct BotTurnCheckpointTerminalCard: View {
       if let plan {
         VStack(alignment: .leading, spacing: 10) {
           if plan.hasCodeToRevert {
-            Toggle(isOn: $revertCode) {
-              VStack(alignment: .leading, spacing: 2) {
+            let visibleRestorablePaths =
+              showAllRestorablePaths
+              ? plan.restorableCodePaths
+              : Array(plan.restorableCodePaths.prefix(Self.collapsedRestorablePathLimit))
+            VStack(alignment: .leading, spacing: 3) {
+              Toggle(isOn: $revertCode) {
                 Text(L10n.t("turnCheckpoint.optionRevertCode", "\(plan.restorableCodePaths.count)"))
                   .font(.system(size: 12.5, weight: .medium))
-                Text(plan.restorableCodePaths.prefix(4).joined(separator: ", "))
-                  .font(.system(size: 10.5, design: .monospaced))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                  .lineLimit(2)
+              }
+              Text(visibleRestorablePaths.joined(separator: ", "))
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .lineLimit(showAllRestorablePaths ? nil : 2)
+                .padding(.leading, 22)
+              if plan.restorableCodePaths.count > Self.collapsedRestorablePathLimit {
+                pathExpandToggle(
+                  isExpanded: showAllRestorablePaths,
+                  totalCount: plan.restorableCodePaths.count
+                ) {
+                  showAllRestorablePaths.toggle()
+                }
+                .padding(.leading, 22)
               }
             }
           } else if plan.headMismatch {
@@ -376,15 +397,29 @@ struct BotTurnCheckpointTerminalCard: View {
           }
 
           if !plan.untrackedTouchedPaths.isEmpty {
-            Text(
-              L10n.t(
-                "turnCheckpoint.untrackedKeptNotice",
-                "\(plan.untrackedTouchedPaths.count)",
-                plan.untrackedTouchedPaths.prefix(3).joined(separator: ", ")
+            let visibleUntrackedPaths =
+              showAllUntrackedPaths
+              ? plan.untrackedTouchedPaths
+              : Array(plan.untrackedTouchedPaths.prefix(Self.collapsedUntrackedPathLimit))
+            VStack(alignment: .leading, spacing: 3) {
+              Text(
+                L10n.t(
+                  "turnCheckpoint.untrackedKeptNotice",
+                  "\(plan.untrackedTouchedPaths.count)",
+                  visibleUntrackedPaths.joined(separator: ", ")
+                )
               )
-            )
-            .font(.system(size: 11))
-            .foregroundStyle(theme.ink.secondary.color)
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.secondary.color)
+              if plan.untrackedTouchedPaths.count > Self.collapsedUntrackedPathLimit {
+                pathExpandToggle(
+                  isExpanded: showAllUntrackedPaths,
+                  totalCount: plan.untrackedTouchedPaths.count
+                ) {
+                  showAllUntrackedPaths.toggle()
+                }
+              }
+            }
           }
 
           if let url = plan.browserRestoreURL {
@@ -426,6 +461,26 @@ struct BotTurnCheckpointTerminalCard: View {
     .padding(18)
     .frame(width: 420)
     .background(theme.surfaces.canvasOpaque.color)
+  }
+
+  private func pathExpandToggle(
+    isExpanded: Bool,
+    totalCount: Int,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Text(
+          isExpanded
+            ? L10n.t("botInspectorCapabilities.showLess")
+            : L10n.t("botInspectorCapabilities.showAll", "\(totalCount)")
+        )
+        .font(.system(size: 11, weight: .medium))
+        ForgeIcon(systemName: isExpanded ? "chevron.up" : "chevron.down", size: 9.5)
+      }
+      .foregroundStyle(theme.semantic.accent.color)
+    }
+    .buttonStyle(.plain)
   }
 
   private func executeRewind() {

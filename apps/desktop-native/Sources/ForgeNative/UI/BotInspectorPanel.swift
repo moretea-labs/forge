@@ -23,6 +23,7 @@ struct BotInspectorPanel: View {
   @State private var revertingAll = false
   @State private var expandedEventOutputIds: Set<String> = []
   @State private var showAllKnowledgeItems = false
+  @State private var showAllAutopilotItems = false
 
   init(
     model: NativeWorkspace,
@@ -395,16 +396,12 @@ struct BotInspectorPanel: View {
           }
         }
         if !activeAutopilotItems.isEmpty {
-          Rectangle()
-            .fill(theme.strokes.hairline.color)
-            .frame(width: 1, height: 10)
-          ForEach(activeAutopilotItems.prefix(4)) { item in
-            progressTreeNode(
-              title: item.title,
-              subtitle: item.blocker ?? item.stageSummary,
-              tone: item.blocker != nil ? .caution : .positive
-            )
+          Rectangle().fill(theme.strokes.hairline.color).frame(width: 1, height: 10)
+          let visibleAutopilot = showAllAutopilotItems ? activeAutopilotItems : Array(activeAutopilotItems.prefix(4))
+          ForEach(visibleAutopilot) { item in
+            progressTreeNode(title: item.title, subtitle: item.blocker ?? item.stageSummary, tone: item.blocker != nil ? .caution : .positive)
           }
+          if activeAutopilotItems.count > 4 { expandToggle($showAllAutopilotItems, count: activeAutopilotItems.count) }
         }
       }
       .padding(10)
@@ -730,27 +727,20 @@ struct BotInspectorPanel: View {
           }
         }
       }
-      if items.count > 12 {
-        HStack {
-          Button {
-            showAllKnowledgeItems.toggle()
-          } label: {
-            HStack(spacing: 4) {
-              Text(
-                showAllKnowledgeItems
-                  ? L10n.t("botInspectorCapabilities.showLess")
-                  : L10n.t("botInspectorCapabilities.showAll", "\(items.count)")
-              )
-              .font(.system(size: 11, weight: .medium))
-              ForgeIcon(systemName: showAllKnowledgeItems ? "chevron.up" : "chevron.down", size: 9.5)
-            }
-            .foregroundStyle(theme.semantic.accent.color)
-          }
-          .buttonStyle(.plain)
-          Spacer()
-        }
-        .padding(.top, -4)
-      }
+      if items.count > 12 { expandToggle($showAllKnowledgeItems, count: items.count).padding(.top, -4) }
+    }
+  }
+
+  private func expandToggle(_ expanded: Binding<Bool>, count: Int) -> some View {
+    HStack {
+      Button { expanded.wrappedValue.toggle() } label: {
+        HStack(spacing: 4) {
+          Text(expanded.wrappedValue ? L10n.t("botInspectorCapabilities.showLess") : L10n.t("botInspectorCapabilities.showAll", "\(count)"))
+            .font(.system(size: 11, weight: .medium))
+          ForgeIcon(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down", size: 9.5)
+        }.foregroundStyle(theme.semantic.accent.color)
+      }.buttonStyle(.plain)
+      Spacer()
     }
   }
 

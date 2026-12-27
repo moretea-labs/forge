@@ -13,7 +13,11 @@ struct WorkflowCanvasScheduleStrip: View {
 
   @State private var busyScheduleId: String?
   @State private var feedback: (text: String, isError: Bool)?
+  @State private var showAllLinkedSchedules = false
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private static let collapsedLinkedScheduleLimit = 3
 
   static func linkedSchedules(
     for workflow: WorkflowCatalogItem,
@@ -53,12 +57,38 @@ struct WorkflowCanvasScheduleStrip: View {
             .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           ForgeMetaBadge(text: "\(linked.count)", tone: .accent)
+          let visibleLinked =
+            showAllLinkedSchedules
+            ? linked
+            : Array(linked.prefix(Self.collapsedLinkedScheduleLimit))
           ForgeScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-              ForEach(linked.prefix(3)) { item in
+              ForEach(visibleLinked) { item in
                 scheduleChip(item)
               }
             }
+          }
+          if linked.count > Self.collapsedLinkedScheduleLimit {
+            Button {
+              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                showAllLinkedSchedules.toggle()
+              }
+            } label: {
+              HStack(spacing: 3) {
+                Text(
+                  showAllLinkedSchedules
+                    ? L10n.t("botInspectorCapabilities.showLess")
+                    : L10n.t("botInspectorCapabilities.showAll", "\(linked.count)")
+                )
+                .font(.system(size: 11, weight: .medium))
+                ForgeIcon(
+                  systemName: showAllLinkedSchedules ? "chevron.up" : "chevron.down",
+                  size: 9
+                )
+              }
+              .foregroundStyle(theme.semantic.accent.color)
+            }
+            .buttonStyle(.plain)
           }
         }
 
@@ -91,6 +121,9 @@ struct WorkflowCanvasScheduleStrip: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .background(theme.surfaces.canvasOpaque.color.opacity(0.92))
+    .onChange(of: workflow.workflowId) { _ in
+      showAllLinkedSchedules = false
+    }
   }
 
   private func scheduleChip(_ item: ProjectScheduleDetail) -> some View {
