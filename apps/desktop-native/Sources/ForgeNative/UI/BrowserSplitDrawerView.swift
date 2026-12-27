@@ -112,7 +112,11 @@ struct BrowserSplitDrawerView: View {
                 onTakeOver: {
                   errorNotice = nil
                   infoNotice = nil
-                  _ = try? store.setControlState(tabId: active.id, state: .idle)
+                  do {
+                    _ = try store.setControlState(tabId: active.id, state: .idle)
+                  } catch {
+                    errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                  }
                 },
                 onHandBack: {
                   errorNotice = nil
@@ -328,7 +332,11 @@ struct BrowserSplitDrawerView: View {
         Button(L10n.t("browser.splitDrawer.takeOver")) {
           errorNotice = nil
           infoNotice = nil
-          _ = try? store.setControlState(tabId: tab.id, state: .idle)
+          do {
+            _ = try store.setControlState(tabId: tab.id, state: .idle)
+          } catch {
+            errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          }
         }
         .buttonStyle(.plain)
         .font(.system(size: 11, weight: .medium))
@@ -373,6 +381,7 @@ struct BrowserSplitDrawerView: View {
 
   private func openNewTab() {
     errorNotice = nil
+    infoNotice = nil
     do {
       _ = try store.openTab(urlString: "about:blank", background: false)
       store.addressInput = ""
@@ -384,6 +393,7 @@ struct BrowserSplitDrawerView: View {
 
   private func navigateFromOmnibox() {
     errorNotice = nil
+    infoNotice = nil
     let raw = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !raw.isEmpty else { return }
     guard let resolved = ForgeBrowserURLPolicy.resolveOmniboxInput(raw) else {
@@ -414,6 +424,7 @@ struct BrowserSplitDrawerView: View {
     guard let tabId = store.activeTab?.id, let onContinueInBot else { return }
     sendingToBot = true
     errorNotice = nil
+    infoNotice = nil
     Task {
       defer { sendingToBot = false }
       do {
