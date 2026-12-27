@@ -2,6 +2,7 @@ import { RELEASE_MANAGER, releaseAllows, releaseScope } from './release';
 import {
   assertValidBotId,
   assertValidRunId,
+  deleteBotProfile,
   getBotProfile,
   getBotRepoPolicy,
   listBotProfiles,
@@ -103,6 +104,7 @@ export function spawnSpecialist(
   const now = input.now ?? new Date();
   let specialist = getBotProfile(controllerHome, specialistId);
   let reusedSpecialist = false;
+  let createdNewSpecialist = false;
   const effectiveRepoId = input.repoId?.trim() || specialist?.defaultRepoId || parent.defaultRepoId;
   const effectiveCadence = input.cadencePolicy ?? specialist?.cadencePolicy;
   const existingRun = input.runId ? readBotSessionRun(controllerHome, assertValidRunId(input.runId)) : null;
@@ -137,6 +139,7 @@ export function spawnSpecialist(
     reusedSpecialist = true;
   } else {
     const name = input.name?.trim() || specialist?.name || specialistId;
+    createdNewSpecialist = !specialist;
     specialist = upsertBotProfile(
       controllerHome,
       {
@@ -156,18 +159,30 @@ export function spawnSpecialist(
     );
   }
 
-  const opened = openBotSession(controllerHome, {
-    botId: specialist.botId,
-    runId: input.runId,
-    parentRunId: input.parentRunId,
-    repoId: effectiveRepoId,
-    requirementId,
-    allowedPaths: input.allowedPaths,
-    newRun: !input.runId,
-    forceTakeover: input.forceTakeover,
-    staleAfterMinutes: input.staleAfterMinutes,
-    now,
-  });
+  let opened: ReturnType<typeof openBotSession>;
+  try {
+    opened = openBotSession(controllerHome, {
+      botId: specialist.botId,
+      runId: input.runId,
+      parentRunId: input.parentRunId,
+      repoId: effectiveRepoId,
+      requirementId,
+      allowedPaths: input.allowedPaths,
+      newRun: !input.runId,
+      forceTakeover: input.forceTakeover,
+      staleAfterMinutes: input.staleAfterMinutes,
+      now,
+    });
+  } catch (err) {
+    if (createdNewSpecialist) {
+      try {
+        deleteBotProfile(controllerHome, specialist.botId, now);
+      } catch {
+        // Preserve the original session-open error.
+      }
+    }
+    throw err;
+  }
 
   const run = opened.run;
   const artifacts = normalizeArtifacts(input.artifacts);

@@ -8,6 +8,7 @@ import {
   BOT_SCHEMA_VERSION,
   completeBotSessionRun,
   evaluateBotWriteGuard,
+  getBotProfile,
   readBotSessionRun,
   writeBotSessionRun,
 } from '../../src/runtime/bots';
@@ -897,5 +898,62 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect(JSON.stringify(wrapConflict)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
     expect(readBotSessionRun(h, 'run-wrap-a')?.activePhaseId).toBe('review');
     expect(readBotSessionRun(h, 'run-wrap-b')?.activeRequirementId).toBe('REQ-WRAP-EXCL');
+  });
+
+  test('spawnSpecialist rolls back newly created specialist profile when openBotSession fails', async () => {
+    const h = tempHome();
+    const repoId = 'repo_spawn_rollback';
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'rb-parent',
+      arguments: {
+        bot_id: 'rb-parent-assistant',
+        name: 'Parent Assistant',
+        tier: 'assistant',
+        default_repo_id: repoId,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'rb-other',
+      arguments: {
+        bot_id: 'rb-other-bot',
+        name: 'Other Bot',
+        tier: 'assistant',
+        default_repo_id: repoId,
+      },
+    });
+    const openedOther = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'rb-open-other',
+      arguments: {
+        bot_id: 'rb-other-bot',
+        run_id: 'run-owned-by-other',
+        repo_id: repoId,
+        requirement_id: 'REQ-RB-OTHER',
+        new_run: true,
+      },
+    });
+    expect(openedOther?.isError).not.toBe(true);
+
+    const failedSpawn = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'spawn_specialist',
+      request_id: 'rb-spawn-fail',
+      arguments: {
+        parent_bot_id: 'rb-parent-assistant',
+        specialist_id: 'orphan-specialist',
+        run_id: 'run-owned-by-other',
+        repo_id: repoId,
+        requirement_id: 'REQ-RB-NEW',
+      },
+    });
+    expect(failedSpawn?.isError).toBe(true);
+    expect(JSON.stringify(failedSpawn)).toContain('BOT_RUN_OWNER_MISMATCH');
+    expect(getBotProfile(h, 'orphan-specialist')).toBeNull();
   });
 });
