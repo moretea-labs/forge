@@ -20,6 +20,7 @@ struct SettingsRuntimeSection: View {
   @State private var cleanupBytes: Int64 = 0
   @State private var cleanupCandidates:
     [(id: String, title: String, kind: String, reason: String, safe: Bool)] = []
+  @State private var showAllCleanupCandidates = false
   @State private var cleanupNotice: String?
   @State private var diagnosing = false
   @State private var historyCleanupShown = false
@@ -225,10 +226,12 @@ struct SettingsRuntimeSection: View {
       }
 
       if !cleanupCandidates.isEmpty {
+        let visibleCandidates =
+          showAllCleanupCandidates ? cleanupCandidates : Array(cleanupCandidates.prefix(15))
         ForgeListContainer {
-          ForEach(Array(cleanupCandidates.prefix(15).enumerated()), id: \.element.id) { idx, item in
+          ForEach(Array(visibleCandidates.enumerated()), id: \.element.id) { idx, item in
             ForgeListRow(
-              showDivider: idx < min(cleanupCandidates.count, 15) - 1, verticalPadding: 7
+              showDivider: idx < visibleCandidates.count - 1, verticalPadding: 7
             ) {
               HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -253,6 +256,27 @@ struct SettingsRuntimeSection: View {
             }
           }
         }
+        if cleanupCandidates.count > 15 {
+          HStack {
+            Button {
+              showAllCleanupCandidates.toggle()
+            } label: {
+              HStack(spacing: 4) {
+                Text(
+                  showAllCleanupCandidates
+                    ? L10n.t("botInspectorCapabilities.showLess")
+                    : L10n.t("botInspectorCapabilities.showAll", "\(cleanupCandidates.count)")
+                )
+                .font(.system(size: 11, weight: .medium))
+                ForgeIcon(systemName: showAllCleanupCandidates ? "chevron.up" : "chevron.down", size: 9.5)
+              }
+              .foregroundStyle(theme.semantic.accent.color)
+            }
+            .buttonStyle(.plain)
+            Spacer()
+          }
+          .padding(.top, -4)
+        }
       }
     }
   }
@@ -262,6 +286,7 @@ struct SettingsRuntimeSection: View {
     cleanupLoading = true
     cleanupError = nil
     cleanupNotice = nil
+    showAllCleanupCandidates = false
     defer { cleanupLoading = false }
     do {
       let raw = try await ForgeBridge.request(
