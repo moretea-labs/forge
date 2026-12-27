@@ -359,11 +359,21 @@ final class ForgeClientSettingsRpcController {
       do {
         try await updateAccessMode(access.repoId, access.mode)
       } catch {
-        if let isolation = validatedIsolation,
-          let prev = previousIsolationPolicy,
-          prev != isolation.policy
-        {
-          try? await updateIsolationPolicy(isolation.repoId, isolation.checkoutId, prev)
+        if let isolation = validatedIsolation {
+          guard let prev = previousIsolationPolicy else {
+            throw ForgeBrowserError.unsupportedAction(
+              "\(error.localizedDescription) (isolationPolicy could not be rolled back because previous policy was unavailable)"
+            )
+          }
+          if prev != isolation.policy {
+            do {
+              try await updateIsolationPolicy(isolation.repoId, isolation.checkoutId, prev)
+            } catch let rollbackError {
+              throw ForgeBrowserError.unsupportedAction(
+                "\(error.localizedDescription) (isolationPolicy rollback failed: \(rollbackError.localizedDescription))"
+              )
+            }
+          }
         }
         throw error
       }
@@ -477,6 +487,21 @@ final class ForgeClientSettingsRpcController {
   }
 
   private func applyNavigation(_ params: [String: Any]) -> [String: Any] {
+    let targetCount =
+      (params["settingsTab"] != nil ? 1 : 0)
+      + (params["destination"] != nil ? 1 : 0)
+      + (params["browserAction"] != nil ? 1 : 0)
+    if targetCount > 1 {
+      return ["ok": false, "error": "AMBIGUOUS_NAVIGATION_TARGET"]
+    }
+    if params["url"] != nil {
+      let action = (params["browserAction"] as? String)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      if action != "open" {
+        return ["ok": false, "error": "UNEXPECTED_URL_PARAMETER"]
+      }
+    }
     if let rawSettingsTabObj = params["settingsTab"] {
       guard let rawSettingsTab = rawSettingsTabObj as? String else {
         return ["ok": false, "error": "INVALID_SETTINGS_TAB"]
@@ -537,10 +562,10 @@ final class ForgeClientSettingsRpcController {
   }
 
   private func applyOpenInlineCard(_ params: [String: Any]) -> [String: Any] {
-    guard let ws = workspace else {
-      return ["ok": false, "error": "WORKSPACE_UNAVAILABLE"]
+    guard let rawKindUnwrapped = try? Self.optionalStringParam(params, key: "kind") else {
+      return ["ok": false, "error": "INVALID_INLINE_CARD_KIND"]
     }
-    let rawKind = (params["kind"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let rawKind = rawKindUnwrapped.trimmingCharacters(in: .whitespacesAndNewlines)
     let kind: BotInlineCardKind?
     if let exact = BotInlineCardKind(rawValue: rawKind) {
       kind = exact
@@ -571,12 +596,33 @@ final class ForgeClientSettingsRpcController {
     guard let resolvedKind = kind else {
       return ["ok": false, "error": "INVALID_INLINE_CARD_KIND"]
     }
+    let validatedAutoExpand: Bool?
+    do {
+      validatedAutoExpand = try Self.optionalBoolParam(params, key: "autoExpandForm")
+    } catch {
+      return ["ok": false, "error": "INVALID_AUTO_EXPAND_FORM"]
+    }
+    let origin: String?
+    do {
+      origin = try Self.optionalStringParam(params, key: "origin")?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    } catch {
+      return ["ok": false, "error": "INVALID_ORIGIN"]
+    }
+    let account: String?
+    do {
+      account = try Self.optionalStringParam(params, key: "account")?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    } catch {
+      return ["ok": false, "error": "INVALID_ACCOUNT"]
+    }
+    guard let ws = workspace else {
+      return ["ok": false, "error": "WORKSPACE_UNAVAILABLE"]
+    }
     guard let threadId = ws.ensureActiveThreadForBotInlineCard() else {
       return ["ok": false, "error": "NO_ACTIVE_THREAD"]
     }
-    let autoExpand = params["autoExpandForm"] as? Bool ?? (resolvedKind == .credentialVault)
-    let origin = (params["origin"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let account = (params["account"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let autoExpand = validatedAutoExpand ?? (resolvedKind == .credentialVault)
     let afterMessageId = ws.thread?.messages.last?.id
     let card = BotStreamStore.shared.appendLocalCard(
       threadId: threadId,

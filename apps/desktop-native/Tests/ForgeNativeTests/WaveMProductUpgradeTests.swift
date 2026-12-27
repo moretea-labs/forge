@@ -328,6 +328,139 @@ final class WaveMProductUpgradeTests: XCTestCase {
     XCTAssertEqual(isolationCalls[1].policy, "current")
   }
 
+  @MainActor
+  func testNavigationAmbiguityUnexpectedUrlAndInlineCardStrictTypes() async throws {
+    let appearanceStore = ForgeAppearanceStore()
+    let controller = ForgeClientSettingsRpcController(
+      workspace: nil,
+      appearanceStore: appearanceStore
+    )
+
+    let ambiguous1 = try await controller.handle(
+      method: "settings.navigate",
+      params: ["settingsTab": "appearance", "destination": "knowledge"]
+    ) as? [String: Any]
+    XCTAssertEqual(ambiguous1?["ok"] as? Bool, false)
+    XCTAssertEqual(ambiguous1?["error"] as? String, "AMBIGUOUS_NAVIGATION_TARGET")
+
+    let ambiguous2 = try await controller.handle(
+      method: "settings.navigate",
+      params: ["destination": "knowledge", "browserAction": "close"]
+    ) as? [String: Any]
+    XCTAssertEqual(ambiguous2?["ok"] as? Bool, false)
+    XCTAssertEqual(ambiguous2?["error"] as? String, "AMBIGUOUS_NAVIGATION_TARGET")
+
+    let strayUrlOnClose = try await controller.handle(
+      method: "settings.navigate",
+      params: ["browserAction": "close", "url": "https://example.com"]
+    ) as? [String: Any]
+    XCTAssertEqual(strayUrlOnClose?["ok"] as? Bool, false)
+    XCTAssertEqual(strayUrlOnClose?["error"] as? String, "UNEXPECTED_URL_PARAMETER")
+
+    let strayUrlOnDest = try await controller.handle(
+      method: "settings.navigate",
+      params: ["destination": "knowledge", "url": "https://example.com"]
+    ) as? [String: Any]
+    XCTAssertEqual(strayUrlOnDest?["ok"] as? Bool, false)
+    XCTAssertEqual(strayUrlOnDest?["error"] as? String, "UNEXPECTED_URL_PARAMETER")
+
+    let badKind = try await controller.handle(
+      method: "bot.open_inline_card",
+      params: ["kind": 123]
+    ) as? [String: Any]
+    XCTAssertEqual(badKind?["ok"] as? Bool, false)
+    XCTAssertEqual(badKind?["error"] as? String, "INVALID_INLINE_CARD_KIND")
+
+    let badAutoExpandStr = try await controller.handle(
+      method: "bot.open_inline_card",
+      params: ["kind": "credentialVault", "autoExpandForm": "yes"]
+    ) as? [String: Any]
+    XCTAssertEqual(badAutoExpandStr?["ok"] as? Bool, false)
+    XCTAssertEqual(badAutoExpandStr?["error"] as? String, "INVALID_AUTO_EXPAND_FORM")
+
+    let badAutoExpandNum = try await controller.handle(
+      method: "bot.open_inline_card",
+      params: ["kind": "credentialVault", "autoExpandForm": 1]
+    ) as? [String: Any]
+    XCTAssertEqual(badAutoExpandNum?["ok"] as? Bool, false)
+    XCTAssertEqual(badAutoExpandNum?["error"] as? String, "INVALID_AUTO_EXPAND_FORM")
+
+    let badOrigin = try await controller.handle(
+      method: "bot.open_inline_card",
+      params: ["kind": "credentialVault", "origin": 456]
+    ) as? [String: Any]
+    XCTAssertEqual(badOrigin?["ok"] as? Bool, false)
+    XCTAssertEqual(badOrigin?["error"] as? String, "INVALID_ORIGIN")
+
+    let badAccount = try await controller.handle(
+      method: "bot.open_inline_card",
+      params: ["kind": "credentialVault", "account": true]
+    ) as? [String: Any]
+    XCTAssertEqual(badAccount?["ok"] as? Bool, false)
+    XCTAssertEqual(badAccount?["error"] as? String, "INVALID_ACCOUNT")
+  }
+
+  @MainActor
+  func testRemoteRollbackFailureSurfacesClearDiagnostic() async throws {
+    let appearanceStore = ForgeAppearanceStore()
+    let unknownPrevController = ForgeClientSettingsRpcController(
+      workspace: nil,
+      appearanceStore: appearanceStore,
+      readIsolationPolicy: { _ in nil },
+      updateIsolationPolicy: { _, _, _ in },
+      updateAccessMode: { _, _ in
+        throw ForgeBrowserError.unsupportedAction("access denied")
+      }
+    )
+
+    do {
+      _ = try await unknownPrevController.handle(
+        method: "settings.update",
+        params: [
+          "repoId": "repo_abc",
+          "checkoutId": "chk_xyz",
+          "isolationPolicy": "isolated",
+          "accessMode": "full_access",
+        ]
+      )
+      XCTFail("Expected settings.update to throw when accessMode fails")
+    } catch {
+      XCTAssertTrue(error.localizedDescription.contains("previous policy was unavailable"))
+    }
+
+    var isoCount = 0
+    let rollbackFailController = ForgeClientSettingsRpcController(
+      workspace: nil,
+      appearanceStore: appearanceStore,
+      readIsolationPolicy: { _ in "current" },
+      updateIsolationPolicy: { _, _, _ in
+        isoCount += 1
+        if isoCount == 2 {
+          throw ForgeBrowserError.unsupportedAction("rollback timeout")
+        }
+      },
+      updateAccessMode: { _, _ in
+        throw ForgeBrowserError.unsupportedAction("access denied")
+      }
+    )
+
+    do {
+      _ = try await rollbackFailController.handle(
+        method: "settings.update",
+        params: [
+          "repoId": "repo_abc",
+          "checkoutId": "chk_xyz",
+          "isolationPolicy": "isolated",
+          "accessMode": "full_access",
+        ]
+      )
+      XCTFail("Expected settings.update to throw when rollback fails")
+    } catch {
+      XCTAssertTrue(error.localizedDescription.contains("rollback failed"))
+      XCTAssertTrue(error.localizedDescription.contains("rollback timeout"))
+    }
+  }
+
   func testKnowledgeHeadlineAndBodySplitting() {
     let md = KnowledgeWorkspaceView.splitHeadlineAndBody("### 架构原则\n所有状态以控制面为准。")
     XCTAssertEqual(md.headline, "架构原则")
