@@ -531,3 +531,59 @@ test('reconcile_stage clears stale release stageDirective and prunes closed focu
   expect(afterView?.nextPlannedRequirementId).toBe('REQ-NEXT-FEAT');
   expect(afterView?.guidance).toContain('自动主干锚点：REQ-NEXT-FEAT「Next feat trunk」');
 });
+
+test('selectNextPlannedRequirement blocks on open cross-repo dependencies and unblocks once closed', () => {
+  const otherRepoId = 'repo_stage_upstream';
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId: otherRepoId,
+      requirementId: 'REQ-CROSS-DEP-OPEN',
+      title: 'Upstream dep',
+      status: 'active',
+      outcomeStatement: 'upstream',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-BLOCKED-CROSS',
+      title: 'Blocked by cross-repo dep',
+      status: 'planned',
+      priority: 'urgent',
+      dependsOnRequirementIds: ['REQ-CROSS-DEP-OPEN'],
+      outcomeStatement: 'blocked',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-UNBLOCKED-LOWER',
+      title: 'Unblocked normal',
+      status: 'planned',
+      priority: 'normal',
+      outcomeStatement: 'ready',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    stage: 'build',
+  });
+
+  expect(projectStagePolicy(home, repoId)?.nextPlannedRequirementId).toBe('REQ-UNBLOCKED-LOWER');
+
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-CROSS-DEP-OPEN', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['test:ok'],
+  });
+
+  expect(projectStagePolicy(home, repoId)?.nextPlannedRequirementId).toBe('REQ-BLOCKED-CROSS');
+});

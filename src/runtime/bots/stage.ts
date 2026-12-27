@@ -74,6 +74,7 @@ function selectNextPlannedRequirement(
   repoRequirements: Array<{ value: Requirement }>,
   reqById: Map<string, Requirement>,
   activeFocusScopes: string[],
+  depReqById: Map<string, Requirement> = reqById,
 ): Requirement | undefined {
   const openFocusReqIds = new Set(
     activeFocusScopes.filter((scope) => {
@@ -88,7 +89,7 @@ function selectNextPlannedRequirement(
 
   const hasOpenDep = (req: Requirement): boolean =>
     (req.dependsOnRequirementIds ?? []).some((depId) => {
-      const dep = reqById.get(depId);
+      const dep = depReqById.get(depId);
       return Boolean(dep && !isClosedRequirementState(dep.state));
     });
 
@@ -148,11 +149,16 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
   const reqById = new Map<string, Requirement>(
     repoRequirements.map((rec) => [rec.value.requirementId, rec.value]),
   );
+  const globalReqById = new Map<string, Requirement>(
+    allRequirements
+      .filter((rec) => !rec.value.archivedAt)
+      .map((rec) => [rec.value.requirementId, rec.value]),
+  );
   const { activeFocusScopes: focusScopes, staleFocusScopes } = partitionFocusScopes(rawFocusScopes, reqById);
   const directiveStale = directiveReferencesOnlyClosedReqs(stageDirective, reqById);
   const nextPlannedRequirement =
     effectiveStage === 'build' || effectiveStage === 'discovery' || effectiveStage === 'beta_hardening'
-      ? selectNextPlannedRequirement(repoRequirements, reqById, focusScopes)
+      ? selectNextPlannedRequirement(repoRequirements, reqById, focusScopes, globalReqById)
       : undefined;
   const activeRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'active').length;
   const doneRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'done').length;
