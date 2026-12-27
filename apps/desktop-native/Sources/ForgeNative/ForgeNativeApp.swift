@@ -2,9 +2,54 @@
 import AppKit
 import ForgeBrowserHost
 import SwiftUI
+import os
 
 func shellQuotedMcpPath(_ path: String) -> String {
   "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+}
+
+enum ForgeDesktopLifecycleHelper {
+  private static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "ForgeDesktopServices")
+
+  @MainActor
+  @discardableResult
+  static func startBrowserRpcServer(
+    start: () async throws -> Void,
+    setError: @MainActor (String) -> Void,
+    hasExistingError: @MainActor () -> Bool
+  ) async -> String? {
+    do {
+      try await start()
+      return nil
+    } catch {
+      let rawMessage = error.localizedDescription
+      logger.error("Failed to start browser RPC server: \(rawMessage, privacy: .public)")
+      let message = L10n.t(
+        "desktopServices.browserRpcStartFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(rawMessage).message
+      )
+      if !hasExistingError() {
+        setError(message)
+      }
+      return message
+    }
+  }
+
+  @discardableResult
+  static func persistSnapshotOnTerminate(
+    persist: () async throws -> Void
+  ) async -> Bool {
+    do {
+      try await persist()
+      return true
+    } catch {
+      logger.error(
+        "Failed to persist thread snapshot on terminate: \(error.localizedDescription, privacy: .public)"
+      )
+      return false
+    }
+  }
 }
 
 @MainActor
@@ -39,7 +84,13 @@ private final class ForgeDesktopServices: ObservableObject {
         try await settingsController.handle(method: method, params: params)
       }
       browserRpcServer = server
-      Task { _ = try? await server.start() }
+      Task { @MainActor [weak workspace] in
+        await ForgeDesktopLifecycleHelper.startBrowserRpcServer(
+          start: { _ = try await server.start() },
+          setError: { workspace?.error = $0 },
+          hasExistingError: { workspace?.error != nil }
+        )
+      }
       NotificationCenter.default.addObserver(
         forName: NSApplication.willTerminateNotification,
         object: nil,
@@ -53,7 +104,9 @@ private final class ForgeDesktopServices: ObservableObject {
           Task.detached(priority: .userInitiated) {
             await ForgeBridgePersistentWorker.shared.shutdown()
             if let snapshot {
-              try? await ThreadPersistenceActor.shared.persistSnapshot(snapshot)
+              await ForgeDesktopLifecycleHelper.persistSnapshotOnTerminate {
+                try await ThreadPersistenceActor.shared.persistSnapshot(snapshot)
+              }
             }
             semaphore.signal()
           }

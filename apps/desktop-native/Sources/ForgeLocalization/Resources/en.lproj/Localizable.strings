@@ -743,6 +743,7 @@
 "workspace.modelStability.switchingFallback" = "Primary model is rate-limited; automatically switching to %@ to retry…";
 "workspace.modelStability.switchedFallback" = "Primary route is temporarily unavailable; automatically switched to %@";
 "workspace.persistence.saveThreadFailed" = "Unable to save session: %@";
+"desktopServices.browserRpcStartFailed" = "Unable to start local browser service: %@";
 "workspace.pluginAuth.invalidToolSurfaceReceipt" = "Received an invalid status from the local service.";
 "workspace.pluginAuth.missingCatalogReceipt" = "Install request returned without a plugin catalog receipt. Refresh to verify installation status.";
 "workspace.pluginAuth.invalidExtensionCatalogReceipt" = "Invalid extensions catalog receipt.";

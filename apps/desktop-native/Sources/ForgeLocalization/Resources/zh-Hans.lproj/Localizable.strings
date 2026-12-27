@@ -743,6 +743,7 @@
 "workspace.modelStability.switchingFallback" = "主模型请求受限，正在自动切换至 %@ 重试…";
 "workspace.modelStability.switchedFallback" = "主线路暂不可用，已自动切至 %@";
 "workspace.persistence.saveThreadFailed" = "无法保存会话：%@";
+"desktopServices.browserRpcStartFailed" = "无法启动本地浏览器服务：%@";
 "workspace.pluginAuth.invalidToolSurfaceReceipt" = "本地服务返回的状态无效。";
 "workspace.pluginAuth.missingCatalogReceipt" = "安装请求已返回，但未提供插件目录回执，请刷新确认实际安装状态。";
 "workspace.pluginAuth.invalidExtensionCatalogReceipt" = "扩展目录回执无效。";
