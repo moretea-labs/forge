@@ -115,6 +115,7 @@ struct BrowserWorkspaceView: View {
               _ = try? store.setAuthHints(tabId: active.id, authHints: nil)
             }
           )
+          .id("\(active.id)|\(hints.origin)")
           Rectangle()
             .fill(theme.strokes.hairline.color.opacity(0.65))
             .frame(height: 0.5)

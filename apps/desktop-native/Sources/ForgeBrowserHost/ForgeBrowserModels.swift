@@ -115,7 +115,10 @@ public struct ForgeBrowserAuthHints: Codable, Equatable, Sendable {
       return nil
     }
     if let port = url.port {
-      return "\(scheme)://\(host):\(port)"
+      let isDefaultPort = (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+      if !isDefaultPort {
+        return "\(scheme)://\(host):\(port)"
+      }
     }
     return "\(scheme)://\(host)"
   }

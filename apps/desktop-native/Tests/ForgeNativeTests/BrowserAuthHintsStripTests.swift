@@ -112,4 +112,34 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertNil(handoffModel.guidanceText)
     XCTAssertFalse(handoffModel.hasDetails)
   }
+
+  func testOriginStringNormalizesDefaultPortsAndRejectsNonHttpSchemes() {
+    XCTAssertEqual(
+      ForgeBrowserAuthHints.originString(for: "https://login.example.com:443/signin"),
+      "https://login.example.com"
+    )
+    XCTAssertEqual(
+      ForgeBrowserAuthHints.originString(for: "http://localhost:80/callback"),
+      "http://localhost"
+    )
+    XCTAssertEqual(
+      ForgeBrowserAuthHints.originString(for: "https://login.example.com:8443/signin"),
+      "https://login.example.com:8443"
+    )
+    XCTAssertEqual(
+      ForgeBrowserAuthHints.originString(for: "http://localhost:3000/auth"),
+      "http://localhost:3000"
+    )
+    XCTAssertNil(ForgeBrowserAuthHints.originString(for: "about:blank"))
+    XCTAssertNil(ForgeBrowserAuthHints.originString(for: "file:///tmp/page.html"))
+    XCTAssertNil(ForgeBrowserAuthHints.originString(for: "data:text/html,hi"))
+
+    let parsed = ForgeBrowserAuthHints.from(dictionary: [
+      "origin": "https://login.example.com:443/signin",
+      "browserProvider": "forge-client-webview",
+      "recommendedAction": "request_human_handoff",
+      "detectedAuthPage": true,
+    ])
+    XCTAssertEqual(parsed?.origin, "https://login.example.com")
+  }
 }

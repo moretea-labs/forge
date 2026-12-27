@@ -180,11 +180,11 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
   func syncMetadata(isLoadingOverride: Bool? = nil) {
     let nextURL = webView.url?.absoluteString ?? snapshot.url
     snapshot.url = nextURL
-    if let existingHints = snapshot.authHints,
-      let currentOrigin = ForgeBrowserAuthHints.originString(for: nextURL),
-      currentOrigin != existingHints.origin
-    {
-      snapshot.authHints = nil
+    if let existingHints = snapshot.authHints {
+      let currentOrigin = ForgeBrowserAuthHints.originString(for: nextURL)
+      if currentOrigin != existingHints.origin {
+        snapshot.authHints = nil
+      }
     }
     if let t = webView.title, !t.isEmpty {
       snapshot.title = t
