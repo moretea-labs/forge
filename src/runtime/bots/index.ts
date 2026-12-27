@@ -119,6 +119,7 @@ export {
 export {
   BOT_WORKFLOW_MEMORY_SCHEMA_VERSION,
   botWorkflowMemoriesPath,
+  buildBotWorkflowReplayActions,
   listBotWorkflowMemories,
   recallMatchingWorkflowMemories,
   recordSuccessfulWorkflowMemory,

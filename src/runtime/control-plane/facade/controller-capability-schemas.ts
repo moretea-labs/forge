@@ -433,6 +433,20 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             },
           },
         },
+        list_workflow_memories: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              bot_id: idField,
+              repo_id: { type: 'string', maxLength: 128 },
+              workflow_id: idField,
+              limit: { type: 'integer', minimum: 1, maximum: 200 },
+            },
+          },
+        },
         get_run: {
           readOnly: true,
           risk: 'readonly',

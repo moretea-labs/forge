@@ -17,8 +17,10 @@ import {
   getBotRepoPolicy,
   handoffBotSession,
   inspectProjectBots,
+  buildBotWorkflowReplayActions,
   listBotProfiles,
   listBotSessionRuns,
+  listBotWorkflowMemories,
   openBotSession,
   readBotSessionRun,
   recordBotMutationReceipt,
@@ -592,6 +594,22 @@ export function executeBotControlAction(
         repoId: optionalString(input, 'repo_id'),
         status: rawStatus as 'active' | 'completed' | undefined,
         limit,
+      }),
+    });
+  }
+
+  if (action === 'list_workflow_memories') {
+    const limit = typeof input.limit === 'number' && Number.isFinite(input.limit) ? Math.trunc(input.limit) : 20;
+    const memories = listBotWorkflowMemories(controllerHome, {
+      botId: optionalString(input, 'bot_id'),
+      repoId: optionalString(input, 'repo_id'),
+      workflowId: optionalString(input, 'workflow_id'),
+      limit,
+    });
+    return result({
+      memories: memories.map((memory) => {
+        const { replayAction, refineAction } = buildBotWorkflowReplayActions(memory);
+        return { ...memory, replayAction, refineAction };
       }),
     });
   }

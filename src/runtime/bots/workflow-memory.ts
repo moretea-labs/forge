@@ -167,14 +167,15 @@ function computeMemoryId(input: {
   return `wfmem-${digest}`;
 }
 
-function buildReplayActions(memory: BotWorkflowMemoryRecord): {
+export function buildBotWorkflowReplayActions(memory: BotWorkflowMemoryRecord): {
   replayAction: BotWorkflowReplayAction;
   refineAction: BotWorkflowReplayAction;
 } {
+  // Never re-attach lastRequirementId: workflow memories are only recorded on clean completion,
+  // so that requirement is already closed. Callers pass a fresh requirement_id when needed.
   const baseArgs = {
     bot_id: memory.botId,
     ...(memory.repoId ? { repo_id: memory.repoId } : {}),
-    ...(memory.lastRequirementId ? { requirement_id: memory.lastRequirementId } : {}),
     ...(memory.allowedPaths && memory.allowedPaths.length > 0 ? { allowed_paths: memory.allowedPaths } : {}),
   };
   return {
@@ -195,8 +196,33 @@ function buildReplayActions(memory: BotWorkflowMemoryRecord): {
   };
 }
 
-export function listBotWorkflowMemories(controllerHome: string): BotWorkflowMemoryRecord[] {
-  return readStore(controllerHome).memories;
+export function listBotWorkflowMemories(
+  controllerHome: string,
+  filter?: {
+    botId?: string;
+    repoId?: string;
+    workflowId?: string;
+    limit?: number;
+  },
+): BotWorkflowMemoryRecord[] {
+  let memories = readStore(controllerHome).memories;
+  if (filter?.botId?.trim()) {
+    const botId = filter.botId.trim();
+    memories = memories.filter((item) => item.botId === botId);
+  }
+  if (filter?.repoId?.trim()) {
+    const repoId = filter.repoId.trim();
+    memories = memories.filter((item) => item.repoId === repoId);
+  }
+  if (filter?.workflowId?.trim()) {
+    const workflowId = filter.workflowId.trim();
+    memories = memories.filter((item) => item.workflowId === workflowId);
+  }
+  if (typeof filter?.limit === 'number' && Number.isFinite(filter.limit)) {
+    const limit = Math.max(1, Math.min(MAX_WORKFLOW_MEMORIES, Math.trunc(filter.limit)));
+    memories = memories.slice(0, limit);
+  }
+  return memories;
 }
 
 export function recordSuccessfulWorkflowMemory(
@@ -338,7 +364,7 @@ export function recallMatchingWorkflowMemories(
     // Slightly boost proven workflows with repeated clean completions
     score += Math.min(10, Math.max(0, memory.successCount - 1) * 2);
 
-    const { replayAction, refineAction } = buildReplayActions(memory);
+    const { replayAction, refineAction } = buildBotWorkflowReplayActions(memory);
     scored.push({ memory, score, matchReasons, replayAction, refineAction });
   }
 
