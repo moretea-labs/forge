@@ -4,7 +4,20 @@ import {
   type ManagedCredentialAuthorizationSummary,
 } from '../safe-tooling/managed-credential-authorization';
 
-const AUTH_HOST_PREFIXES = ['idmsa.', 'accounts.', 'login.', 'signin.', 'sign-in.', 'auth.', 'sso.', 'id.'];
+const AUTH_HOST_PREFIXES = ['idmsa.', 'accounts.', 'login.', 'signin.', 'sign-in.', 'auth.', 'sso.'];
+const KNOWN_ID_SUBDOMAIN_HOSTS = new Set([
+  'id.apple.com',
+  'id.atlassian.com',
+  'id.adobe.com',
+  'id.docker.com',
+  'id.heroku.com',
+  'id.jetbrains.com',
+  'id.mozilla.org',
+  'id.shopify.com',
+  'id.sonyentertainmentnetwork.com',
+  'id.stripe.com',
+  'id.twitch.tv',
+]);
 const AUTH_PATH_PATTERN =
   /\/(sign[-_]?in|log[-_]?in|auth|oauth2?|sso|idmswebauth|session\/new|authenticate|account\/login)(\/|$)/i;
 
@@ -59,6 +72,7 @@ export function isDetectedAuthPageUrl(rawUrl: string): boolean {
   if (parsed.username || parsed.password || !isValidHostname(parsed.hostname)) return false;
   const host = parsed.hostname.toLowerCase();
   if (AUTH_HOST_PREFIXES.some((prefix) => host.startsWith(prefix))) return true;
+  if (KNOWN_ID_SUBDOMAIN_HOSTS.has(host)) return true;
   if (AUTH_PATH_PATTERN.test(parsed.pathname)) return true;
   return false;
 }

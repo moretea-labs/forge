@@ -125,6 +125,15 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     // IPv4 literals sharing trailing octets must fail closed; exact host match remains allowed
     expect(isSameSiteHttpsAuthRedirect('https://192.168.0.1/app', 'https://10.0.0.1/login')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://127.0.0.1/app', 'https://127.0.0.1/login')).toBe(true);
+
+    // Indonesian-locale id. subdomains must not false-positive as auth pages unless path matches or host is a known IdP
+    expect(isDetectedAuthPageUrl('https://id.wikipedia.org/wiki/Halaman_Utama')).toBe(false);
+    expect(isDetectedAuthPageUrl('https://id.pinterest.com/')).toBe(false);
+    expect(isDetectedAuthPageUrl('https://id.techcrunch.com/2026/12/27/article/')).toBe(false);
+    expect(isDetectedAuthPageUrl('https://id.wikipedia.org/wiki/Special:UserLogin')).toBe(false);
+    expect(isDetectedAuthPageUrl('https://id.wikipedia.org/login')).toBe(true);
+    expect(isDetectedAuthPageUrl('https://id.apple.com/')).toBe(true);
+    expect(isDetectedAuthPageUrl('https://id.atlassian.com/')).toBe(true);
   });
 
   test('buildBrowserAuthHints stays silent on non-auth pages and surfaces secret-free recommendations on login pages', () => {
