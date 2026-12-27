@@ -98,7 +98,7 @@ struct BrowserSplitDrawerSlot: View {
   }
 
   private func handlePaneRequest(_ req: ForgeBrowserPaneRequest) {
-    if let profile = req.profile, !profile.isEmpty {
+    if let profile = req.profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
       browserStore.activeProfile = profile
     }
     let restorePrevious: () -> Void = {

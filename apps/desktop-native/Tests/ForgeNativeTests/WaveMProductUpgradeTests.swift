@@ -73,6 +73,20 @@ final class WaveMProductUpgradeTests: XCTestCase {
     XCTAssertEqual(nav?["ok"] as? Bool, true)
     XCTAssertEqual(nav?["navigated"] as? String, "knowledge")
 
+    let invalidBrowserNav = try await controller.handle(
+      method: "settings.navigate",
+      params: ["browserAction": "nonexistent"]
+    ) as? [String: Any]
+    XCTAssertEqual(invalidBrowserNav?["ok"] as? Bool, false)
+    XCTAssertEqual(invalidBrowserNav?["error"] as? String, "UNKNOWN_BROWSER_ACTION")
+
+    let validBrowserNav = try await controller.handle(
+      method: "settings.navigate",
+      params: ["browserAction": "close"]
+    ) as? [String: Any]
+    XCTAssertEqual(validBrowserNav?["ok"] as? Bool, true)
+    XCTAssertEqual(validBrowserNav?["navigated"] as? String, "browser:close")
+
     let unknown = try await controller.handle(method: "settings.unknown", params: [:])
     XCTAssertNil(unknown)
   }

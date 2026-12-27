@@ -296,7 +296,7 @@ final class ForgeClientSettingsRpcController {
       case "close":
         ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .close))
       default:
-        break
+        return ["ok": false, "error": "UNKNOWN_BROWSER_ACTION"]
       }
       return ["ok": true, "navigated": "browser:\(browserAction)"]
     }
