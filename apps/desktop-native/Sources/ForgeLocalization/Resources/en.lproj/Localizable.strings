@@ -1841,6 +1841,7 @@
 "settings.runtime.openFullScreenBrowser" = "Open Full Screen (⌘⌥B)";
 "settings.runtime.cleanupSummary" = "%@ total · %@ safe to clean (%@)";
 "settings.runtime.embeddedBrowserTitle" = "Built-in Browser";
+"settings.runtime.browserPrefSaveFailed" = "Could not save browser preference: %@";
 "settings.runtime.inUse" = "In Use";
 "settings.runtime.pastReminders" = "Past Reminders";
 "settings.runtime.safeToClean" = "Safe to Clean";

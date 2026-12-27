@@ -1841,6 +1841,7 @@
 "settings.runtime.openFullScreenBrowser" = "全屏打开 (⌘⌥B)";
 "settings.runtime.cleanupSummary" = "共 %@ 项 · 可安全清理 %@ 项（%@）";
 "settings.runtime.embeddedBrowserTitle" = "内置浏览器";
+"settings.runtime.browserPrefSaveFailed" = "保存浏览器偏好失败：%@";
 "settings.runtime.inUse" = "占用中";
 "settings.runtime.pastReminders" = "历史提醒";
 "settings.runtime.safeToClean" = "可安全清理";

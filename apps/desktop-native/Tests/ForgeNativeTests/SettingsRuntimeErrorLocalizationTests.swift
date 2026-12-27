@@ -146,4 +146,31 @@ final class SettingsRuntimeErrorLocalizationTests: XCTestCase {
       message
     )
   }
+
+  func testClientBrowserPreferenceStoreWritesJSONAndThrowsWhenDestinationUnwritable() throws {
+    let fm = FileManager.default
+    let tempDir = fm.temporaryDirectory.appendingPathComponent(
+      "forge-browser-pref-test-\(UUID().uuidString)",
+      isDirectory: true
+    )
+    defer { try? fm.removeItem(at: tempDir) }
+
+    let targetURL = tempDir.appendingPathComponent("nested/client-browser-preference.json")
+    try ForgeClientBrowserPreferenceStore.write(true, to: targetURL, fileManager: fm)
+    let data1 = try Data(contentsOf: targetURL)
+    let json1 = try XCTUnwrap(JSONSerialization.jsonObject(with: data1) as? [String: Bool])
+    XCTAssertEqual(json1["preferClientWebView"], true)
+
+    try ForgeClientBrowserPreferenceStore.write(false, to: targetURL, fileManager: fm)
+    let data2 = try Data(contentsOf: targetURL)
+    let json2 = try XCTUnwrap(JSONSerialization.jsonObject(with: data2) as? [String: Bool])
+    XCTAssertEqual(json2["preferClientWebView"], false)
+
+    let blockingFileURL = tempDir.appendingPathComponent("not-a-directory")
+    try Data("x".utf8).write(to: blockingFileURL)
+    let invalidURL = blockingFileURL.appendingPathComponent("client-browser-preference.json")
+    XCTAssertThrowsError(
+      try ForgeClientBrowserPreferenceStore.write(true, to: invalidURL, fileManager: fm)
+    )
+  }
 }

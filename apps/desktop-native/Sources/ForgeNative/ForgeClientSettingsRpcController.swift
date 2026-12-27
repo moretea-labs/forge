@@ -474,14 +474,10 @@ final class ForgeClientSettingsRpcController {
 
   private static func persistEmbeddedBrowserPreference(_ enabled: Bool) {
     Task.detached(priority: .utility) {
-      let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".forge/runtime/client-browser-preference.json")
-      try? FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(),
-        withIntermediateDirectories: true
-      )
-      if let data = try? JSONSerialization.data(withJSONObject: ["preferClientWebView": enabled]) {
-        try? data.write(to: url, options: .atomic)
+      do {
+        try ForgeClientBrowserPreferenceStore.write(enabled)
+      } catch {
+        NSLog("[ForgeNative] Failed to persist client browser preference: %@", error.localizedDescription)
       }
     }
   }
@@ -661,5 +657,25 @@ final class ForgeClientSettingsRpcController {
     VAULT UNLOCK RULE: Whenever a browser autofill or login tool returns FORGE_VAULT_LOCAL_UNLOCK_REQUIRED, call bot.open_inline_card with { "kind": "credentialVault", "autoExpandForm": false } so the user can unlock the Local Encrypted Vault inline in one click without leaving chat, then continue once unlocked.
     When the user asks in natural language to inspect or change any Forge setting (including workspace isolation policy, theme, language, mode, model routing, or permissions), call this RPC directly and report the confirmed result.
     """
+  }
+}
+
+enum ForgeClientBrowserPreferenceStore {
+  static var defaultURL: URL {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".forge/runtime/client-browser-preference.json")
+  }
+
+  static func write(
+    _ enabled: Bool,
+    to url: URL = defaultURL,
+    fileManager: FileManager = .default
+  ) throws {
+    try fileManager.createDirectory(
+      at: url.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    let data = try JSONSerialization.data(withJSONObject: ["preferClientWebView": enabled])
+    try data.write(to: url, options: .atomic)
   }
 }

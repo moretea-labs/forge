@@ -409,6 +409,7 @@ struct SettingsRuntimeSection: View {
 private struct SettingsBuiltInBrowserSection: View {
   @ObservedObject private var store = ForgeBrowserStore.shared
   @AppStorage("forge.browser.preferClientWebView") private var preferClientWebView = false
+  @State private var preferenceSaveError: String?
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -446,8 +447,16 @@ private struct SettingsBuiltInBrowserSection: View {
               .labelsHidden()
               .toggleStyle(.switch)
               .onChange(of: preferClientWebView) { enabled in
-                Self.persistPreferenceAsync(enabled)
+                persistPreferenceAsync(enabled)
               }
+          }
+        }
+        if let preferenceSaveError {
+          ForgeListRow {
+            Text(preferenceSaveError)
+              .font(.system(size: 11))
+              .foregroundStyle(theme.semantic.failed.color)
+              .textSelection(.enabled)
           }
         }
         ForgeListRow(showDivider: store.pendingHandoffCount > 0) {
@@ -498,16 +507,22 @@ private struct SettingsBuiltInBrowserSection: View {
     }
   }
 
-  private static func persistPreferenceAsync(_ enabled: Bool) {
+  private func persistPreferenceAsync(_ enabled: Bool) {
     Task.detached(priority: .utility) {
-      let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".forge/runtime/client-browser-preference.json")
-      try? FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(),
-        withIntermediateDirectories: true
-      )
-      if let data = try? JSONSerialization.data(withJSONObject: ["preferClientWebView": enabled]) {
-        try? data.write(to: url, options: .atomic)
+      do {
+        try ForgeClientBrowserPreferenceStore.write(enabled)
+        await MainActor.run {
+          preferenceSaveError = nil
+        }
+      } catch {
+        let message = L10n.t(
+          "settings.runtime.browserPrefSaveFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
+        NSLog("[ForgeNative] Failed to persist client browser preference: %@", error.localizedDescription)
+        await MainActor.run {
+          preferenceSaveError = message
+        }
       }
     }
   }
