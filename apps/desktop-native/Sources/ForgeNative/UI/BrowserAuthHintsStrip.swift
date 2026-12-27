@@ -79,11 +79,7 @@ struct BrowserAuthHintsPresentation: Equatable {
   }
 
   static func defaultHandoffReason(for hints: ForgeBrowserAuthHints) -> String {
-    let trimmedGuidance = hints.guidance.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmedGuidance.isEmpty {
-      return trimmedGuidance
-    }
-    return L10n.t("browser.authHints.defaultHandoffReason", hints.originHost)
+    L10n.t("browser.authHints.defaultHandoffReason", hints.originHost)
   }
 
   static func label(forRecommendedAction action: String) -> String {

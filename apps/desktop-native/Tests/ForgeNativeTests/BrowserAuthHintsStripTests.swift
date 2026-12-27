@@ -96,7 +96,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertTrue(lockedModel.showHandoffAction)
     XCTAssertEqual(
       lockedModel.handoffReason,
-      "Unlock the local vault on this Mac, or call request_human_handoff."
+      L10n.t("browser.authHints.defaultHandoffReason", "accounts.example.com")
     )
 
     let handoffHints = ForgeBrowserAuthHints(

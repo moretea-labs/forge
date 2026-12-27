@@ -169,6 +169,7 @@ struct BrowserWorkspaceView: View {
                   _ = try? store.setControlState(tabId: active.id, state: .idle)
                 },
                 onHandBack: {
+                  errorNotice = nil
                   do {
                     _ = try store.resolveHandoff(tabId: active.id)
                     let label = active.title.isEmpty ? active.url : active.title
