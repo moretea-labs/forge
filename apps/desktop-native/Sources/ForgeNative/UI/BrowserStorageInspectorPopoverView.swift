@@ -33,6 +33,7 @@ private struct BrowserStorageInspectorContent: View {
   @State private var loading = false
   @State private var filterQuery: String = ""
   @State private var copiedId: String?
+  @State private var errorNotice: String?
 
   private var activeDomain: String? {
     guard let urlStr = store.activeTab?.url, let url = URL(string: urlStr) else { return nil }
@@ -101,6 +102,13 @@ private struct BrowserStorageInspectorContent: View {
       .frame(height: 26)
       .background(
         theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+
+      if let errorNotice, !errorNotice.isEmpty {
+        Text(errorNotice)
+          .font(.system(size: 11))
+          .foregroundStyle(theme.semantic.failed.color)
+          .fixedSize(horizontal: false, vertical: true)
+      }
 
       if loading {
         Text(L10n.t("browser.storage.loading"))
@@ -251,9 +259,16 @@ private struct BrowserStorageInspectorContent: View {
               Button {
                 guard let tabId = store.activeTab?.id else { return }
                 Task {
-                  _ = try? await store.storageSet(
-                    tabId: tabId, kind: "local", key: entry.key, value: nil, remove: true)
-                  await reloadData()
+                  do {
+                    errorNotice = nil
+                    _ = try await store.storageSet(
+                      tabId: tabId, kind: "local", key: entry.key, value: nil, remove: true)
+                    await reloadData()
+                  } catch {
+                    errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(
+                      error.localizedDescription
+                    ).message
+                  }
                 }
               } label: {
                 ForgeIcon(systemName: "trash", size: 11)
@@ -285,17 +300,28 @@ private struct BrowserStorageInspectorContent: View {
 
   private func reloadData() async {
     loading = true
+    errorNotice = nil
     defer { loading = false }
     let profile = store.activeTab?.profile ?? store.activeProfile
     let cookieRes = await store.listCookies(profile: profile, domain: activeDomain)
     cookies = cookieRes.cookies.sorted { $0.name < $1.name }
 
-    if let tabId = store.activeTab?.id,
-      let raw = try? await store.storageGet(tabId: tabId, kind: "local", key: nil)
-        as? [String: Any],
-      let dict = raw["entries"] as? [String: Any]
-    {
-      storageEntries = dict.keys.sorted().map { ($0, String(describing: dict[$0] ?? "")) }
+    if let tabId = store.activeTab?.id {
+      do {
+        if let raw = try await store.storageGet(tabId: tabId, kind: "local", key: nil)
+          as? [String: Any],
+          let dict = raw["entries"] as? [String: Any]
+        {
+          storageEntries = dict.keys.sorted().map { ($0, String(describing: dict[$0] ?? "")) }
+        } else {
+          storageEntries = []
+        }
+      } catch {
+        storageEntries = []
+        errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(
+          error.localizedDescription
+        ).message
+      }
     } else {
       storageEntries = []
     }

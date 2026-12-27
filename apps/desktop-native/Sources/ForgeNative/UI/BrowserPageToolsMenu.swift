@@ -92,7 +92,14 @@ struct BrowserPageToolsMenu: View {
       if !store.recentlyClosedTabs.isEmpty {
         popoverRow(icon: .cornerUpLeft, title: L10n.t("browser.pageTools.reopenClosedTab")) {
           isPresented = false
-          _ = try? store.reopenLastClosedTab()
+          do {
+            notice = nil
+            infoNotice = nil
+            _ = try store.reopenLastClosedTab()
+          } catch {
+            infoNotice = nil
+            notice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          }
         }
       }
 
@@ -248,6 +255,7 @@ struct BrowserPageToolsMenu: View {
           NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         }
       } catch {
+        infoNotice = nil
         notice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
       }
     }
@@ -255,12 +263,26 @@ struct BrowserPageToolsMenu: View {
 
   private func applyViewport(_ preset: String) {
     guard let tabId = store.activeTab?.id else { return }
-    _ = try? store.setViewport(tabId: tabId, preset: preset)
-    _ = try? store.reload(tabId: tabId)
+    do {
+      notice = nil
+      infoNotice = nil
+      _ = try store.setViewport(tabId: tabId, preset: preset)
+      _ = try store.reload(tabId: tabId)
+    } catch {
+      infoNotice = nil
+      notice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
   }
 
   private func adjustZoom(delta: Double? = nil, reset: Bool = false) {
     guard let tabId = store.activeTab?.id else { return }
-    _ = try? store.adjustZoom(tabId: tabId, delta: delta, reset: reset)
+    do {
+      notice = nil
+      infoNotice = nil
+      _ = try store.adjustZoom(tabId: tabId, delta: delta, reset: reset)
+    } catch {
+      infoNotice = nil
+      notice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
   }
 }
