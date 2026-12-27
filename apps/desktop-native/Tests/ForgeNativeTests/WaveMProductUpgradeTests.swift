@@ -1,3 +1,4 @@
+import ForgeBrowserHost
 import ForgeLocalization
 import Foundation
 import XCTest
@@ -142,6 +143,189 @@ final class WaveMProductUpgradeTests: XCTestCase {
 
     let unknown = try await controller.handle(method: "settings.unknown", params: [:])
     XCTAssertNil(unknown)
+  }
+
+  @MainActor
+  func testClientSettingsRpcFailsClosedOnWrongTypesWhitespaceProviderAndRemoteErrors() async throws {
+    let defaults = UserDefaults.standard
+    let origClientMode = defaults.object(forKey: "forge.v3.clientMode")
+    let origShowProjects = defaults.object(forKey: "forge.v4.showProjectsInSidebar")
+    let origPreferEmbedded = defaults.object(forKey: "forge.browser.preferClientWebView")
+    let appearanceStore = ForgeAppearanceStore()
+    let origAppearance = appearanceStore.mode
+    let origPreset = appearanceStore.buttonColorPreset
+    let origLang = ForgeLanguageStore.shared.language
+    let origPolicy = DetaillessRoutingPolicyStore.shared.policy
+
+    defer {
+      if let origClientMode {
+        defaults.set(origClientMode, forKey: "forge.v3.clientMode")
+      } else {
+        defaults.removeObject(forKey: "forge.v3.clientMode")
+      }
+      if let origShowProjects {
+        defaults.set(origShowProjects, forKey: "forge.v4.showProjectsInSidebar")
+      } else {
+        defaults.removeObject(forKey: "forge.v4.showProjectsInSidebar")
+      }
+      if let origPreferEmbedded {
+        defaults.set(origPreferEmbedded, forKey: "forge.browser.preferClientWebView")
+      } else {
+        defaults.removeObject(forKey: "forge.browser.preferClientWebView")
+      }
+      appearanceStore.mode = origAppearance
+      appearanceStore.buttonColorPreset = origPreset
+      ForgeLanguageStore.shared.language = origLang
+      DetaillessRoutingPolicyStore.shared.policy = origPolicy
+    }
+
+    defaults.set(ForgeClientMode.agent.rawValue, forKey: "forge.v3.clientMode")
+    defaults.set(false, forKey: "forge.v4.showProjectsInSidebar")
+
+    let workspace = NativeWorkspace()
+    let controller = ForgeClientSettingsRpcController(
+      workspace: workspace,
+      appearanceStore: appearanceStore
+    )
+
+    // 1. Non-String / non-Bool payloads must fail closed rather than being silently ignored.
+    let wrongTypeCases: [[String: Any]] = [
+      ["clientMode": 123],
+      ["appearance": true],
+      ["buttonColorPreset": 42],
+      ["language": ["en"]],
+      ["showProjectsInSidebar": "yes"],
+      ["showProjectsInSidebar": NSNumber(value: 1)],
+      ["preferEmbeddedBrowser": "true"],
+      ["preferEmbeddedBrowser": 0],
+      ["mascotStyle": 99],
+      ["routingSelectionMode": false],
+      ["routingOptimizeFor": 7],
+      ["preferredModelId": 123],
+      ["fallbackModelId": true],
+      ["provider": 123],
+      ["isolationPolicy": 1],
+      ["accessMode": true],
+      ["repoId": 123],
+      ["checkoutId": 456],
+    ]
+    for params in wrongTypeCases {
+      do {
+        _ = try await controller.handle(method: "settings.update", params: params)
+        XCTFail("Expected settings.update to fail closed for wrong-typed payload: \(params)")
+      } catch {
+        // Expected
+      }
+    }
+
+    // 2. Whitespace-only repoId / checkoutId must fail closed (never treated as non-empty).
+    let whitespaceRepoCases: [[String: Any]] = [
+      ["repoId": "   ", "accessMode": "request"],
+      ["repoId": "repo_1", "checkoutId": " \n\t ", "isolationPolicy": "adaptive"],
+      ["repoId": "   ", "checkoutId": "chk_1", "isolationPolicy": "isolated"],
+    ]
+    for params in whitespaceRepoCases {
+      do {
+        _ = try await controller.handle(method: "settings.update", params: params)
+        XCTFail("Expected settings.update to fail closed for whitespace repo/checkout: \(params)")
+      } catch {
+        // Expected
+      }
+    }
+
+    // 3. Empty/whitespace provider or nil workspace must fail closed.
+    do {
+      _ = try await controller.handle(method: "settings.update", params: ["provider": "   "])
+      XCTFail("Expected empty provider to fail closed")
+    } catch {
+      // Expected
+    }
+
+    let detachedController = ForgeClientSettingsRpcController(
+      workspace: nil,
+      appearanceStore: appearanceStore
+    )
+    do {
+      _ = try await detachedController.handle(method: "settings.update", params: ["provider": "openai"])
+      XCTFail("Expected provider update with nil workspace to fail closed")
+    } catch {
+      // Expected
+    }
+
+    // 4. settings.navigate browserAction="open" must trim & validate url and fail closed on bad/non-string urls.
+    let invalidBrowserURLCases: [[String: Any]] = [
+      ["browserAction": "open", "url": "   "],
+      ["browserAction": "open", "url": "javascript:alert(1)"],
+      ["browserAction": "open", "url": "file:///etc/passwd"],
+      ["browserAction": "open", "url": 12345],
+    ]
+    for params in invalidBrowserURLCases {
+      let res = try await controller.handle(method: "settings.navigate", params: params) as? [String: Any]
+      XCTAssertEqual(res?["ok"] as? Bool, false, "Expected invalid browser url to fail closed: \(params)")
+      XCTAssertEqual(res?["error"] as? String, "INVALID_BROWSER_URL")
+    }
+    let validTrimmedURL = try await controller.handle(
+      method: "settings.navigate",
+      params: ["browserAction": "open", "url": "  https://example.com/docs  "]
+    ) as? [String: Any]
+    XCTAssertEqual(validTrimmedURL?["ok"] as? Bool, true)
+    XCTAssertEqual(validTrimmedURL?["navigated"] as? String, "browser:open")
+
+    let invalidNavTypes: [([String: Any], String)] = [
+      (["settingsTab": 123], "INVALID_SETTINGS_TAB"),
+      (["destination": true], "INVALID_DESTINATION"),
+      (["browserAction": 99], "INVALID_BROWSER_ACTION"),
+    ]
+    for (params, expectedError) in invalidNavTypes {
+      let res = try await controller.handle(method: "settings.navigate", params: params) as? [String: Any]
+      XCTAssertEqual(res?["ok"] as? Bool, false)
+      XCTAssertEqual(res?["error"] as? String, expectedError)
+    }
+
+    // 5. Remote isolationPolicy succeeds + remote accessMode fails -> local settings untouched AND isolationPolicy rolled back.
+    var isolationCalls: [(repoId: String, checkoutId: String, policy: String)] = []
+    var accessCalls: [(repoId: String, mode: String)] = []
+    let atomicController = ForgeClientSettingsRpcController(
+      workspace: workspace,
+      appearanceStore: appearanceStore,
+      readIsolationPolicy: { _ in "current" },
+      updateIsolationPolicy: { repoId, checkoutId, policy in
+        isolationCalls.append((repoId, checkoutId, policy))
+      },
+      updateAccessMode: { repoId, mode in
+        accessCalls.append((repoId, mode))
+        throw ForgeBrowserError.unsupportedAction("Simulated remote accessMode failure")
+      }
+    )
+
+    do {
+      _ = try await atomicController.handle(
+        method: "settings.update",
+        params: [
+          "clientMode": "bot",
+          "showProjectsInSidebar": true,
+          "repoId": "  repo_abc  ",
+          "checkoutId": "  chk_xyz  ",
+          "isolationPolicy": "isolated",
+          "accessMode": "full_access",
+        ]
+      )
+      XCTFail("Expected settings.update to fail when remote accessMode fails")
+    } catch {
+      // Expected remote failure
+    }
+
+    // Local settings must remain untouched.
+    XCTAssertEqual(defaults.string(forKey: "forge.v3.clientMode"), ForgeClientMode.agent.rawValue)
+    XCTAssertEqual(defaults.bool(forKey: "forge.v4.showProjectsInSidebar"), false)
+    // Trimmed repoId/checkoutId were forwarded and isolationPolicy was rolled back to "current".
+    XCTAssertEqual(accessCalls.count, 1)
+    XCTAssertEqual(accessCalls.first?.repoId, "repo_abc")
+    XCTAssertEqual(isolationCalls.count, 2)
+    XCTAssertEqual(isolationCalls[0].repoId, "repo_abc")
+    XCTAssertEqual(isolationCalls[0].checkoutId, "chk_xyz")
+    XCTAssertEqual(isolationCalls[0].policy, "isolated")
+    XCTAssertEqual(isolationCalls[1].policy, "current")
   }
 
   func testKnowledgeHeadlineAndBodySplitting() {
