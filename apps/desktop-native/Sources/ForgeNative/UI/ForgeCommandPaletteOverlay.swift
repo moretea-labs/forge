@@ -380,7 +380,10 @@ struct ForgeCommandPaletteOverlay: View {
               botNameById[$0.botId ?? ForgeBotProfile.defaultId]
             }
             : nil
-          let snippetTag = snippet.isEmpty ? nil : String(snippet.prefix(48))
+          let snippetTag: String? =
+            snippet.isEmpty
+            ? nil
+            : (snippet.count > 48 ? String(snippet.prefix(48)) + "…" : snippet)
           let combinedTag = [botTag, snippetTag].compactMap { $0 }.filter { !$0.isEmpty }.joined(
             separator: " · ")
           items.append(

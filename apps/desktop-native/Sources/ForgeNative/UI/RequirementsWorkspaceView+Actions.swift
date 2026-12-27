@@ -284,7 +284,7 @@ extension RequirementsWorkspaceView {
         }
         let progress = (detail?.progressSummary ?? activity.stageSummary)
           .trimmingCharacters(in: .whitespacesAndNewlines)
-        return String(progress.prefix(160))
+        return progress.count > 160 ? String(progress.prefix(160)) + "…" : progress
       }()
       if !summaryCandidate.isEmpty {
         return L10n.t("task.decision.botPromptWithSummary", summaryCandidate)
