@@ -154,8 +154,8 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
       .filter((rec) => !rec.value.archivedAt)
       .map((rec) => [rec.value.requirementId, rec.value]),
   );
-  const { activeFocusScopes: focusScopes, staleFocusScopes } = partitionFocusScopes(rawFocusScopes, reqById);
-  const directiveStale = directiveReferencesOnlyClosedReqs(stageDirective, reqById);
+  const { activeFocusScopes: focusScopes, staleFocusScopes } = partitionFocusScopes(rawFocusScopes, globalReqById);
+  const directiveStale = directiveReferencesOnlyClosedReqs(stageDirective, globalReqById);
   const nextPlannedRequirement =
     effectiveStage === 'build' || effectiveStage === 'discovery' || effectiveStage === 'beta_hardening'
       ? selectNextPlannedRequirement(repoRequirements, reqById, focusScopes, globalReqById)

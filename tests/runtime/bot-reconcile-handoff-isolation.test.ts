@@ -359,3 +359,37 @@ test('preserves matching source requirement lock when release-manager starts in 
   expect(managerRun?.phaseArtifacts?.freeze?.freezeBrief).toBe('candidate-v1');
   expect(readBotSessionRun(home, matchingRun.run.runId)?.activeRequirementId).toBe('REQ-RO-RM');
 });
+
+test('hands off unbound active product-builder run artifacts on release_converge reconciliation', () => {
+  seedProfiles();
+  upsertBotProfile(home, {
+    botId: 'product-builder',
+    name: 'product-builder',
+    tier: 'assistant',
+    lifecycle: 'pinned',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'implement_slice', title: 'implement', objective: 'build', writePolicy: 'open' }],
+    },
+  });
+  seedRequirements(repoId, ['REQ-REL-BUILDER']);
+
+  const builderRun = openBotSession(home, { botId: 'product-builder', repoId });
+  checkpointBotSessionTurn(home, {
+    runId: builderRun.run.runId,
+    summary: 'completed pre-release slice with verified notes',
+    artifacts: { builderHandoff: 'ready-for-release' },
+  });
+  lockRelease(repoId, 'REQ-REL-BUILDER');
+
+  const result = reconcileReleaseManagerHandoff(home, repoId);
+  expect(result.handedOff).toBe(true);
+  expect(result.reason).toBe('handed_off');
+  expect(result.fromRunId).toBe(builderRun.run.runId);
+  expect(result.targetRunId).toBeDefined();
+
+  const managerRun = readBotSessionRun(home, result.targetRunId!);
+  expect(managerRun?.activeRequirementId).toBe('REQ-REL-BUILDER');
+  expect(managerRun?.handoffFromRunId).toBe(builderRun.run.runId);
+  expect(managerRun?.phaseArtifacts?.release_gate?.builderHandoff).toBe('ready-for-release');
+});

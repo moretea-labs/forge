@@ -587,3 +587,51 @@ test('selectNextPlannedRequirement blocks on open cross-repo dependencies and un
 
   expect(projectStagePolicy(home, repoId)?.nextPlannedRequirementId).toBe('REQ-BLOCKED-CROSS');
 });
+
+test('projectStagePolicy treats closed cross-repo requirements in focusScopes and stageDirective as stale', () => {
+  const otherRepoId = 'repo_stage_cross_closed';
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId: otherRepoId,
+      requirementId: 'REQ-CROSS-CLOSED-REF',
+      title: 'Closed upstream ref',
+      status: 'active',
+      outcomeStatement: 'upstream',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-CROSS-CLOSED-REF', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['test:ok'],
+  });
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: 'REQ-LOCAL-NEXT',
+      title: 'Local next planned feature',
+      status: 'planned',
+      priority: 'high',
+      outcomeStatement: 'next',
+      acceptanceCriteria: ['ok'],
+    },
+  );
+
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    stage: 'build',
+    focus_scopes: ['REQ-CROSS-CLOSED-REF', 'src/runtime/bots/'],
+    stage_directive: '等待 REQ-CROSS-CLOSED-REF 完成后继续',
+  });
+
+  const view = projectStagePolicy(home, repoId);
+  expect(view?.focusScopes).toEqual(['src/runtime/bots/']);
+  expect(view?.staleFocusScopes).toEqual(['REQ-CROSS-CLOSED-REF']);
+  expect(view?.stageDirective).toBeUndefined();
+  expect(view?.nextPlannedRequirementId).toBe('REQ-LOCAL-NEXT');
+  expect(view?.guidance).toContain('已自动忽略已关单焦点：REQ-CROSS-CLOSED-REF');
+});

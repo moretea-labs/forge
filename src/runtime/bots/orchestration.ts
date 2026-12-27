@@ -497,7 +497,11 @@ export function reconcileReleaseManagerHandoff(
     ) ??
     activeRuns.find(
       (run) =>
-        (run.botId === 'product-dev' || run.botId === 'feature-builder') && !run.activeRequirementId,
+        (run.botId === 'product-builder' ||
+          run.botId === 'qa-hardener' ||
+          run.botId === 'product-dev' ||
+          run.botId === 'feature-builder') &&
+        !run.activeRequirementId,
     );
 
   if (sourceRun) {
