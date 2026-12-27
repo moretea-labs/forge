@@ -52,6 +52,18 @@ struct BrowserSplitDrawerView: View {
             .frame(height: 0.5)
         }
 
+        if let active = store.activeTab, let hints = active.authHints {
+          BrowserAuthHintsStrip(
+            hints: hints,
+            onDismiss: {
+              _ = try? store.setAuthHints(tabId: active.id, authHints: nil)
+            }
+          )
+          Rectangle()
+            .fill(theme.strokes.hairline.color.opacity(0.6))
+            .frame(height: 0.5)
+        }
+
         if findBarShown, store.activeTab != nil {
           BrowserFindBarView(store: store, isPresented: $findBarShown)
           Rectangle()

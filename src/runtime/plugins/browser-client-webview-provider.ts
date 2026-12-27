@@ -109,6 +109,49 @@ function resolveTabAuthHints(
   });
 }
 
+function toPublicAuthHintsPayload(authHints: BrowserAuthHints): Record<string, unknown> {
+  return {
+    detectedAuthPage: authHints.detectedAuthPage,
+    origin: authHints.origin,
+    browserProvider: authHints.browserProvider,
+    localVault: {
+      nativeOwnerAttached: authHints.localVault.nativeOwnerAttached,
+      unlocked: authHints.localVault.unlocked,
+    },
+    matchingGrants: authHints.matchingGrants.map((grant) => ({
+      provider: grant.provider,
+      accountBound: grant.accountBound,
+      ...(grant.account ? { account: grant.account } : {}),
+      expiresAt: grant.expiresAt,
+    })),
+    recommendedAction: authHints.recommendedAction,
+    requiresHumanSubmitConfirmation: authHints.requiresHumanSubmitConfirmation,
+    handoffRecommended: authHints.handoffRecommended,
+    guidance: authHints.guidance,
+  };
+}
+
+async function syncTabAuthHintsBestEffort(input: {
+  rpc: <T = unknown>(method: string, params: Record<string, unknown>) => Promise<T>;
+  tab: Record<string, unknown>;
+  fallbackTabId: string;
+  authHints: BrowserAuthHints | undefined;
+}): Promise<Record<string, unknown>> {
+  const effectiveTabId =
+    typeof input.tab.id === 'string' && input.tab.id.trim() ? input.tab.id.trim() : input.fallbackTabId;
+  if (!effectiveTabId) return input.tab;
+  const shouldClear = !input.authHints && input.tab.authHints != null;
+  if (!input.authHints && !shouldClear) return input.tab;
+  try {
+    return await input.rpc<Record<string, unknown>>('tab.set_auth_hints', {
+      tabId: effectiveTabId,
+      authHints: input.authHints ? toPublicAuthHintsPayload(input.authHints) : null,
+    });
+  } catch {
+    return input.tab;
+  }
+}
+
 async function maybeAutoHandoffOnAuth(input: {
   rpc: <T = unknown>(method: string, params: Record<string, unknown>) => Promise<T>;
   args: Record<string, unknown>;
@@ -133,6 +176,7 @@ async function maybeAutoHandoffOnAuth(input: {
   const handedOffTab = await input.rpc<Record<string, unknown>>('handoff.request', {
     tabId: effectiveTabId,
     reason,
+    ...(input.authHints ? { authHints: toPublicAuthHintsPayload(input.authHints) } : {}),
   });
   return {
     tab: handedOffTab,
@@ -203,10 +247,13 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
       });
       const authHints = resolveTabAuthHints(input.controllerHome, tab) ?? resolveTabAuthHints(input.controllerHome, url);
       const handoff = await maybeAutoHandoffOnAuth({ rpc, args, tab, fallbackTabId: tabId, authHints });
+      const syncedTab = handoff.handoffReceipt
+        ? handoff.tab
+        : await syncTabAuthHintsBestEffort({ rpc, tab: handoff.tab, fallbackTabId: tabId, authHints });
       return {
         ok: true,
         provider: 'forge-client-webview',
-        tab: handoff.tab,
+        tab: syncedTab,
         ...(authHints ? { authHints } : {}),
         ...(handoff.handoffReceipt ? { handoffReceipt: handoff.handoffReceipt } : {}),
       };
@@ -217,10 +264,13 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
       const tab = await rpc<Record<string, unknown>>('page.navigate', { tabId, url, waitUntil });
       const authHints = resolveTabAuthHints(input.controllerHome, tab) ?? resolveTabAuthHints(input.controllerHome, url);
       const handoff = await maybeAutoHandoffOnAuth({ rpc, args, tab, fallbackTabId: tabId, authHints });
+      const syncedTab = handoff.handoffReceipt
+        ? handoff.tab
+        : await syncTabAuthHintsBestEffort({ rpc, tab: handoff.tab, fallbackTabId: tabId, authHints });
       return {
         ok: true,
         provider: 'forge-client-webview',
-        tab: handoff.tab,
+        tab: syncedTab,
         ...(authHints ? { authHints } : {}),
         ...(handoff.handoffReceipt ? { handoffReceipt: handoff.handoffReceipt } : {}),
       };
@@ -228,18 +278,21 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
     case 'reload': {
       const tab = await rpc<Record<string, unknown>>('page.reload', { tabId });
       const authHints = resolveTabAuthHints(input.controllerHome, tab);
-      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
+      const syncedTab = await syncTabAuthHintsBestEffort({ rpc, tab, fallbackTabId: tabId, authHints });
+      return { ok: true, provider: 'forge-client-webview', tab: syncedTab, ...(authHints ? { authHints } : {}) };
     }
     case 'go_back': {
       const tab = await rpc<Record<string, unknown>>('page.go_back', { tabId });
       const authHints = resolveTabAuthHints(input.controllerHome, tab);
-      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
+      const syncedTab = await syncTabAuthHintsBestEffort({ rpc, tab, fallbackTabId: tabId, authHints });
+      return { ok: true, provider: 'forge-client-webview', tab: syncedTab, ...(authHints ? { authHints } : {}) };
     }
     case 'wait_for_load_state': {
       const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 15_000;
       const tab = await rpc<Record<string, unknown>>('page.wait_for_load', { tabId, timeoutMs });
       const authHints = resolveTabAuthHints(input.controllerHome, tab);
-      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
+      const syncedTab = await syncTabAuthHintsBestEffort({ rpc, tab, fallbackTabId: tabId, authHints });
+      return { ok: true, provider: 'forge-client-webview', tab: syncedTab, ...(authHints ? { authHints } : {}) };
     }
     case 'wait_for_selector': {
       const selector = String(args.selector ?? '');
@@ -505,6 +558,7 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
       const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 10_000;
       const res = await rpc<Record<string, unknown>>('page.wait_for_url', { tabId, contains, timeoutMs });
       const authHints = resolveTabAuthHints(input.controllerHome, res);
+      await syncTabAuthHintsBestEffort({ rpc, tab: res, fallbackTabId: tabId, authHints });
       return { ok: true, provider: 'forge-client-webview', ...res, ...(authHints ? { authHints } : {}) };
     }
     case 'wait_for_function': {

@@ -313,6 +313,18 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       }
       let tab = try await MainActor.run { try store.setControlState(tabId: tabId, state: state) }
       return try encodeToJSONObject(tab)
+    case "tab.set_auth_hints":
+      let tabId = try requireString(params, "tabId")
+      let authHints: ForgeBrowserAuthHints?
+      if let rawHints = params["authHints"] as? [String: Any] {
+        authHints = ForgeBrowserAuthHints.from(dictionary: rawHints)
+      } else {
+        authHints = nil
+      }
+      let tab = try await MainActor.run {
+        try store.setAuthHints(tabId: tabId, authHints: authHints)
+      }
+      return try encodeToJSONObject(tab)
     case "tab.open":
       let url = params["url"] as? String ?? "about:blank"
       let background = params["background"] as? Bool ?? true
@@ -523,7 +535,13 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
     case "handoff.request":
       let tabId = try requireString(params, "tabId")
       let reason = params["reason"] as? String ?? L10n.t("browser.rpc.manualAuthRequired")
+      let parsedHints = (params["authHints"] as? [String: Any]).flatMap {
+        ForgeBrowserAuthHints.from(dictionary: $0)
+      }
       let tab = try await MainActor.run {
+        if let parsedHints {
+          _ = try store.setAuthHints(tabId: tabId, authHints: parsedHints)
+        }
         store.recordAction(tabId: tabId, action: "handoff", target: reason)
         return try store.requestHandoff(tabId: tabId, reason: reason)
       }

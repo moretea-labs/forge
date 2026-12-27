@@ -688,4 +688,88 @@ final class ForgeBrowserHostTests: XCTestCase {
       params: ["tabId": tab.id, "state": "bogus"])
     XCTAssertNotNil(badResp["error"])
   }
+
+  func testRpcSetAuthHintsAndHandoffClearNonSecret() async throws {
+    let store = await MainActor.run { ForgeBrowserStore(ephemeral: true) }
+    let tab = try await MainActor.run {
+      try store.openTab(urlString: "about:blank", background: false, profile: "default")
+    }
+    let manifestURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-browser-auth-hints-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: manifestURL) }
+
+    let server = ForgeBrowserRpcServer(store: store, manifestURL: manifestURL)
+    let manifest = try await server.start()
+    defer { server.stop() }
+    let rpcURL = try XCTUnwrap(URL(string: manifest.endpoint))
+
+    let setResp = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.set_auth_hints",
+      params: [
+        "tabId": tab.id,
+        "authHints": [
+          "detectedAuthPage": true,
+          "origin": "https://idmsa.apple.com",
+          "browserProvider": "forge-client-webview",
+          "localVault": ["nativeOwnerAttached": true, "unlocked": false],
+          "matchingGrants": [
+            [
+              "provider": "forge_local_vault",
+              "accountBound": true,
+              "account": "dev@example.com",
+              "expiresAt": "2027-01-01T00:00:00Z",
+              "credentialRef": "should-never-be-stored",
+            ]
+          ],
+          "recommendedAction": "request_human_handoff",
+          "requiresHumanSubmitConfirmation": true,
+          "handoffRecommended": true,
+          "guidance": "Complete login in drawer.",
+        ],
+      ])
+    let setResult = try XCTUnwrap(setResp["result"] as? [String: Any])
+    let storedHints = try XCTUnwrap(setResult["authHints"] as? [String: Any])
+    XCTAssertEqual(storedHints["origin"] as? String, "https://idmsa.apple.com")
+    XCTAssertEqual(storedHints["detectedAuthPage"] as? Bool, true)
+    XCTAssertEqual(storedHints["requiresHumanSubmitConfirmation"] as? Bool, true)
+    XCTAssertEqual(storedHints["localVaultUnlocked"] as? Bool, false)
+    let grants = try XCTUnwrap(storedHints["matchingGrants"] as? [[String: Any]])
+    XCTAssertEqual(grants.count, 1)
+    XCTAssertNil(grants[0]["credentialRef"], "Non-secret projection must never store credentialRef")
+
+    let httpRejected = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.set_auth_hints",
+      params: [
+        "tabId": tab.id,
+        "authHints": [
+          "detectedAuthPage": true,
+          "origin": "http://insecure.example.com",
+          "browserProvider": "forge-client-webview",
+          "recommendedAction": "request_human_handoff",
+        ],
+      ])
+    let rejectedResult = try XCTUnwrap(httpRejected["result"] as? [String: Any])
+    XCTAssertTrue(rejectedResult["authHints"] is NSNull || rejectedResult["authHints"] == nil)
+
+    // Re-set then verify resolveHandoff clears authHints.
+    _ = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "handoff.request",
+      params: [
+        "tabId": tab.id,
+        "reason": "Manual login",
+        "authHints": [
+          "detectedAuthPage": true,
+          "origin": "https://idmsa.apple.com",
+          "browserProvider": "forge-client-webview",
+          "recommendedAction": "request_human_handoff",
+          "requiresHumanSubmitConfirmation": true,
+          "handoffRecommended": true,
+        ],
+      ])
+    let resolvedResp = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "handoff.resolve",
+      params: ["tabId": tab.id])
+    let resolvedResult = try XCTUnwrap(resolvedResp["result"] as? [String: Any])
+    XCTAssertTrue(resolvedResult["authHints"] is NSNull || resolvedResult["authHints"] == nil)
+  }
 }

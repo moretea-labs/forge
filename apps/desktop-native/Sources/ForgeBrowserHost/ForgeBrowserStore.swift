@@ -347,6 +347,16 @@ public final class ForgeBrowserStore: ObservableObject {
     guard let session = sessions[tabId] else { throw ForgeBrowserError.tabNotFound(tabId) }
     session.snapshot.controlState = .agentRunning
     session.snapshot.handoffReason = nil
+    session.snapshot.authHints = nil
+    session.syncMetadata()
+    return session.snapshot
+  }
+
+  public func setAuthHints(tabId: String, authHints: ForgeBrowserAuthHints?) throws
+    -> ForgeBrowserTabSnapshot
+  {
+    guard let session = sessions[tabId] else { throw ForgeBrowserError.tabNotFound(tabId) }
+    session.snapshot.authHints = authHints
     session.syncMetadata()
     return session.snapshot
   }

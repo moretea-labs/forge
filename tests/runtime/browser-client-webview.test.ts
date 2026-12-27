@@ -339,6 +339,7 @@ describe('browser-client-webview runtime bridge', () => {
         'tab.set_control_state',
         'page.navigate',
         'page.navigate',
+        'tab.set_auth_hints',
         'page.navigate',
         'handoff.request',
       ]);

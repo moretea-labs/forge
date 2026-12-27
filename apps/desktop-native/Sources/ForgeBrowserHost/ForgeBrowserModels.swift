@@ -24,6 +24,139 @@ public enum ForgeBrowserControlState: String, Codable, Equatable, Sendable {
   case awaitingHandoff = "awaiting_handoff"
 }
 
+/// Strictly non-secret metadata for a matching credential authorization grant.
+/// Never stores passwords, tokens, cookies, or opaque credentialRef values.
+public struct ForgeBrowserAuthHintGrant: Codable, Equatable, Sendable {
+  public let provider: String
+  public let accountBound: Bool
+  public let account: String?
+  public let expiresAt: String
+
+  public init(
+    provider: String,
+    accountBound: Bool,
+    account: String? = nil,
+    expiresAt: String
+  ) {
+    self.provider = provider
+    self.accountBound = accountBound
+    self.account = account
+    self.expiresAt = expiresAt
+  }
+
+  public static func from(dictionary dict: [String: Any]) -> ForgeBrowserAuthHintGrant? {
+    guard let provider = dict["provider"] as? String, !provider.isEmpty,
+      let expiresAt = dict["expiresAt"] as? String, !expiresAt.isEmpty
+    else {
+      return nil
+    }
+    let accountBound = dict["accountBound"] as? Bool ?? false
+    let account = (dict["account"] as? String).flatMap { trimmed in
+      let s = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+      return s.isEmpty ? nil : s
+    }
+    return ForgeBrowserAuthHintGrant(
+      provider: provider,
+      accountBound: accountBound,
+      account: account,
+      expiresAt: expiresAt
+    )
+  }
+}
+
+/// Strictly non-secret auth discovery hints projected from `browser-auth-discovery.ts`.
+public struct ForgeBrowserAuthHints: Codable, Equatable, Sendable {
+  public let detectedAuthPage: Bool
+  public let origin: String
+  public let browserProvider: String
+  public let localVaultAttached: Bool
+  public let localVaultUnlocked: Bool
+  public let matchingGrants: [ForgeBrowserAuthHintGrant]
+  public let recommendedAction: String
+  public let requiresHumanSubmitConfirmation: Bool
+  public let handoffRecommended: Bool
+  public let guidance: String
+
+  public init(
+    detectedAuthPage: Bool,
+    origin: String,
+    browserProvider: String,
+    localVaultAttached: Bool,
+    localVaultUnlocked: Bool,
+    matchingGrants: [ForgeBrowserAuthHintGrant] = [],
+    recommendedAction: String,
+    requiresHumanSubmitConfirmation: Bool,
+    handoffRecommended: Bool,
+    guidance: String
+  ) {
+    self.detectedAuthPage = detectedAuthPage
+    self.origin = origin
+    self.browserProvider = browserProvider
+    self.localVaultAttached = localVaultAttached
+    self.localVaultUnlocked = localVaultUnlocked
+    self.matchingGrants = matchingGrants
+    self.recommendedAction = recommendedAction
+    self.requiresHumanSubmitConfirmation = requiresHumanSubmitConfirmation
+    self.handoffRecommended = handoffRecommended
+    self.guidance = guidance
+  }
+
+  public var originHost: String {
+    URL(string: origin)?.host ?? origin
+  }
+
+  public static func originString(for urlString: String) -> String? {
+    guard let url = URL(string: urlString),
+      let scheme = url.scheme?.lowercased(),
+      scheme == "http" || scheme == "https",
+      let host = url.host?.lowercased(),
+      !host.isEmpty
+    else {
+      return nil
+    }
+    if let port = url.port {
+      return "\(scheme)://\(host):\(port)"
+    }
+    return "\(scheme)://\(host)"
+  }
+
+  public static func from(dictionary dict: [String: Any]) -> ForgeBrowserAuthHints? {
+    guard let rawOrigin = dict["origin"] as? String,
+      let normalizedOrigin = originString(for: rawOrigin),
+      normalizedOrigin.hasPrefix("https://"),
+      let browserProvider = dict["browserProvider"] as? String,
+      !browserProvider.isEmpty,
+      let recommendedAction = dict["recommendedAction"] as? String,
+      !recommendedAction.isEmpty
+    else {
+      return nil
+    }
+    let detectedAuthPage = dict["detectedAuthPage"] as? Bool ?? false
+    let vaultDict = dict["localVault"] as? [String: Any]
+    let localVaultAttached =
+      dict["localVaultAttached"] as? Bool ?? vaultDict?["nativeOwnerAttached"] as? Bool ?? false
+    let localVaultUnlocked =
+      dict["localVaultUnlocked"] as? Bool ?? vaultDict?["unlocked"] as? Bool ?? false
+    let rawGrants = dict["matchingGrants"] as? [[String: Any]] ?? []
+    let grants = rawGrants.compactMap { ForgeBrowserAuthHintGrant.from(dictionary: $0) }
+    let requiresHumanSubmitConfirmation = dict["requiresHumanSubmitConfirmation"] as? Bool ?? false
+    let handoffRecommended = dict["handoffRecommended"] as? Bool ?? false
+    let guidance = dict["guidance"] as? String ?? ""
+    return ForgeBrowserAuthHints(
+      detectedAuthPage: detectedAuthPage,
+      origin: normalizedOrigin,
+      browserProvider: browserProvider,
+      localVaultAttached: localVaultAttached,
+      localVaultUnlocked: localVaultUnlocked,
+      matchingGrants: grants,
+      recommendedAction: recommendedAction,
+      requiresHumanSubmitConfirmation: requiresHumanSubmitConfirmation,
+      handoffRecommended: handoffRecommended,
+      guidance: guidance
+    )
+  }
+}
+
 public struct ForgeBrowserActionHighlight: Codable, Equatable, Sendable {
   public let x: Double
   public let y: Double
@@ -97,6 +230,7 @@ public struct ForgeBrowserTabSnapshot: Identifiable, Codable, Equatable, Sendabl
   public var handoffReason: String?
   public var lastActionSummary: String?
   public var lastActionHighlight: ForgeBrowserActionHighlight?
+  public var authHints: ForgeBrowserAuthHints?
   public var createdAt: String
   public var updatedAt: String
 
@@ -113,6 +247,7 @@ public struct ForgeBrowserTabSnapshot: Identifiable, Codable, Equatable, Sendabl
     handoffReason: String? = nil,
     lastActionSummary: String? = nil,
     lastActionHighlight: ForgeBrowserActionHighlight? = nil,
+    authHints: ForgeBrowserAuthHints? = nil,
     createdAt: String,
     updatedAt: String
   ) {
@@ -128,6 +263,7 @@ public struct ForgeBrowserTabSnapshot: Identifiable, Codable, Equatable, Sendabl
     self.handoffReason = handoffReason
     self.lastActionSummary = lastActionSummary
     self.lastActionHighlight = lastActionHighlight
+    self.authHints = authHints
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
