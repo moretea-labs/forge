@@ -322,8 +322,8 @@ public struct ForgeContentRenderView: View, Equatable {
       }
       .padding(.vertical, 2)
     case .table(let headers, let rows):
-      ScrollView(.horizontal, showsIndicators: false) {
-        VStack(alignment: .leading, spacing: 0) {
+      ScrollView(.horizontal, showsIndicators: true) {
+        LazyVStack(alignment: .leading, spacing: 0) {
           HStack(spacing: 12) {
             ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
               Text(header)
@@ -477,7 +477,7 @@ public struct ForgeContentRenderView: View, Equatable {
           }
         } else {
           let codeLanguage = ForgeSyntaxHighlighter.detectLanguage(hint: language)
-          ScrollView(.horizontal, showsIndicators: false) {
+          ScrollView(.horizontal, showsIndicators: true) {
             if let codeLanguage {
               let lines = code.components(separatedBy: .newlines)
               LazyVStack(alignment: .leading, spacing: 0) {

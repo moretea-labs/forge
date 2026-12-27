@@ -217,8 +217,8 @@ public struct ForgeSDUIRenderView: View {
 
     case .table(let headers, let rows):
       return AnyView(
-        ScrollView(.horizontal, showsIndicators: false) {
-          VStack(alignment: .leading, spacing: 0) {
+        ScrollView(.horizontal, showsIndicators: true) {
+          LazyVStack(alignment: .leading, spacing: 0) {
             if !headers.isEmpty {
               HStack(spacing: 12) {
                 ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
