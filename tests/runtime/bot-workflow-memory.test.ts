@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  completeBotSessionRun,
+  evaluateBotSessionDirective,
+  listBotWorkflowMemories,
+  openBotSession,
+  recallMatchingWorkflowMemories,
+  setBotRepoPolicy,
+  upsertBotProfile,
+} from '../../src/runtime/bots';
+
+const tempDirs: string[] = [];
+
+function makeTempHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-bot-workflow-mem-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('bot workflow memory reuse', () => {
+  test('records structured workflow memory on clean completion and recalls replay/refine actions on next session', () => {
+    const home = makeTempHome();
+    upsertBotProfile(home, {
+      botId: 'product-builder',
+      name: 'Product Builder',
+      workflowId: 'wf-build-slice',
+      cadencePolicy: {
+        phases: [
+          { id: 'excavate_and_implement', title: 'Build', objective: 'Implement slice', writePolicy: 'open', maxTurns: 5 },
+          { id: 'verify_and_close', title: 'Verify', objective: 'Verify and close', writePolicy: 'open', maxTurns: 5 },
+        ],
+      },
+    });
+    setBotRepoPolicy(home, {
+      repoId: 'repo_forge',
+      enforcementMode: 'advisory',
+      stage: 'build',
+      focusScopes: ['src/runtime/bots/'],
+    });
+
+    const first = openBotSession(home, {
+      botId: 'product-builder',
+      repoId: 'repo_forge',
+      requirementId: 'REQ-FORGE-UX-MEMORY-WORKFLOW-REUSE',
+      allowedPaths: ['src/runtime/bots/workflow-memory.ts'],
+      newRun: true,
+    });
+    expect(first.recalledWorkflowMemories).toEqual([]);
+
+    const done = completeBotSessionRun(home, {
+      runId: first.run.runId,
+      outcome: 'clean',
+      summary: 'Implemented workflow memory capture and recall with focused unit tests.',
+    });
+
+    expect(done.completed).toBe(true);
+    expect(done.recordedWorkflowMemory).toBeDefined();
+    expect(done.recordedWorkflowMemory?.successCount).toBe(1);
+    expect(done.recordedWorkflowMemory?.workflowId).toBe('wf-build-slice');
+    expect(done.recordedWorkflowMemory?.focusScopes).toContain('src/runtime/bots/');
+    expect(done.recordedWorkflowMemory?.checkpointSummaries[0]).toContain('Implemented workflow memory capture');
+
+    const second = openBotSession(home, {
+      botId: 'product-builder',
+      repoId: 'repo_forge',
+      requirementId: 'REQ-FORGE-UX-MEMORY-FOLLOWUP',
+      newRun: true,
+    });
+    expect(second.recalledWorkflowMemories.length).toBe(1);
+    const match = second.recalledWorkflowMemories[0]!;
+    expect(match.memory.memoryId).toBe(done.recordedWorkflowMemory?.memoryId);
+    expect(match.replayAction.mode).toBe('replay');
+    expect(match.replayAction.action).toBe('session_open');
+    expect(match.replayAction.arguments.bot_id).toBe('product-builder');
+    expect(match.replayAction.arguments.repo_id).toBe('repo_forge');
+    expect(match.refineAction.mode).toBe('refine');
+    expect(match.refineAction.arguments.new_run).toBe(true);
+
+    const directive = evaluateBotSessionDirective(home, second.run.runId);
+    expect(directive.recalledWorkflowMemories.length).toBe(1);
+  });
+
+  test('does not record workflow memory on failed or cancelled runs and increments successCount on repeats', () => {
+    const home = makeTempHome();
+    upsertBotProfile(home, {
+      botId: 'product-builder',
+      name: 'Product Builder',
+      workflowId: 'wf-build-slice',
+    });
+
+    const failed = openBotSession(home, {
+      botId: 'product-builder',
+      repoId: 'repo_a',
+      newRun: true,
+    });
+    const failedDone = completeBotSessionRun(home, {
+      runId: failed.run.runId,
+      outcome: 'failed',
+      summary: 'Test failed before commit.',
+    });
+    expect(failedDone.recordedWorkflowMemory).toBeUndefined();
+    expect(listBotWorkflowMemories(home)).toEqual([]);
+
+    const run1 = openBotSession(home, {
+      botId: 'product-builder',
+      repoId: 'repo_a',
+      requirementId: 'REQ-A-1',
+      newRun: true,
+    });
+    completeBotSessionRun(home, {
+      runId: run1.run.runId,
+      outcome: 'clean',
+      summary: 'First clean slice.',
+    });
+
+    const run2 = openBotSession(home, {
+      botId: 'product-builder',
+      repoId: 'repo_a',
+      requirementId: 'REQ-A-2',
+      newRun: true,
+    });
+    const done2 = completeBotSessionRun(home, {
+      runId: run2.run.runId,
+      outcome: 'clean',
+      summary: 'Second clean slice.',
+    });
+
+    expect(done2.recordedWorkflowMemory?.successCount).toBe(2);
+    expect(listBotWorkflowMemories(home).length).toBe(1);
+    expect(done2.recordedWorkflowMemory?.checkpointSummaries).toContain('First clean slice.');
+    expect(done2.recordedWorkflowMemory?.checkpointSummaries).toContain('Second clean slice.');
+  });
+
+  test('ranks matching repo and workflow above unrelated memories', () => {
+    const home = makeTempHome();
+    upsertBotProfile(home, {
+      botId: 'product-builder',
+      name: 'Product Builder',
+      workflowId: 'wf-alpha',
+    });
+    const r1 = openBotSession(home, { botId: 'product-builder', repoId: 'repo_other', newRun: true });
+    completeBotSessionRun(home, { runId: r1.run.runId, outcome: 'clean', summary: 'Other repo run.' });
+
+    const r2 = openBotSession(home, { botId: 'product-builder', repoId: 'repo_target', newRun: true });
+    completeBotSessionRun(home, { runId: r2.run.runId, outcome: 'clean', summary: 'Target repo run.' });
+
+    const recalled = recallMatchingWorkflowMemories(home, {
+      botId: 'product-builder',
+      repoId: 'repo_target',
+      workflowId: 'wf-alpha',
+    });
+    expect(recalled.length).toBe(2);
+    expect(recalled[0]!.memory.repoId).toBe('repo_target');
+    expect(recalled[0]!.score).toBeGreaterThan(recalled[1]!.score);
+  });
+});

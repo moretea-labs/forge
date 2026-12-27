@@ -31,6 +31,7 @@ import {
 import { assertRequirementExclusive } from './write-guard';
 import { hasNewReadonlyAuditArtifact, shouldPreservePhaseArtifactsOnReset } from './readonly-progress';
 import { resolveDispatchHint } from './dispatch-hint';
+import { captureWorkflowMemoryOnCleanCompletion, recallWorkflowMemoriesForRun, type BotWorkflowMemoryMatch, type BotWorkflowMemoryRecord } from './workflow-memory';
 import type {
   BotCadencePhase,
   BotCadencePolicy,
@@ -426,38 +427,19 @@ export function openBotSession(
     }
   }
 
-  return {
-    bot,
-    boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
-    run,
-    resumed,
-    autoShifted,
-    shiftReason,
-    previousPhaseId,
-    directive: projectDirective(controllerHome, bot, run, now),
-  };
+  return { bot, boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId), run, resumed, autoShifted, shiftReason, previousPhaseId, directive: projectDirective(controllerHome, bot, run, now), recalledWorkflowMemories: recallWorkflowMemoriesForRun(controllerHome, bot, run) };
 }
 
 export function evaluateBotSessionDirective(
   controllerHome: string,
   runId: string,
   now: Date = new Date(),
-): {
-  bot: BotExecutionProfile;
-  boundWorkflow: BoundWorkflowSummary | null;
-  run: BotSessionRun;
-  directive: BotSessionDirective | null;
-} {
+): { bot: BotExecutionProfile; boundWorkflow: BoundWorkflowSummary | null; run: BotSessionRun; directive: BotSessionDirective | null; recalledWorkflowMemories: BotWorkflowMemoryMatch[] } {
   const run = readBotSessionRun(controllerHome, runId);
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${runId}`);
   const bot = getBotProfile(controllerHome, run.botId);
   if (!bot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${run.botId}`);
-  return {
-    bot,
-    boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
-    run,
-    directive: projectDirective(controllerHome, bot, run, now),
-  };
+  return { bot, boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId), run, directive: projectDirective(controllerHome, bot, run, now), recalledWorkflowMemories: recallWorkflowMemoriesForRun(controllerHome, bot, run) };
 }
 
 function applyPhaseTransition(
@@ -925,7 +907,7 @@ export function shiftBotSessionPhase(
 export function completeBotSessionRun(
   controllerHome: string,
   input: { runId: string; summary?: string; outcome?: 'clean' | 'failed' | 'cancelled'; now?: Date },
-): { run: BotSessionRun; completed: boolean; autoRolledBackFromRevision: number | null; stageTransition?: AutoStageTransitionResult; stageTransitionError?: string } {
+): { run: BotSessionRun; completed: boolean; autoRolledBackFromRevision: number | null; stageTransition?: AutoStageTransitionResult; stageTransitionError?: string; recordedWorkflowMemory?: BotWorkflowMemoryRecord } {
   const run = readBotSessionRun(controllerHome, input.runId);
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
   const now = input.now ?? new Date();
@@ -953,13 +935,7 @@ export function completeBotSessionRun(
       now,
     }).autoRolledBackFromRevision;
   }
-  const { stageTransition, stageTransitionError } =
-    !alreadyCompleted && outcome === 'clean' ? tryAutoStageTransition(controllerHome, run.repoId, now) : {};
-  return {
-    run,
-    completed: !alreadyCompleted,
-    autoRolledBackFromRevision,
-    ...(stageTransition ? { stageTransition } : {}),
-    ...(stageTransitionError ? { stageTransitionError } : {}),
-  };
+  const recordedWorkflowMemory: BotWorkflowMemoryRecord | undefined = !alreadyCompleted && outcome === 'clean' ? captureWorkflowMemoryOnCleanCompletion(controllerHome, getBotProfile(controllerHome, run.botId), run, input.summary, now) : undefined;
+  const { stageTransition, stageTransitionError } = !alreadyCompleted && outcome === 'clean' ? tryAutoStageTransition(controllerHome, run.repoId, now) : {};
+  return { run, completed: !alreadyCompleted, autoRolledBackFromRevision, ...(stageTransition ? { stageTransition } : {}), ...(stageTransitionError ? { stageTransitionError } : {}), ...(recordedWorkflowMemory ? { recordedWorkflowMemory } : {}) };
 }

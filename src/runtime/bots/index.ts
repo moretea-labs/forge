@@ -115,3 +115,14 @@ export {
   type ReadonlyBackfillResult,
   type ReadonlyBackfillSpawnedEntry,
 } from './nonblocking-backfill';
+
+export {
+  BOT_WORKFLOW_MEMORY_SCHEMA_VERSION,
+  botWorkflowMemoriesPath,
+  listBotWorkflowMemories,
+  recallMatchingWorkflowMemories,
+  recordSuccessfulWorkflowMemory,
+  type BotWorkflowMemoryMatch,
+  type BotWorkflowMemoryRecord,
+  type BotWorkflowReplayAction,
+} from './workflow-memory';
