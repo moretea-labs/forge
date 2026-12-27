@@ -63,6 +63,40 @@ export function isDetectedAuthPageUrl(rawUrl: string): boolean {
   return false;
 }
 
+const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'gov.uk', 'ac.uk', 'net.uk', 'me.uk',
+  'com.au', 'net.au', 'org.au', 'gov.au', 'edu.au',
+  'co.jp', 'ne.jp', 'or.jp', 'go.jp', 'ac.jp', 'ed.jp', 'gr.jp', 'ad.jp',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+  'com.hk', 'org.hk', 'gov.hk', 'edu.hk', 'net.hk',
+  'com.tw', 'org.tw', 'gov.tw', 'edu.tw', 'net.tw',
+  'com.sg', 'org.sg', 'gov.sg', 'edu.sg', 'net.sg',
+  'com.br', 'org.br', 'gov.br', 'edu.br', 'net.br',
+  'co.in', 'org.in', 'gov.in', 'edu.in', 'net.in', 'ac.in',
+  'co.nz', 'org.nz', 'gov.nz', 'ac.nz', 'net.nz',
+  'co.kr', 'or.kr', 'go.kr', 'ac.kr', 'ne.kr',
+  'co.za', 'org.za', 'gov.za', 'ac.za', 'net.za',
+  'com.mx', 'org.mx', 'gov.mx', 'edu.mx', 'net.mx',
+  'com.tr', 'org.tr', 'gov.tr', 'edu.tr', 'net.tr',
+  'eu.org', 'github.io', 'gitlab.io', 'pages.dev', 'vercel.app', 'netlify.app',
+  'herokuapp.com', 'cloudfront.net', 'amazonaws.com', 'azurewebsites.net', 'web.app',
+]);
+
+function isIpLiteralHostname(host: string): boolean {
+  return host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+}
+
+function getRegistrableSite(host: string): string | undefined {
+  if (isIpLiteralHostname(host)) return undefined;
+  const parts = host.split('.').filter(Boolean);
+  if (parts.length < 2) return undefined;
+  const lastTwo = parts.slice(-2).join('.');
+  if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo)) {
+    return parts.length >= 3 ? parts.slice(-3).join('.') : undefined;
+  }
+  return lastTwo;
+}
+
 /**
  * Checks whether a navigation from requestedUrl to actualUrl is a same-site HTTPS auth redirect
  * (for example https://developer.apple.com/contact/ -> https://idmsa.apple.com/IDMSWebAuth/signin.html?...).
@@ -83,12 +117,9 @@ export function isSameSiteHttpsAuthRedirect(requestedUrl: string, actualUrl: str
   const reqHost = requested.hostname.toLowerCase();
   const actHost = actual.hostname.toLowerCase();
   if (reqHost === actHost) return true;
-  const reqParts = reqHost.split('.').filter(Boolean);
-  const actParts = actHost.split('.').filter(Boolean);
-  if (reqParts.length < 2 || actParts.length < 2) return false;
-  const reqBase = reqParts.slice(-2).join('.');
-  const actBase = actParts.slice(-2).join('.');
-  return reqBase === actBase;
+  const reqSite = getRegistrableSite(reqHost);
+  const actSite = getRegistrableSite(actHost);
+  return Boolean(reqSite && actSite && reqSite === actSite);
 }
 
 /**

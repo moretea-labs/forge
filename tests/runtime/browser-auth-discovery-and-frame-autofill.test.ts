@@ -80,6 +80,21 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(isSameSiteHttpsAuthRedirect(appleContact, 'https://idmsa.apple.com./IDMSWebAuth/signin.html')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://developer.apple.com./contact/', appleSignIn)).toBe(false);
     expect(isSameSiteHttpsAuthRedirect(appleContact, 'https://idmsa.apple..com/IDMSWebAuth/signin.html')).toBe(false);
+
+    // Multi-label public suffix & hosting-domain collisions must fail closed
+    expect(isSameSiteHttpsAuthRedirect('https://bank-a.co.uk/dashboard', 'https://signin.evil.co.uk/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://app.github.io/home', 'https://evil.github.io/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://merchant.co.jp/account', 'https://auth.attacker.co.jp/signin')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://portal.com.cn/index', 'https://login.phish.com.cn/auth')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://co.uk/home', 'https://evil.co.uk/login')).toBe(false);
+
+    // Legitimate same-site redirects under multi-label public suffixes remain allowed
+    expect(isSameSiteHttpsAuthRedirect('https://developer.example.co.uk/contact/', 'https://idmsa.example.co.uk/signin')).toBe(true);
+    expect(isSameSiteHttpsAuthRedirect('https://app.example.co.jp/home', 'https://accounts.example.co.jp/login')).toBe(true);
+
+    // IPv4 literals sharing trailing octets must fail closed; exact host match remains allowed
+    expect(isSameSiteHttpsAuthRedirect('https://192.168.0.1/app', 'https://10.0.0.1/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://127.0.0.1/app', 'https://127.0.0.1/login')).toBe(true);
   });
 
   test('buildBrowserAuthHints stays silent on non-auth pages and surfaces secret-free recommendations on login pages', () => {
