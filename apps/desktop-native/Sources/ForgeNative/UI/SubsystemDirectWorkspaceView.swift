@@ -99,17 +99,17 @@ struct SubsystemDirectWorkspaceView: View {
               Button {
                 showInfoPopover.toggle()
               } label: {
-                Label(L10n.t("subsystem.workspace.infoTitle", "\(manifest.version)"), systemImage: "info.circle")
+                ForgeLabel(L10n.t("subsystem.workspace.infoTitle", "\(manifest.version)"), icon: .info)
               }
               Button {
                 askAgentModify(target: manifest.id)
               } label: {
-                Label(L10n.t("subsystem.workspace.aiAdjustFeatureAndView"), systemImage: "wand.and.stars")
+                ForgeLabel(L10n.t("subsystem.workspace.aiAdjustFeatureAndView"), icon: .sparkles)
               }
               Button {
                 exportSubsystemBackup()
               } label: {
-                Label(L10n.t("subsystem.workspace.exportBlueprintBackup"), systemImage: "square.and.arrow.up")
+                ForgeLabel(L10n.t("subsystem.workspace.exportBlueprintBackup"), icon: .share)
               }
             }
             .popover(isPresented: $showInfoPopover, arrowEdge: .bottom) {
@@ -137,7 +137,10 @@ struct SubsystemDirectWorkspaceView: View {
           Button {
             onClose()
           } label: {
-            Label(returnLabel, systemImage: "xmark")
+            HStack(spacing: 5) {
+              ForgeIcon(.x, size: ForgeRhythm.compactIconSize)
+              Text(returnLabel)
+            }
           }
           .buttonStyle(.forgeGhost)
         }

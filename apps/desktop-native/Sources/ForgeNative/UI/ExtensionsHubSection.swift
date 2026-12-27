@@ -279,7 +279,10 @@ struct ForgeExtensionsGalleryView: View {
           contextTitle: filterKind == .component ? L10n.t("enum.extensionsHubTab.components") : L10n.t("sidebar.subsystems")
         )
       } label: {
-        Label(L10n.t("extensionsHub.createWithBot"), systemImage: "sparkles")
+        HStack(spacing: 6) {
+          ForgeIcon(.sparkles, size: ForgeRhythm.compactIconSize)
+          Text(L10n.t("extensionsHub.createWithBot"))
+        }
       }
       .buttonStyle(.forgePrimary)
     }

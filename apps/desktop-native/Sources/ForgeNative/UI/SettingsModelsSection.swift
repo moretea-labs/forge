@@ -295,11 +295,11 @@ struct SettingsModelsSection: View {
                         fetchingProfileModelsId = nil
                       }
                     } label: {
-                      Label(
+                      ForgeLabel(
                         fetchingProfileModelsId == profile.providerId
                           ? L10n.t("settings.models.fetchingModels")
                           : L10n.t("settings.models.fetchModels"),
-                        systemImage: "arrow.triangle.2.circlepath"
+                        icon: .rotateCw
                       )
                     }
                     .disabled(!profile.endpointReady || fetchingProfileModelsId != nil)
@@ -322,9 +322,9 @@ struct SettingsModelsSection: View {
                         testingProviderId = nil
                       }
                     } label: {
-                      Label(
+                      ForgeLabel(
                         testingProviderId == profile.providerId ? L10n.t("settings.models.testing") : L10n.t("settings.models.test"),
-                        systemImage: "play"
+                        icon: .play
                       )
                     }
                     .disabled(!profile.endpointReady || testingProviderId != nil)
@@ -332,7 +332,7 @@ struct SettingsModelsSection: View {
                     Button {
                       openEditProviderEditor(profile, editor: $providerEditor)
                     } label: {
-                      Label(L10n.t("settings.models.editProvider"), systemImage: "pencil")
+                      ForgeLabel(L10n.t("settings.models.editProvider"), icon: .pencil)
                     }
                     .disabled(providerEditor.saving || deletingProfileId != nil)
 
@@ -341,9 +341,9 @@ struct SettingsModelsSection: View {
                     Button(role: .destructive) {
                       pendingDeleteProfile = profile
                     } label: {
-                      Label(
+                      ForgeLabel(
                         deletingProfileId == profile.id ? L10n.t("botActivityStrip.processing") : L10n.t("settings.models.deleteProvider"),
-                        systemImage: "trash"
+                        icon: .trash2
                       )
                     }
                     .disabled(providerEditor.saving || deletingProfileId != nil)

@@ -125,7 +125,7 @@ struct ApiProviderProfileForm: View {
                   model = modelId
                 } label: {
                   if model == modelId {
-                    Label(modelId, systemImage: "checkmark")
+                    ForgeLabel(modelId, icon: .check)
                   } else {
                     Text(modelId)
                   }

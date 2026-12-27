@@ -66,6 +66,8 @@ enum ForgeLucideIcon: String, CaseIterable, Hashable, Sendable {
   case cornerDownRight
   case lightbulb
   case key
+  case share
+  case listChecks
 
   enum Element: Sendable {
     case path(String)
@@ -459,6 +461,20 @@ enum ForgeLucideIcon: String, CaseIterable, Hashable, Sendable {
           "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"
         ),
         .circle(cx: 16.5, cy: 7.5, r: 0.5, filled: true),
+      ]
+    case .share:
+      return [
+        .path("M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"),
+        .polyline([(16, 6), (12, 2), (8, 6)]),
+        .line(x1: 12, y1: 2, x2: 12, y2: 15),
+      ]
+    case .listChecks:
+      return [
+        .path("m3 17 2 2 4-4"),
+        .path("m3 7 2 2 4-4"),
+        .path("M13 6h8"),
+        .path("M13 12h8"),
+        .path("M13 18h8"),
       ]
     }
   }

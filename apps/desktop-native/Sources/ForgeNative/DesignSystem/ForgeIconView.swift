@@ -42,7 +42,7 @@ extension ForgeLucideIcon {
     case "square.and.pencil": return .squarePen
     case "plus": return .plus
     case "ellipsis", "ellipsis.circle": return .ellipsis
-    case "arrow.clockwise": return .rotateCw
+    case "arrow.clockwise", "arrow.triangle.2.circlepath": return .rotateCw
     case "chevron.left": return .chevronLeft
     case "chevron.right": return .chevronRight
     case "chevron.down": return .chevronDown
@@ -62,7 +62,7 @@ extension ForgeLucideIcon {
     case "arrow.up.right": return .arrowUpRight
     case "arrow.up.forward.square", "arrow.up.right.square", "arrow.up.forward.app":
       return .externalLink
-    case "arrow.turn.left.up": return .cornerUpLeft
+    case "arrow.turn.left.up", "arrowshape.turn.up.left": return .cornerUpLeft
     case "arrow.turn.down.right": return .cornerDownRight
     case "clock", "clock.arrow.circlepath": return .clock
     case "slider.horizontal.3": return .slidersHorizontal
@@ -76,7 +76,7 @@ extension ForgeLucideIcon {
     case "mic", "mic.fill": return .mic
     case "play", "play.fill": return .play
     case "stop.fill", "square": return .square
-    case "doc.text", "doc.plaintext": return .fileText
+    case "doc.text", "doc.plaintext", "doc.richtext": return .fileText
     case "chevron.left.forwardslash.chevron.right": return .code2
     case "photo", "photo.on.rectangle": return .image
     case "globe": return .globe
@@ -84,6 +84,8 @@ extension ForgeLucideIcon {
     case "bubble.left", "bubble.left.and.bubble.right": return .bubble
     case "eye": return .eye
     case "eye.slash": return .eyeOff
+    case "square.and.arrow.up": return .share
+    case "checklist": return .listChecks
     default: return nil
     }
   }
@@ -164,6 +166,35 @@ struct ForgeIcon: View {
       Image(systemName: fallbackSystemName)
         .font(.system(size: max(9.5, size - 1.0), weight: .regular))
         .frame(width: size, height: size, alignment: .center)
+    }
+  }
+}
+
+/// Renders a SwiftUI `Label` backed by a cached Lucide template `NSImage` so macOS
+/// `Menu` / `contextMenu` items stay on the unified rounded icon grammar.
+struct ForgeLabel: View {
+  let title: String
+  let icon: ForgeLucideIcon
+  let size: CGFloat
+
+  init(_ title: String, icon: ForgeLucideIcon, size: CGFloat = ForgeRhythm.compactIconSize) {
+    self.title = title
+    self.icon = icon
+    self.size = size
+  }
+
+  var body: some View {
+    Label {
+      Text(title)
+    } icon: {
+      Image(
+        nsImage: ForgeLucideIconCache.shared.templateImage(
+          for: icon,
+          pointSize: ForgeLucideIcon.opticalSize(for: icon, base: size),
+          filled: false
+        )
+      )
+      .renderingMode(.template)
     }
   }
 }

@@ -69,7 +69,11 @@ struct ReleaseSprintRow: View {
     }
   }
   private var label: some View {
-    Label(ReleaseBinding.text(mode), systemImage: "checklist").font(.callout)
+    HStack(spacing: 5) {
+      ForgeIcon(.listChecks, size: ForgeRhythm.compactIconSize)
+      Text(ReleaseBinding.text(mode))
+    }
+    .font(.callout)
   }
   private var button: some View {
     Button(ReleaseBinding.text(mode == "development" ? "start" : "stop"), action: action)

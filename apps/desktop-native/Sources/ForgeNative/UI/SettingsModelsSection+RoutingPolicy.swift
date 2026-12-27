@@ -68,7 +68,7 @@ extension SettingsModelsSection {
                   routingStore.policy.preferredModelId = modelId
                 } label: {
                   if routingStore.policy.preferredModelId == modelId {
-                    Label(modelId, systemImage: "checkmark")
+                    ForgeLabel(modelId, icon: .check)
                   } else {
                     Text(modelId)
                   }
@@ -99,7 +99,7 @@ extension SettingsModelsSection {
                     routingStore.policy.fallbackModelId = modelId
                   } label: {
                     if routingStore.policy.fallbackModelId == modelId {
-                      Label(modelId, systemImage: "checkmark")
+                      ForgeLabel(modelId, icon: .check)
                     } else {
                       Text(modelId)
                     }

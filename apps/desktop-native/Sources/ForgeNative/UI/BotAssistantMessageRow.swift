@@ -133,7 +133,7 @@ struct BotAssistantMessageRow: View {
           Button {
             quoteThisMessage()
           } label: {
-            Label(L10n.t("bot.decision.quoteReply"), systemImage: "arrowshape.turn.up.left")
+            ForgeLabel(L10n.t("bot.decision.quoteReply"), icon: .cornerUpLeft)
           }
           Button {
             NSPasteboard.general.clearContents()
@@ -144,10 +144,10 @@ struct BotAssistantMessageRow: View {
               copied = false
             }
           } label: {
-            Label(L10n.t("agentMessageRow.copy"), systemImage: "doc.on.doc")
+            ForgeLabel(L10n.t("agentMessageRow.copy"), icon: .copy)
           }
           Button(action: openInDocumentWorkspace) {
-            Label(L10n.t("docWorkspace.openInWorkspace"), systemImage: "doc.richtext")
+            ForgeLabel(L10n.t("docWorkspace.openInWorkspace"), icon: .fileText)
           }
           Button {
             let actId = BotLiveFeedbackProjection.attributedActivityId(for: message)
@@ -155,7 +155,7 @@ struct BotAssistantMessageRow: View {
               .openActivityPanel(
                 ForgeActivityOpenRequest(itemId: actId, sourceMessageId: message.id)))
           } label: {
-            Label(L10n.t("activityCorner.viewInActivity"), systemImage: "clock.arrow.circlepath")
+            ForgeLabel(L10n.t("activityCorner.viewInActivity"), icon: .clock)
           }
         }
 
