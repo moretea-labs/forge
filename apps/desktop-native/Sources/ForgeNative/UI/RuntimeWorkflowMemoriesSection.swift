@@ -3,6 +3,7 @@ import SwiftUI
 /// Collapsible section displaying `bot.control(list_workflow_memories)` and `recalledWorkflowMemories`
 /// with one-click Replay / Refine action cards (never re-attaching a closed `requirement_id`).
 struct RuntimeWorkflowMemoriesSection: View {
+  var onOpenBotRun: ((_ botId: String?, _ runId: String) -> Void)? = nil
   @StateObject private var store = RuntimeBotControlStore()
   @State private var isExpanded = false
   @State private var copiedRunId: String?
@@ -115,6 +116,27 @@ struct RuntimeWorkflowMemoriesSection: View {
               )
             )
             .accessibilityIdentifier("settings.bot.workflowMemories.launched.copyRunId")
+            Button {
+              if let onOpenBotRun {
+                onOpenBotRun(store.lastReusedWorkflowBotId, runId)
+              } else {
+                ForgeWindowRouter.shared.navigate(to: .bot)
+                ForgeWindowRouter.shared.openActivityPanel(itemId: runId)
+              }
+            } label: {
+              HStack(spacing: 3) {
+                ForgeIcon(systemName: "arrow.up.right.square", size: 10)
+                Text(L10n.t("settings.workflowMemories.openRun"))
+                  .font(.system(size: 11, weight: .medium))
+              }
+              .foregroundStyle(theme.ink.secondary.color)
+              .padding(.horizontal, 6)
+              .frame(height: 18)
+              .forgeHoverFill(cornerRadius: 5)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("settings.workflowMemories.openRunHelp"))
+            .accessibilityIdentifier("settings.bot.workflowMemories.launched.openRun")
           }
           Spacer(minLength: 4)
           Button {

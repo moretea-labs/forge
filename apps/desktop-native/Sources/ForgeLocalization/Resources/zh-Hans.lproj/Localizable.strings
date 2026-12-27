@@ -2771,3 +2771,5 @@
 "settings.workflowMemories.launched" = "已发起：%@";
 "settings.workflowMemories.copyRunIdHelp" = "复制运行 ID";
 "settings.workflowMemories.copiedRunId" = "已复制";
+"settings.workflowMemories.openRun" = "打开";
+"settings.workflowMemories.openRunHelp" = "在工作区活动面板中打开此 BotRun";

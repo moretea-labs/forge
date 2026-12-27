@@ -383,6 +383,7 @@ final class RuntimeBotControlStore: ObservableObject {
   @Published private(set) var activeWorkflowMemoryAction: ActiveWorkflowMemoryAction?
   @Published private(set) var lastReusedWorkflowLabel: String?
   @Published private(set) var lastReusedWorkflowRunId: String?
+  @Published private(set) var lastReusedWorkflowBotId: String?
   @Published private(set) var isLoading = false
   @Published private(set) var isMutating = false
   @Published private(set) var errorMessage: String?
@@ -698,6 +699,7 @@ final class RuntimeBotControlStore: ObservableObject {
     errorDiagnostic = nil
     lastReusedWorkflowLabel = nil
     lastReusedWorkflowRunId = nil
+    lastReusedWorkflowBotId = nil
     defer {
       isMutating = false
       activeWorkflowMemoryAction = nil
@@ -711,6 +713,7 @@ final class RuntimeBotControlStore: ObservableObject {
         await recallWorkflowMemoriesForRunAsync(runId: runId)
       }
       self.lastReusedWorkflowRunId = returnedRunId
+      self.lastReusedWorkflowBotId = action.botId
       self.lastReusedWorkflowLabel = action.label
       return true
     } catch {
@@ -733,6 +736,7 @@ final class RuntimeBotControlStore: ObservableObject {
   func dismissLastReusedWorkflowBanner() {
     lastReusedWorkflowLabel = nil
     lastReusedWorkflowRunId = nil
+    lastReusedWorkflowBotId = nil
   }
 
   private func performRpcMutation(action: String, arguments: [String: Any]) async -> Bool {

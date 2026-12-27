@@ -266,7 +266,15 @@ struct SettingsBotSection: View {
 
       RuntimeSpecialistHierarchySection()
 
-      RuntimeWorkflowMemoriesSection()
+      RuntimeWorkflowMemoriesSection(
+        onOpenBotRun: { botId, runId in
+          if let botId, bots.contains(where: { $0.id == botId }) {
+            model.selectBot(botId)
+          }
+          ForgeWindowRouter.shared.navigate(to: .bot)
+          ForgeWindowRouter.shared.openActivityPanel(itemId: runId)
+        }
+      )
 
       Rectangle()
         .fill(theme.strokes.hairline.color.opacity(0.6))

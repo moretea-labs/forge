@@ -2771,3 +2771,5 @@
 "settings.workflowMemories.launched" = "Started: %@";
 "settings.workflowMemories.copyRunIdHelp" = "Copy run ID";
 "settings.workflowMemories.copiedRunId" = "Copied";
+"settings.workflowMemories.openRun" = "Open";
+"settings.workflowMemories.openRunHelp" = "Open this BotRun in the workspace activity panel";
