@@ -360,4 +360,51 @@ final class RuntimeBotControlStoreTests: XCTestCase {
     XCTAssertNil(replayCall.1["requirement_id"])
     XCTAssertNil(replayCall.1["new_run"])
   }
+
+  @MainActor
+  func testWorkflowMemoriesRefreshAutoRecallsActiveRun() async throws {
+    final class CallRecorder: @unchecked Sendable {
+      var calls: [(String, [String: Any])] = []
+    }
+    let recorder = CallRecorder()
+    let store = RuntimeBotControlStore(
+      profilesURL: try makeTempProfilesURL(),
+      workflowMemoriesURL: try makeTempProfilesURL().deletingLastPathComponent().appendingPathComponent("workflow-memories.json")
+    ) { action, args in
+      recorder.calls.append((action, args))
+      switch action {
+      case "list_workflow_memories":
+        return ["memories": []]
+      case "list_runs":
+        return ["runs": [["runId": "botrun-active-1", "status": "active"]]]
+      case "session_directive":
+        return [
+          "recalledWorkflowMemories": [
+            [
+              "memory": [
+                "memoryId": "wfmem-recalled-1",
+                "botId": "product-builder",
+                "repoId": "repo_123",
+                "workflowId": "build-loop",
+                "lastRunId": "run-prev",
+                "lastRequirementId": "REQ-CLOSED-9",
+                "successCount": 2,
+              ],
+              "score": 0.88,
+              "matchReasons": ["stage"],
+            ]
+          ]
+        ]
+      default:
+        return [:]
+      }
+    }
+
+    await store.refreshWorkflowMemoriesAsync(repoId: "repo_123")
+    XCTAssertEqual(store.recalledWorkflowMemories.count, 1)
+    XCTAssertEqual(store.recalledWorkflowMemories[0].id, "wfmem-recalled-1")
+    XCTAssertNil(store.recalledWorkflowMemories[0].replayAction.rpcArguments["requirement_id"])
+    let directiveCall = try XCTUnwrap(recorder.calls.first(where: { $0.0 == "session_directive" }))
+    XCTAssertEqual(directiveCall.1["run_id"] as? String, "botrun-active-1")
+  }
 }

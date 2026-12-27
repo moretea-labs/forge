@@ -7,6 +7,11 @@ struct RuntimeWorkflowMemoriesSection: View {
   @State private var isExpanded = false
   @Environment(\.forgeTheme) private var theme
 
+  private var otherWorkflowMemories: [RuntimeBotWorkflowMemoryItem] {
+    let recalledIds = Set(store.recalledWorkflowMemories.map(\.id))
+    return store.workflowMemories.filter { !recalledIds.contains($0.id) }
+  }
+
   private var totalCount: Int {
     let ids = Set(store.workflowMemories.map(\.id) + store.recalledWorkflowMemories.map(\.id))
     return ids.count
@@ -96,8 +101,13 @@ struct RuntimeWorkflowMemoriesSection: View {
           .font(.system(size: 12))
           .foregroundStyle(theme.ink.tertiary.color)
           .padding(.leading, 18)
-        } else if !store.workflowMemories.isEmpty {
-          memoryList(store.workflowMemories, isRecalled: false)
+        } else if !otherWorkflowMemories.isEmpty {
+          if !store.recalledWorkflowMemories.isEmpty {
+            Text(L10n.t("settings.workflowMemories.allHeader"))
+              .font(.system(size: 11.5, weight: .semibold))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+          memoryList(otherWorkflowMemories, isRecalled: false)
         }
       }
     }

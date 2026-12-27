@@ -2760,6 +2760,7 @@
 
 "settings.workflowMemories.title" = "工作流记忆";
 "settings.workflowMemories.recalledHeader" = "当前会话召回";
+"settings.workflowMemories.allHeader" = "所有已记录工作流";
 "settings.workflowMemories.refreshHelp" = "刷新工作流记忆";
 "settings.workflowMemories.loading" = "正在加载工作流记忆…";
 "settings.workflowMemories.empty" = "暂无可复用的工作流记忆";

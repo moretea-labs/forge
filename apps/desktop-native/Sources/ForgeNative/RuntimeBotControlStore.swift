@@ -223,6 +223,15 @@ enum RuntimeBotWorkflowMemoryIO {
     return rawArray.compactMap { parseItem(raw: $0) }
   }
 
+  static func parseActiveRunId(fromListRunsResponse payload: [String: Any]) -> String? {
+    guard let runs = extractArray(named: "runs", from: payload), let first = runs.first else {
+      return nil
+    }
+    let rawId = (first["runId"] as? String) ?? (first["run_id"] as? String)
+    let trimmed = rawId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (trimmed?.isEmpty == false) ? trimmed : nil
+  }
+
   private static func extractArray(named key: String, from payload: [String: Any]) -> [[String: Any]]? {
     if let direct = payload[key] as? [[String: Any]] {
       return direct
@@ -602,6 +611,7 @@ final class RuntimeBotControlStore: ObservableObject {
     do {
       let response = try await transport("list_workflow_memories", args)
       self.workflowMemories = RuntimeBotWorkflowMemoryIO.parseMemories(fromListResponse: response)
+      await self.recallActiveRunWorkflowMemoriesIfAvailable(botId: botId, repoId: repoId)
       self.isLoadingWorkflowMemories = false
     } catch {
       do {
@@ -616,6 +626,21 @@ final class RuntimeBotControlStore: ObservableObject {
         self.errorDiagnostic = notice.diagnosticDetail
         self.isLoadingWorkflowMemories = false
       }
+    }
+  }
+
+  func recallActiveRunWorkflowMemoriesIfAvailable(botId: String? = nil, repoId: String? = nil) async {
+    var listArgs: [String: Any] = ["status": "active", "limit": 1]
+    if let botId, !botId.isEmpty { listArgs["bot_id"] = botId }
+    if let repoId, !repoId.isEmpty { listArgs["repo_id"] = repoId }
+    do {
+      let runsResponse = try await transport("list_runs", listArgs)
+      guard let activeRunId = RuntimeBotWorkflowMemoryIO.parseActiveRunId(fromListRunsResponse: runsResponse) else {
+        return
+      }
+      await recallWorkflowMemoriesForRunAsync(runId: activeRunId)
+    } catch {
+      // Non-fatal advisory lookup
     }
   }
 

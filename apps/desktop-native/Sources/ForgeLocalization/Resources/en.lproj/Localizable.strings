@@ -2760,6 +2760,7 @@
 
 "settings.workflowMemories.title" = "Workflow Memories";
 "settings.workflowMemories.recalledHeader" = "Recalled for Current Run";
+"settings.workflowMemories.allHeader" = "All Recorded Workflows";
 "settings.workflowMemories.refreshHelp" = "Refresh workflow memories";
 "settings.workflowMemories.loading" = "Loading workflow memories…";
 "settings.workflowMemories.empty" = "No reusable workflow memories recorded yet";
