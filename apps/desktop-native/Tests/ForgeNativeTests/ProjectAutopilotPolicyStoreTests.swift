@@ -123,4 +123,46 @@ final class ProjectAutopilotPolicyStoreTests: XCTestCase {
     let after = NativeWorkspace.apiTurnMessages(thread, prompt: "continue", contextPaths: [])
     XCTAssertFalse(after.last?["content"]?.contains("lightweight:11111111-2222-3333-4444-555555555555") == true)
   }
+
+  @MainActor
+  func testAutopilotPolicyStoreSurfacesCorruptDataAndGuardsOverwrite() {
+    let corrupt = Data("{not valid json".utf8)
+    defaults.set(corrupt, forKey: ProjectAutopilotPolicyStore.defaultStorageKey)
+
+    let store = ProjectAutopilotPolicyStore(userDefaults: defaults)
+    XCTAssertTrue(store.policiesByProjectId.isEmpty)
+    XCTAssertNotNil(store.lastPersistenceError)
+    XCTAssertThrowsError(try ProjectAutopilotPolicyStore.loadPolicies(from: defaults))
+
+    let candidate = ProjectAutopilotPolicy(enabled: true, defaultModel: "test-model")
+    store.save(candidate, for: "proj-guard", userDefaults: defaults)
+    XCTAssertNil(store.policy(for: "proj-guard"))
+    XCTAssertEqual(defaults.data(forKey: ProjectAutopilotPolicyStore.defaultStorageKey), corrupt)
+    XCTAssertTrue(store.lastPersistenceError?.contains("avoid overwriting") == true)
+  }
+
+  @MainActor
+  func testAutopilotPolicyStoreTreatsMissingKeyAsNilWithoutError() throws {
+    XCTAssertNil(try ProjectAutopilotPolicyStore.loadPolicies(from: defaults))
+    let store = ProjectAutopilotPolicyStore(userDefaults: defaults)
+    XCTAssertNil(store.lastPersistenceError)
+    XCTAssertTrue(store.policiesByProjectId.isEmpty)
+  }
+
+  @MainActor
+  func testRoutingPolicyStoreSurfacesCorruptDataAndGuardsOverwrite() throws {
+    XCTAssertNil(try DetaillessRoutingPolicyStore.loadPolicy(from: defaults))
+
+    let corrupt = Data("[broken".utf8)
+    defaults.set(corrupt, forKey: DetaillessRoutingPolicyStore.storageKey)
+
+    let store = DetaillessRoutingPolicyStore(defaults: defaults)
+    XCTAssertEqual(store.policy, DetaillessRoutingPolicy())
+    XCTAssertNotNil(store.lastPersistenceError)
+    XCTAssertThrowsError(try DetaillessRoutingPolicyStore.loadPolicy(from: defaults))
+
+    store.policy.selectionMode = .strictPin
+    XCTAssertEqual(defaults.data(forKey: DetaillessRoutingPolicyStore.storageKey), corrupt)
+    XCTAssertTrue(store.lastPersistenceError?.contains("avoid overwriting") == true)
+  }
 }

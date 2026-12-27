@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum DetaillessRoutingSelectionMode: String, CaseIterable, Identifiable, Codable, Equatable,
   Sendable
@@ -113,28 +114,76 @@ struct DetaillessBotDelegationDraft: Equatable, Sendable {
 
 @MainActor
 final class DetaillessRoutingPolicyStore: ObservableObject {
-  static let shared = DetaillessRoutingPolicyStore()
-  private static let storageKey = "forge.detailless.routing.policy.v1"
-  private let defaults: UserDefaults
+  private nonisolated static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "DetaillessRoutingPolicyStore")
 
+  static let shared = DetaillessRoutingPolicyStore()
+  nonisolated static let storageKey = "forge.detailless.routing.policy.v1"
+  private let defaults: UserDefaults
+  private var loadFailed = false
+
+  @Published private(set) var lastPersistenceError: String?
   @Published var policy: DetaillessRoutingPolicy {
     didSet { persist() }
   }
 
+  static func loadPolicy(
+    from defaults: UserDefaults,
+    key: String = storageKey
+  ) throws -> DetaillessRoutingPolicy? {
+    guard let data = defaults.data(forKey: key) else {
+      return nil
+    }
+    return try JSONDecoder().decode(DetaillessRoutingPolicy.self, from: data)
+  }
+
+  static func savePolicy(
+    _ policy: DetaillessRoutingPolicy,
+    to defaults: UserDefaults,
+    key: String = storageKey
+  ) throws {
+    let data = try JSONEncoder().encode(policy)
+    defaults.set(data, forKey: key)
+  }
+
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
-    if let data = defaults.data(forKey: Self.storageKey),
-      let decoded = try? JSONDecoder().decode(DetaillessRoutingPolicy.self, from: data)
-    {
-      self.policy = decoded
-    } else {
+    do {
+      if let decoded = try Self.loadPolicy(from: defaults, key: Self.storageKey) {
+        self.policy = decoded
+      } else {
+        self.policy = DetaillessRoutingPolicy()
+      }
+      self.loadFailed = false
+      self.lastPersistenceError = nil
+    } catch {
+      let message = error.localizedDescription
       self.policy = DetaillessRoutingPolicy()
+      self.loadFailed = true
+      self.lastPersistenceError = message
+      Self.logger.error(
+        "DetaillessRoutingPolicyStore load failed for key \(Self.storageKey, privacy: .public): \(message, privacy: .public)"
+      )
     }
   }
 
   private func persist() {
-    if let data = try? JSONEncoder().encode(policy) {
-      defaults.set(data, forKey: Self.storageKey)
+    if loadFailed {
+      let message =
+        "Skipped routing policy save to avoid overwriting unreadable data for key \(Self.storageKey)."
+      lastPersistenceError = message
+      Self.logger.error("\(message, privacy: .public)")
+      return
+    }
+    do {
+      try Self.savePolicy(policy, to: defaults, key: Self.storageKey)
+      lastPersistenceError = nil
+    } catch {
+      let message = error.localizedDescription
+      lastPersistenceError = message
+      Self.logger.error(
+        "DetaillessRoutingPolicyStore save failed for key \(Self.storageKey, privacy: .public): \(message, privacy: .public)"
+      )
     }
   }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct ProjectAutopilotPolicy: Codable, Equatable, Sendable {
   var enabled: Bool = false
@@ -50,14 +51,49 @@ struct ProjectAutopilotPolicy: Codable, Equatable, Sendable {
 final class ProjectAutopilotPolicyStore: ObservableObject {
   static let shared = ProjectAutopilotPolicyStore()
 
-  private let defaultsKey = "forge.desktop.projectAutopilotPolicies.v1"
+  private nonisolated static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "ProjectAutopilotPolicyStore")
+
+  nonisolated static let defaultStorageKey = "forge.desktop.projectAutopilotPolicies.v1"
+  private let defaultsKey = defaultStorageKey
   @Published private(set) var policiesByProjectId: [String: ProjectAutopilotPolicy] = [:]
+  @Published private(set) var lastPersistenceError: String?
+  private var loadFailed = false
+
+  static func loadPolicies(
+    from userDefaults: UserDefaults,
+    key: String = defaultStorageKey
+  ) throws -> [String: ProjectAutopilotPolicy]? {
+    guard let data = userDefaults.data(forKey: key) else {
+      return nil
+    }
+    return try JSONDecoder().decode([String: ProjectAutopilotPolicy].self, from: data)
+  }
+
+  static func savePolicies(
+    _ policies: [String: ProjectAutopilotPolicy],
+    to userDefaults: UserDefaults,
+    key: String = defaultStorageKey
+  ) throws {
+    let data = try JSONEncoder().encode(policies)
+    userDefaults.set(data, forKey: key)
+  }
 
   init(userDefaults: UserDefaults = .standard) {
-    if let data = userDefaults.data(forKey: defaultsKey),
-      let decoded = try? JSONDecoder().decode([String: ProjectAutopilotPolicy].self, from: data)
-    {
-      self.policiesByProjectId = decoded
+    do {
+      if let decoded = try Self.loadPolicies(from: userDefaults, key: defaultsKey) {
+        self.policiesByProjectId = decoded
+      }
+      self.loadFailed = false
+      self.lastPersistenceError = nil
+    } catch {
+      let message = error.localizedDescription
+      self.policiesByProjectId = [:]
+      self.loadFailed = true
+      self.lastPersistenceError = message
+      Self.logger.error(
+        "ProjectAutopilotPolicyStore load failed for key \(self.defaultsKey, privacy: .public): \(message, privacy: .public)"
+      )
     }
   }
 
@@ -76,18 +112,45 @@ final class ProjectAutopilotPolicyStore: ObservableObject {
   func save(_ policy: ProjectAutopilotPolicy, for projectKey: String, userDefaults: UserDefaults = .standard) {
     let key = projectKey.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !key.isEmpty else { return }
-    policiesByProjectId[key] = policy.clamped
-    if let data = try? JSONEncoder().encode(policiesByProjectId) {
-      userDefaults.set(data, forKey: defaultsKey)
+    var next = policiesByProjectId
+    next[key] = policy.clamped
+    if persist(next, to: userDefaults) {
+      policiesByProjectId = next
     }
   }
 
   func remove(for projectKey: String, userDefaults: UserDefaults = .standard) {
     let key = projectKey.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !key.isEmpty else { return }
-    policiesByProjectId.removeValue(forKey: key)
-    if let data = try? JSONEncoder().encode(policiesByProjectId) {
-      userDefaults.set(data, forKey: defaultsKey)
+    var next = policiesByProjectId
+    next.removeValue(forKey: key)
+    if persist(next, to: userDefaults) {
+      policiesByProjectId = next
+    }
+  }
+
+  private func persist(
+    _ policies: [String: ProjectAutopilotPolicy],
+    to userDefaults: UserDefaults
+  ) -> Bool {
+    if loadFailed {
+      let message =
+        "Skipped autopilot policy save to avoid overwriting unreadable data for key \(defaultsKey)."
+      lastPersistenceError = message
+      Self.logger.error("\(message, privacy: .public)")
+      return false
+    }
+    do {
+      try Self.savePolicies(policies, to: userDefaults, key: defaultsKey)
+      lastPersistenceError = nil
+      return true
+    } catch {
+      let message = error.localizedDescription
+      lastPersistenceError = message
+      Self.logger.error(
+        "ProjectAutopilotPolicyStore save failed for key \(self.defaultsKey, privacy: .public): \(message, privacy: .public)"
+      )
+      return false
     }
   }
 }
