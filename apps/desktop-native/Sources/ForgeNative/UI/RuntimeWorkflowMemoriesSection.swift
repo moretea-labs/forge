@@ -24,7 +24,7 @@ struct RuntimeWorkflowMemoriesSection: View {
           withAnimation(ForgeTheme.interactiveSpring) {
             isExpanded.toggle()
           }
-          if isExpanded && store.workflowMemories.isEmpty {
+          if isExpanded && store.workflowMemories.isEmpty && store.recalledWorkflowMemories.isEmpty {
             store.refreshWorkflowMemories()
           }
         } label: {
@@ -52,12 +52,20 @@ struct RuntimeWorkflowMemoriesSection: View {
         Button {
           store.refreshWorkflowMemories()
         } label: {
-          ForgeIcon(systemName: "arrow.clockwise", size: 11.5)
-            .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 26, height: 26)
-            .forgeHoverFill(cornerRadius: 7)
+          Group {
+            if store.isLoadingWorkflowMemories {
+              ProgressView()
+                .controlSize(.small)
+            } else {
+              ForgeIcon(systemName: "arrow.clockwise", size: 11.5)
+                .foregroundStyle(theme.ink.secondary.color)
+            }
+          }
+          .frame(width: 26, height: 26)
+          .forgeHoverFill(cornerRadius: 7)
         }
         .buttonStyle(.plain)
+        .disabled(store.isLoadingWorkflowMemories)
         .help(L10n.t("settings.workflowMemories.refreshHelp"))
         .accessibilityIdentifier("settings.bot.workflowMemories.refresh")
       }

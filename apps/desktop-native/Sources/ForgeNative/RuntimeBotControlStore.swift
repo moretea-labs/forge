@@ -219,8 +219,31 @@ enum RuntimeBotWorkflowMemoryIO {
   }
 
   static func parseRecalledMemories(fromResponse payload: [String: Any]) -> [RuntimeBotWorkflowMemoryItem] {
-    let rawArray = extractArray(named: "recalledWorkflowMemories", from: payload) ?? []
+    parseRecalledMemoriesIfPresent(fromResponse: payload) ?? []
+  }
+
+  static func parseRecalledMemoriesIfPresent(fromResponse payload: [String: Any]) -> [RuntimeBotWorkflowMemoryItem]? {
+    guard let rawArray = extractArray(named: "recalledWorkflowMemories", from: payload) else {
+      return nil
+    }
     return rawArray.compactMap { parseItem(raw: $0) }
+  }
+
+  static func parseRunId(fromResponse payload: [String: Any]) -> String? {
+    func extract(from dict: [String: Any]) -> String? {
+      if let run = dict["run"] as? [String: Any] {
+        let raw = (run["runId"] as? String) ?? (run["run_id"] as? String)
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty { return trimmed }
+      }
+      let direct = (dict["runId"] as? String) ?? (dict["run_id"] as? String)
+      let trimmed = direct?.trimmingCharacters(in: .whitespacesAndNewlines)
+      return (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+    if let found = extract(from: payload) { return found }
+    if let nested = payload["data"] as? [String: Any], let found = extract(from: nested) { return found }
+    if let resultObj = payload["result"] as? [String: Any], let found = extract(from: resultObj) { return found }
+    return nil
   }
 
   static func parseActiveRunId(fromListRunsResponse payload: [String: Any]) -> String? {
@@ -666,9 +689,10 @@ final class RuntimeBotControlStore: ObservableObject {
     defer { isMutating = false }
     do {
       let response = try await transport(action.action, action.rpcArguments)
-      let recalled = RuntimeBotWorkflowMemoryIO.parseRecalledMemories(fromResponse: response)
-      if !recalled.isEmpty {
+      if let recalled = RuntimeBotWorkflowMemoryIO.parseRecalledMemoriesIfPresent(fromResponse: response) {
         self.recalledWorkflowMemories = recalled
+      } else if let runId = RuntimeBotWorkflowMemoryIO.parseRunId(fromResponse: response) {
+        await recallWorkflowMemoriesForRunAsync(runId: runId)
       }
       self.lastReusedWorkflowLabel = action.label
       return true

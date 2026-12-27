@@ -460,4 +460,79 @@ final class RuntimeBotControlStoreTests: XCTestCase {
     await store.refreshWorkflowMemoriesAsync(repoId: "repo_123")
     XCTAssertTrue(store.recalledWorkflowMemories.isEmpty)
   }
+
+  @MainActor
+  func testWorkflowMemoryActionClearsEmptyRecallAndRecallsByReturnedRunId() async throws {
+    final class State: @unchecked Sendable {
+      var mode: Int = 0
+      var directiveRunIds: [String] = []
+    }
+    let state = State()
+    let tempDir = try makeTempProfilesURL().deletingLastPathComponent()
+    let store = RuntimeBotControlStore(
+      profilesURL: tempDir.appendingPathComponent("profiles.json"),
+      workflowMemoriesURL: tempDir.appendingPathComponent("workflow-memories.json")
+    ) { action, args in
+      switch action {
+      case "list_workflow_memories":
+        return ["memories": []]
+      case "list_runs":
+        return ["runs": [["runId": "botrun-init", "status": "active"]]]
+      case "session_directive":
+        if let rid = args["run_id"] as? String {
+          state.directiveRunIds.append(rid)
+        }
+        return [
+          "recalledWorkflowMemories": [
+            [
+              "memory": [
+                "memoryId": state.mode == 2 ? "wfmem-recalled-2" : "wfmem-init-1",
+                "botId": "product-builder",
+                "repoId": "repo_123",
+                "workflowId": "build-loop",
+                "lastRunId": "run-prev",
+                "successCount": 1,
+              ],
+              "score": 0.8,
+              "matchReasons": ["repo"],
+            ]
+          ]
+        ]
+      case "session_open":
+        if state.mode == 1 {
+          // Explicit empty recalledWorkflowMemories must clear stale items.
+          return ["run": ["runId": "botrun-empty"], "recalledWorkflowMemories": []]
+        }
+        // Omitted recalledWorkflowMemories must trigger recall for the returned runId.
+        return ["run": ["runId": "botrun-next"]]
+      default:
+        return [:]
+      }
+    }
+
+    await store.refreshWorkflowMemoriesAsync(repoId: "repo_123")
+    XCTAssertEqual(store.recalledWorkflowMemories.map(\.id), ["wfmem-init-1"])
+
+    let replayAction = RuntimeBotWorkflowReplayAction(
+      capabilityId: "bot.control",
+      action: "session_open",
+      mode: .replay,
+      label: "Replay build-loop",
+      botId: "product-builder",
+      repoId: "repo_123",
+      allowedPaths: [],
+      newRun: false
+    )
+
+    state.mode = 1
+    let ok1 = await store.executeWorkflowMemoryActionAsync(replayAction)
+    XCTAssertTrue(ok1)
+    XCTAssertTrue(store.recalledWorkflowMemories.isEmpty)
+
+    state.mode = 2
+    let ok2 = await store.executeWorkflowMemoryActionAsync(replayAction)
+    XCTAssertTrue(ok2)
+    XCTAssertEqual(store.recalledWorkflowMemories.map(\.id), ["wfmem-recalled-2"])
+    XCTAssertEqual(state.directiveRunIds.last, "botrun-next")
+  }
 }
