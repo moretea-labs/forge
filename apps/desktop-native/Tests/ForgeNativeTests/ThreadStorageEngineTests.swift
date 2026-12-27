@@ -222,4 +222,63 @@ final class ThreadStorageEngineTests: XCTestCase {
     XCTAssertEqual(hits.count, 1)
     XCTAssertEqual(hits.first?.threadId, origId)
   }
+
+  func testExtensionCatalogLoadDistinguishesMissingFromCorruptAndSurfacesPersistErrors() async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-ext-catalog-err-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let cacheURL = dir.appendingPathComponent("nested/extension-catalog-cache.json")
+    XCTAssertNil(try ThreadStorageEngine.loadExtensionCatalogOrThrow(from: cacheURL))
+
+    let snapshot = ExtensionCatalogDiskSnapshot(entries: [], components: [], subsystems: [])
+    await ThreadPersistenceActor.shared.persistExtensionCatalog(snapshot, to: cacheURL)
+    let clearedError = await ThreadPersistenceActor.shared.lastExtensionCatalogPersistError
+    XCTAssertNil(clearedError)
+    let loaded = try XCTUnwrap(try ThreadStorageEngine.loadExtensionCatalogOrThrow(from: cacheURL))
+    XCTAssertEqual(loaded.entries.count, 0)
+
+    try Data("not valid json".utf8).write(to: cacheURL, options: .atomic)
+    XCTAssertThrowsError(try ThreadStorageEngine.loadExtensionCatalogOrThrow(from: cacheURL))
+    XCTAssertNil(ThreadStorageEngine.loadExtensionCatalog(from: cacheURL))
+
+    let directoryTarget = dir.appendingPathComponent("occupied-dir", isDirectory: true)
+    try FileManager.default.createDirectory(at: directoryTarget, withIntermediateDirectories: true)
+    XCTAssertThrowsError(try ThreadPersistenceActor.writeExtensionCatalog(snapshot, to: directoryTarget))
+    await ThreadPersistenceActor.shared.persistExtensionCatalog(snapshot, to: directoryTarget)
+    let persistedError = await ThreadPersistenceActor.shared.lastExtensionCatalogPersistError
+    XCTAssertNotNil(persistedError)
+  }
+
+  func testLoadMessagesOrThrowDistinguishesMissingFromCorruptPayload() throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-thread-msg-err-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let storeURL = dir.appendingPathComponent("conversations.json")
+    let threadId = "thread-corrupt-test"
+    XCTAssertNil(try ThreadStorageEngine.loadMessagesOrThrow(threadId: threadId, storeURL: storeURL))
+
+    let threadsDir = ThreadStorageEngine.threadsDirectory(for: storeURL)
+    try FileManager.default.createDirectory(at: threadsDir, withIntermediateDirectories: true)
+    let payloadURL = ThreadStorageEngine.threadFileURL(id: threadId, storeURL: storeURL)
+    let record = ThreadPayloadRecord(
+      threadId: threadId,
+      messages: [ChatMessage(role: "user", text: "Valid payload")]
+    )
+    try JSONEncoder().encode(record).write(to: payloadURL, options: .atomic)
+    let messages = try XCTUnwrap(
+      try ThreadStorageEngine.loadMessagesOrThrow(threadId: threadId, storeURL: storeURL)
+    )
+    XCTAssertEqual(messages.count, 1)
+    XCTAssertEqual(messages.first?.text, "Valid payload")
+
+    try Data("{corrupt".utf8).write(to: payloadURL, options: .atomic)
+    XCTAssertThrowsError(
+      try ThreadStorageEngine.loadMessagesOrThrow(threadId: threadId, storeURL: storeURL)
+    )
+    XCTAssertNil(ThreadStorageEngine.loadMessages(threadId: threadId, storeURL: storeURL))
+  }
 }

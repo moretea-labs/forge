@@ -1,5 +1,6 @@
 import ForgeExtensionHost
 import Foundation
+import os
 
 /// Lightweight metadata-only index entry for a conversation thread.
 /// Stored in `conversations.json` (schemaVersion = 2) so startup, sidebar listing,
@@ -147,8 +148,10 @@ struct ExtensionCatalogDiskSnapshot: Codable, Sendable {
 
 actor ThreadPersistenceActor {
   static let shared = ThreadPersistenceActor()
+  private static let logger = Logger(subsystem: "com.forge.desktop", category: "ThreadPersistence")
 
   private var latestAppliedSequenceByStore: [URL: UInt64] = [:]
+  private(set) var lastExtensionCatalogPersistError: String?
 
   /// Applies an immutable snapshot off the main actor.
   /// Out-of-order stale snapshots (with a lower sequence than already persisted for `storeURL`)
@@ -189,14 +192,31 @@ actor ThreadPersistenceActor {
     latestAppliedSequenceByStore[storeKey] = snapshot.sequence
   }
 
-  /// Persists the latest extension catalog snapshot off the main actor for instant cold-start hydration.
-  func persistExtensionCatalog(_ snapshot: ExtensionCatalogDiskSnapshot, to url: URL) {
-    try? FileManager.default.createDirectory(
+  /// Throwing disk writer for extension catalog snapshots; creates parent directories if needed.
+  static func writeExtensionCatalog(
+    _ snapshot: ExtensionCatalogDiskSnapshot,
+    to url: URL,
+    fileManager: FileManager = .default
+  ) throws {
+    try fileManager.createDirectory(
       at: url.deletingLastPathComponent(),
       withIntermediateDirectories: true
     )
-    if let encoded = try? JSONEncoder().encode(snapshot) {
-      try? encoded.write(to: url, options: .atomic)
+    let encoded = try JSONEncoder().encode(snapshot)
+    try encoded.write(to: url, options: .atomic)
+  }
+
+  /// Persists the latest extension catalog snapshot off the main actor for instant cold-start hydration.
+  func persistExtensionCatalog(_ snapshot: ExtensionCatalogDiskSnapshot, to url: URL) {
+    do {
+      try Self.writeExtensionCatalog(snapshot, to: url)
+      lastExtensionCatalogPersistError = nil
+    } catch {
+      let message = error.localizedDescription
+      lastExtensionCatalogPersistError = message
+      Self.logger.error(
+        "persistExtensionCatalog failed for \(url.path, privacy: .public): \(message, privacy: .public)"
+      )
     }
   }
 
@@ -207,6 +227,7 @@ actor ThreadPersistenceActor {
 }
 
 enum ThreadStorageEngine {
+  private static let logger = Logger(subsystem: "com.forge.desktop", category: "ThreadStorageEngine")
   static let maxRetainedThreads = 200
 
   static func threadsDirectory(for storeURL: URL) -> URL {
@@ -392,17 +413,50 @@ enum ThreadStorageEngine {
     )
   }
 
+  /// Loads an extension catalog snapshot, returning nil only when missing and throwing on read/decode errors.
+  static func loadExtensionCatalogOrThrow(
+    from url: URL,
+    fileManager: FileManager = .default
+  ) throws -> ExtensionCatalogDiskSnapshot? {
+    guard fileManager.fileExists(atPath: url.path) else { return nil }
+    let data = try Data(contentsOf: url)
+    return try JSONDecoder().decode(ExtensionCatalogDiskSnapshot.self, from: data)
+  }
+
   static func loadExtensionCatalog(from url: URL) -> ExtensionCatalogDiskSnapshot? {
-    guard let data = try? Data(contentsOf: url) else { return nil }
-    return try? JSONDecoder().decode(ExtensionCatalogDiskSnapshot.self, from: data)
+    do {
+      return try loadExtensionCatalogOrThrow(from: url)
+    } catch {
+      logger.error(
+        "loadExtensionCatalog failed for \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+      )
+      return nil
+    }
+  }
+
+  /// Loads persisted messages for a thread, returning nil only when missing and throwing on read/decode errors.
+  static func loadMessagesOrThrow(
+    threadId: String,
+    storeURL: URL,
+    fileManager: FileManager = .default
+  ) throws -> [ChatMessage]? {
+    let fileURL = threadFileURL(id: threadId, storeURL: storeURL)
+    guard fileManager.fileExists(atPath: fileURL.path) else { return nil }
+    let data = try Data(contentsOf: fileURL)
+    let record = try JSONDecoder().decode(ThreadPayloadRecord.self, from: data)
+    return record.messages
   }
 
   static func loadMessages(threadId: String, storeURL: URL) -> [ChatMessage]? {
-    let fileURL = threadFileURL(id: threadId, storeURL: storeURL)
-    guard let data = try? Data(contentsOf: fileURL),
-      let record = try? JSONDecoder().decode(ThreadPayloadRecord.self, from: data)
-    else { return nil }
-    return record.messages
+    do {
+      return try loadMessagesOrThrow(threadId: threadId, storeURL: storeURL)
+    } catch {
+      let fileURL = threadFileURL(id: threadId, storeURL: storeURL)
+      logger.error(
+        "loadMessages failed for thread \(threadId, privacy: .public) at \(fileURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+      )
+      return nil
+    }
   }
 
   static func resolveSelectedThreadId(
