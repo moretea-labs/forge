@@ -411,3 +411,123 @@ test('archived bot redirects to repoPolicy defaultBotId and blocks when no redir
     }),
   ).toThrow('BOT_PROFILE_ARCHIVED: feature-builder');
 });
+
+test('projectStagePolicy filters closed focusScopes and auto-anchors highest-priority planned requirement', () => {
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-OLD-DONE', title: 'Old done req', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-OLD-DONE', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['test:ok'],
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-PLAN-LOW', title: 'Low priority planned', status: 'planned', priority: 'low', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-PLAN-HIGH', title: 'High priority planned feature', status: 'planned', priority: 'high', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'strict',
+    stage: 'build',
+    focus_scopes: ['REQ-OLD-DONE', 'Features/Score/'],
+    stage_directive: '继续推进 REQ-OLD-DONE 收尾',
+  });
+
+  const view = projectStagePolicy(home, repoId);
+  expect(view?.focusScopes).toEqual(['Features/Score/']);
+  expect(view?.staleFocusScopes).toEqual(['REQ-OLD-DONE']);
+  expect(view?.stageDirective).toBeUndefined();
+  expect(view?.nextPlannedRequirementId).toBe('REQ-PLAN-HIGH');
+  expect(view?.guidance).toContain('已自动忽略已关单焦点：REQ-OLD-DONE');
+  expect(view?.guidance).toContain('自动主干锚点：REQ-PLAN-HIGH「High priority planned feature」');
+});
+
+test('projectStagePolicy keeps stageDirective when it references at least one open requirement', () => {
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-DONE-REF', title: 'Done ref', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-DONE-REF', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['test:ok'],
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-OPEN-REF', title: 'Open v1.7 trunk', status: 'planned', priority: 'high', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'strict',
+    stage: 'build',
+    focus_scopes: ['REQ-OPEN-REF'],
+    stage_directive: 'REQ-DONE-REF 已关单，切入 REQ-OPEN-REF 闭环。',
+  });
+
+  const view = projectStagePolicy(home, repoId);
+  expect(view?.stageDirective).toBe('REQ-DONE-REF 已关单，切入 REQ-OPEN-REF 闭环。');
+  expect(view?.staleFocusScopes).toBeUndefined();
+  expect(view?.nextPlannedRequirementId).toBe('REQ-OPEN-REF');
+  expect(view?.guidance).toContain('补充指令：REQ-DONE-REF 已关单，切入 REQ-OPEN-REF 闭环。');
+});
+
+test('reconcile_stage clears stale release stageDirective and prunes closed focusScopes on maintenance -> build exit', () => {
+  upsertBotProfile(home, {
+    botId: 'product-builder',
+    name: 'Canonical Builder',
+    tier: 'assistant',
+    lifecycle: 'pinned',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'build', title: 'Build', objective: 'Build', writePolicy: 'open' }],
+    },
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-REL-EXIT', title: 'Release exit', status: 'active', outcomeStatement: 'ship', acceptanceCriteria: ['ok'] },
+  );
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-NEXT-FEAT', title: 'Next feat trunk', status: 'planned', priority: 'high', outcomeStatement: 'feat', acceptanceCriteria: ['ok'] },
+  );
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'strict',
+    stage: 'build',
+    default_bot_id: 'product-builder',
+    release_requirement_id: 'REQ-REL-EXIT',
+    release_submit_policy: 'manual_only',
+    auto_transition: true,
+    focus_scopes: ['REQ-REL-EXIT', 'Features/Core/'],
+    stage_directive: '本版发布冻结范围，仅收口 REQ-REL-EXIT',
+  });
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-REL-EXIT', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['device:ok'],
+  });
+
+  const rec = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(rec.structuredContent).toMatchObject({
+    transition: { transitioned: true, fromStage: 'maintenance', toStage: 'build' },
+  });
+  const policy = getBotRepoPolicy(home, repoId);
+  expect(policy?.stage).toBe('build');
+  expect(policy?.releaseSubmitPolicy).toBe('manual_only');
+  expect(policy?.stageDirective).toBeUndefined();
+  expect(policy?.focusScopes).toEqual(['Features/Core/']);
+
+  const afterView = projectStagePolicy(home, repoId);
+  expect(afterView?.nextPlannedRequirementId).toBe('REQ-NEXT-FEAT');
+  expect(afterView?.guidance).toContain('自动主干锚点：REQ-NEXT-FEAT「Next feat trunk」');
+});

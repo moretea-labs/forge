@@ -1,4 +1,5 @@
 import { listRequirements } from '../control-plane/persistence/requirement-store';
+import type { Requirement } from '../control-plane/persistence/requirement-types';
 import {
   getBotProfile,
   getBotRepoPolicy,
@@ -20,11 +21,96 @@ export function resolveWorkflowMode(stage: BotProjectStage): BotWorkflowMode {
   return 'release_lock';
 }
 
+const REQ_ID_PATTERN = /\bREQ-[A-Z0-9-]+\b/g;
+
+function isClosedRequirementState(state: string): boolean {
+  return state === 'done' || state === 'cancelled';
+}
+
+function priorityRank(priority?: string): number {
+  if (priority === 'urgent') return 4;
+  if (priority === 'high') return 3;
+  if (priority === 'normal') return 2;
+  if (priority === 'low') return 1;
+  return 2;
+}
+
+function partitionFocusScopes(
+  rawFocusScopes: string[],
+  reqById: Map<string, Requirement>,
+): { activeFocusScopes: string[]; staleFocusScopes: string[] } {
+  const activeFocusScopes: string[] = [];
+  const staleFocusScopes: string[] = [];
+  for (const scope of rawFocusScopes) {
+    const req = reqById.get(scope);
+    if (req && isClosedRequirementState(req.state)) {
+      staleFocusScopes.push(scope);
+    } else {
+      activeFocusScopes.push(scope);
+    }
+  }
+  return { activeFocusScopes, staleFocusScopes };
+}
+
+function directiveReferencesOnlyClosedReqs(
+  stageDirective: string | undefined,
+  reqById: Map<string, Requirement>,
+): boolean {
+  if (!stageDirective) return false;
+  const matches = stageDirective.match(REQ_ID_PATTERN);
+  if (!matches || matches.length === 0) return false;
+  let knownCount = 0;
+  let openCount = 0;
+  for (const id of new Set(matches)) {
+    const req = reqById.get(id);
+    if (!req) continue;
+    knownCount += 1;
+    if (!isClosedRequirementState(req.state)) openCount += 1;
+  }
+  return knownCount > 0 && openCount === 0;
+}
+
+function selectNextPlannedRequirement(
+  repoRequirements: Array<{ value: Requirement }>,
+  reqById: Map<string, Requirement>,
+  activeFocusScopes: string[],
+): Requirement | undefined {
+  const openFocusReqIds = new Set(
+    activeFocusScopes.filter((scope) => {
+      const req = reqById.get(scope);
+      return Boolean(req && req.state === 'planned');
+    }),
+  );
+  const candidates = repoRequirements
+    .map((rec) => rec.value)
+    .filter((req) => req.state === 'planned');
+  if (candidates.length === 0) return undefined;
+
+  const hasOpenDep = (req: Requirement): boolean =>
+    (req.dependsOnRequirementIds ?? []).some((depId) => {
+      const dep = reqById.get(depId);
+      return Boolean(dep && !isClosedRequirementState(dep.state));
+    });
+
+  candidates.sort((a, b) => {
+    const focusDiff = Number(openFocusReqIds.has(b.requirementId)) - Number(openFocusReqIds.has(a.requirementId));
+    if (focusDiff !== 0) return focusDiff;
+    const depDiff = Number(hasOpenDep(a)) - Number(hasOpenDep(b));
+    if (depDiff !== 0) return depDiff;
+    const prioDiff = priorityRank(b.priority) - priorityRank(a.priority);
+    if (prioDiff !== 0) return prioDiff;
+    return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+  });
+  return candidates[0];
+}
+
 export interface ProjectStagePolicyView {
   stage: BotProjectStage;
   workflowMode: BotWorkflowMode;
   configuredStage?: BotProjectStage;
   focusScopes: string[];
+  staleFocusScopes?: string[];
+  nextPlannedRequirementId?: string;
   wipCap?: number;
   activeRequirementCount: number;
   doneRequirementCount: number;
@@ -49,7 +135,7 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     : configuredStage!;
   const workflowMode = resolveWorkflowMode(effectiveStage);
 
-  const focusScopes = policy?.focusScopes ?? [];
+  const rawFocusScopes = policy?.focusScopes ?? [];
   const wipCap = policy?.wipCap;
   const stageDirective = policy?.stageDirective;
 
@@ -59,6 +145,15 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
   const repoRequirements = allRequirements.filter(
     (rec) => rec.value.repoId === cleanRepoId && !rec.value.archivedAt,
   );
+  const reqById = new Map<string, Requirement>(
+    repoRequirements.map((rec) => [rec.value.requirementId, rec.value]),
+  );
+  const { activeFocusScopes: focusScopes, staleFocusScopes } = partitionFocusScopes(rawFocusScopes, reqById);
+  const directiveStale = directiveReferencesOnlyClosedReqs(stageDirective, reqById);
+  const nextPlannedRequirement =
+    effectiveStage === 'build' || effectiveStage === 'discovery' || effectiveStage === 'beta_hardening'
+      ? selectNextPlannedRequirement(repoRequirements, reqById, focusScopes)
+      : undefined;
   const activeRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'active').length;
   const doneRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'done').length;
   const wipCapReached = wipCap !== undefined && activeRequirementCount >= wipCap;
@@ -112,8 +207,23 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     parts.push(release?.guidance ?? '阶段[maintenance]：停止主动开发与拆代码，仅响应明确缺陷或用户新指令。');
   }
 
-  if (stageDirective) {
+  if (stageDirective && !directiveStale) {
     parts.push(`补充指令：${stageDirective}`);
+  }
+  if (staleFocusScopes.length > 0) {
+    parts.push(`（已自动忽略已关单焦点：${staleFocusScopes.join(', ')}）`);
+  }
+  if (directiveStale) {
+    parts.push('（原补充指令引用的需求均已关单，已自动切换至下一待办主干。）');
+  }
+  if (
+    nextPlannedRequirement &&
+    (effectiveStage === 'build' || effectiveStage === 'beta_hardening') &&
+    (!stageDirective || directiveStale || staleFocusScopes.length > 0)
+  ) {
+    parts.push(
+      `自动主干锚点：${nextPlannedRequirement.requirementId}「${nextPlannedRequirement.title}」— 禁止在无主干目标的情况下退化为零散补日志或边界微提交，优先推进该主干的用户可感知功能闭环。`,
+    );
   }
 
   let transitionSuggestion: BotStageTransitionSuggestion | null = null;
@@ -167,11 +277,13 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     workflowMode,
     ...(configuredStage ? { configuredStage } : {}),
     focusScopes,
+    ...(staleFocusScopes.length > 0 ? { staleFocusScopes } : {}),
+    ...(nextPlannedRequirement ? { nextPlannedRequirementId: nextPlannedRequirement.requirementId } : {}),
     ...(wipCap !== undefined ? { wipCap } : {}),
     activeRequirementCount,
     doneRequirementCount,
     wipCapReached,
-    ...(stageDirective ? { stageDirective } : {}),
+    ...(stageDirective && !directiveStale ? { stageDirective } : {}),
     guidance: parts.join(' '),
     transitionSuggestion,
   };
@@ -252,6 +364,17 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
               ? pickFirstProfile('release-manager')
               : policy.defaultBotId;
 
+  const exitingReleaseToDev =
+    (fromStage === 'maintenance' || fromStage === 'release_converge') &&
+    (toStage === 'discovery' || toStage === 'build');
+  const staleScopes = view.staleFocusScopes ?? [];
+  const prunedFocusScopes =
+    staleScopes.length > 0 || exitingReleaseToDev
+      ? view.focusScopes.length > 0
+        ? view.focusScopes
+        : null
+      : undefined;
+
   const updated = setBotRepoPolicy(home, {
     repoId: cleanRepoId,
     enforcementMode: policy.enforcementMode,
@@ -260,6 +383,8 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
     ...(fromStage === 'maintenance' && (toStage === 'discovery' || toStage === 'build')
       ? { releaseRequirementId: null }
       : {}),
+    ...(exitingReleaseToDev ? { stageDirective: null } : {}),
+    ...(prunedFocusScopes !== undefined ? { focusScopes: prunedFocusScopes } : {}),
     now,
   });
 
@@ -298,6 +423,9 @@ export function stageDirectiveFields(stagePolicy: ProjectStagePolicyView | undef
     activeRequirementCount: stagePolicy.activeRequirementCount,
     wipCapReached: stagePolicy.wipCapReached,
     ...(stagePolicy.stageDirective ? { stageDirective: stagePolicy.stageDirective } : {}),
+    ...(stagePolicy.nextPlannedRequirementId
+      ? { nextPlannedRequirementId: stagePolicy.nextPlannedRequirementId }
+      : {}),
     stageTransitionSuggestion: stagePolicy.transitionSuggestion,
   };
 }
