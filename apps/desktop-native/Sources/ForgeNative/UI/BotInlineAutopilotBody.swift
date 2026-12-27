@@ -1,14 +1,45 @@
 import ForgeExtensionHost
 import SwiftUI
 
+struct BotInlineExpandToggle: View {
+  let isExpanded: Bool
+  let totalCount: Int
+  let action: () -> Void
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Text(
+          isExpanded
+            ? L10n.t("botInspectorCapabilities.showLess")
+            : L10n.t("botInspectorCapabilities.showAll", "\(totalCount)")
+        )
+        .font(.system(size: 11, weight: .medium))
+        ForgeIcon(systemName: isExpanded ? "chevron.up" : "chevron.down", size: 9.5)
+        Spacer(minLength: 4)
+      }
+      .foregroundStyle(theme.semantic.accent.color)
+      .padding(.horizontal, 8)
+      .padding(.vertical, 4)
+      .forgeHoverFill(cornerRadius: 6)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
 struct BotInlineAutopilotBody: View {
   let context: BotInlineCardContext
 
   @State private var busyRequirementId: String?
   @State private var isRefreshing = false
   @State private var longRunMode = false
+  @State private var showAllTasks = false
   @State private var notice: String?
   @Environment(\.forgeTheme) private var theme
+
+  private static let collapsedTaskLimit = 5
 
   private static let terminalStates: Set<String> = [
     "completed", "done", "closed", "cancelled", "canceled", "archived", "accepted", "verified", "released",
@@ -155,16 +186,22 @@ struct BotInlineAutopilotBody: View {
               Spacer(minLength: 4)
             }
           }
+          let visibleTasks =
+            showAllTasks
+            ? context.autopilotTasks
+            : Array(context.autopilotTasks.prefix(Self.collapsedTaskLimit))
           VStack(spacing: 6) {
-            ForEach(context.autopilotTasks.prefix(5)) { row in
+            ForEach(visibleTasks) { row in
               autopilotTaskRow(row)
             }
           }
-          let overflowCount = context.autopilotTasks.count - 5
-          if overflowCount > 0 {
-            Text(L10n.t("botInlineCard.autopilot.moreTasks", overflowCount))
-              .font(.system(size: 11))
-              .foregroundStyle(theme.ink.tertiary.color)
+          if context.autopilotTasks.count > Self.collapsedTaskLimit {
+            BotInlineExpandToggle(
+              isExpanded: showAllTasks,
+              totalCount: context.autopilotTasks.count
+            ) {
+              showAllTasks.toggle()
+            }
           }
         }
       }

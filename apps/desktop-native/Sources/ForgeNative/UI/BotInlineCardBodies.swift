@@ -5,8 +5,11 @@ struct BotInlineScheduleBody: View {
   let context: BotInlineCardContext
 
   @State private var busyScheduleId: String?
+  @State private var showAllSchedules = false
   @State private var notice: String?
   @Environment(\.forgeTheme) private var theme
+
+  private static let collapsedScheduleLimit = 5
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -22,8 +25,12 @@ struct BotInlineScheduleBody: View {
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
       } else {
+        let visibleSchedules =
+          showAllSchedules
+          ? context.schedules
+          : Array(context.schedules.prefix(Self.collapsedScheduleLimit))
         VStack(spacing: 6) {
-          ForEach(context.schedules.prefix(5)) { schedule in
+          ForEach(visibleSchedules) { schedule in
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -83,6 +90,14 @@ struct BotInlineScheduleBody: View {
             )
           }
         }
+        if context.schedules.count > Self.collapsedScheduleLimit {
+          BotInlineExpandToggle(
+            isExpanded: showAllSchedules,
+            totalCount: context.schedules.count
+          ) {
+            showAllSchedules.toggle()
+          }
+        }
       }
 
       if let notice {
@@ -113,7 +128,10 @@ struct BotInlineScheduleBody: View {
 
 struct BotInlineWorkflowBody: View {
   let context: BotInlineCardContext
+  @State private var showAllWorkflows = false
   @Environment(\.forgeTheme) private var theme
+
+  private static let collapsedWorkflowLimit = 5
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -129,8 +147,12 @@ struct BotInlineWorkflowBody: View {
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
       } else {
+        let visibleWorkflows =
+          showAllWorkflows
+          ? context.workflows
+          : Array(context.workflows.prefix(Self.collapsedWorkflowLimit))
         VStack(spacing: 6) {
-          ForEach(context.workflows.prefix(5)) { wf in
+          ForEach(visibleWorkflows) { wf in
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -172,6 +194,14 @@ struct BotInlineWorkflowBody: View {
             )
           }
         }
+        if context.workflows.count > Self.collapsedWorkflowLimit {
+          BotInlineExpandToggle(
+            isExpanded: showAllWorkflows,
+            totalCount: context.workflows.count
+          ) {
+            showAllWorkflows.toggle()
+          }
+        }
       }
 
       HStack(spacing: 8) {
@@ -205,8 +235,13 @@ struct BotInlineCredentialBody: View {
   @State private var secretInput = ""
   @State private var authorizeOnSave = true
   @State private var savingEntry = false
+  @State private var showAllLocalVaultEntries = false
+  @State private var showAllManagedCredentials = false
   @State private var localFeedback: String?
   @Environment(\.forgeTheme) private var theme
+
+  private static let collapsedLocalVaultEntryLimit = 4
+  private static let collapsedManagedCredentialLimit = 5
 
   init(item: BotInlineSystemItem, context: BotInlineCardContext) {
     self.item = item
@@ -395,8 +430,12 @@ struct BotInlineCredentialBody: View {
         }
 
         if !context.localVaultEntries.isEmpty {
+          let visibleLocalVaultEntries =
+            showAllLocalVaultEntries
+            ? context.localVaultEntries
+            : Array(context.localVaultEntries.prefix(Self.collapsedLocalVaultEntryLimit))
           VStack(spacing: 4) {
-            ForEach(context.localVaultEntries.prefix(4)) { entry in
+            ForEach(visibleLocalVaultEntries) { entry in
               HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
                   Text(entry.origin)
@@ -419,14 +458,26 @@ struct BotInlineCredentialBody: View {
               )
             }
           }
+          if context.localVaultEntries.count > Self.collapsedLocalVaultEntryLimit {
+            BotInlineExpandToggle(
+              isExpanded: showAllLocalVaultEntries,
+              totalCount: context.localVaultEntries.count
+            ) {
+              showAllLocalVaultEntries.toggle()
+            }
+          }
         }
       }
 
       // 2. Managed API Credentials
       if !context.managedCredentials.isEmpty {
         Divider().opacity(0.4)
+        let visibleManagedCredentials =
+          showAllManagedCredentials
+          ? context.managedCredentials
+          : Array(context.managedCredentials.prefix(Self.collapsedManagedCredentialLimit))
         VStack(spacing: 5) {
-          ForEach(context.managedCredentials.prefix(5), id: \.credentialRef) { cred in
+          ForEach(visibleManagedCredentials, id: \.credentialRef) { cred in
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -464,6 +515,14 @@ struct BotInlineCredentialBody: View {
               theme.surfaces.canvasRecessed.color,
               in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
+          }
+        }
+        if context.managedCredentials.count > Self.collapsedManagedCredentialLimit {
+          BotInlineExpandToggle(
+            isExpanded: showAllManagedCredentials,
+            totalCount: context.managedCredentials.count
+          ) {
+            showAllManagedCredentials.toggle()
           }
         }
       } else if context.localVaultEntries.isEmpty {
@@ -504,7 +563,10 @@ struct BotInlineCredentialBody: View {
 struct BotInlineExtensionBody: View {
   let context: BotInlineCardContext
   @State private var busyId: String?
+  @State private var showAllExtensions = false
   @Environment(\.forgeTheme) private var theme
+
+  private static let collapsedExtensionLimit = 5
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -513,8 +575,12 @@ struct BotInlineExtensionBody: View {
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
       } else {
+        let visibleExtensions =
+          showAllExtensions
+          ? context.extensions
+          : Array(context.extensions.prefix(Self.collapsedExtensionLimit))
         VStack(spacing: 5) {
-          ForEach(context.extensions.prefix(5), id: \.id) { ext in
+          ForEach(visibleExtensions, id: \.id) { ext in
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -554,6 +620,14 @@ struct BotInlineExtensionBody: View {
               theme.surfaces.canvasRecessed.color,
               in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
+          }
+        }
+        if context.extensions.count > Self.collapsedExtensionLimit {
+          BotInlineExpandToggle(
+            isExpanded: showAllExtensions,
+            totalCount: context.extensions.count
+          ) {
+            showAllExtensions.toggle()
           }
         }
       }
