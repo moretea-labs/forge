@@ -273,18 +273,36 @@ extension ForgeBrowserStore {
     }
     let wrapped = trimmed.contains("return ") ? trimmed : "return Boolean(\(trimmed));"
     let deadline = Date().addingTimeInterval(Double(max(200, min(timeoutMs, 60_000))) / 1000.0)
+    var lastErrorMessage: String?
     while Date() < deadline {
-      let value = try? await evaluateScript(tabId: tabId, script: wrapped)
-      if let b = value as? Bool, b {
-        return ["satisfied": true, "value": true]
-      }
-      if let n = value as? NSNumber, n.boolValue {
-        return ["satisfied": true, "value": n]
-      }
-      if let s = value as? String, !s.isEmpty {
-        return ["satisfied": true, "value": s]
+      do {
+        let value = try await evaluateScript(tabId: tabId, script: wrapped)
+        if let b = value as? Bool, b {
+          return ["satisfied": true, "value": true]
+        }
+        if let n = value as? NSNumber, n.boolValue {
+          return ["satisfied": true, "value": n]
+        }
+        if let s = value as? String, !s.isEmpty {
+          return ["satisfied": true, "value": s]
+        }
+      } catch let error as ForgeBrowserError {
+        if case .tabNotFound = error {
+          throw error
+        }
+        if case .scriptFailed(let detail) = error {
+          lastErrorMessage = detail
+        } else {
+          lastErrorMessage = String(describing: error)
+        }
+      } catch {
+        lastErrorMessage = error.localizedDescription
       }
       try await Task.sleep(nanoseconds: 120_000_000)
+    }
+    if let lastErrorMessage, !lastErrorMessage.isEmpty {
+      throw ForgeBrowserError.scriptFailed(
+        "Timed out waiting for predicate function (last error: \(lastErrorMessage))")
     }
     throw ForgeBrowserError.scriptFailed("Timed out waiting for predicate function")
   }

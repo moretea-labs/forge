@@ -899,4 +899,52 @@ final class ForgeBrowserHostTests: XCTestCase {
     XCTAssertEqual(browserStore.selectedTabId, browserStore.tabs[0].id)
     XCTAssertEqual(browserStore.tabs[0].url, "https://example.com/first-valid")
   }
+
+  @MainActor
+  func testWaitForFunctionSurfacesLastScriptErrorOnTimeout() async throws {
+    let browserStore = ForgeBrowserStore(ephemeral: true)
+    let tab = try browserStore.openTab(urlString: "about:blank")
+    do {
+      _ = try await browserStore.waitForFunction(
+        tabId: tab.id,
+        script: "throw new Error('boom-predicate');",
+        timeoutMs: 300
+      )
+      XCTFail("Expected waitForFunction to throw on failing predicate")
+    } catch let error as ForgeBrowserError {
+      guard case .scriptFailed(let message) = error else {
+        return XCTFail("Expected scriptFailed, got \(error)")
+      }
+      XCTAssertTrue(message.contains("Timed out waiting for predicate function"), message)
+      XCTAssertTrue(message.contains("last error:"), message)
+      XCTAssertTrue(message.contains("JavaScript exception"), message)
+    }
+  }
+
+  @MainActor
+  func testWaitForFunctionFastFailsWhenTabClosesMidWait() async throws {
+    let browserStore = ForgeBrowserStore(ephemeral: true)
+    let tab = try browserStore.openTab(urlString: "about:blank")
+    let closer = Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 100_000_000)
+      try? browserStore.closeTab(tab.id)
+    }
+    let start = Date()
+    do {
+      _ = try await browserStore.waitForFunction(
+        tabId: tab.id,
+        script: "return false;",
+        timeoutMs: 5_000
+      )
+      closer.cancel()
+      XCTFail("Expected waitForFunction to fast-fail with tabNotFound")
+    } catch let error as ForgeBrowserError {
+      closer.cancel()
+      guard case .tabNotFound(let missingId) = error else {
+        return XCTFail("Expected tabNotFound, got \(error)")
+      }
+      XCTAssertEqual(missingId, tab.id)
+      XCTAssertLessThan(Date().timeIntervalSince(start), 2.5)
+    }
+  }
 }
