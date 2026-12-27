@@ -109,6 +109,46 @@ function resolveTabAuthHints(
   });
 }
 
+async function maybeAutoHandoffOnAuth(input: {
+  rpc: <T = unknown>(method: string, params: Record<string, unknown>) => Promise<T>;
+  args: Record<string, unknown>;
+  tab: Record<string, unknown>;
+  fallbackTabId: string;
+  authHints: BrowserAuthHints | undefined;
+}): Promise<{ tab: Record<string, unknown>; handoffReceipt?: Record<string, unknown> }> {
+  if (input.args.auto_handoff_on_auth !== true || !input.authHints?.handoffRecommended) {
+    return { tab: input.tab };
+  }
+  const effectiveTabId =
+    typeof input.tab.id === 'string' && input.tab.id.trim() ? input.tab.id.trim() : input.fallbackTabId;
+  if (!effectiveTabId) return { tab: input.tab };
+  const reason =
+    typeof input.args.handoff_reason === 'string' && input.args.handoff_reason.trim()
+      ? input.args.handoff_reason.trim()
+      : `检测到未登录页面（${input.authHints.origin}），请人工完成登录后继续流程`;
+  const resumeAction =
+    typeof input.args.resume_action === 'string' && input.args.resume_action.trim()
+      ? input.args.resume_action.trim()
+      : undefined;
+  const handedOffTab = await input.rpc<Record<string, unknown>>('handoff.request', {
+    tabId: effectiveTabId,
+    reason,
+  });
+  return {
+    tab: handedOffTab,
+    handoffReceipt: {
+      tabId: effectiveTabId,
+      origin: input.authHints.origin,
+      reason,
+      controlState: typeof handedOffTab.controlState === 'string' ? handedOffTab.controlState : 'awaiting_handoff',
+      requiresHumanSubmitConfirmation: input.authHints.requiresHumanSubmitConfirmation,
+      resumeAfterHandoff: true,
+      ...(resumeAction ? { resumeAction } : {}),
+      requestedAt: new Date().toISOString(),
+    },
+  };
+}
+
 export async function setClientWebViewControlState(input: {
   tabId: string;
   state: ClientWebViewControlState;
@@ -162,14 +202,28 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
         ...(profile ? { profile } : {}),
       });
       const authHints = resolveTabAuthHints(input.controllerHome, tab) ?? resolveTabAuthHints(input.controllerHome, url);
-      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
+      const handoff = await maybeAutoHandoffOnAuth({ rpc, args, tab, fallbackTabId: tabId, authHints });
+      return {
+        ok: true,
+        provider: 'forge-client-webview',
+        tab: handoff.tab,
+        ...(authHints ? { authHints } : {}),
+        ...(handoff.handoffReceipt ? { handoffReceipt: handoff.handoffReceipt } : {}),
+      };
     }
     case 'navigate': {
       const url = String(args.url ?? '');
       const waitUntil = typeof args.wait_until === 'string' ? args.wait_until : 'load';
       const tab = await rpc<Record<string, unknown>>('page.navigate', { tabId, url, waitUntil });
       const authHints = resolveTabAuthHints(input.controllerHome, tab) ?? resolveTabAuthHints(input.controllerHome, url);
-      return { ok: true, provider: 'forge-client-webview', tab, ...(authHints ? { authHints } : {}) };
+      const handoff = await maybeAutoHandoffOnAuth({ rpc, args, tab, fallbackTabId: tabId, authHints });
+      return {
+        ok: true,
+        provider: 'forge-client-webview',
+        tab: handoff.tab,
+        ...(authHints ? { authHints } : {}),
+        ...(handoff.handoffReceipt ? { handoffReceipt: handoff.handoffReceipt } : {}),
+      };
     }
     case 'reload': {
       const tab = await rpc<Record<string, unknown>>('page.reload', { tabId });
@@ -286,8 +340,22 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
     }
     case 'request_human_handoff': {
       const reason = typeof args.reason === 'string' ? args.reason : '需要人工完成登录或验证';
+      const resumeAction =
+        typeof args.resume_action === 'string' && args.resume_action.trim() ? args.resume_action.trim() : undefined;
       const tab = await rpc<Record<string, unknown>>('handoff.request', { tabId, reason });
-      return { ok: true, provider: 'forge-client-webview', tab };
+      return {
+        ok: true,
+        provider: 'forge-client-webview',
+        tab,
+        handoffReceipt: {
+          tabId,
+          reason,
+          controlState: typeof tab.controlState === 'string' ? tab.controlState : 'awaiting_handoff',
+          resumeAfterHandoff: true,
+          ...(resumeAction ? { resumeAction } : {}),
+          requestedAt: new Date().toISOString(),
+        },
+      };
     }
     case 'get_handoff_status': {
       const status = await rpc<Record<string, unknown>>('handoff.status', { tabId });
@@ -295,7 +363,13 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
     }
     case 'resolve_handoff': {
       const tab = await rpc<Record<string, unknown>>('handoff.resolve', { tabId });
-      return { ok: true, provider: 'forge-client-webview', tab };
+      return {
+        ok: true,
+        provider: 'forge-client-webview',
+        tab,
+        handoffResolved: true,
+        resumeReady: true,
+      };
     }
     case 'close_page': {
       const res = await rpc<Record<string, unknown>>('tab.close', { tabId });

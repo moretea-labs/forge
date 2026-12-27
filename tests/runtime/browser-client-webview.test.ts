@@ -292,6 +292,35 @@ describe('browser-client-webview runtime bridge', () => {
       expect(hints?.browserProvider).toBe('forge-client-webview');
       expect(hints?.origin).toBe('https://idmsa.apple.com');
       expect(hints?.credentialMaterialReturned).toBe(false);
+      expect((hints as { recommendedAction?: string })?.recommendedAction).toBe('request_human_handoff');
+      expect((hints as { handoffRecommended?: boolean })?.handoffRecommended).toBe(true);
+      expect((hints as { requiresHumanSubmitConfirmation?: boolean })?.requiresHumanSubmitConfirmation).toBe(true);
+
+      const autoHandoffNav = await executeClientWebViewAction({
+        actionId: 'navigate',
+        args: {
+          tab_id: 'tab_001',
+          url: 'https://idmsa.apple.com/IDMSWebAuth/signin.html',
+          auto_handoff_on_auth: true,
+          resume_action: 'publish_growth_post',
+        },
+        controllerHome: dir,
+        manifestPath,
+      });
+      const receipt = autoHandoffNav.handoffReceipt as {
+        tabId: string;
+        origin: string;
+        controlState: string;
+        requiresHumanSubmitConfirmation: boolean;
+        resumeAfterHandoff: boolean;
+        resumeAction: string;
+      };
+      expect(receipt?.tabId).toBe('tab_001');
+      expect(receipt?.origin).toBe('https://idmsa.apple.com');
+      expect(receipt?.controlState).toBe('awaiting_handoff');
+      expect(receipt?.requiresHumanSubmitConfirmation).toBe(true);
+      expect(receipt?.resumeAfterHandoff).toBe(true);
+      expect(receipt?.resumeAction).toBe('publish_growth_post');
 
       expect(calls.map((c) => c.method)).toEqual([
         'tab.open',
@@ -310,6 +339,8 @@ describe('browser-client-webview runtime bridge', () => {
         'tab.set_control_state',
         'page.navigate',
         'page.navigate',
+        'page.navigate',
+        'handoff.request',
       ]);
     } finally {
       server.stop(true);

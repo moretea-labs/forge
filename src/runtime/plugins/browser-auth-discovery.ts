@@ -12,7 +12,8 @@ export type BrowserAuthRecommendedAction =
   | 'autofill_forge_vault_password'
   | 'autofill_saved_password'
   | 'unlock_local_vault_or_use_saved_password'
-  | 'enroll_or_authorize_credential';
+  | 'enroll_or_authorize_credential'
+  | 'request_human_handoff';
 
 export interface BrowserAuthHintGrant {
   credentialRef: string;
@@ -32,6 +33,8 @@ export interface BrowserAuthHints {
   };
   matchingGrants: BrowserAuthHintGrant[];
   recommendedAction: BrowserAuthRecommendedAction;
+  requiresHumanSubmitConfirmation: boolean;
+  handoffRecommended: boolean;
   guidance: string;
   credentialMaterialReturned: false;
 }
@@ -127,18 +130,31 @@ export function buildBrowserAuthHints(input: {
   let recommendedAction: BrowserAuthRecommendedAction;
   let guidance: string;
 
+  const isClientWebView = input.browserProvider === 'forge-client-webview';
+  const requiresHumanSubmitConfirmation = detectedAuthPage;
+  let handoffRecommended = false;
+
   if (hasVaultGrant && vaultStatus.unlocked && input.browserProvider !== 'macos-apple-events') {
     recommendedAction = 'autofill_forge_vault_password';
-    guidance =
-      'An active Forge local vault grant is ready and the local vault is unlocked. Call autofill_forge_vault_password with the exact origin, credential_ref, and password selector (plus frame_url/frame_name if inside an iframe).';
+    guidance = isClientWebView
+      ? 'An active Forge local vault grant is ready and unlocked. Call autofill_forge_vault_password (routes via Playwright fallback from forge-client-webview) with the exact origin, credential_ref, and password selector. Keep sensitive login submission gated by human confirmation.'
+      : 'An active Forge local vault grant is ready and the local vault is unlocked. Call autofill_forge_vault_password with the exact origin, credential_ref, and password selector (plus frame_url/frame_name if inside an iframe).';
   } else if (hasVaultGrant) {
     recommendedAction = 'unlock_local_vault_or_use_saved_password';
-    guidance =
-      'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac or fall back to autofill_saved_password.';
+    handoffRecommended = isClientWebView && detectedAuthPage;
+    guidance = isClientWebView
+      ? 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac, or call request_human_handoff to complete login in the native drawer and resume.'
+      : 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac or fall back to autofill_saved_password.';
   } else if (hasSavedPasswordGrant) {
     recommendedAction = 'autofill_saved_password';
+    guidance = isClientWebView
+      ? 'An active browser_password_manager grant exists for this origin. Call autofill_saved_password (routes via Playwright fallback) with the exact origin, selector, and paired username_selector + credential_ref. Keep sensitive login submission gated by human confirmation.'
+      : 'An active browser_password_manager grant exists for this origin. Call autofill_saved_password with the exact origin, selector, and paired username_selector + credential_ref (or frame_url/frame_name if inside an iframe).';
+  } else if (isClientWebView && detectedAuthPage) {
+    recommendedAction = 'request_human_handoff';
+    handoffRecommended = true;
     guidance =
-      'An active browser_password_manager grant exists for this origin. Call autofill_saved_password with the exact origin, selector, and paired username_selector + credential_ref (or frame_url/frame_name if inside an iframe).';
+      'Login page detected in Forge Client browser with no active Forge credential grant for this origin. Call request_human_handoff to open the native handoff drawer so the user can sign in, then call resolve_handoff to resume.';
   } else {
     recommendedAction = 'enroll_or_authorize_credential';
     guidance =
@@ -161,6 +177,8 @@ export function buildBrowserAuthHints(input: {
       expiresAt: grant.expiresAt,
     })),
     recommendedAction,
+    requiresHumanSubmitConfirmation,
+    handoffRecommended,
     guidance,
     credentialMaterialReturned: false,
   };

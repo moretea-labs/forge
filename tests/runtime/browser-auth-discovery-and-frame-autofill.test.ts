@@ -171,6 +171,60 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(nativeHint?.recommendedAction).toBe('unlock_local_vault_or_use_saved_password');
     detach();
   });
+
+  test('buildBrowserAuthHints guides forge-client-webview handoff and keeps submit confirmation gated', () => {
+    const controllerHome = tempDir('forge-auth-hints-cwv-');
+    const origin = 'https://idmsa.apple.com';
+    const signInUrl = `${origin}/IDMSWebAuth/signin.html?path=%2Fcontact%2F`;
+
+    // No grant on forge-client-webview -> recommend request_human_handoff
+    const noGrant = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'forge-client-webview',
+    });
+    expect(noGrant?.recommendedAction).toBe('request_human_handoff');
+    expect(noGrant?.handoffRecommended).toBe(true);
+    expect(noGrant?.requiresHumanSubmitConfirmation).toBe(true);
+
+    // Locked vault grant -> handoffRecommended stays true
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred_cwv_vault',
+      endpoint: origin,
+      provider: 'forge_local_vault',
+      account: 'dev@example.test',
+      confirmAuthorization: true,
+    });
+    const locked = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'forge-client-webview',
+    });
+    expect(locked?.recommendedAction).toBe('unlock_local_vault_or_use_saved_password');
+    expect(locked?.handoffRecommended).toBe(true);
+    expect(locked?.requiresHumanSubmitConfirmation).toBe(true);
+
+    // Unlocked vault grant -> Playwright fallback autofill, human submit confirmation still required
+    const vaultDir = tempDir('forge-auth-hints-cwv-vault-');
+    const masterKey = randomBytes(32);
+    const owner = createForgeLocalVaultNativeOwner({
+      vaultDirectory: vaultDir,
+      keyProvider: () => Buffer.from(masterKey),
+    });
+    const detach = attachForgeLocalVaultNativeOwner(controllerHome, owner);
+    owner.unlock();
+    const unlocked = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'forge-client-webview',
+    });
+    expect(unlocked?.recommendedAction).toBe('autofill_forge_vault_password');
+    expect(unlocked?.handoffRecommended).toBe(false);
+    expect(unlocked?.requiresHumanSubmitConfirmation).toBe(true);
+    expect(unlocked?.guidance).toContain('Playwright fallback');
+    detach();
+  });
 });
 
 describe('Explicit frame-scoped & two-step login autofill (#288)', () => {
