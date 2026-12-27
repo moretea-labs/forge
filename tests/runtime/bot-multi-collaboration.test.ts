@@ -1033,4 +1033,149 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect(JSON.stringify(failedSpawn)).toContain('BOT_RUN_OWNER_MISMATCH');
     expect(getBotProfile(h, 'rba-archived-specialist')).toEqual(before);
   });
+
+  test('handoffBotSession resolves archived bot redirect before exclusivity check and returns resolved targetBot', async () => {
+    const h = tempHome();
+    const repoId = 'repo_handoff_archived_redirect';
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'har-src',
+      arguments: {
+        bot_id: 'har-source',
+        name: 'Source Planner',
+        default_repo_id: repoId,
+        cadence_policy: {
+          schemaVersion: 1,
+          phases: [{ id: 'plan', title: 'Plan', objective: 'Plan slice', writePolicy: 'readonly' }],
+        },
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'har-archived',
+      arguments: {
+        bot_id: 'har-archived-readonly',
+        name: 'Archived Readonly',
+        lifecycle: 'archived',
+        default_repo_id: repoId,
+        cadence_policy: {
+          schemaVersion: 1,
+          phases: [{ id: 'inspect', title: 'Inspect', objective: 'Inspect slice', writePolicy: 'readonly' }],
+        },
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'har-default-writer',
+      arguments: {
+        bot_id: 'har-default-writer',
+        name: 'Default Writer',
+        default_repo_id: repoId,
+        cadence_policy: {
+          schemaVersion: 1,
+          phases: [{ id: 'implement', title: 'Implement', objective: 'Implement slice', writePolicy: 'open' }],
+        },
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'har-existing-writer',
+      arguments: {
+        bot_id: 'har-existing-writer',
+        name: 'Existing Writer',
+        default_repo_id: repoId,
+        cadence_policy: {
+          schemaVersion: 1,
+          phases: [{ id: 'implement', title: 'Implement', objective: 'Implement slice', writePolicy: 'open' }],
+        },
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'set_repo_policy',
+      request_id: 'har-policy',
+      arguments: {
+        repo_id: repoId,
+        enforcement_mode: 'advisory',
+        default_bot_id: 'har-default-writer',
+      },
+    });
+
+    const openedSrc = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'har-open-src',
+        arguments: {
+          bot_id: 'har-source',
+          run_id: 'run-har-src',
+          repo_id: repoId,
+          requirement_id: 'REQ-HAR-1',
+          new_run: true,
+        },
+      }),
+    );
+    expect((openedSrc.run as Record<string, unknown>).activeRequirementId).toBe('REQ-HAR-1');
+
+    // Existing writer already holds REQ-HAR-1, so handing off to archived readonly bot
+    // (which redirects to open writer har-default-writer) must fail exclusivity check.
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'har-open-writer',
+      arguments: {
+        bot_id: 'har-existing-writer',
+        run_id: 'run-har-existing-writer',
+        repo_id: repoId,
+        requirement_id: 'REQ-HAR-1',
+        new_run: true,
+      },
+    });
+
+    const blockedHandoff = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'har-handoff-blocked',
+      arguments: {
+        from_run_id: 'run-har-src',
+        target_bot_id: 'har-archived-readonly',
+        requirement_id: 'REQ-HAR-1',
+      },
+    });
+    expect(blockedHandoff?.isError).toBe(true);
+    expect(JSON.stringify(blockedHandoff)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
+
+    // Complete existing writer so redirect succeeds and returns resolved targetBot + clears source binding.
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_complete',
+      request_id: 'har-complete-writer',
+      arguments: {
+        run_id: 'run-har-existing-writer',
+        outcome: 'clean',
+      },
+    });
+
+    const okHandoff = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_handoff',
+        request_id: 'har-handoff-ok',
+        arguments: {
+          from_run_id: 'run-har-src',
+          target_bot_id: 'har-archived-readonly',
+          requirement_id: 'REQ-HAR-1',
+        },
+      }),
+    );
+    expect((okHandoff.targetBot as Record<string, unknown>).botId).toBe('har-default-writer');
+    expect((okHandoff.sourceRun as Record<string, unknown>).activeRequirementId).toBeNull();
+    expect((okHandoff.directive as Record<string, unknown>).phaseId).toBe('implement');
+    expect((okHandoff.directive as Record<string, unknown>).writePolicy).toBe('open');
+  });
 });

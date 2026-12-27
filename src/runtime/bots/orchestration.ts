@@ -339,7 +339,7 @@ export function handoffBotSession(
   const sourceRun = readBotSessionRun(controllerHome, input.fromRunId);
   if (!sourceRun) throw new Error(`BOT_RUN_NOT_FOUND: ${input.fromRunId}`);
   const targetBotId = assertValidBotId(input.targetBotId);
-  const targetBot = getBotProfile(controllerHome, targetBotId);
+  let targetBot = getBotProfile(controllerHome, targetBotId);
   if (!targetBot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${targetBotId}`);
 
   const now = input.now ?? new Date();
@@ -347,6 +347,18 @@ export function handoffBotSession(
   const requirementId = input.requirementId?.trim() || sourceRun.activeRequirementId || undefined;
   if (!requirementId) throw new Error('BOT_HANDOFF_REQUIREMENT_REQUIRED');
   if (!releaseAllows(controllerHome, sourceRun.repoId, requirementId)) throw new Error('BOT_RELEASE_OUT_OF_SCOPE');
+
+  if (targetBot.lifecycle === 'archived' && !input.targetRunId) {
+    const repoPolicy = sourceRun.repoId ? getBotRepoPolicy(controllerHome, sourceRun.repoId) : null;
+    const redirectBotId = repoPolicy?.defaultBotId?.trim();
+    const redirectTarget =
+      redirectBotId && redirectBotId !== targetBot.botId ? getBotProfile(controllerHome, redirectBotId) : null;
+    if (redirectTarget && redirectTarget.lifecycle !== 'archived') {
+      targetBot = redirectTarget;
+    } else {
+      throw new Error(`BOT_PROFILE_ARCHIVED: ${targetBot.botId}`);
+    }
+  }
 
   const allowedPaths = normalizeTargets(
     input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
@@ -402,7 +414,7 @@ export function handoffBotSession(
   const mergedArtifacts = { ...mergedSourceArtifacts, ...normalizeArtifacts(input.artifacts) };
 
   const opened = openBotSession(controllerHome, {
-    botId: targetBotId,
+    botId: targetBot.botId,
     runId: input.targetRunId,
     parentRunId: sourceRun.runId,
     repoId: sourceRun.repoId,
@@ -414,9 +426,10 @@ export function handoffBotSession(
     staleAfterMinutes: input.staleAfterMinutes,
     now,
   });
+  const resolvedTargetBot = opened.bot;
 
   const effectiveTargetWritePolicy = resolveActiveWritePolicy(
-    targetBot.cadencePolicy,
+    resolvedTargetBot.cadencePolicy,
     opened.run.activePhaseIndex,
   );
   if (effectiveTargetWritePolicy !== 'readonly' && sourceRun.activeRequirementId === requirementId) {
@@ -443,9 +456,9 @@ export function handoffBotSession(
 
   return {
     sourceRun,
-    targetBot,
+    targetBot: resolvedTargetBot,
     targetRun,
-    directive: projectDirective(controllerHome, targetBot, targetRun, now),
+    directive: projectDirective(controllerHome, resolvedTargetBot, targetRun, now),
     handedOffKeys: Object.keys(mergedArtifacts).sort(),
   };
 }
