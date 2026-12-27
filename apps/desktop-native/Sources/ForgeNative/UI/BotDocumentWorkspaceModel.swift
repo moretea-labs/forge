@@ -3,6 +3,28 @@ import ForgeExtensionHost
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum ForgeExportFilename {
+  static func sanitize(_ rawTitle: String, extension ext: String, fallback: String) -> String {
+    var cleaned = rawTitle
+      .replacingOccurrences(of: "/", with: "-")
+      .replacingOccurrences(of: ":", with: "-")
+      .replacingOccurrences(of: "\\", with: "-")
+      .replacingOccurrences(of: "\0", with: "")
+    cleaned = cleaned.components(separatedBy: .newlines).joined(separator: " ")
+    cleaned = cleaned.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+    while cleaned.hasPrefix(".") {
+      cleaned.removeFirst()
+    }
+    let extSuffix = ext.hasPrefix(".") ? ext : ".\(ext)"
+    if cleaned.lowercased().hasSuffix(extSuffix.lowercased()) {
+      cleaned = String(cleaned.dropLast(extSuffix.count))
+        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+    }
+    let base = cleaned.isEmpty ? fallback : cleaned
+    return "\(base)\(extSuffix)"
+  }
+}
+
 struct BotDocumentSection: Identifiable, Equatable {
   let id: String
   let index: Int

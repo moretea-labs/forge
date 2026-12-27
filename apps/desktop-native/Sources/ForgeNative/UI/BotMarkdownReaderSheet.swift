@@ -235,16 +235,17 @@ struct BotMarkdownReaderSheet: View {
   private func exportMarkdownFile() {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
-    let safeName = Self.suggestedTitle(from: markdown)
-      .replacingOccurrences(of: "/", with: "-")
-      .replacingOccurrences(of: ":", with: "-")
-    panel.nameFieldStringValue = "\(safeName).md"
+    panel.nameFieldStringValue = ForgeExportFilename.sanitize(
+      Self.suggestedTitle(from: markdown), extension: "md", fallback: "forge-document")
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
       try markdown.write(to: url, atomically: true, encoding: .utf8)
       saveStatus = L10n.t("markdownReader.savedTo", url.lastPathComponent)
     } catch {
-      saveStatus = L10n.t("markdownReader.saveFailed")
+      saveStatus = L10n.t(
+        "markdownReader.saveFailedDetail",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 }

@@ -2187,6 +2187,7 @@
 "markdownReader.close" = "Close Markdown preview";
 "markdownReader.savedTo" = "Saved to %@";
 "markdownReader.saveFailed" = "Could not save Markdown file.";
+"markdownReader.saveFailedDetail" = "Could not save file: %@";
 "docWorkspace.openInWorkspace" = "Open in Workspace";
 "docWorkspace.cardSubtitle" = "Markdown document · %@ sections · Click to read & annotate";
 "docWorkspace.expandFocus" = "Expand document & compact chat";

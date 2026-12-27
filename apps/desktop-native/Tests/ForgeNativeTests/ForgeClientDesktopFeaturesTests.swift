@@ -129,6 +129,44 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertTrue(leftovers.isEmpty)
   }
 
+  func testExportFilenameSanitizationAndErrorSurfacing() throws {
+    XCTAssertEqual(
+      ForgeExportFilename.sanitize("feat/auth: fix\\v2\0\nline", extension: "md", fallback: "doc"),
+      "feat-auth- fix-v2 line.md"
+    )
+    XCTAssertEqual(
+      ForgeExportFilename.sanitize("   \n\t  ", extension: "md", fallback: "forge-conversation"),
+      "forge-conversation.md"
+    )
+    XCTAssertEqual(
+      ForgeExportFilename.sanitize("..secret.md", extension: "md", fallback: "doc"),
+      "secret.md"
+    )
+    XCTAssertEqual(
+      ForgeExportFilename.sanitize("design.HTML", extension: "html", fallback: "forge-design"),
+      "design.html"
+    )
+
+    let uiRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+    for file in [
+      "ForgeSidebarContextList.swift",
+      "BotMarkdownReaderSheet.swift",
+      "BotDocumentWorkspacePane.swift",
+    ] {
+      let src = try String(contentsOf: uiRoot.appendingPathComponent(file), encoding: .utf8)
+      XCTAssertTrue(src.contains("ForgeExportFilename.sanitize"), "\(file) should sanitize export filenames")
+      XCTAssertTrue(src.contains("UTType(filenameExtension:"), "\(file) should use extension-derived UTType")
+    }
+    for file in ["BotMarkdownReaderSheet.swift", "BotDocumentWorkspacePane.swift"] {
+      let src = try String(contentsOf: uiRoot.appendingPathComponent(file), encoding: .utf8)
+      XCTAssertTrue(src.contains("markdownReader.saveFailedDetail"), "\(file) should surface write errors")
+    }
+  }
+
   func testActivityDetailSurfacesAutopilotObservabilityFields() throws {
     let uiRoot = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()

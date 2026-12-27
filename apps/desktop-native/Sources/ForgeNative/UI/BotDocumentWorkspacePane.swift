@@ -389,16 +389,17 @@ struct BotDocumentWorkspacePane: View {
     let panel = NSSavePanel()
     let ext = isHTML ? "html" : "md"
     panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
-    let safeName = request.title
-      .replacingOccurrences(of: "/", with: "-")
-      .replacingOccurrences(of: ":", with: "-")
-    panel.nameFieldStringValue = "\(safeName).\(ext)"
+    panel.nameFieldStringValue = ForgeExportFilename.sanitize(
+      request.title, extension: ext, fallback: isHTML ? "forge-design" : "forge-document")
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
       try request.markdown.write(to: url, atomically: true, encoding: .utf8)
       saveStatus = L10n.t("markdownReader.savedTo", url.lastPathComponent)
     } catch {
-      saveStatus = L10n.t("markdownReader.saveFailed")
+      saveStatus = L10n.t(
+        "markdownReader.saveFailedDetail",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
     }
   }
 }

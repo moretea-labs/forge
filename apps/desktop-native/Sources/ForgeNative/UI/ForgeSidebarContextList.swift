@@ -398,9 +398,9 @@ struct ForgeSidebarContextList: View {
 
   private func exportThreadMarkdown(_ thread: ChatThread) {
     let panel = NSSavePanel()
-    panel.allowedContentTypes = [.plainText]
-    let safeTitle = thread.title.trimmingCharacters(in: .whitespacesAndNewlines)
-    panel.nameFieldStringValue = (safeTitle.isEmpty ? "forge-conversation" : safeTitle) + ".md"
+    panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+    panel.nameFieldStringValue = ForgeExportFilename.sanitize(
+      thread.title, extension: "md", fallback: "forge-conversation")
     if panel.runModal() == .OK, let url = panel.url {
       do {
         try thread.markdownTranscript.write(to: url, atomically: true, encoding: .utf8)
