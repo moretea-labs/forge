@@ -87,6 +87,59 @@ final class WaveMProductUpgradeTests: XCTestCase {
     XCTAssertEqual(validBrowserNav?["ok"] as? Bool, true)
     XCTAssertEqual(validBrowserNav?["navigated"] as? String, "browser:close")
 
+    let invalidSettingsTab = try await controller.handle(
+      method: "settings.navigate",
+      params: ["settingsTab": "nonexistent"]
+    ) as? [String: Any]
+    XCTAssertEqual(invalidSettingsTab?["ok"] as? Bool, false)
+    XCTAssertEqual(invalidSettingsTab?["error"] as? String, "UNKNOWN_SETTINGS_TAB")
+
+    let invalidDest = try await controller.handle(
+      method: "settings.navigate",
+      params: ["destination": "nonexistent"]
+    ) as? [String: Any]
+    XCTAssertEqual(invalidDest?["ok"] as? Bool, false)
+    XCTAssertEqual(invalidDest?["error"] as? String, "UNKNOWN_DESTINATION")
+
+    let trimmedBrowserNav = try await controller.handle(
+      method: "settings.navigate",
+      params: ["browserAction": "  CLOSE  "]
+    ) as? [String: Any]
+    XCTAssertEqual(trimmedBrowserNav?["ok"] as? Bool, true)
+    XCTAssertEqual(trimmedBrowserNav?["navigated"] as? String, "browser:close")
+
+    let invalidUpdateCases: [[String: Any]] = [
+      ["clientMode": "nonexistent"],
+      ["appearance": "neon"],
+      ["buttonColorPreset": "rainbow"],
+      ["language": "klingon"],
+      ["mascotStyle": "dragon"],
+      ["routingSelectionMode": "magic"],
+      ["routingOptimizeFor": "vibes"],
+      ["isolationPolicy": "chaos"],
+    ]
+    for params in invalidUpdateCases {
+      do {
+        _ = try await controller.handle(method: "settings.update", params: params)
+        XCTFail("Expected settings.update to fail closed for \(params)")
+      } catch {
+        // Expected fail-closed validation error
+      }
+    }
+
+    // Mixed valid + invalid payload must fail closed without partially mutating earlier fields.
+    do {
+      _ = try await controller.handle(
+        method: "settings.update",
+        params: ["clientMode": "bot", "appearance": "neon"]
+      )
+      XCTFail("Expected mixed settings.update to fail closed")
+    } catch {
+      // Expected fail-closed validation error
+    }
+    let afterFailedMixed = try await controller.handle(method: "settings.get_all", params: [:]) as? [String: Any]
+    XCTAssertEqual(afterFailedMixed?["clientMode"] as? String, ForgeClientMode.agent.rawValue)
+
     let unknown = try await controller.handle(method: "settings.unknown", params: [:])
     XCTAssertNil(unknown)
   }

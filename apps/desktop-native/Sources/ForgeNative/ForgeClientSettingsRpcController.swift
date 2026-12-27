@@ -96,40 +96,138 @@ final class ForgeClientSettingsRpcController {
   }
 
   func applySettingsUpdate(_ params: [String: Any]) async throws -> [String: Any] {
+    // Validate all supplied fields before mutating any state so invalid payloads fail closed atomically.
+    var validatedClientMode: ForgeClientMode?
+    if let rawMode = params["clientMode"] as? String {
+      let trimmed = rawMode.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard
+        let mode = ForgeClientMode.allCases.first(where: {
+          $0.rawValue.caseInsensitiveCompare(trimmed) == .orderedSame
+        })
+      else {
+        throw ForgeBrowserError.unsupportedAction("Invalid clientMode: \(rawMode)")
+      }
+      validatedClientMode = mode
+    }
+
+    var validatedAppearance: ForgeAppearanceMode?
+    if let rawAppearance = params["appearance"] as? String {
+      let trimmed = rawAppearance.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard
+        let mode = ForgeAppearanceMode.allCases.first(where: {
+          $0.rawValue.caseInsensitiveCompare(trimmed) == .orderedSame
+        })
+      else {
+        throw ForgeBrowserError.unsupportedAction("Invalid appearance: \(rawAppearance)")
+      }
+      validatedAppearance = mode
+    }
+
+    var validatedPreset: ForgeButtonColorPreset?
+    if let rawPreset = params["buttonColorPreset"] as? String {
+      let trimmed = rawPreset.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard
+        let preset = ForgeButtonColorPreset.allCases.first(where: {
+          $0.rawValue.caseInsensitiveCompare(trimmed) == .orderedSame
+        })
+      else {
+        throw ForgeBrowserError.unsupportedAction("Invalid buttonColorPreset: \(rawPreset)")
+      }
+      validatedPreset = preset
+    }
+
+    var validatedLanguage: ForgeAppLanguage?
+    if let rawLang = params["language"] as? String {
+      let trimmed = rawLang.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard
+        let lang = ForgeAppLanguage.allCases.first(where: {
+          $0.rawValue.caseInsensitiveCompare(trimmed) == .orderedSame
+        })
+      else {
+        throw ForgeBrowserError.unsupportedAction("Invalid language: \(rawLang)")
+      }
+      validatedLanguage = lang
+    }
+
+    var validatedMascot: ForgeBotMascotStyle?
+    if let rawMascot = params["mascotStyle"] as? String {
+      let trimmed = rawMascot.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard
+        let style = ForgeBotMascotStyle.allCases.first(where: {
+          $0.rawValue.caseInsensitiveCompare(trimmed) == .orderedSame
+            || $0.title.caseInsensitiveCompare(trimmed) == .orderedSame
+        })
+      else {
+        throw ForgeBrowserError.unsupportedAction("Invalid mascotStyle: \(rawMascot)")
+      }
+      validatedMascot = style
+    }
+
+    var validatedRoutingSelection: DetaillessRoutingSelectionMode?
+    if let rawSelection = params["routingSelectionMode"] as? String {
+      let trimmed = rawSelection.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard let mode = DetaillessRoutingSelectionMode(rawValue: trimmed) else {
+        throw ForgeBrowserError.unsupportedAction("Invalid routingSelectionMode: \(rawSelection)")
+      }
+      validatedRoutingSelection = mode
+    }
+
+    var validatedRoutingOptimize: DetaillessAutoOptimizeTarget?
+    if let rawOptimize = params["routingOptimizeFor"] as? String {
+      let trimmed = rawOptimize.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard let target = DetaillessAutoOptimizeTarget(rawValue: trimmed) else {
+        throw ForgeBrowserError.unsupportedAction("Invalid routingOptimizeFor: \(rawOptimize)")
+      }
+      validatedRoutingOptimize = target
+    }
+
+    var validatedIsolation: (repoId: String, checkoutId: String, policy: String)?
+    if let rawIsolation = params["isolationPolicy"] as? String {
+      let trimmed = rawIsolation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let normalized = trimmed == "canonical" ? "current" : trimmed
+      guard ["current", "adaptive", "isolated"].contains(normalized) else {
+        throw ForgeBrowserError.unsupportedAction("Invalid isolationPolicy: \(rawIsolation)")
+      }
+      let targetRepoId = (params["repoId"] as? String) ?? workspace?.repoId
+      let targetCheckoutId = (params["checkoutId"] as? String) ?? workspace?.checkoutId
+      guard let repoId = targetRepoId, !repoId.isEmpty,
+        let checkoutId = targetCheckoutId, !checkoutId.isEmpty
+      else {
+        throw ForgeBrowserError.unsupportedAction("No active repository checkout for isolationPolicy")
+      }
+      validatedIsolation = (repoId, checkoutId, normalized)
+    }
+
+    var validatedAccess: (repoId: String, mode: String)?
+    if let rawAccess = params["accessMode"] as? String {
+      guard let normalized = Self.normalizeAccessMode(rawAccess) else {
+        throw ForgeBrowserError.unsupportedAction("Invalid accessMode: \(rawAccess)")
+      }
+      let targetRepoId = (params["repoId"] as? String) ?? workspace?.repoId
+      guard let repoId = targetRepoId, !repoId.isEmpty else {
+        throw ForgeBrowserError.unsupportedAction("No active repository for accessMode")
+      }
+      validatedAccess = (repoId, normalized)
+    }
+
     var updated: [String] = []
 
-    if let rawMode = params["clientMode"] as? String,
-      let mode = ForgeClientMode.allCases.first(where: {
-        $0.rawValue.caseInsensitiveCompare(rawMode) == .orderedSame
-      })
-    {
+    if let mode = validatedClientMode {
       UserDefaults.standard.set(mode.rawValue, forKey: "forge.v3.clientMode")
       updated.append("clientMode")
     }
 
-    if let rawAppearance = params["appearance"] as? String,
-      let mode = ForgeAppearanceMode.allCases.first(where: {
-        $0.rawValue.caseInsensitiveCompare(rawAppearance) == .orderedSame
-      })
-    {
+    if let mode = validatedAppearance {
       appearanceStore.mode = mode
       updated.append("appearance")
     }
 
-    if let rawPreset = params["buttonColorPreset"] as? String,
-      let preset = ForgeButtonColorPreset.allCases.first(where: {
-        $0.rawValue.caseInsensitiveCompare(rawPreset) == .orderedSame
-      })
-    {
+    if let preset = validatedPreset {
       appearanceStore.buttonColorPreset = preset
       updated.append("buttonColorPreset")
     }
 
-    if let rawLang = params["language"] as? String,
-      let lang = ForgeAppLanguage.allCases.first(where: {
-        $0.rawValue.caseInsensitiveCompare(rawLang) == .orderedSame
-      })
-    {
+    if let lang = validatedLanguage {
       ForgeLanguageStore.shared.language = lang
       updated.append("language")
     }
@@ -145,39 +243,32 @@ final class ForgeClientSettingsRpcController {
       updated.append("preferEmbeddedBrowser")
     }
 
-    if let rawMascot = params["mascotStyle"] as? String,
-      let style = ForgeBotMascotStyle.allCases.first(where: {
-        $0.rawValue.caseInsensitiveCompare(rawMascot) == .orderedSame
-          || $0.title.caseInsensitiveCompare(rawMascot) == .orderedSame
-      })
-    {
+    if let style = validatedMascot {
       ForgeMascotStore.shared.style = style
       updated.append("mascotStyle")
     }
 
     var policy = DetaillessRoutingPolicyStore.shared.policy
     var routingChanged = false
-    if let rawSelection = params["routingSelectionMode"] as? String,
-      let mode = DetaillessRoutingSelectionMode(rawValue: rawSelection.lowercased())
-    {
+    if let mode = validatedRoutingSelection {
       policy.selectionMode = mode
       routingChanged = true
       updated.append("routingSelectionMode")
     }
-    if let rawOptimize = params["routingOptimizeFor"] as? String,
-      let target = DetaillessAutoOptimizeTarget(rawValue: rawOptimize.lowercased())
-    {
+    if let target = validatedRoutingOptimize {
       policy.optimizeFor = target
       routingChanged = true
       updated.append("routingOptimizeFor")
     }
     if let preferred = params["preferredModelId"] as? String {
-      policy.preferredModelId = preferred.isEmpty ? nil : preferred
+      let trimmed = preferred.trimmingCharacters(in: .whitespacesAndNewlines)
+      policy.preferredModelId = trimmed.isEmpty ? nil : trimmed
       routingChanged = true
       updated.append("preferredModelId")
     }
     if let fallback = params["fallbackModelId"] as? String {
-      policy.fallbackModelId = fallback.isEmpty ? nil : fallback
+      let trimmed = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+      policy.fallbackModelId = trimmed.isEmpty ? nil : trimmed
       routingChanged = true
       updated.append("fallbackModelId")
     }
@@ -185,44 +276,29 @@ final class ForgeClientSettingsRpcController {
       DetaillessRoutingPolicyStore.shared.policy = policy
     }
 
-    if let provider = params["provider"] as? String, !provider.isEmpty, let ws = workspace {
-      ws.selectThreadProvider(provider)
-      updated.append("provider")
+    if let rawProvider = params["provider"] as? String {
+      let provider = rawProvider.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !provider.isEmpty, let ws = workspace {
+        ws.selectThreadProvider(provider)
+        updated.append("provider")
+      }
     }
 
-    if let rawIsolation = params["isolationPolicy"] as? String {
-      let normalized = rawIsolation.lowercased() == "canonical" ? "current" : rawIsolation.lowercased()
-      guard ["current", "adaptive", "isolated"].contains(normalized) else {
-        throw ForgeBrowserError.unsupportedAction("Invalid isolationPolicy: \(rawIsolation)")
-      }
-      let targetRepoId = (params["repoId"] as? String) ?? workspace?.repoId
-      let targetCheckoutId = (params["checkoutId"] as? String) ?? workspace?.checkoutId
-      guard let repoId = targetRepoId, !repoId.isEmpty,
-        let checkoutId = targetCheckoutId, !checkoutId.isEmpty
-      else {
-        throw ForgeBrowserError.unsupportedAction("No active repository checkout for isolationPolicy")
-      }
+    if let isolation = validatedIsolation {
       _ = try await ForgeBridge.request(
         "set_repository_checkout_policy",
         [
-          "repoId": repoId,
-          "checkoutId": checkoutId,
-          "checkoutPolicy": normalized,
+          "repoId": isolation.repoId,
+          "checkoutId": isolation.checkoutId,
+          "checkoutPolicy": isolation.policy,
         ]
       )
       updated.append("isolationPolicy")
     }
 
-    if let rawAccess = params["accessMode"] as? String {
-      guard let normalized = Self.normalizeAccessMode(rawAccess) else {
-        throw ForgeBrowserError.unsupportedAction("Invalid accessMode: \(rawAccess)")
-      }
-      let targetRepoId = (params["repoId"] as? String) ?? workspace?.repoId
-      guard let repoId = targetRepoId, !repoId.isEmpty else {
-        throw ForgeBrowserError.unsupportedAction("No active repository for accessMode")
-      }
-      if let ws = workspace, ws.repoId == repoId {
-        let applied = await ws.setRepositoryAccessMode(normalized)
+    if let access = validatedAccess {
+      if let ws = workspace, ws.repoId == access.repoId {
+        let applied = await ws.setRepositoryAccessMode(access.mode)
         guard applied else {
           throw ForgeBrowserError.unsupportedAction(
             ws.error ?? "Failed to update repository accessMode"
@@ -232,8 +308,8 @@ final class ForgeClientSettingsRpcController {
         _ = try await ForgeBridge.request(
           "set_repository_access",
           [
-            "repoId": repoId,
-            "mode": normalized,
+            "repoId": access.repoId,
+            "mode": access.mode,
           ]
         )
       }
@@ -271,20 +347,25 @@ final class ForgeClientSettingsRpcController {
   }
 
   private func applyNavigation(_ params: [String: Any]) -> [String: Any] {
-    if let rawSettingsTab = params["settingsTab"] as? String,
-      let tab = SettingsTab(rawValue: rawSettingsTab)
-    {
+    if let rawSettingsTab = params["settingsTab"] as? String {
+      let trimmed = rawSettingsTab.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let tab = SettingsTab(rawValue: trimmed) else {
+        return ["ok": false, "error": "UNKNOWN_SETTINGS_TAB"]
+      }
       ForgeWindowRouter.shared.openSettings(tab)
       return ["ok": true, "navigated": "settings:\(tab.rawValue)"]
     }
-    if let rawDest = params["destination"] as? String,
-      let dest = DetaillessDestination(rawValue: rawDest)
-    {
+    if let rawDest = params["destination"] as? String {
+      let trimmed = rawDest.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let dest = DetaillessDestination(rawValue: trimmed) else {
+        return ["ok": false, "error": "UNKNOWN_DESTINATION"]
+      }
       ForgeWindowRouter.shared.navigate(to: dest)
       return ["ok": true, "navigated": dest.rawValue]
     }
-    if let browserAction = params["browserAction"] as? String {
-      switch browserAction.lowercased() {
+    if let rawBrowserAction = params["browserAction"] as? String {
+      let browserAction = rawBrowserAction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      switch browserAction {
       case "toggle":
         ForgeWindowRouter.shared.send(.toggleBrowserSplit)
       case "full":
