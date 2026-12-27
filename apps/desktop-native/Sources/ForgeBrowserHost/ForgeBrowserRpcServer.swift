@@ -539,9 +539,7 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
         ForgeBrowserAuthHints.from(dictionary: $0)
       }
       let tab = try await MainActor.run {
-        if let parsedHints {
-          _ = try store.setAuthHints(tabId: tabId, authHints: parsedHints)
-        }
+        _ = try store.setAuthHints(tabId: tabId, authHints: parsedHints)
         store.recordAction(tabId: tabId, action: "handoff", target: reason)
         return try store.requestHandoff(tabId: tabId, reason: reason)
       }

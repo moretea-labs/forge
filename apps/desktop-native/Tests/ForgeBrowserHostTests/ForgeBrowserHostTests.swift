@@ -692,7 +692,18 @@ final class ForgeBrowserHostTests: XCTestCase {
   func testRpcSetAuthHintsAndHandoffClearNonSecret() async throws {
     let store = await MainActor.run { ForgeBrowserStore(ephemeral: true) }
     let tab = try await MainActor.run {
-      try store.openTab(urlString: "about:blank", background: false, profile: "default")
+      let opened = try store.openTab(urlString: "about:blank", background: false, profile: "default")
+      let session = try XCTUnwrap(store.sessions[opened.id])
+      session.webView.loadHTMLString(
+        "<html><body>Sign in</body></html>",
+        baseURL: URL(string: "https://idmsa.apple.com/signin")!
+      )
+      session.snapshot.url = "https://idmsa.apple.com/signin"
+      return opened
+    }
+    try await MainActor.run {
+      let session = try XCTUnwrap(store.sessions[tab.id])
+      session.syncMetadata()
     }
     let manifestURL = FileManager.default.temporaryDirectory
       .appendingPathComponent("forge-browser-auth-hints-\(UUID().uuidString).json")
@@ -771,5 +782,68 @@ final class ForgeBrowserHostTests: XCTestCase {
       params: ["tabId": tab.id])
     let resolvedResult = try XCTUnwrap(resolvedResp["result"] as? [String: Any])
     XCTAssertTrue(resolvedResult["authHints"] is NSNull || resolvedResult["authHints"] == nil)
+
+    // Re-set then verify handoff.request with omitted authHints clears stale hints.
+    _ = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.set_auth_hints",
+      params: [
+        "tabId": tab.id,
+        "authHints": [
+          "detectedAuthPage": true,
+          "origin": "https://idmsa.apple.com",
+          "browserProvider": "forge-client-webview",
+          "recommendedAction": "request_human_handoff",
+        ],
+      ])
+    let omittedHandoffResp = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "handoff.request",
+      params: ["tabId": tab.id, "reason": "Manual check"])
+    let omittedResult = try XCTUnwrap(omittedHandoffResp["result"] as? [String: Any])
+    XCTAssertTrue(omittedResult["authHints"] is NSNull || omittedResult["authHints"] == nil)
+
+    // Re-set then verify handoff.request with invalid authHints clears stale hints.
+    _ = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.set_auth_hints",
+      params: [
+        "tabId": tab.id,
+        "authHints": [
+          "detectedAuthPage": true,
+          "origin": "https://idmsa.apple.com",
+          "browserProvider": "forge-client-webview",
+          "recommendedAction": "request_human_handoff",
+        ],
+      ])
+    let invalidHandoffResp = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "handoff.request",
+      params: [
+        "tabId": tab.id,
+        "reason": "Manual check",
+        "authHints": [
+          "detectedAuthPage": true,
+          "origin": "http://insecure.example.com",
+          "browserProvider": "forge-client-webview",
+          "recommendedAction": "request_human_handoff",
+        ],
+      ])
+    let invalidResult = try XCTUnwrap(invalidHandoffResp["result"] as? [String: Any])
+    XCTAssertTrue(invalidResult["authHints"] is NSNull || invalidResult["authHints"] == nil)
+  }
+
+  @MainActor
+  func testDidCommitClearsCrossOriginAuthHints() throws {
+    let store = ForgeBrowserStore(ephemeral: true)
+    let tab = try store.openTab(urlString: "about:blank", background: false, profile: "default")
+    let hints = try XCTUnwrap(
+      ForgeBrowserAuthHints.from(dictionary: [
+        "detectedAuthPage": true,
+        "origin": "https://idmsa.apple.com",
+        "browserProvider": "forge-client-webview",
+        "recommendedAction": "request_human_handoff",
+      ])
+    )
+    let session = try XCTUnwrap(store.sessions[tab.id])
+    session.snapshot.authHints = hints
+    session.webView(session.webView, didCommit: nil)
+    XCTAssertNil(session.snapshot.authHints)
   }
 }

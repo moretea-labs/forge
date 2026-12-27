@@ -244,6 +244,10 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
     syncMetadata()
   }
 
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    syncMetadata()
+  }
+
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     snapshot.isLoading = false
     syncMetadata()
