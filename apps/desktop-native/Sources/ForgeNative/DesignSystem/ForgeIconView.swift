@@ -67,9 +67,10 @@ extension ForgeLucideIcon {
     case "clock", "clock.arrow.circlepath": return .clock
     case "slider.horizontal.3": return .slidersHorizontal
     case "cpu": return .cpu
-    case "key": return .key
+    case "key", "key.fill", "key.horizontal", "key.horizontal.fill", "person.badge.key.fill": return .key
     case "lock": return .lock
-    case "checkmark.shield": return .shieldCheck
+    case "lock.open", "lock.open.fill": return .lockOpen
+    case "checkmark.shield", "lock.shield", "shield.lefthalf.filled": return .shieldCheck
     case "externaldrive": return .hardDrive
     case "stethoscope": return .heartPulse
     case "mic", "mic.fill": return .mic

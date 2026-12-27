@@ -179,4 +179,25 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     ])
     XCTAssertEqual(parsed?.origin, "https://login.example.com")
   }
+
+  func testAllBrowserAuthHintIconsMapToLucideIcons() {
+    let symbols = [
+      "lock.open.fill",
+      "lock.shield",
+      "shield.lefthalf.filled",
+      "key.fill",
+      "key.horizontal.fill",
+      "person.badge.key.fill",
+      "chevron.up",
+      "chevron.down",
+      "xmark",
+    ]
+    for symbol in symbols {
+      XCTAssertNotNil(
+        ForgeLucideIcon.fromSystemName(symbol),
+        "Expected Lucide mapping for BrowserAuthHintsStrip icon \(symbol)"
+      )
+    }
+    XCTAssertEqual(ForgeLucideIcon.fromSystemName("lock.open.fill"), .lockOpen)
+  }
 }

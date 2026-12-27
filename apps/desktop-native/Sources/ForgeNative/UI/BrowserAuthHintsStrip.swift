@@ -134,8 +134,7 @@ struct BrowserAuthHintsStrip: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         HStack(spacing: 8) {
-          Image(systemName: model.iconSystemName)
-            .font(.system(size: 11, weight: .semibold))
+          ForgeIcon(systemName: model.iconSystemName, size: 11)
             .foregroundStyle(
               model.shouldHighlightAction ? theme.semantic.decision.color : theme.ink.secondary.color
             )
@@ -187,8 +186,7 @@ struct BrowserAuthHintsStrip: View {
             onRequestHandoff(model.handoffReason)
           } label: {
             HStack(spacing: 4) {
-              Image(systemName: "person.badge.key.fill")
-                .font(.system(size: 9, weight: .semibold))
+              ForgeIcon(systemName: "person.badge.key.fill", size: 9.5)
               Text(L10n.t("browser.authHints.handOff"))
                 .font(.system(size: 10, weight: .semibold))
                 .lineLimit(1)
@@ -208,8 +206,7 @@ struct BrowserAuthHintsStrip: View {
           Button {
             isExpanded.toggle()
           } label: {
-            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-              .font(.system(size: 9, weight: .semibold))
+            ForgeIcon(systemName: isExpanded ? "chevron.up" : "chevron.down", size: 9.5)
               .foregroundStyle(theme.ink.tertiary.color)
               .padding(4)
               .contentShape(Rectangle())
@@ -222,8 +219,7 @@ struct BrowserAuthHintsStrip: View {
           )
         }
         Button(action: onDismiss) {
-          Image(systemName: "xmark")
-            .font(.system(size: 9, weight: .semibold))
+          ForgeIcon(systemName: "xmark", size: 9.5)
             .foregroundStyle(theme.ink.tertiary.color)
             .padding(4)
             .contentShape(Rectangle())
@@ -241,8 +237,7 @@ struct BrowserAuthHintsStrip: View {
             VStack(alignment: .leading, spacing: 4) {
               ForEach(Array(model.grantSummaries.enumerated()), id: \.offset) { _, summary in
                 HStack(spacing: 4) {
-                  Image(systemName: "key.fill")
-                    .font(.system(size: 9, weight: .medium))
+                  ForgeIcon(systemName: "key.fill", size: 9.5)
                   Text(summary)
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
