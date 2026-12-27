@@ -279,7 +279,7 @@ extension BotComposerPanel {
                   .padding(.vertical, 6)
               } else {
                 ForgeScrollView(.vertical, showsIndicators: true) {
-                  VStack(alignment: .leading, spacing: 2) {
+                  LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(filteredModels, id: \.self) { modelId in
                       let isModelSelected =
                         model.selectedProvider == profile.providerId && oneOffModelOverride.wrappedValue == modelId
