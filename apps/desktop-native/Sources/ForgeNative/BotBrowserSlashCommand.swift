@@ -139,11 +139,16 @@ extension NativeWorkspace {
       return true
     case .handoffToggle:
       draft = ""
+      self.error = nil
       if let tab = store.activeTab {
-        if tab.controlState == .awaitingHandoff {
-          _ = try? store.resolveHandoff(tabId: tab.id)
-        } else {
-          _ = try? store.setControlState(tabId: tab.id, state: .idle)
+        do {
+          if tab.controlState == .awaitingHandoff {
+            _ = try store.resolveHandoff(tabId: tab.id)
+          } else {
+            _ = try store.setControlState(tabId: tab.id, state: .idle)
+          }
+        } catch {
+          self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
         }
       }
       ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))

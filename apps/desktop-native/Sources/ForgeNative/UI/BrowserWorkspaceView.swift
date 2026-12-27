@@ -117,9 +117,9 @@ struct BrowserWorkspaceView: View {
         {
           BrowserAuthHintsStrip(
             hints: hints,
-            onDismiss: {
-              _ = try? store.setAuthHints(tabId: active.id, authHints: nil)
-            },
+            onDismiss: { errorNotice = nil; infoNotice = nil
+              do { _ = try store.setAuthHints(tabId: active.id, authHints: nil) }
+              catch { errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message } },
             onRequestHandoff: { reason in
               errorNotice = nil
               infoNotice = nil
