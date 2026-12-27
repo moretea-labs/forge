@@ -161,14 +161,18 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
       ? selectNextPlannedRequirement(repoRequirements, reqById, focusScopes, globalReqById)
       : undefined;
   const activeRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'active').length;
+  const plannedRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'planned').length;
   const doneRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'done').length;
+  const plannedBacklogHigh = plannedRequirementCount >= 10;
   const wipCapReached = wipCap !== undefined && activeRequirementCount >= wipCap;
   const scopeText = focusScopes.length > 0 ? `焦点模块（${focusScopes.join(', ')}）` : '当前核心模块';
 
   const parts: string[] = [];
   if (effectiveStage === 'build') {
     parts.push(
-      `阶段[build]（产品建设闭环）：产品分析、深度需求挖掘与直接开发合体。聚焦${scopeText}，先深挖产品定位、商业化边界、信息架构重叠、交互死角与需求缺口并全部去重登记到 Forge Requirements（planned 池，标 P0/P1/P2），再在同一上下文内严格锁定 1 个最高优切片直接写代码并自测关单（多挖单做）。禁止纯只读空转或无需求支撑的机械拆代码。`,
+      plannedBacklogHigh
+        ? `阶段[build]（产品建设闭环·存量消费优先）：当前 planned 池已积压 ${plannedRequirementCount} 条待办，暂停批量新挖需求，聚焦${scopeText}直接领取存量最高优 P0/P1 整块实现并自测关单（仅在发现阻塞级真缺陷时登记）。【反微切片硬规】同类根因须一次全仓打包修完，严禁按单文件/单处日志拆成碎 commit 与碎需求。`
+        : `阶段[build]（产品建设闭环）：产品分析、深度需求挖掘与直接开发合体。聚焦${scopeText}，先深挖产品定位、商业化边界、信息架构重叠、交互死角与需求缺口并全部去重登记到 Forge Requirements（planned 池，标 P0/P1/P2），再在同一上下文内锁定 1 个完整功能切片直接写代码并自测关单。【反微切片硬规】同类根因须一次全仓打包修完，严禁按单文件/单处日志拆成碎 commit 与碎需求。`,
     );
     if (wipCap !== undefined) {
       parts.push(
@@ -179,7 +183,7 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     }
   } else if (effectiveStage === 'harden') {
     parts.push(
-      `阶段[harden]（质量打磨闭环）：深度 Bug/体验缺陷挖掘、修复、测试与验收合体。不再新增大功能，聚焦${scopeText}全端深挖 Bug、交互死点、边界态、商业化死点、i18n/性能与测试稳定性；发现即登记 Forge，P0/P1 就地修复并补测验收关单，P2 或大改留入 planned 池。`,
+      `阶段[harden]（质量打磨闭环）：深度 Bug/体验缺陷挖掘、修复、测试与验收合体。不再新增大功能，聚焦${scopeText}全端清零真实交互 Bug、音频/稳定性边界态与体验死点；P0/P1 就地修复并补测验收关单。【反微切片硬规】同类根因必须在同一轮全仓扫描并一次性打包修复验证，严禁把同一个问题按单文件拆成多次 10~30 行碎 commit。`,
     );
     if (wipCap !== undefined) {
       parts.push(

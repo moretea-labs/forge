@@ -103,11 +103,14 @@ export interface BotDiscoveredIssuesSyncReceipt {
   reason?: string;
 }
 
+const NON_ACTIONABLE_DISCOVERY_RE =
+  /^(?:none|n\/?a|nil|nothing|null|none\s+newly\s+introduced|no\s+(?:new|additional|newly\s+introduced|actionable|blocking)\s+(?:code-?change\s+)?(?:issues?|defects?|bugs?|findings?|regressions?|problems?)(?:\b.*)?|无|暂无|无新增.*|未发现新.*|没有新增.*)$/i;
+
 function parseDiscoveredIssueItems(raw: string): string[] {
   return raw
     .split(/\r?\n|[;；]+/)
     .map((line) => line.replace(/^\s*(?:[-*•]+|\d+[.)、])\s*/, '').trim())
-    .filter((line) => line.length >= 4)
+    .filter((line) => line.length >= 4 && !NON_ACTIONABLE_DISCOVERY_RE.test(line))
     .map((line) => line.slice(0, 360))
     .slice(0, 8);
 }
