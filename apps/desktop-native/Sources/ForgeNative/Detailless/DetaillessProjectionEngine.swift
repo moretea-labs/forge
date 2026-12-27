@@ -189,7 +189,9 @@ enum DetaillessActivityProjectionEngine {
     autopilotStatuses: [String: AutopilotStatusDetail],
     projectName: String?,
     projectNames: [String: String]? = nil,
-    repositoryNames: [String: String] = [:]
+    repositoryNames: [String: String] = [:],
+    standaloneBotRuns: [RuntimeBotRunSummary] = [],
+    botNames: [String: String] = [:]
   ) -> [DetaillessActivityItem] {
     let requirements = records.filter { $0.kind == .requirement }
     let items: [DetaillessActivityItem] = requirements.map { record in
@@ -272,7 +274,75 @@ enum DetaillessActivityProjectionEngine {
       )
     }
 
-    return items.sorted { lhs, rhs in
+    var combinedItems = items
+    if !standaloneBotRuns.isEmpty {
+      var seenRunIds = Set(items.compactMap { item -> String? in
+        let trimmed = item.runId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+      })
+      let existingRequirementIds = Set(items.compactMap { item -> String? in
+        let trimmed = item.requirementId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+      })
+      for run in standaloneBotRuns {
+        let runId = run.runId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !runId.isEmpty, !seenRunIds.contains(runId) else { continue }
+        if let reqId = run.activeRequirementId?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !reqId.isEmpty, existingRequirementIds.contains(reqId)
+        {
+          continue
+        }
+        seenRunIds.insert(runId)
+        let resolvedProjectName: String?
+        if let repoId = run.repoId?.trimmingCharacters(in: .whitespacesAndNewlines), !repoId.isEmpty,
+          let repoDisplay = repositoryNames[repoId]?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !repoDisplay.isEmpty, !TaskProjectNameSanitizer.looksLikeInternalId(repoDisplay)
+        {
+          resolvedProjectName = repoDisplay
+        } else {
+          resolvedProjectName = nil
+        }
+        let botTitle: String
+        if let customName = botNames[run.botId]?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !customName.isEmpty
+        {
+          botTitle = customName
+        } else {
+          botTitle = run.botId
+        }
+        let stageSummary: String
+        if let summary = run.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+          stageSummary = summary
+        } else if let phase = run.activePhaseId?.trimmingCharacters(in: .whitespacesAndNewlines), !phase.isEmpty {
+          stageSummary = phase
+        } else {
+          stageSummary = run.isActive ? L10n.t("projection.status.executing") : ""
+        }
+        combinedItems.append(
+          DetaillessActivityItem(
+            id: "botrun:\(runId)",
+            taskRef: "bot:\(run.botId)",
+            requirementId: run.activeRequirementId ?? "",
+            title: botTitle,
+            projectId: nil,
+            projectName: resolvedProjectName,
+            status: run.isActive ? .running : .delivered,
+            requirementActive: false,
+            actuallyRunning: run.isActive,
+            stageSummary: stageSummary,
+            blocker: nil,
+            updatedAt: run.updatedAt,
+            currentPlanId: nil,
+            runId: runId,
+            model: nil,
+            turns: run.totalTurns,
+            evidenceCount: 0
+          )
+        )
+      }
+    }
+
+    return combinedItems.sorted { lhs, rhs in
       let lp = priorityRank[lhs.status] ?? 99
       let rp = priorityRank[rhs.status] ?? 99
       if lp != rp { return lp < rp }

@@ -54,16 +54,21 @@ extension NativeWorkspace {
     var repoNames: [String: String] = [:]
     repoNames.reserveCapacity(projects.count)
     for repo in projects { repoNames[repo.repoId] = repo.label }
+    var botNames: [String: String] = [:]
+    botNames.reserveCapacity(bots.count)
+    for bot in bots { botNames[bot.id] = bot.name }
     let built = DetaillessActivityProjectionEngine.build(
       records: globalActivityRecords, autopilotStatuses: [:], projectName: nil,
-      projectNames: names, repositoryNames: repoNames
+      projectNames: names, repositoryNames: repoNames,
+      standaloneBotRuns: globalActivityStore.standaloneBotRuns,
+      botNames: botNames
     )
     var running = 0
     var activeOrWaiting = false
     var itemIdByReqId: [String: String] = [:]
     itemIdByReqId.reserveCapacity(built.count)
     for item in built {
-      itemIdByReqId[item.requirementId] = item.id
+      if !item.requirementId.isEmpty { itemIdByReqId[item.requirementId] = item.id }
       if item.actuallyRunning {
         running += 1
         activeOrWaiting = true
@@ -170,10 +175,41 @@ extension NativeWorkspace {
         globalActivityStore.statusCounts = counts
       }
       globalActivityStore.activeQueryArguments = queryArgs
+      await refreshStandaloneBotRuns()
     } catch is CancellationError {
       // Preserve last good snapshot on cancellation.
     } catch {
       globalActivityError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
+  }
+
+  func registerLaunchedBotRun(_ run: RuntimeBotRunSummary) {
+    let runId = run.runId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !runId.isEmpty else { return }
+    var next = globalActivityStore.standaloneBotRuns
+    if let index = next.firstIndex(where: { $0.runId == runId }) {
+      next[index] = run
+    } else {
+      next.insert(run, at: 0)
+    }
+    globalActivityStore.standaloneBotRuns = next
+  }
+
+  func refreshStandaloneBotRuns(limit: Int = 50) async {
+    do {
+      let resp = try await ForgeBridge.request(
+        "bot_control",
+        [
+          "action": "list_runs",
+          "arguments": ["limit": max(1, min(100, limit))],
+        ],
+        bypassCache: true
+      )
+      let parsed = RuntimeBotRunIO.parseRuns(fromListRunsResponse: resp)
+      try Task.checkCancellation()
+      globalActivityStore.standaloneBotRuns = parsed
+    } catch {
+      // Non-fatal advisory projection; preserve last good snapshot on failure.
     }
   }
 

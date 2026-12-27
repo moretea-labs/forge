@@ -176,6 +176,86 @@ enum RuntimeBotProfilesStoreIO {
 }
 
 
+/// Lightweight summary of a `bot.control` session run for Activity projection and jump resolution.
+struct RuntimeBotRunSummary: Identifiable, Equatable, Sendable {
+  let runId: String
+  let botId: String
+  let repoId: String?
+  let status: String
+  let activePhaseId: String?
+  let activeRequirementId: String?
+  let totalTurns: Int
+  let updatedAt: String?
+  let summary: String?
+
+  var id: String { runId }
+
+  var isActive: Bool {
+    status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "active"
+  }
+}
+
+/// Read-only parser for `bot.control(list_runs)` payloads.
+enum RuntimeBotRunIO {
+  static func parseRuns(fromListRunsResponse payload: [String: Any]) -> [RuntimeBotRunSummary] {
+    let rawArray = extractRunsArray(from: payload) ?? []
+    return rawArray.compactMap { parseRun(raw: $0) }
+  }
+
+  private static func extractRunsArray(from payload: [String: Any]) -> [[String: Any]]? {
+    if let direct = payload["runs"] as? [[String: Any]] { return direct }
+    if let data = payload["data"] as? [String: Any],
+      let nested = data["runs"] as? [[String: Any]]
+    {
+      return nested
+    }
+    if let result = payload["result"] as? [String: Any] {
+      if let nested = result["runs"] as? [[String: Any]] { return nested }
+      if let nestedData = result["data"] as? [String: Any],
+        let runs = nestedData["runs"] as? [[String: Any]]
+      {
+        return runs
+      }
+    }
+    return nil
+  }
+
+  private static func parseRun(raw: [String: Any]) -> RuntimeBotRunSummary? {
+    let runId = ((raw["runId"] as? String) ?? (raw["run_id"] as? String))?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let botId = ((raw["botId"] as? String) ?? (raw["bot_id"] as? String))?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !runId.isEmpty, !botId.isEmpty else { return nil }
+    let rawRepoId = ((raw["repoId"] as? String) ?? (raw["repo_id"] as? String))?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let repoId = (rawRepoId?.isEmpty == false) ? rawRepoId : nil
+    let status = (raw["status"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "active"
+    let rawPhase = ((raw["activePhaseId"] as? String) ?? (raw["active_phase_id"] as? String))?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let activePhaseId = (rawPhase?.isEmpty == false) ? rawPhase : nil
+    let rawReq = ((raw["activeRequirementId"] as? String) ?? (raw["active_requirement_id"] as? String))?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let activeRequirementId = (rawReq?.isEmpty == false) ? rawReq : nil
+    let totalTurns = (raw["totalTurns"] as? Int) ?? (raw["total_turns"] as? Int) ?? 0
+    let rawUpdated = ((raw["updatedAt"] as? String) ?? (raw["updated_at"] as? String))?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let updatedAt = (rawUpdated?.isEmpty == false) ? rawUpdated : nil
+    let rawSummary = (raw["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let summary = (rawSummary?.isEmpty == false) ? rawSummary : nil
+    return RuntimeBotRunSummary(
+      runId: runId,
+      botId: botId,
+      repoId: repoId,
+      status: status,
+      activePhaseId: activePhaseId,
+      activeRequirementId: activeRequirementId,
+      totalTurns: totalTurns,
+      updatedAt: updatedAt,
+      summary: summary
+    )
+  }
+}
+
 /// Read-only parser & offline fallback for `bot.control(list_workflow_memories)` and `recalledWorkflowMemories`.
 /// Replay/Refine actions strictly strip `requirement_id` so closed requirements are never auto-reattached.
 enum RuntimeBotWorkflowMemoryIO {

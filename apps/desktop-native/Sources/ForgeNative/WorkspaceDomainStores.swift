@@ -133,6 +133,7 @@ final class AutomationWorkspaceStore: ObservableObject {
 @MainActor
 final class GlobalActivityStore: ObservableObject {
   @Published var records: [ForgeRecord] = [] { didSet { revision &+= 1 } }
+  @Published var standaloneBotRuns: [RuntimeBotRunSummary] = [] { didSet { revision &+= 1 } }
   @Published var loading = false
   @Published var error: String?
   @Published var hasLoadedOnce = false
