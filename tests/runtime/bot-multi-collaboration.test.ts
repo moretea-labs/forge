@@ -1233,4 +1233,108 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect((okExplicitNew.targetRun as Record<string, unknown>).botId).toBe('har-default-writer');
     expect((okExplicitNew.directive as Record<string, unknown>).writePolicy).toBe('open');
   });
+
+  test('spawnSpecialist rejects archived parent, lifecycle=archived, and hijacking archived non-owned profiles', async () => {
+    const h = tempHome();
+    const repoId = 'repo_spawn_arch_guards';
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'sag-active-parent',
+      arguments: {
+        bot_id: 'sag-active-parent',
+        name: 'Active Parent',
+        tier: 'assistant',
+        default_repo_id: repoId,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'sag-archived-parent',
+      arguments: {
+        bot_id: 'sag-archived-parent',
+        name: 'Archived Parent',
+        tier: 'assistant',
+        lifecycle: 'archived',
+        default_repo_id: repoId,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'sag-other-spec',
+      arguments: {
+        bot_id: 'sag-other-archived-spec',
+        name: 'Other Archived Specialist',
+        tier: 'specialist',
+        parent_bot_id: 'sag-archived-parent',
+        lifecycle: 'archived',
+        default_repo_id: repoId,
+      },
+    });
+    const archivedParentBefore = getBotProfile(h, 'sag-archived-parent');
+    const otherSpecBefore = getBotProfile(h, 'sag-other-archived-spec');
+
+    const fromArchivedParent = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'spawn_specialist',
+      request_id: 'sag-fail-parent-archived',
+      arguments: {
+        parent_bot_id: 'sag-archived-parent',
+        specialist_id: 'sag-new-from-archived',
+        repo_id: repoId,
+        requirement_id: 'REQ-SAG-1',
+      },
+    });
+    expect(fromArchivedParent?.isError).toBe(true);
+    expect(JSON.stringify(fromArchivedParent)).toContain('BOT_PARENT_ARCHIVED');
+
+    const withArchivedLifecycle = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'spawn_specialist',
+      request_id: 'sag-fail-lifecycle-archived',
+      arguments: {
+        parent_bot_id: 'sag-active-parent',
+        specialist_id: 'sag-new-archived-lc',
+        lifecycle: 'archived',
+        repo_id: repoId,
+        requirement_id: 'REQ-SAG-2',
+      },
+    });
+    expect(withArchivedLifecycle?.isError).toBe(true);
+    expect(JSON.stringify(withArchivedLifecycle)).toContain('BOT_SPAWN_LIFECYCLE_ARCHIVED');
+    expect(getBotProfile(h, 'sag-new-archived-lc')).toBeNull();
+
+    const hijackAssistant = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'spawn_specialist',
+      request_id: 'sag-fail-hijack-assistant',
+      arguments: {
+        parent_bot_id: 'sag-active-parent',
+        specialist_id: 'sag-archived-parent',
+        repo_id: repoId,
+        requirement_id: 'REQ-SAG-3',
+      },
+    });
+    expect(hijackAssistant?.isError).toBe(true);
+    expect(JSON.stringify(hijackAssistant)).toContain('BOT_SPECIALIST_OWNER_MISMATCH');
+    expect(getBotProfile(h, 'sag-archived-parent')).toEqual(archivedParentBefore);
+
+    const hijackOtherSpecialist = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'spawn_specialist',
+      request_id: 'sag-fail-hijack-spec',
+      arguments: {
+        parent_bot_id: 'sag-active-parent',
+        specialist_id: 'sag-other-archived-spec',
+        repo_id: repoId,
+        requirement_id: 'REQ-SAG-4',
+      },
+    });
+    expect(hijackOtherSpecialist?.isError).toBe(true);
+    expect(JSON.stringify(hijackOtherSpecialist)).toContain('BOT_SPECIALIST_OWNER_MISMATCH');
+    expect(getBotProfile(h, 'sag-other-archived-spec')).toEqual(otherSpecBefore);
+  });
 });

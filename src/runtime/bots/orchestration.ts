@@ -97,6 +97,8 @@ export function spawnSpecialist(
   const parent = getBotProfile(controllerHome, parentBotId);
   if (!parent) throw new Error(`BOT_PARENT_NOT_FOUND: ${parentBotId}`);
   if (parent.tier !== 'assistant') throw new Error(`BOT_PARENT_MUST_BE_ASSISTANT: ${parentBotId}`);
+  if (parent.lifecycle === 'archived') throw new Error(`BOT_PARENT_ARCHIVED: ${parentBotId}`);
+  if (input.lifecycle === 'archived') throw new Error('BOT_SPAWN_LIFECYCLE_ARCHIVED');
 
   const specialistId = assertValidBotId(input.specialistId);
   const requirementId = input.requirementId.trim();
@@ -135,10 +137,10 @@ export function spawnSpecialist(
     now,
   });
 
+  if (specialist && (specialist.tier !== 'specialist' || specialist.parentBotId !== parentBotId)) {
+    throw new Error(`BOT_SPECIALIST_OWNER_MISMATCH: ${specialistId}`);
+  }
   if (specialist && specialist.lifecycle !== 'archived') {
-    if (specialist.tier !== 'specialist' || specialist.parentBotId !== parentBotId) {
-      throw new Error(`BOT_SPECIALIST_OWNER_MISMATCH: ${specialistId}`);
-    }
     reusedSpecialist = true;
   } else {
     const name = input.name?.trim() || specialist?.name || specialistId;
