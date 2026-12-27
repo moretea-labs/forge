@@ -635,3 +635,100 @@ test('projectStagePolicy treats closed cross-repo requirements in focusScopes an
   expect(view?.nextPlannedRequirementId).toBe('REQ-LOCAL-NEXT');
   expect(view?.guidance).toContain('已自动忽略已关单焦点：REQ-CROSS-CLOSED-REF');
 });
+
+test('applyAutoStageTransition skips archived bot profiles and avoids archived defaultBotId fallback', () => {
+  upsertBotProfile(home, {
+    botId: 'product-builder',
+    name: 'Canonical Builder',
+    tier: 'assistant',
+    lifecycle: 'pinned',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'build', title: 'Build', objective: 'Build', writePolicy: 'open' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'product-dev',
+    name: 'Legacy Product Dev',
+    tier: 'specialist',
+    parentBotId: 'product-builder',
+    lifecycle: 'archived',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'impl', title: 'Impl', objective: 'Impl', writePolicy: 'open' }],
+    },
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-DISC-1', title: 'Disc 1', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-DISC-2', title: 'Disc 2', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    stage: 'discovery',
+    default_bot_id: 'product-dev',
+    auto_transition: true,
+  });
+
+  const rec = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(rec.structuredContent).toMatchObject({
+    transition: { transitioned: true, fromStage: 'discovery', toStage: 'beta_hardening' },
+  });
+  expect(getBotRepoPolicy(home, repoId)?.defaultBotId).toBe('product-builder');
+});
+
+test('applyAutoStageTransition does not assign an archived release-manager when falling back', () => {
+  upsertBotProfile(home, {
+    botId: 'archived-parent',
+    name: 'Archived Parent',
+    tier: 'assistant',
+    lifecycle: 'archived',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'plan', title: 'Plan', objective: 'Plan', writePolicy: 'readonly' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'release-manager',
+    name: 'Archived Release Manager',
+    tier: 'specialist',
+    parentBotId: 'archived-parent',
+    lifecycle: 'archived',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'freeze', title: 'Freeze', objective: 'Freeze', writePolicy: 'readonly' }],
+    },
+  });
+  createRequirement(
+    { controllerHome: home },
+    { repoId, requirementId: 'REQ-HARDEN-DONE', title: 'Harden done', status: 'active', outcomeStatement: 'ok', acceptanceCriteria: ['ok'] },
+  );
+  reviseRequirementSemantic({ controllerHome: home }, 'REQ-HARDEN-DONE', {
+    expectedRevision: 1,
+    status: 'done',
+    remainingWork: [],
+    acceptedEvidenceRefs: ['test:ok'],
+  });
+
+  executeBotControlAction(home, 'set_repo_policy', {
+    repo_id: repoId,
+    enforcement_mode: 'advisory',
+    stage: 'harden',
+    default_bot_id: 'release-manager',
+    auto_transition: true,
+  });
+
+  const rec = executeBotControlAction(home, 'reconcile_stage', { repo_id: repoId });
+  expect(rec.structuredContent).toMatchObject({
+    transition: { transitioned: true, fromStage: 'harden', toStage: 'release_converge' },
+  });
+  // No active candidate exists; targetDefaultBotId is undefined so no stale run retirement runs against an archived owner.
+  expect(rec.structuredContent).toMatchObject({
+    transition: { closedRunIds: [] },
+  });
+});

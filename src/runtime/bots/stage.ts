@@ -355,8 +355,14 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
   const fromStage = view.stage;
   const toStage = view.transitionSuggestion.targetStage;
   const reason = view.transitionSuggestion.reason;
+  const isActiveProfile = (id?: string): boolean => {
+    if (!id) return false;
+    const profile = getBotProfile(home, id);
+    return Boolean(profile && profile.lifecycle !== 'archived');
+  };
   const pickFirstProfile = (...botIds: string[]): string | undefined =>
-    botIds.find((id) => Boolean(getBotProfile(home, id))) ?? policy.defaultBotId;
+    botIds.find((id) => isActiveProfile(id)) ??
+    (isActiveProfile(policy.defaultBotId) ? policy.defaultBotId : undefined);
   const targetDefaultBotId =
     toStage === 'build'
       ? pickFirstProfile('product-builder', 'product-dev')
