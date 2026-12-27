@@ -2757,3 +2757,14 @@
 "turnCheckpoint.rewindCompleted" = "已安全回退至检查点。";
 "turnCheckpoint.partialRewindNotice" = "已回退 %@ 个文件，%@ 个文件因改动变化已跳过。";
 "turnCheckpoint.error.notFound" = "未找到目标检查点消息。";
+
+"settings.workflowMemories.title" = "工作流记忆";
+"settings.workflowMemories.recalledHeader" = "当前会话召回";
+"settings.workflowMemories.refreshHelp" = "刷新工作流记忆";
+"settings.workflowMemories.loading" = "正在加载工作流记忆…";
+"settings.workflowMemories.empty" = "暂无可复用的工作流记忆";
+"settings.workflowMemories.replay" = "复用";
+"settings.workflowMemories.replayHelp" = "复用此工作流（不自动带入已关单需求）";
+"settings.workflowMemories.refine" = "微调";
+"settings.workflowMemories.refineHelp" = "基于此工作流发起新会话（不自动带入已关单需求）";
+"settings.workflowMemories.launched" = "已发起：%@";

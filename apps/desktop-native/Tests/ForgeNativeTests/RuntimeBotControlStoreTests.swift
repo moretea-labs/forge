@@ -263,4 +263,101 @@ final class RuntimeBotControlStoreTests: XCTestCase {
     XCTAssertTrue(deleted)
     XCTAssertNil(store.profile(for: "ios-reviewer"))
   }
+
+  @MainActor
+  func testWorkflowMemoriesParseAndStripClosedRequirementId() async throws {
+    final class CallRecorder: @unchecked Sendable {
+      var calls: [(String, [String: Any])] = []
+    }
+    let recorder = CallRecorder()
+    let store = RuntimeBotControlStore(
+      profilesURL: try makeTempProfilesURL(),
+      workflowMemoriesURL: try makeTempProfilesURL().deletingLastPathComponent().appendingPathComponent("workflow-memories.json")
+    ) { action, args in
+      recorder.calls.append((action, args))
+      if action == "list_workflow_memories" {
+        return [
+          "memories": [
+            [
+              "memoryId": "wfmem-abc123",
+              "botId": "product-builder",
+              "repoId": "repo_123",
+              "workflowId": "build-loop",
+              "stage": "build",
+              "lastRunId": "run-old",
+              "lastRequirementId": "REQ-CLOSED-1",
+              "lastSummary": "Closed slice cleanly",
+              "allowedPaths": ["apps/desktop-native/"],
+              "successCount": 3,
+              "firstSucceededAt": "2026-12-26T00:00:00.000Z",
+              "lastSucceededAt": "2026-12-27T01:00:00.000Z",
+              "replayAction": [
+                "capabilityId": "bot.control",
+                "action": "session_open",
+                "mode": "replay",
+                "label": "Replay build-loop",
+                "arguments": [
+                  "bot_id": "product-builder",
+                  "repo_id": "repo_123",
+                  "requirement_id": "REQ-CLOSED-1",
+                  "allowed_paths": ["apps/desktop-native/"],
+                ],
+              ],
+              "refineAction": [
+                "capabilityId": "bot.control",
+                "action": "session_open",
+                "mode": "refine",
+                "label": "Refine build-loop",
+                "arguments": [
+                  "bot_id": "product-builder",
+                  "repo_id": "repo_123",
+                  "requirement_id": "REQ-CLOSED-1",
+                  "new_run": true,
+                ],
+              ],
+            ]
+          ]
+        ]
+      }
+      if action == "session_open" {
+        return [
+          "recalledWorkflowMemories": [
+            [
+              "memory": [
+                "memoryId": "wfmem-abc123",
+                "botId": "product-builder",
+                "repoId": "repo_123",
+                "workflowId": "build-loop",
+                "lastRunId": "run-old",
+                "lastRequirementId": "REQ-CLOSED-1",
+                "successCount": 3,
+              ],
+              "score": 0.92,
+              "matchReasons": ["repo", "bot"],
+            ]
+          ]
+        ]
+      }
+      return [:]
+    }
+
+    await store.refreshWorkflowMemoriesAsync(repoId: "repo_123")
+    XCTAssertEqual(store.workflowMemories.count, 1)
+    let item = store.workflowMemories[0]
+    XCTAssertEqual(item.memory.displayTitle, "build-loop")
+    XCTAssertNil(item.replayAction.rpcArguments["requirement_id"])
+    XCTAssertNil(item.refineAction.rpcArguments["requirement_id"])
+    XCTAssertTrue(item.refineAction.newRun)
+
+    let okReplay = await store.executeWorkflowMemoryActionAsync(item.replayAction)
+    XCTAssertTrue(okReplay)
+    XCTAssertEqual(store.lastReusedWorkflowLabel, "Replay build-loop")
+    XCTAssertEqual(store.recalledWorkflowMemories.count, 1)
+    XCTAssertEqual(store.recalledWorkflowMemories[0].score, 0.92)
+    XCTAssertEqual(store.recalledWorkflowMemories[0].matchReasons, ["repo", "bot"])
+
+    let replayCall = try XCTUnwrap(recorder.calls.last(where: { $0.0 == "session_open" }))
+    XCTAssertNil(replayCall.1["requirement_id"])
+    XCTAssertNil(replayCall.1["new_run"])
+  }
 }

@@ -1,0 +1,205 @@
+import SwiftUI
+
+/// Collapsible section displaying `bot.control(list_workflow_memories)` and `recalledWorkflowMemories`
+/// with one-click Replay / Refine action cards (never re-attaching a closed `requirement_id`).
+struct RuntimeWorkflowMemoriesSection: View {
+  @StateObject private var store = RuntimeBotControlStore()
+  @State private var isExpanded = false
+  @Environment(\.forgeTheme) private var theme
+
+  private var totalCount: Int {
+    let ids = Set(store.workflowMemories.map(\.id) + store.recalledWorkflowMemories.map(\.id))
+    return ids.count
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        Button {
+          withAnimation(ForgeTheme.interactiveSpring) {
+            isExpanded.toggle()
+          }
+          if isExpanded && store.workflowMemories.isEmpty {
+            store.refreshWorkflowMemories()
+          }
+        } label: {
+          HStack(spacing: 6) {
+            ForgeIcon(
+              systemName: isExpanded ? "chevron.down" : "chevron.right",
+              size: 10
+            )
+            .foregroundStyle(theme.ink.tertiary.color)
+            .frame(width: 12)
+
+            Text(L10n.t("settings.workflowMemories.title"))
+              .font(.system(size: 13.5, weight: .semibold))
+              .foregroundStyle(theme.ink.primary.color)
+
+            ForgeMetaBadge(text: "\(totalCount)", tone: .neutral)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings.bot.workflowMemories.toggle")
+
+        Spacer()
+
+        Button {
+          store.refreshWorkflowMemories()
+        } label: {
+          ForgeIcon(systemName: "arrow.clockwise", size: 11.5)
+            .foregroundStyle(theme.ink.secondary.color)
+            .frame(width: 26, height: 26)
+            .forgeHoverFill(cornerRadius: 7)
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("settings.workflowMemories.refreshHelp"))
+        .accessibilityIdentifier("settings.bot.workflowMemories.refresh")
+      }
+
+      if let reused = store.lastReusedWorkflowLabel, !reused.isEmpty {
+        HStack(spacing: 6) {
+          ForgeIcon(systemName: "checkmark.circle.fill", size: 11.5)
+            .foregroundStyle(theme.semantic.delivered.color)
+          Text(L10n.t("settings.workflowMemories.launched", reused))
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+        .padding(.leading, 18)
+      }
+
+      if let errorMessage = store.errorMessage, !errorMessage.isEmpty {
+        ForgeRecoverableErrorBanner(
+          message: errorMessage,
+          diagnosticDetail: store.errorDiagnostic,
+          isLoading: store.isLoadingWorkflowMemories,
+          onRetry: { store.refreshWorkflowMemories() }
+        )
+      }
+
+      if isExpanded {
+        if !store.recalledWorkflowMemories.isEmpty {
+          VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.t("settings.workflowMemories.recalledHeader"))
+              .font(.system(size: 11.5, weight: .semibold))
+              .foregroundStyle(theme.ink.secondary.color)
+            memoryList(store.recalledWorkflowMemories, isRecalled: true)
+          }
+        }
+
+        if store.workflowMemories.isEmpty && store.recalledWorkflowMemories.isEmpty {
+          Text(
+            store.isLoadingWorkflowMemories
+              ? L10n.t("settings.workflowMemories.loading")
+              : L10n.t("settings.workflowMemories.empty")
+          )
+          .font(.system(size: 12))
+          .foregroundStyle(theme.ink.tertiary.color)
+          .padding(.leading, 18)
+        } else if !store.workflowMemories.isEmpty {
+          memoryList(store.workflowMemories, isRecalled: false)
+        }
+      }
+    }
+    .onAppear {
+      store.refreshWorkflowMemories()
+    }
+  }
+
+  private func memoryList(_ items: [RuntimeBotWorkflowMemoryItem], isRecalled: Bool) -> some View {
+    ForgeListContainer {
+      ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+        memoryRow(item, isRecalled: isRecalled, showDivider: index < items.count - 1)
+      }
+    }
+  }
+
+  private func memoryRow(
+    _ item: RuntimeBotWorkflowMemoryItem,
+    isRecalled: Bool,
+    showDivider: Bool
+  ) -> some View {
+    let memory = item.memory
+    return ForgeListRow(showDivider: showDivider) {
+      HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 6) {
+            Text(memory.displayTitle)
+              .font(.system(size: 12.5, weight: .medium))
+              .foregroundStyle(theme.ink.primary.color)
+              .lineLimit(1)
+
+            ForgeMetaBadge(text: "×\(memory.successCount)", tone: .positive)
+
+            if let stage = memory.stage, !stage.isEmpty {
+              ForgeMetaBadge(text: stage, tone: .neutral)
+            }
+
+            if isRecalled, let score = item.score {
+              ForgeMetaBadge(text: String(format: "%.0f%%", min(100, max(0, score * 100))), tone: .positive, showDot: true)
+            }
+          }
+
+          if let summary = memory.displaySummary {
+            Text(summary)
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(2)
+          }
+
+          HStack(spacing: 6) {
+            Text(memory.botId)
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+
+            if !memory.allowedPaths.isEmpty {
+              Text("· \(memory.allowedPaths.joined(separator: ", "))")
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .lineLimit(1)
+            }
+
+            if isRecalled && !item.matchReasons.isEmpty {
+              Text("· \(item.matchReasons.joined(separator: ", "))")
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .lineLimit(1)
+            }
+          }
+        }
+
+        Spacer(minLength: 8)
+
+        HStack(spacing: 6) {
+          Button {
+            store.executeWorkflowMemoryAction(item.replayAction)
+          } label: {
+            HStack(spacing: 4) {
+              ForgeIcon(systemName: "play.fill", size: 9.5)
+              Text(L10n.t("settings.workflowMemories.replay"))
+                .font(.system(size: 11.5, weight: .medium))
+            }
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(store.isMutating)
+          .help(L10n.t("settings.workflowMemories.replayHelp"))
+          .accessibilityIdentifier("settings.bot.workflowMemories.replay.\(memory.memoryId)")
+
+          Button {
+            store.executeWorkflowMemoryAction(item.refineAction)
+          } label: {
+            HStack(spacing: 4) {
+              ForgeIcon(systemName: "arrow.triangle.branch", size: 10)
+              Text(L10n.t("settings.workflowMemories.refine"))
+                .font(.system(size: 11.5, weight: .medium))
+            }
+          }
+          .buttonStyle(.forgeGhost)
+          .disabled(store.isMutating)
+          .help(L10n.t("settings.workflowMemories.refineHelp"))
+          .accessibilityIdentifier("settings.bot.workflowMemories.refine.\(memory.memoryId)")
+        }
+      }
+    }
+  }
+}

@@ -2757,3 +2757,14 @@
 "turnCheckpoint.rewindCompleted" = "Safely rewound to checkpoint.";
 "turnCheckpoint.partialRewindNotice" = "Reverted %@ file(s); %@ file(s) skipped due to concurrent edits.";
 "turnCheckpoint.error.notFound" = "Checkpoint target message was not found.";
+
+"settings.workflowMemories.title" = "Workflow Memories";
+"settings.workflowMemories.recalledHeader" = "Recalled for Current Run";
+"settings.workflowMemories.refreshHelp" = "Refresh workflow memories";
+"settings.workflowMemories.loading" = "Loading workflow memories…";
+"settings.workflowMemories.empty" = "No reusable workflow memories recorded yet";
+"settings.workflowMemories.replay" = "Replay";
+"settings.workflowMemories.replayHelp" = "Reuse this workflow without attaching the closed requirement";
+"settings.workflowMemories.refine" = "Refine";
+"settings.workflowMemories.refineHelp" = "Start a fresh run from this workflow without attaching the closed requirement";
+"settings.workflowMemories.launched" = "Started: %@";

@@ -104,3 +104,71 @@ enum RuntimeBotControlStoreError: Error, Equatable {
   case invalidSpecialistId
   case remote(String)
 }
+
+struct RuntimeBotWorkflowReplayAction: Equatable, Sendable {
+  enum Mode: String, Codable, Equatable, Sendable {
+    case replay
+    case refine
+  }
+
+  let capabilityId: String
+  let action: String
+  let mode: Mode
+  let label: String
+  let botId: String
+  let repoId: String?
+  let allowedPaths: [String]
+  let newRun: Bool
+
+  /// Strictly omits `requirement_id` so Replay/Refine never re-attaches a closed requirement.
+  var rpcArguments: [String: Any] {
+    var args: [String: Any] = ["bot_id": botId]
+    if let repoId, !repoId.isEmpty { args["repo_id"] = repoId }
+    if !allowedPaths.isEmpty { args["allowed_paths"] = allowedPaths }
+    if newRun { args["new_run"] = true }
+    return args
+  }
+}
+
+struct RuntimeBotWorkflowMemoryRecord: Identifiable, Equatable, Sendable {
+  let memoryId: String
+  let botId: String
+  let repoId: String?
+  let workflowId: String?
+  let stage: String?
+  let focusScopes: [String]
+  let triggerKeywords: [String]
+  let checkpointSummaries: [String]
+  let lastRunId: String
+  /// Historical metadata only; never forwarded into replay/refine RPC arguments.
+  let lastRequirementId: String?
+  let lastSummary: String?
+  let allowedPaths: [String]
+  let successCount: Int
+  let firstSucceededAt: String
+  let lastSucceededAt: String
+
+  var id: String { memoryId }
+
+  var displayTitle: String {
+    if let workflowId, !workflowId.isEmpty { return workflowId }
+    return botId
+  }
+
+  var displaySummary: String? {
+    if let lastSummary, !lastSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return lastSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return checkpointSummaries.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+  }
+}
+
+struct RuntimeBotWorkflowMemoryItem: Identifiable, Equatable, Sendable {
+  let memory: RuntimeBotWorkflowMemoryRecord
+  let score: Double?
+  let matchReasons: [String]
+  let replayAction: RuntimeBotWorkflowReplayAction
+  let refineAction: RuntimeBotWorkflowReplayAction
+
+  var id: String { memory.memoryId }
+}

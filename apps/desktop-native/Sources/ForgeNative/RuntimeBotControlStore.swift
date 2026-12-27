@@ -175,6 +175,164 @@ enum RuntimeBotProfilesStoreIO {
   }
 }
 
+
+/// Read-only parser & offline fallback for `bot.control(list_workflow_memories)` and `recalledWorkflowMemories`.
+/// Replay/Refine actions strictly strip `requirement_id` so closed requirements are never auto-reattached.
+enum RuntimeBotWorkflowMemoryIO {
+  static var defaultWorkflowMemoriesURL: URL {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".forge/controller/config/bots/workflow-memories.json")
+  }
+
+  static func loadMemories(
+    from url: URL = defaultWorkflowMemoriesURL,
+    botId: String? = nil,
+    repoId: String? = nil,
+    limit: Int = 20
+  ) throws -> [RuntimeBotWorkflowMemoryItem] {
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      return []
+    }
+    let data = try Data(contentsOf: url)
+    guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let rawMemories = root["memories"] as? [[String: Any]]
+    else {
+      return []
+    }
+    let cleanBotId = botId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanRepoId = repoId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    var items = rawMemories.compactMap { parseItem(raw: $0) }
+    if let cleanBotId, !cleanBotId.isEmpty {
+      items = items.filter { $0.memory.botId == cleanBotId }
+    }
+    if let cleanRepoId, !cleanRepoId.isEmpty {
+      items = items.filter { $0.memory.repoId == cleanRepoId }
+    }
+    items.sort { $0.memory.lastSucceededAt > $1.memory.lastSucceededAt }
+    let capped = max(1, min(100, limit))
+    return Array(items.prefix(capped))
+  }
+
+  static func parseMemories(fromListResponse payload: [String: Any]) -> [RuntimeBotWorkflowMemoryItem] {
+    let rawArray = extractArray(named: "memories", from: payload) ?? []
+    return rawArray.compactMap { parseItem(raw: $0) }
+  }
+
+  static func parseRecalledMemories(fromResponse payload: [String: Any]) -> [RuntimeBotWorkflowMemoryItem] {
+    let rawArray = extractArray(named: "recalledWorkflowMemories", from: payload) ?? []
+    return rawArray.compactMap { parseItem(raw: $0) }
+  }
+
+  private static func extractArray(named key: String, from payload: [String: Any]) -> [[String: Any]]? {
+    if let direct = payload[key] as? [[String: Any]] {
+      return direct
+    }
+    if let nested = payload["data"] as? [String: Any],
+      let nestedItems = nested[key] as? [[String: Any]]
+    {
+      return nestedItems
+    }
+    if let resultObj = payload["result"] as? [String: Any],
+      let resultItems = resultObj[key] as? [[String: Any]]
+    {
+      return resultItems
+    }
+    return nil
+  }
+
+  private static func parseItem(raw: [String: Any]) -> RuntimeBotWorkflowMemoryItem? {
+    // Supports both flat `{ ...memory, replayAction, refineAction }` (list_workflow_memories)
+    // and nested `{ memory: { ... }, score, matchReasons, replayAction, refineAction }` (recalledWorkflowMemories).
+    let memoryRaw = (raw["memory"] as? [String: Any]) ?? raw
+    guard let memory = parseRecord(raw: memoryRaw) else { return nil }
+
+    let score: Double?
+    if let d = raw["score"] as? Double {
+      score = d
+    } else if let i = raw["score"] as? Int {
+      score = Double(i)
+    } else {
+      score = nil
+    }
+    let matchReasons = (raw["matchReasons"] as? [String]) ?? []
+
+    let replayAction = parseAction(
+      raw: raw["replayAction"] as? [String: Any],
+      fallbackMemory: memory,
+      mode: .replay
+    )
+    let refineAction = parseAction(
+      raw: raw["refineAction"] as? [String: Any],
+      fallbackMemory: memory,
+      mode: .refine
+    )
+
+    return RuntimeBotWorkflowMemoryItem(
+      memory: memory,
+      score: score,
+      matchReasons: matchReasons,
+      replayAction: replayAction,
+      refineAction: refineAction
+    )
+  }
+
+  private static func parseRecord(raw: [String: Any]) -> RuntimeBotWorkflowMemoryRecord? {
+    guard let memoryId = raw["memoryId"] as? String, !memoryId.isEmpty,
+      let botId = raw["botId"] as? String, !botId.isEmpty
+    else {
+      return nil
+    }
+    let successCount = (raw["successCount"] as? Int) ?? 1
+    return RuntimeBotWorkflowMemoryRecord(
+      memoryId: memoryId,
+      botId: botId,
+      repoId: raw["repoId"] as? String,
+      workflowId: raw["workflowId"] as? String,
+      stage: raw["stage"] as? String,
+      focusScopes: (raw["focusScopes"] as? [String]) ?? [],
+      triggerKeywords: (raw["triggerKeywords"] as? [String]) ?? [],
+      checkpointSummaries: (raw["checkpointSummaries"] as? [String]) ?? [],
+      lastRunId: (raw["lastRunId"] as? String) ?? "",
+      lastRequirementId: raw["lastRequirementId"] as? String,
+      lastSummary: raw["lastSummary"] as? String,
+      allowedPaths: (raw["allowedPaths"] as? [String]) ?? [],
+      successCount: successCount,
+      firstSucceededAt: (raw["firstSucceededAt"] as? String) ?? "",
+      lastSucceededAt: (raw["lastSucceededAt"] as? String) ?? ""
+    )
+  }
+
+  private static func parseAction(
+    raw: [String: Any]?,
+    fallbackMemory: RuntimeBotWorkflowMemoryRecord,
+    mode: RuntimeBotWorkflowReplayAction.Mode
+  ) -> RuntimeBotWorkflowReplayAction {
+    let args = (raw?["arguments"] as? [String: Any]) ?? [:]
+    let botId = (args["bot_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedBotId = (botId?.isEmpty == false) ? botId! : fallbackMemory.botId
+    let rawRepoId = (args["repo_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedRepoId = (rawRepoId?.isEmpty == false) ? rawRepoId : fallbackMemory.repoId
+    let rawPaths = (args["allowed_paths"] as? [String]) ?? fallbackMemory.allowedPaths
+    let defaultLabel = mode == .replay
+      ? "Replay \(fallbackMemory.displayTitle)"
+      : "Refine \(fallbackMemory.displayTitle)"
+    let label = (raw?["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let newRun = mode == .refine ? true : ((args["new_run"] as? Bool) ?? false)
+
+    // Intentionally never read or store `args["requirement_id"]`.
+    return RuntimeBotWorkflowReplayAction(
+      capabilityId: (raw?["capabilityId"] as? String) ?? "bot.control",
+      action: (raw?["action"] as? String) ?? "session_open",
+      mode: mode,
+      label: (label?.isEmpty == false) ? label! : defaultLabel,
+      botId: resolvedBotId,
+      repoId: resolvedRepoId,
+      allowedPaths: rawPaths,
+      newRun: newRun
+    )
+  }
+}
+
 /// Isolated fine-grained sub-store for Runtime v2 Assistant + Specialist hierarchy.
 /// Uses Runtime `bot.control` RPC as Single Writer Authority, with read-only disk fallback when offline.
 @MainActor
@@ -182,19 +340,26 @@ final class RuntimeBotControlStore: ObservableObject {
   typealias Transport = @Sendable (_ action: String, _ arguments: [String: Any]) async throws -> [String: Any]
 
   @Published private(set) var groups: [RuntimeAssistantGroup] = []
+  @Published private(set) var workflowMemories: [RuntimeBotWorkflowMemoryItem] = []
+  @Published private(set) var recalledWorkflowMemories: [RuntimeBotWorkflowMemoryItem] = []
+  @Published private(set) var isLoadingWorkflowMemories = false
+  @Published private(set) var lastReusedWorkflowLabel: String?
   @Published private(set) var isLoading = false
   @Published private(set) var isMutating = false
   @Published private(set) var errorMessage: String?
   @Published private(set) var errorDiagnostic: String?
 
   private let profilesURL: URL
+  private let workflowMemoriesURL: URL
   private let transport: Transport
 
   init(
     profilesURL: URL = RuntimeBotProfilesStoreIO.defaultProfilesURL,
+    workflowMemoriesURL: URL = RuntimeBotWorkflowMemoryIO.defaultWorkflowMemoriesURL,
     transport: Transport? = nil
   ) {
     self.profilesURL = profilesURL
+    self.workflowMemoriesURL = workflowMemoriesURL
     self.transport = transport ?? Self.defaultTransport
   }
 
@@ -416,6 +581,82 @@ final class RuntimeBotControlStore: ObservableObject {
   @discardableResult
   func deleteSpecialistAsync(botId: String) async -> Bool {
     await performRpcMutation(action: "delete", arguments: ["bot_id": botId])
+  }
+
+
+  func refreshWorkflowMemories(botId: String? = nil, repoId: String? = nil, limit: Int = 20) {
+    Task { [weak self] in
+      await self?.refreshWorkflowMemoriesAsync(botId: botId, repoId: repoId, limit: limit)
+    }
+  }
+
+  func refreshWorkflowMemoriesAsync(botId: String? = nil, repoId: String? = nil, limit: Int = 20) async {
+    isLoadingWorkflowMemories = true
+    errorMessage = nil
+    errorDiagnostic = nil
+    let transport = self.transport
+    let url = self.workflowMemoriesURL
+    var args: [String: Any] = ["limit": max(1, min(100, limit))]
+    if let botId, !botId.isEmpty { args["bot_id"] = botId }
+    if let repoId, !repoId.isEmpty { args["repo_id"] = repoId }
+    do {
+      let response = try await transport("list_workflow_memories", args)
+      self.workflowMemories = RuntimeBotWorkflowMemoryIO.parseMemories(fromListResponse: response)
+      self.isLoadingWorkflowMemories = false
+    } catch {
+      do {
+        let fallback = try await Task.detached(priority: .userInitiated) {
+          try RuntimeBotWorkflowMemoryIO.loadMemories(from: url, botId: botId, repoId: repoId, limit: limit)
+        }.value
+        self.workflowMemories = fallback
+        self.isLoadingWorkflowMemories = false
+      } catch let fallbackError {
+        let notice = Self.describeNotice(fallbackError)
+        self.errorMessage = notice.message
+        self.errorDiagnostic = notice.diagnosticDetail
+        self.isLoadingWorkflowMemories = false
+      }
+    }
+  }
+
+  func recallWorkflowMemoriesForRunAsync(runId: String) async {
+    let cleanRunId = runId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanRunId.isEmpty else { return }
+    do {
+      let response = try await transport("session_directive", ["run_id": cleanRunId])
+      self.recalledWorkflowMemories = RuntimeBotWorkflowMemoryIO.parseRecalledMemories(fromResponse: response)
+    } catch {
+      // Non-fatal advisory recall
+    }
+  }
+
+  @discardableResult
+  func executeWorkflowMemoryActionAsync(_ action: RuntimeBotWorkflowReplayAction) async -> Bool {
+    isMutating = true
+    errorMessage = nil
+    errorDiagnostic = nil
+    lastReusedWorkflowLabel = nil
+    defer { isMutating = false }
+    do {
+      let response = try await transport(action.action, action.rpcArguments)
+      let recalled = RuntimeBotWorkflowMemoryIO.parseRecalledMemories(fromResponse: response)
+      if !recalled.isEmpty {
+        self.recalledWorkflowMemories = recalled
+      }
+      self.lastReusedWorkflowLabel = action.label
+      return true
+    } catch {
+      let notice = Self.describeNotice(error)
+      self.errorMessage = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
+      return false
+    }
+  }
+
+  func executeWorkflowMemoryAction(_ action: RuntimeBotWorkflowReplayAction) {
+    Task { [weak self] in
+      _ = await self?.executeWorkflowMemoryActionAsync(action)
+    }
   }
 
   private func performRpcMutation(action: String, arguments: [String: Any]) async -> Bool {
