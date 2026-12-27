@@ -846,4 +846,30 @@ final class ForgeBrowserHostTests: XCTestCase {
     session.webView(session.webView, didCommit: nil)
     XCTAssertNil(session.snapshot.authHints)
   }
+
+  @MainActor
+  func testDownloadManagerResolveDestinationSurfacesDirectoryCreationError() throws {
+    let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "forge-dl-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    // Happy path: creates profile directory and deduplicates existing filename.
+    let validBase = tempRoot.appendingPathComponent("downloads", isDirectory: true)
+    let validManager = ForgeBrowserDownloadManager(baseDirectory: validBase)
+    let firstURL = try validManager.resolveDestinationURL(profile: "developer", filename: "report.pdf")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: firstURL.deletingLastPathComponent().path))
+    XCTAssertEqual(firstURL.lastPathComponent, "report.pdf")
+    try Data("x".utf8).write(to: firstURL)
+    let secondURL = try validManager.resolveDestinationURL(profile: "developer", filename: "report.pdf")
+    XCTAssertEqual(secondURL.lastPathComponent, "report-2.pdf")
+
+    // Error path: baseDirectory collides with a regular file, so createDirectory throws.
+    let blockingFile = tempRoot.appendingPathComponent("not-a-directory")
+    try Data("blocker".utf8).write(to: blockingFile)
+    let failingManager = ForgeBrowserDownloadManager(baseDirectory: blockingFile)
+    XCTAssertThrowsError(
+      try failingManager.resolveDestinationURL(profile: "default", filename: "file.zip")
+    )
+  }
 }

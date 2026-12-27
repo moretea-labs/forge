@@ -1,5 +1,6 @@
 import Foundation
 import WebKit
+import os
 
 public enum ForgeBrowserDownloadStatus: String, Codable, Equatable, Sendable {
   case inProgress = "in_progress"
@@ -52,6 +53,9 @@ public struct ForgeBrowserDownloadRecord: Identifiable, Codable, Equatable, Send
 
 @MainActor
 public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
+  private static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "ForgeBrowserDownloadManager")
+
   @Published public private(set) var downloads: [ForgeBrowserDownloadRecord] = []
 
   private struct DownloadWaiter {
@@ -196,10 +200,17 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
     entry.continuation.resume(with: result)
   }
 
-  private func resolveDestinationURL(profile: String, filename: String) -> URL {
+  func resolveDestinationURL(profile: String, filename: String) throws -> URL {
     let dir = baseDirectory.appendingPathComponent(
       ForgeBrowserProfileStore.normalizeProfileId(profile), isDirectory: true)
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    do {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    } catch {
+      Self.logger.error(
+        "Failed to create download directory \(dir.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+      )
+      throw error
+    }
     var candidate = dir.appendingPathComponent(filename)
     let stem = candidate.deletingPathExtension().lastPathComponent
     let ext = candidate.pathExtension
@@ -226,15 +237,27 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
         return
       }
       let safeName = Self.sanitizeFilename(suggestedFilename, fallbackId: id)
-      let dest = self.resolveDestinationURL(
-        profile: self.downloads[idx].profile, filename: safeName)
       self.downloads[idx].suggestedFilename = safeName
-      self.downloads[idx].localPath = dest.path
       self.downloads[idx].mimeType = response.mimeType
       if let url = response.url?.absoluteString, !url.isEmpty {
         self.downloads[idx].sourceURL = url
       }
-      completionHandler(dest)
+      do {
+        let dest = try self.resolveDestinationURL(
+          profile: self.downloads[idx].profile, filename: safeName)
+        self.downloads[idx].localPath = dest.path
+        completionHandler(dest)
+      } catch {
+        self.activeDownloads.removeValue(forKey: ObjectIdentifier(download))
+        self.downloads[idx].status = .failed
+        self.downloads[idx].errorMessage = ForgeBridgeErrorLocalizer.presentableNotice(
+          error.localizedDescription
+        ).message
+        self.downloads[idx].finishedAt = ForgeBrowserISO8601.nowString()
+        let failedTabId = self.downloads[idx].tabId
+        self.resolveMatchingWaiters(with: .failure(error), tabId: failedTabId)
+        completionHandler(nil)
+      }
     }
   }
 
