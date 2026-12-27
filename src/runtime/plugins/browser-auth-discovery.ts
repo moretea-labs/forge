@@ -228,6 +228,10 @@ export function buildBrowserAuthHints(input: {
     guidance = isClientWebView
       ? 'An active Forge local vault grant is ready and unlocked. Call autofill_forge_vault_password (routes via Playwright fallback from forge-client-webview) with the exact origin, credential_ref, and password selector. Keep sensitive login submission gated by human confirmation.'
       : 'An active Forge local vault grant is ready and the local vault is unlocked. Call autofill_forge_vault_password with the exact origin, credential_ref, and password selector (plus frame_url/frame_name if inside an iframe).';
+  } else if (hasVaultGrant && vaultStatus.unlocked && input.browserProvider === 'macos-apple-events') {
+    recommendedAction = 'unlock_local_vault_or_use_saved_password';
+    guidance =
+      'An active Forge local vault grant exists and the local vault is unlocked, but autofill_forge_vault_password is not supported on macos-apple-events. Use autofill_saved_password or switch to a Playwright-backed browser session for direct vault autofill.';
   } else if (hasVaultGrant) {
     recommendedAction = 'unlock_local_vault_or_use_saved_password';
     handoffRecommended = isClientWebView && detectedAuthPage;

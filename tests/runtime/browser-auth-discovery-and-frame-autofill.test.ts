@@ -223,6 +223,10 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
       browserProvider: 'macos-apple-events',
     });
     expect(nativeHint?.recommendedAction).toBe('unlock_local_vault_or_use_saved_password');
+    expect(nativeHint?.localVault).toEqual({ nativeOwnerAttached: true, unlocked: true });
+    expect(nativeHint?.guidance).toContain('is unlocked');
+    expect(nativeHint?.guidance).toContain('macos-apple-events');
+    expect(nativeHint?.guidance).not.toContain('not attached/unlocked');
     detach();
   });
 
