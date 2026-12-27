@@ -36,6 +36,9 @@ import {
   iosCoreDeviceOwnershipId,
   releaseIosDeviceOwnership,
 } from '../../src/runtime/plugins/ios-device-ownership';
+import { claimsForAssistantPluginAction } from '../../src/runtime/plugins/action-resource-leases';
+import { claimRepositoryState } from '../../src/runtime/execution/process-runtime/resource-claims';
+import { resourceClaimsConflict } from '../../src/runtime/resources/claims/conflicts';
 
 const roots: string[] = [];
 
@@ -3338,5 +3341,47 @@ describe('ios physical device stability optimizations', () => {
       code: 'IOS_DEVICE_LOCKED',
       retryable: true,
     });
+  });
+
+  it('does not contend with same-repo Simulator XCTest repo-state write when opening an installed app', () => {
+    const value = fixture();
+    const actions = iosPhysicalDeviceActions();
+    const openAction = actions.find((action) => action.actionId === 'physical_device_open')!;
+    const installAction = actions.find((action) => action.actionId === 'physical_device_install')!;
+
+    expect(openAction.confirmation).toBe('authorization');
+    expect(openAction.idempotent).toBe(false);
+    expect(openAction.resourceClaims).toEqual([]);
+
+    const repoRecord = {
+      repoId: value.repoId,
+      canonicalRoot: value.repoRoot,
+      activeCheckoutId: 'checkout-main',
+    } as Parameters<typeof claimsForAssistantPluginAction>[1];
+
+    const openClaims = claimsForAssistantPluginAction(openAction, repoRecord, 'computer', {
+      device: 'CORE-DEVICE-1',
+      bundle_id: 'com.example.installed',
+    });
+    const installClaims = claimsForAssistantPluginAction(installAction, repoRecord, 'computer', {
+      device: 'CORE-DEVICE-1',
+      app_path: '.forge/ios/App.app',
+    });
+    const simRepoWrite = claimRepositoryState(value.repoId, 'write');
+
+    // Independent Simulator XCTest holding repo-state write must not block physical_device_open.
+    expect(openClaims.some((claim) => resourceClaimsConflict(claim, simRepoWrite))).toBe(false);
+    // physical_device_install still reads repo-built .forge/ios artifacts and keeps repo-state write.
+    expect(installClaims.some((claim) => resourceClaimsConflict(claim, simRepoWrite))).toBe(true);
+
+    // Same-UDID exclusive ownership remains protected, while a distinct UDID proceeds independently.
+    const ownA = ensureIosDeviceOwnership(value.controllerHome, value.repoId, 'sess-a', '00008140-0001');
+    expect(ownA.acquired).toBe(true);
+    const conflictA = ensureIosDeviceOwnership(value.controllerHome, value.repoId, 'sess-b', '00008140-0001');
+    expect(conflictA.acquired).toBe(false);
+    const ownB = ensureIosDeviceOwnership(value.controllerHome, value.repoId, 'sess-b', '00008140-0002');
+    expect(ownB.acquired).toBe(true);
+    releaseIosDeviceOwnership(value.controllerHome, value.repoId, 'sess-a', '00008140-0001');
+    releaseIosDeviceOwnership(value.controllerHome, value.repoId, 'sess-b', '00008140-0002');
   });
 });

@@ -132,7 +132,10 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
       cancellable: true,
       idempotent: false,
       scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
+      // Launching an already-installed app does not mutate repo-state or share a Simulator.
+      // Same-UDID exclusivity is enforced by ios-device-ownership and non-idempotent replay
+      // protection is enforced by publishPluginRecordOnce inside store.ts.
+      resourceClaims: [],
       argumentsSchema: {
         type: 'object',
         properties: {
