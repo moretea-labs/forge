@@ -134,6 +134,16 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(isDetectedAuthPageUrl('https://id.wikipedia.org/login')).toBe(true);
     expect(isDetectedAuthPageUrl('https://id.apple.com/')).toBe(true);
     expect(isDetectedAuthPageUrl('https://id.atlassian.com/')).toBe(true);
+
+    // Auth pages with common server/static extensions must be detected without widening non-auth paths
+    expect(isDetectedAuthPageUrl('https://example.com/signin.html')).toBe(true);
+    expect(isDetectedAuthPageUrl('https://example.com/login.php')).toBe(true);
+    expect(isDetectedAuthPageUrl('https://example.com/Account/Login.aspx')).toBe(true);
+    expect(isDetectedAuthPageUrl('https://example.com/users/sign_in.html?next=%2F')).toBe(true);
+    expect(isDetectedAuthPageUrl('https://example.com/auth.jsp')).toBe(true);
+    expect(isDetectedAuthPageUrl('https://example.com/author/jane')).toBe(false);
+    expect(isDetectedAuthPageUrl('https://example.com/login-help')).toBe(false);
+    expect(isDetectedAuthPageUrl('https://example.com/signin.png')).toBe(false);
   });
 
   test('buildBrowserAuthHints stays silent on non-auth pages and surfaces secret-free recommendations on login pages', () => {

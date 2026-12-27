@@ -19,7 +19,7 @@ const KNOWN_ID_SUBDOMAIN_HOSTS = new Set([
   'id.twitch.tv',
 ]);
 const AUTH_PATH_PATTERN =
-  /\/(sign[-_]?in|log[-_]?in|auth|oauth2?|sso|idmswebauth|session\/new|authenticate|account\/login)(\/|$)/i;
+  /\/(sign[-_]?in|log[-_]?in|auth|oauth2?|sso|idmswebauth|session\/new|authenticate|account\/login)(?:\.(?:html?|php|aspx?|jsp|cgi))?(\/|$)/i;
 
 export type BrowserAuthRecommendedAction =
   | 'autofill_forge_vault_password'
