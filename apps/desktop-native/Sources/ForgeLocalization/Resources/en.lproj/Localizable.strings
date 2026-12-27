@@ -2769,3 +2769,5 @@
 "settings.workflowMemories.refine" = "Refine";
 "settings.workflowMemories.refineHelp" = "Start a fresh run from this workflow without attaching the closed requirement";
 "settings.workflowMemories.launched" = "Started: %@";
+"settings.workflowMemories.copyRunIdHelp" = "Copy run ID";
+"settings.workflowMemories.copiedRunId" = "Copied";

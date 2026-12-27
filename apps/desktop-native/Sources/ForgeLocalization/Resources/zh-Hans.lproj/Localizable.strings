@@ -2769,3 +2769,5 @@
 "settings.workflowMemories.refine" = "微调";
 "settings.workflowMemories.refineHelp" = "基于此工作流发起新会话（不自动带入已关单需求）";
 "settings.workflowMemories.launched" = "已发起：%@";
+"settings.workflowMemories.copyRunIdHelp" = "复制运行 ID";
+"settings.workflowMemories.copiedRunId" = "已复制";

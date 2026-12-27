@@ -581,13 +581,17 @@ final class RuntimeBotControlStoreTests: XCTestCase {
     let afterAction = store.activeWorkflowMemoryAction
     let afterMutating = store.isMutating
     let afterLabel = store.lastReusedWorkflowLabel
+    let afterRunId = store.lastReusedWorkflowRunId
     XCTAssertNil(afterAction)
     XCTAssertFalse(afterMutating)
     XCTAssertEqual(afterLabel, "Refine build-loop")
+    XCTAssertEqual(afterRunId, "botrun-active")
 
     store.dismissLastReusedWorkflowBanner()
     let dismissedLabel = store.lastReusedWorkflowLabel
+    let dismissedRunId = store.lastReusedWorkflowRunId
     XCTAssertNil(dismissedLabel)
+    XCTAssertNil(dismissedRunId)
   }
 }
 

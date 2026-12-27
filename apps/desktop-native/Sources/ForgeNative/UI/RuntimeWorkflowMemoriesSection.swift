@@ -5,6 +5,7 @@ import SwiftUI
 struct RuntimeWorkflowMemoriesSection: View {
   @StateObject private var store = RuntimeBotControlStore()
   @State private var isExpanded = false
+  @State private var copiedRunId: String?
   @Environment(\.forgeTheme) private var theme
 
   private var otherWorkflowMemories: [RuntimeBotWorkflowMemoryItem] {
@@ -78,6 +79,43 @@ struct RuntimeWorkflowMemoriesSection: View {
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(1)
+          if let runId = store.lastReusedWorkflowRunId, !runId.isEmpty {
+            Text(runId)
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+              .truncationMode(.middle)
+              .textSelection(.enabled)
+            Button {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(runId, forType: .string)
+              copiedRunId = runId
+              Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if copiedRunId == runId {
+                  copiedRunId = nil
+                }
+              }
+            } label: {
+              ForgeIcon(copiedRunId == runId ? .check : .copy, size: 10)
+                .foregroundStyle(
+                  copiedRunId == runId
+                    ? theme.semantic.delivered.color
+                    : theme.ink.tertiary.color
+                )
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(
+              L10n.t(
+                copiedRunId == runId
+                  ? "settings.workflowMemories.copiedRunId"
+                  : "settings.workflowMemories.copyRunIdHelp"
+              )
+            )
+            .accessibilityIdentifier("settings.bot.workflowMemories.launched.copyRunId")
+          }
           Spacer(minLength: 4)
           Button {
             store.dismissLastReusedWorkflowBanner()
