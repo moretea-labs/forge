@@ -340,6 +340,8 @@ struct BrowserWorkspaceView: View {
       Spacer()
       if tab.controlState == .awaitingHandoff {
         Button(L10n.t("browser.workspace.handBackToForge")) {
+          errorNotice = nil
+          infoNotice = nil
           do {
             _ = try store.resolveHandoff(tabId: tab.id)
             let label = tab.title.isEmpty ? tab.url : tab.title

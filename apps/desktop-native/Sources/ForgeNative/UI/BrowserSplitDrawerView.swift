@@ -305,6 +305,8 @@ struct BrowserSplitDrawerView: View {
       Spacer(minLength: 4)
       if tab.controlState == .awaitingHandoff {
         Button(L10n.t("browser.splitDrawer.handBack")) {
+          errorNotice = nil
+          infoNotice = nil
           do {
             _ = try store.resolveHandoff(tabId: tab.id)
             let label = tab.title.isEmpty ? tab.url : tab.title
