@@ -270,7 +270,7 @@ export function openBotSession(
   autoShifted: boolean;
   shiftReason: BotShiftReason | null;
   previousPhaseId: string | null;
-  directive: BotSessionDirective | null;
+  directive: BotSessionDirective | null; recalledWorkflowMemories: BotWorkflowMemoryMatch[];
 } {
   let botId = assertValidBotId(input.botId);
   let bot = getBotProfile(controllerHome, botId);
@@ -998,7 +998,7 @@ export function completeBotSessionRun(
       now,
     }).autoRolledBackFromRevision;
   }
-  const recordedWorkflowMemory: BotWorkflowMemoryRecord | undefined = !alreadyCompleted && outcome === 'clean' ? captureWorkflowMemoryOnCleanCompletion(controllerHome, getBotProfile(controllerHome, run.botId), run, input.summary, now) : undefined;
+  const recordedWorkflowMemory: BotWorkflowMemoryRecord | undefined = !alreadyCompleted && outcome === 'clean' ? captureWorkflowMemoryOnCleanCompletion(controllerHome, getBotProfile(controllerHome, run.botId) ?? undefined, run, input.summary, now) : undefined;
   const { stageTransition, stageTransitionError } = !alreadyCompleted && outcome === 'clean' ? tryAutoStageTransition(controllerHome, run.repoId, now) : {};
   return { run, completed: !alreadyCompleted, autoRolledBackFromRevision, ...(stageTransition ? { stageTransition } : {}), ...(stageTransitionError ? { stageTransitionError } : {}), ...(recordedWorkflowMemory ? { recordedWorkflowMemory } : {}) };
 }

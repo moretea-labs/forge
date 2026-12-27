@@ -36,6 +36,7 @@ describe('bot workflow memory reuse', () => {
       name: 'Product Builder',
       workflowId: 'wf-build-slice',
       cadencePolicy: {
+        schemaVersion: 2,
         phases: [
           { id: 'excavate_and_implement', title: 'Build', objective: 'Implement slice', writePolicy: 'open', maxTurns: 5 },
           { id: 'verify_and_close', title: 'Verify', objective: 'Verify and close', writePolicy: 'open', maxTurns: 5 },
@@ -79,7 +80,7 @@ describe('bot workflow memory reuse', () => {
     });
     expect(second.recalledWorkflowMemories.length).toBe(1);
     const match = second.recalledWorkflowMemories[0]!;
-    expect(match.memory.memoryId).toBe(done.recordedWorkflowMemory?.memoryId);
+    expect(match.memory.memoryId).toBe(done.recordedWorkflowMemory!.memoryId);
     expect(match.replayAction.mode).toBe('replay');
     expect(match.replayAction.action).toBe('session_open');
     expect(match.replayAction.arguments.bot_id).toBe('product-builder');
@@ -237,7 +238,7 @@ describe('bot workflow memory reuse', () => {
       newRun: true,
     });
     expect(second.recalledWorkflowMemories.length).toBe(1);
-    expect(second.recalledWorkflowMemories[0]!.memory.memoryId).toBe(done.recordedWorkflowMemory?.memoryId);
+    expect(second.recalledWorkflowMemories[0]!.memory.memoryId).toBe(done.recordedWorkflowMemory!.memoryId);
     expect(second.recalledWorkflowMemories[0]!.replayAction.arguments.repo_id).toBeUndefined();
 
     const secondDirective = evaluateBotSessionDirective(home, second.run.runId);

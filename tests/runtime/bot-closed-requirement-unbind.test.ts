@@ -165,7 +165,7 @@ describe('BotRun closed requirement auto-unbind', () => {
         repoId: 'repo_test',
         title: 'External done requirement',
         outcomeStatement: 'Verify auto-unbind on directive',
-        state: 'active',
+        status: 'active',
       },
     );
     createRequirement(
@@ -175,7 +175,7 @@ describe('BotRun closed requirement auto-unbind', () => {
         repoId: 'repo_test',
         title: 'External cancelled requirement',
         outcomeStatement: 'Verify auto-unbind on open resume',
-        state: 'active',
+        status: 'active',
       },
     );
 
