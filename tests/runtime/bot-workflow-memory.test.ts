@@ -165,6 +165,40 @@ describe('bot workflow memory reuse', () => {
     expect(recalled.length).toBe(2);
     expect(recalled[0]!.memory.repoId).toBe('repo_target');
     expect(recalled[0]!.score).toBeGreaterThan(recalled[1]!.score);
+    // Cross-repo recalled actions must bind to the current query repo, not leak memory.repoId
+    expect(recalled[1]!.memory.repoId).toBe('repo_other');
+    expect(recalled[1]!.replayAction.arguments.repo_id).toBe('repo_target');
+    expect(recalled[1]!.refineAction.arguments.repo_id).toBe('repo_target');
+  });
+
+  test('skips archived bot profiles on recall and clean completion capture, and guards non-finite limit', () => {
+    const home = makeTempHome();
+    upsertBotProfile(home, { botId: 'active-bot', name: 'Active Bot', workflowId: 'wf-shared' });
+    upsertBotProfile(home, { botId: 'to-archive-bot', name: 'Archive Bot', workflowId: 'wf-shared' });
+
+    const rActive = openBotSession(home, { botId: 'active-bot', repoId: 'repo_x', newRun: true });
+    completeBotSessionRun(home, { runId: rActive.run.runId, outcome: 'clean', summary: 'Active run.' });
+
+    const rArchive = openBotSession(home, { botId: 'to-archive-bot', repoId: 'repo_x', newRun: true });
+    completeBotSessionRun(home, { runId: rArchive.run.runId, outcome: 'clean', summary: 'Will be archived.' });
+
+    const rBeforeArchive = openBotSession(home, { botId: 'to-archive-bot', repoId: 'repo_y', newRun: true });
+    upsertBotProfile(home, { botId: 'to-archive-bot', name: 'Archive Bot', workflowId: 'wf-shared', lifecycle: 'archived' });
+
+    const archivedDone = completeBotSessionRun(home, {
+      runId: rBeforeArchive.run.runId,
+      outcome: 'clean',
+      summary: 'Completed after archive.',
+    });
+    expect(archivedDone.recordedWorkflowMemory).toBeUndefined();
+
+    const recalled = recallMatchingWorkflowMemories(home, {
+      repoId: 'repo_x',
+      workflowId: 'wf-shared',
+      limit: Number.NaN,
+    });
+    expect(recalled.length).toBe(1);
+    expect(recalled[0]!.memory.botId).toBe('active-bot');
   });
 
   test('handles repo-less bot sessions without throwing on recall or clean completion capture', () => {

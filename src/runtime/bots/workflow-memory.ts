@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { BotExecutionProfile, BotProjectStage, BotSessionRun } from './types';
-import { getBotRepoPolicy } from './store';
+import { getBotRepoPolicy, listBotProfiles } from './store';
 
 export const BOT_WORKFLOW_MEMORY_SCHEMA_VERSION = 1;
 const MAX_WORKFLOW_MEMORIES = 200;
@@ -167,15 +167,19 @@ function computeMemoryId(input: {
   return `wfmem-${digest}`;
 }
 
-export function buildBotWorkflowReplayActions(memory: BotWorkflowMemoryRecord): {
+export function buildBotWorkflowReplayActions(
+  memory: BotWorkflowMemoryRecord,
+  options?: { repoId?: string },
+): {
   replayAction: BotWorkflowReplayAction;
   refineAction: BotWorkflowReplayAction;
 } {
   // Never re-attach lastRequirementId: workflow memories are only recorded on clean completion,
   // so that requirement is already closed. Callers pass a fresh requirement_id when needed.
+  const targetRepoId = options?.repoId?.trim() || memory.repoId;
   const baseArgs = {
     bot_id: memory.botId,
-    ...(memory.repoId ? { repo_id: memory.repoId } : {}),
+    ...(targetRepoId ? { repo_id: targetRepoId } : {}),
     ...(memory.allowedPaths && memory.allowedPaths.length > 0 ? { allowed_paths: memory.allowedPaths } : {}),
   };
   return {
@@ -312,9 +316,17 @@ export function recallMatchingWorkflowMemories(
     limit?: number;
   },
 ): BotWorkflowMemoryMatch[] {
-  const limit = Math.max(1, Math.min(10, query.limit ?? 3));
+  const limit =
+    typeof query.limit === 'number' && Number.isFinite(query.limit)
+      ? Math.max(1, Math.min(10, Math.trunc(query.limit)))
+      : 3;
   const memories = readStore(controllerHome).memories;
   if (memories.length === 0) return [];
+  const archivedBotIds = new Set(
+    listBotProfiles(controllerHome, { includeArchived: true })
+      .filter((profile) => profile.lifecycle === 'archived')
+      .map((profile) => profile.botId),
+  );
 
   const queryScopes = new Set((query.focusScopes ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean));
   const reqTokens = new Set(
@@ -326,6 +338,7 @@ export function recallMatchingWorkflowMemories(
 
   const scored: BotWorkflowMemoryMatch[] = [];
   for (const memory of memories) {
+    if (archivedBotIds.has(memory.botId)) continue;
     let score = 0;
     const matchReasons: string[] = [];
 
@@ -364,7 +377,11 @@ export function recallMatchingWorkflowMemories(
     // Slightly boost proven workflows with repeated clean completions
     score += Math.min(10, Math.max(0, memory.successCount - 1) * 2);
 
-    const { replayAction, refineAction } = buildBotWorkflowReplayActions(memory);
+    const targetRepoId = query.repoId?.trim();
+    const { replayAction, refineAction } = buildBotWorkflowReplayActions(
+      memory,
+      targetRepoId ? { repoId: targetRepoId } : undefined,
+    );
     scored.push({ memory, score, matchReasons, replayAction, refineAction });
   }
 
@@ -392,12 +409,12 @@ export function recallWorkflowMemoriesForRun(
 
 export function captureWorkflowMemoryOnCleanCompletion(
   controllerHome: string,
-  bot: Pick<BotExecutionProfile, 'botId' | 'workflowId'> | undefined,
+  bot: Pick<BotExecutionProfile, 'botId' | 'workflowId' | 'lifecycle'> | undefined,
   run: BotSessionRun,
   summary: string | undefined,
   now: Date,
 ): BotWorkflowMemoryRecord | undefined {
-  if (!bot) return undefined;
+  if (!bot || bot.lifecycle === 'archived') return undefined;
   try {
     const repoPolicy = run.repoId ? getBotRepoPolicy(controllerHome, run.repoId) : undefined;
     return recordSuccessfulWorkflowMemory(controllerHome, {
