@@ -327,12 +327,16 @@ struct ForgeShellActivityCornerView: View {
 /// Quick in-place history thread switcher for Bot mode so users can switch between
 /// the active Bot's conversations without expanding the full Agent sidebar.
 struct BotThreadHistoryPopover: View {
+  static let pageSize = 20
+
   struct ThreadRow: Identifiable {
     let id: String
     let title: String
     let messageCount: Int
     let isCurrent: Bool
     let isPinned: Bool
+    var updatedAt: Date = .distantPast
+    var preview: String? = nil
   }
 
   let botName: String
@@ -341,16 +345,26 @@ struct BotThreadHistoryPopover: View {
   var onNewThread: (() -> Void)? = nil
 
   @State private var query = ""
+  @State private var visibleLimit = Self.pageSize
   @Environment(\.forgeTheme) private var theme
 
-  private var filtered: [ThreadRow] {
+  static func filteredAndSorted(threads: [ThreadRow], query: String) -> [ThreadRow] {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let sorted = threads.sorted { lhs, rhs in
       if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-      return false
+      if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+      return lhs.id < rhs.id
     }
     guard !q.isEmpty else { return sorted }
-    return sorted.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    return sorted.filter { row in
+      if row.title.localizedCaseInsensitiveContains(q) { return true }
+      if let preview = row.preview, preview.localizedCaseInsensitiveContains(q) { return true }
+      return false
+    }
+  }
+
+  private var filtered: [ThreadRow] {
+    Self.filteredAndSorted(threads: threads, query: query)
   }
 
   var body: some View {
@@ -378,9 +392,10 @@ struct BotThreadHistoryPopover: View {
           .padding(.horizontal, 8)
           .padding(.vertical, 10)
       } else {
+        let visibleRows = Array(filtered.prefix(visibleLimit))
         ForgeScrollView {
           LazyVStack(alignment: .leading, spacing: 2) {
-            ForEach(filtered.prefix(20)) { row in
+            ForEach(visibleRows) { row in
               Button {
                 onSelectThread(row.id)
               } label: {
@@ -414,10 +429,33 @@ struct BotThreadHistoryPopover: View {
               }
               .buttonStyle(.plain)
             }
+            if filtered.count > visibleRows.count {
+              Button {
+                visibleLimit += Self.pageSize
+              } label: {
+                Text(
+                  L10n.t(
+                    "requirements.loadMoreProgress",
+                    "\(visibleRows.count)",
+                    "\(filtered.count)"
+                  )
+                )
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.ink.secondary.color)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .forgeHoverFill(cornerRadius: 8)
+            }
           }
         }
         .frame(maxHeight: 280)
       }
+    }
+    .onChange(of: query) { _ in
+      visibleLimit = Self.pageSize
     }
     .padding(10)
     .frame(width: 280)

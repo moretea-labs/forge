@@ -51,7 +51,9 @@ extension BotChatView {
                 title: t.sidebarDisplayTitle,
                 messageCount: t.displayMessageCount,
                 isCurrent: t.id == model.selectedThreadId,
-                isPinned: t.isPinned == true
+                isPinned: t.isPinned == true,
+                updatedAt: t.updatedAt,
+                preview: t.cachedLastMessagePreview ?? t.messages.last?.text
               )
             },
             onSelectThread: { id in

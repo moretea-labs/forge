@@ -101,4 +101,20 @@ struct ConversationWindowTieredHistoryTests {
     )
     #expect(popover.onNewThread == nil)
   }
+
+  @Test("BotThreadHistoryPopover sorts pinned first then updatedAt descending and matches preview")
+  func botThreadHistoryPopoverSortAndPreviewFilter() {
+    let base = Date(timeIntervalSince1970: 1_700_000_000)
+    let rows: [BotThreadHistoryPopover.ThreadRow] = [
+      .init(id: "t-old", title: "Older", messageCount: 2, isCurrent: false, isPinned: false, updatedAt: base, preview: "vault unlock hint"),
+      .init(id: "t-new", title: "Newer", messageCount: 3, isCurrent: false, isPinned: false, updatedAt: base.addingTimeInterval(120), preview: "git diff"),
+      .init(id: "t-pin-old", title: "Pinned Old", messageCount: 1, isCurrent: false, isPinned: true, updatedAt: base.addingTimeInterval(-60), preview: nil),
+      .init(id: "t-pin-new", title: "Pinned New", messageCount: 4, isCurrent: true, isPinned: true, updatedAt: base.addingTimeInterval(60), preview: nil),
+    ]
+    let sortedIds = BotThreadHistoryPopover.filteredAndSorted(threads: rows, query: "").map(\.id)
+    #expect(sortedIds == ["t-pin-new", "t-pin-old", "t-new", "t-old"])
+
+    let previewMatch = BotThreadHistoryPopover.filteredAndSorted(threads: rows, query: "VAULT UNLOCK").map(\.id)
+    #expect(previewMatch == ["t-old"])
+  }
 }
