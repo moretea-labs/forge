@@ -401,7 +401,7 @@ struct ActivityCornerPanelView: View {
       } else {
       VStack(alignment: .leading, spacing: 10) {
         ForgeSearchField(placeholder: L10n.t("activityCorner.filterPlaceholder"), text: $searchQuery)
-        ScrollView(.horizontal, showsIndicators: false) {
+        ForgeScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 4) {
             ForEach(ActivityFilterTab.allCases, id: \.self) { tab in
               let active = filter == tab

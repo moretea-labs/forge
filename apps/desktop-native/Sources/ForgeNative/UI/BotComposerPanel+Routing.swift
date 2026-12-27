@@ -278,7 +278,7 @@ extension BotComposerPanel {
                   .padding(.horizontal, 19)
                   .padding(.vertical, 6)
               } else {
-                ScrollView(.vertical, showsIndicators: true) {
+                ForgeScrollView(.vertical, showsIndicators: true) {
                   VStack(alignment: .leading, spacing: 2) {
                     ForEach(filteredModels, id: \.self) { modelId in
                       let isModelSelected =

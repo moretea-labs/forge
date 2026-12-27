@@ -195,7 +195,7 @@ struct KnowledgeWorkspaceView: View {
   @ViewBuilder
   private func tagFilterStrip(tags: [(tag: String, count: Int)]) -> some View {
     if !tags.isEmpty {
-      ScrollView(.horizontal, showsIndicators: false) {
+      ForgeScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
           tagChip(label: L10n.t("knowledgeWorkspace.allTags"), count: nil, isSelected: selectedTag == nil) {
             selectedTag = nil

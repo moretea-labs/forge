@@ -163,7 +163,7 @@ struct BotArtifactsPanelContent: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      ScrollView(.horizontal, showsIndicators: false) {
+      ForgeScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 4) {
           ForEach(ForgeArtifactFilter.allCases) { tab in
             let active = filter == tab
