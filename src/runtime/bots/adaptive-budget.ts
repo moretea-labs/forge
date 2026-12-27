@@ -8,12 +8,20 @@ export interface EffectivePhaseBudget {
   adaptiveBudgetDelta: number;
 }
 
+function finiteOr(value: number | null | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function finiteOrNull(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 export function resolveEffectivePhaseBudget(
   phase: BotCadencePhase,
   run: BotSessionRun,
 ): EffectivePhaseBudget {
-  const baseMaxTurns = phase.maxTurns ?? null;
-  const baseMaxMinutes = phase.maxMinutes ?? null;
+  const baseMaxTurns = finiteOrNull(phase.maxTurns);
+  const baseMaxMinutes = finiteOrNull(phase.maxMinutes);
   const adaptive = phase.adaptiveBudget;
   if (!adaptive) {
     return {
@@ -25,20 +33,20 @@ export function resolveEffectivePhaseBudget(
     };
   }
 
-  const bonusTurns = run.adaptiveBonusTurns ?? 0;
-  const penaltyTurns = run.adaptivePenaltyTurns ?? 0;
+  const bonusTurns = finiteOr(run.adaptiveBonusTurns, 0);
+  const penaltyTurns = finiteOr(run.adaptivePenaltyTurns, 0);
   const rawDelta = bonusTurns - penaltyTurns;
 
   let effectiveMaxTurns = baseMaxTurns;
   if (baseMaxTurns !== null) {
-    const hardMax = adaptive.hardMaxTurns ?? Math.max(baseMaxTurns, baseMaxTurns + 4);
+    const hardMax = finiteOr(adaptive.hardMaxTurns, Math.max(baseMaxTurns, baseMaxTurns + 4));
     effectiveMaxTurns = Math.max(1, Math.min(hardMax, baseMaxTurns + rawDelta));
   }
 
   let effectiveMaxMinutes = baseMaxMinutes;
   if (baseMaxMinutes !== null) {
-    const bonusMin = run.adaptiveBonusMinutes ?? 0;
-    const hardMin = adaptive.hardMaxMinutes ?? Math.max(baseMaxMinutes, baseMaxMinutes + 45);
+    const bonusMin = finiteOr(run.adaptiveBonusMinutes, 0);
+    const hardMin = finiteOr(adaptive.hardMaxMinutes, Math.max(baseMaxMinutes, baseMaxMinutes + 45));
     effectiveMaxMinutes = Math.max(5, Math.min(hardMin, baseMaxMinutes + bonusMin));
   }
 
@@ -75,13 +83,16 @@ export function computePhaseEntryAdaptiveBonus(
     }
   }
 
-  if (cycleStats && cycleStats.completedCycles > 0) {
-    if (cycleStats.spinCycles > cycleStats.cleanCycles) {
+  const completedCycles = finiteOr(cycleStats?.completedCycles, 0);
+  const spinCycles = finiteOr(cycleStats?.spinCycles, 0);
+  const cleanCycles = finiteOr(cycleStats?.cleanCycles, 0);
+  if (completedCycles > 0) {
+    if (spinCycles > cleanCycles) {
       bonusTurns -= 1;
-      reasons.push(`cycle_feedback:-1t(spin=${cycleStats.spinCycles}>clean=${cycleStats.cleanCycles})`);
-    } else if (cycleStats.cleanCycles >= 2 && cycleStats.spinCycles === 0) {
+      reasons.push(`cycle_feedback:-1t(spin=${spinCycles}>clean=${cleanCycles})`);
+    } else if (cleanCycles >= 2 && spinCycles === 0) {
       bonusTurns += 1;
-      reasons.push(`cycle_feedback:+1t(clean=${cycleStats.cleanCycles})`);
+      reasons.push(`cycle_feedback:+1t(clean=${cleanCycles})`);
     }
   }
 
@@ -102,12 +113,12 @@ export function applyTurnAdaptiveBudget(input: {
   const adaptive = input.phase.adaptiveBudget;
   if (!adaptive) return { deltaTurns: 0, deltaMinutes: 0, reason: null };
 
-  const currentBonusTurns = input.run.adaptiveBonusTurns ?? 0;
-  const currentBonusMin = input.run.adaptiveBonusMinutes ?? 0;
-  const currentPenaltyTurns = input.run.adaptivePenaltyTurns ?? 0;
+  const currentBonusTurns = finiteOr(input.run.adaptiveBonusTurns, 0);
+  const currentBonusMin = finiteOr(input.run.adaptiveBonusMinutes, 0);
+  const currentPenaltyTurns = finiteOr(input.run.adaptivePenaltyTurns, 0);
 
   if (input.hasHardViolation || (input.isSpinning && !input.madeVerifiedProgress)) {
-    const penalty = adaptive.penaltyTurnsOnSpin ?? 1;
+    const penalty = Math.max(0, finiteOr(adaptive.penaltyTurnsOnSpin, 1));
     input.run.adaptivePenaltyTurns = currentPenaltyTurns + penalty;
     const reason = input.hasHardViolation
       ? `violation_penalty:-${penalty}t`
@@ -117,16 +128,16 @@ export function applyTurnAdaptiveBudget(input: {
   }
 
   if (input.madeVerifiedProgress) {
-    const extTurns = adaptive.extendTurnsOnProgress ?? 1;
-    const extMin = adaptive.extendMinutesOnProgress ?? 15;
-    const baseMaxTurns = input.phase.maxTurns ?? 0;
-    const hardMaxTurns = adaptive.hardMaxTurns ?? baseMaxTurns + 4;
+    const extTurns = Math.max(0, finiteOr(adaptive.extendTurnsOnProgress, 1));
+    const extMin = Math.max(0, finiteOr(adaptive.extendMinutesOnProgress, 15));
+    const baseMaxTurns = finiteOr(input.phase.maxTurns, 0);
+    const hardMaxTurns = finiteOr(adaptive.hardMaxTurns, baseMaxTurns + 4);
     const maxAllowedBonusTurns = Math.max(0, hardMaxTurns - baseMaxTurns + currentPenaltyTurns);
     const nextBonusTurns = Math.min(maxAllowedBonusTurns, currentBonusTurns + extTurns);
     const actualDeltaTurns = nextBonusTurns - currentBonusTurns;
 
-    const baseMaxMin = input.phase.maxMinutes ?? 0;
-    const hardMaxMin = adaptive.hardMaxMinutes ?? baseMaxMin + 45;
+    const baseMaxMin = finiteOr(input.phase.maxMinutes, 0);
+    const hardMaxMin = finiteOr(adaptive.hardMaxMinutes, baseMaxMin + 45);
     const maxAllowedBonusMin = Math.max(0, hardMaxMin - baseMaxMin);
     const nextBonusMin = Math.min(maxAllowedBonusMin, currentBonusMin + extMin);
     const actualDeltaMin = nextBonusMin - currentBonusMin;

@@ -274,5 +274,51 @@ describe('gate-telemetry', () => {
         verifiedEvidenceRefs: ['check:a', 'requirement:REQ-1'],
       });
     });
+
+    test('compares timestamps numerically across timezone offsets and rejects invalid dates', () => {
+      const turns = [
+        makeTurn({
+          turnNumber: 1,
+          // 08:59:59+09:00 == 23:59:59Z (before 00:00:00Z)
+          recordedAt: '2026-12-24T08:59:59+09:00',
+          selectedRequirementId: 'REQ-TZ',
+          evidenceRefs: ['check:before-tz'],
+          verifiedEvidenceRefs: ['check:before-tz'],
+        }),
+        makeTurn({
+          turnNumber: 2,
+          // 09:00:00+09:00 == 00:00:00Z (equal to start)
+          recordedAt: '2026-12-24T09:00:00+09:00',
+          selectedRequirementId: 'REQ-TZ',
+          evidenceRefs: ['check:equal-tz'],
+          verifiedEvidenceRefs: ['check:equal-tz'],
+        }),
+        makeTurn({
+          turnNumber: 3,
+          recordedAt: 'not-a-timestamp',
+          selectedRequirementId: 'REQ-TZ',
+          evidenceRefs: ['check:invalid-ts'],
+          verifiedEvidenceRefs: ['check:invalid-ts'],
+        }),
+      ];
+      expect(collectPhaseEvidence(turns, 'core_implementation', '2026-12-24T00:00:00.000Z', 'REQ-TZ')).toEqual({
+        phaseEvidenceRefs: ['check:equal-tz'],
+        verifiedEvidenceRefs: ['check:equal-tz'],
+      });
+      expect(collectPhaseEvidence(turns, 'core_implementation', 'invalid-start', 'REQ-TZ')).toEqual({
+        phaseEvidenceRefs: [],
+        verifiedEvidenceRefs: [],
+      });
+    });
+
+    test('enforces commit SHA format guard even when repoRoot is provided', () => {
+      const res = verifyEvidenceRefs(
+        ['commit:HEAD', 'commit:main', 'commit:--verify', 'commit:abcdef123456'],
+        process.cwd(),
+      );
+      expect(res.unverifiedRefs).toContain('commit:HEAD');
+      expect(res.unverifiedRefs).toContain('commit:main');
+      expect(res.unverifiedRefs).toContain('commit:--verify');
+    });
   });
 });

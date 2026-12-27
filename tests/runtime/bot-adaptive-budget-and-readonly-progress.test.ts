@@ -290,3 +290,78 @@ describe('readonly-progress helpers', () => {
     expect(hasNewReadonlyAuditArtifact('readonly', { newFinding: 'checked' }, undefined)).toBe(true);
   });
 });
+
+describe('adaptive budget finite guards', () => {
+  it('sanitizes NaN and Infinity budget fields instead of propagating non-finite values', () => {
+    const phase = makePhase({
+      maxTurns: Number.NaN,
+      maxMinutes: Number.POSITIVE_INFINITY,
+      adaptiveBudget: {
+        hardMaxTurns: Number.POSITIVE_INFINITY,
+        hardMaxMinutes: Number.NaN,
+        extendTurnsOnProgress: Number.NaN,
+        extendMinutesOnProgress: Number.POSITIVE_INFINITY,
+        penaltyTurnsOnSpin: Number.NaN,
+      },
+    });
+    const run = makeRun({
+      adaptiveBonusTurns: Number.NaN,
+      adaptivePenaltyTurns: Number.NEGATIVE_INFINITY,
+      adaptiveBonusMinutes: Number.POSITIVE_INFINITY,
+    });
+
+    expect(resolveEffectivePhaseBudget(phase, run)).toEqual({
+      baseMaxTurns: null,
+      effectiveMaxTurns: null,
+      baseMaxMinutes: null,
+      effectiveMaxMinutes: null,
+      adaptiveBudgetDelta: 0,
+    });
+
+    const finitePhase = makePhase({
+      maxTurns: 6,
+      maxMinutes: 20,
+      adaptiveBudget: {
+        hardMaxTurns: Number.NaN,
+        hardMaxMinutes: Number.POSITIVE_INFINITY,
+        extendTurnsOnProgress: Number.NaN,
+        extendMinutesOnProgress: Number.POSITIVE_INFINITY,
+        penaltyTurnsOnSpin: Number.NaN,
+      },
+    });
+    const boundedRun = makeRun({
+      adaptiveBonusTurns: Number.NaN,
+      adaptivePenaltyTurns: Number.NaN,
+      adaptiveBonusMinutes: Number.POSITIVE_INFINITY,
+    });
+    expect(resolveEffectivePhaseBudget(finitePhase, boundedRun)).toEqual({
+      baseMaxTurns: 6,
+      effectiveMaxTurns: 6,
+      baseMaxMinutes: 20,
+      effectiveMaxMinutes: 20,
+      adaptiveBudgetDelta: 0,
+    });
+
+    const progress = applyTurnAdaptiveBudget({
+      phase: finitePhase,
+      run: boundedRun,
+      madeVerifiedProgress: true,
+      hasHardViolation: false,
+      isSpinning: false,
+    });
+    expect(Number.isFinite(progress.deltaTurns)).toBe(true);
+    expect(Number.isFinite(progress.deltaMinutes)).toBe(true);
+    expect(progress.deltaTurns).toBe(1);
+    expect(progress.deltaMinutes).toBe(15);
+
+    const penalty = applyTurnAdaptiveBudget({
+      phase: finitePhase,
+      run: boundedRun,
+      madeVerifiedProgress: false,
+      hasHardViolation: true,
+      isSpinning: false,
+    });
+    expect(penalty.deltaTurns).toBe(-1);
+    expect(boundedRun.adaptivePenaltyTurns).toBe(1);
+  });
+});

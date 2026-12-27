@@ -345,6 +345,95 @@ describe('bot non-blocking readonly backfill', () => {
     }
   });
 
+  it('validates explicit parentBotId on no_candidates and at_backfill_capacity skipped branches', () => {
+    const home = makeControllerHome();
+    const repoId = 'repo_backfill_skip_parent';
+    const now = new Date('2026-12-21T09:30:00Z');
+
+    upsertBotProfile(
+      home,
+      {
+        botId: 'assistant-live',
+        name: 'Live Assistant',
+        tier: 'assistant',
+        defaultRepoId: repoId,
+        cadencePolicy: {
+          schemaVersion: 2,
+          phases: [
+            {
+              id: 'implement',
+              title: 'Implement',
+              objective: 'Ship slice',
+              writePolicy: 'scoped',
+              maxTurns: 2,
+            },
+          ],
+        },
+      },
+      now,
+    );
+    upsertBotProfile(
+      home,
+      {
+        botId: 'assistant-archived',
+        name: 'Archived Assistant',
+        tier: 'assistant',
+        defaultRepoId: repoId,
+      },
+      now,
+    );
+    deleteBotProfile(home, 'assistant-archived', now);
+
+    // No candidates with archived/non-existent parentBotId must return null parentBotId.
+    const noCandInvalid = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      parentBotId: 'assistant-archived',
+      now,
+    });
+    expect(noCandInvalid.skippedReason).toBe('no_candidates');
+    expect(noCandInvalid.parentBotId).toBeNull();
+
+    // Valid assistant parentBotId is preserved on no_candidates.
+    const noCandValid = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      parentBotId: 'assistant-live',
+      now,
+    });
+    expect(noCandValid.skippedReason).toBe('no_candidates');
+    expect(noCandValid.parentBotId).toBe('assistant-live');
+
+    // Fill capacity with 1 active backfill and 1 additional blocked run.
+    const run1 = openBotSession(home, {
+      botId: 'assistant-live',
+      repoId,
+      requirementId: 'req_cap_1',
+      newRun: true,
+      now,
+    }).run;
+    run1.blockedReason = 'turn_budget_exhausted';
+    writeBotSessionRun(home, run1);
+    ensureReadonlyBackfillForBlockedRuns(home, { repoId, maxParallelBackfills: 1, now });
+
+    const run2 = openBotSession(home, {
+      botId: 'assistant-live',
+      repoId,
+      requirementId: 'req_cap_2',
+      newRun: true,
+      now,
+    }).run;
+    run2.blockedReason = 'time_budget_exhausted';
+    writeBotSessionRun(home, run2);
+
+    const cappedInvalid = ensureReadonlyBackfillForBlockedRuns(home, {
+      repoId,
+      parentBotId: 'assistant-archived',
+      maxParallelBackfills: 1,
+      now,
+    });
+    expect(cappedInvalid.skippedReason).toBe('at_backfill_capacity');
+    expect(cappedInvalid.parentBotId).toBeNull();
+  });
+
   it('throws BOT_BACKFILL_REPO_ID_REQUIRED when repoId is blank', () => {
     const home = makeControllerHome();
     expect(() => listBlockedRunsNeedingReadonlyBackfill(home, '   ')).toThrow('BOT_BACKFILL_REPO_ID_REQUIRED');

@@ -39,11 +39,14 @@ export function resolveDispatchHint(input: {
 }): NonNullable<BotSessionDirective['dispatchHint']> {
   const { policy, phase, run, phaseArtifacts, projectStage } = input;
   const latestTurn = run.turns.length > 0 ? run.turns[run.turns.length - 1] : null;
+  const latestClosedReqIds = (latestTurn?.closedRequirementIds ?? [])
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0);
+  const latestSelectedReqId = latestTurn?.selectedRequirementId?.trim() || null;
   const justClosedActiveReq =
-    Boolean(latestTurn && latestTurn.closedRequirementIds.length > 0) &&
-    !run.activeRequirementId &&
-    (!latestTurn?.selectedRequirementId ||
-      latestTurn.closedRequirementIds.includes(latestTurn.selectedRequirementId));
+    latestClosedReqIds.length > 0 &&
+    !run.activeRequirementId?.trim() &&
+    (!latestSelectedReqId || latestClosedReqIds.includes(latestSelectedReqId));
   const explicitNextSummary =
     latestTurn?.artifacts?.minimalSlice ||
     latestTurn?.artifacts?.nextPriority ||
@@ -53,7 +56,7 @@ export function resolveDispatchHint(input: {
   const rawSummary =
     explicitNextSummary ||
     (justClosedActiveReq
-      ? `上轮已关单（${latestTurn!.closedRequirementIds.join(', ')}）并自动解绑，当前无绑定需求，请直接领取下一最高优待办切片。`
+      ? `上轮已关单（${latestClosedReqIds.join(', ')}）并自动解绑，当前无绑定需求，请直接领取下一最高优待办切片。`
       : latestTurn?.summary || '');
   const summary = rawSummary.replace(/\s+/g, ' ').trim() || null;
 

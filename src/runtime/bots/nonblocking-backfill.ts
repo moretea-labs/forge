@@ -194,10 +194,12 @@ export function ensureReadonlyBackfillForBlockedRuns(
       : 1;
   const plan = listBlockedRunsNeedingReadonlyBackfill(controllerHome, input.repoId, now);
 
+  const parentBotId = resolveAssistantParentBotId(controllerHome, plan.repoId, input.parentBotId);
+
   if (plan.candidates.length === 0) {
     return {
       repoId: plan.repoId,
-      parentBotId: input.parentBotId?.trim() || null,
+      parentBotId,
       activeReadonlyBackfillCount: plan.activeReadonlyBackfillCount,
       spawned: [],
       skippedReason: 'no_candidates',
@@ -208,14 +210,13 @@ export function ensureReadonlyBackfillForBlockedRuns(
   if (remainingSlots <= 0) {
     return {
       repoId: plan.repoId,
-      parentBotId: input.parentBotId?.trim() || null,
+      parentBotId,
       activeReadonlyBackfillCount: plan.activeReadonlyBackfillCount,
       spawned: [],
       skippedReason: 'at_backfill_capacity',
     };
   }
 
-  const parentBotId = resolveAssistantParentBotId(controllerHome, plan.repoId, input.parentBotId);
   if (!parentBotId) {
     return {
       repoId: plan.repoId,

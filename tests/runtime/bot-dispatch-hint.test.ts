@@ -252,4 +252,37 @@ describe('BotSessionDirective.dispatchHint', () => {
     const hardenOpen = openBotSession(home, { botId: 'qa-hardener', runId: 'run-harden', repoId: 'repo_harden' });
     expect(hardenOpen.directive?.dispatchHint?.directives).toContain(HARDEN_LOOP_EXCAVATION_DIRECTIVE);
   });
+
+  it('filters blank entries from closedRequirementIds before computing justClosedActiveReq', () => {
+    const home = makeControllerHome();
+    upsertBotProfile(home, {
+      botId: 'product-builder',
+      name: '产品建设闭环',
+      cadencePolicy: {
+        schemaVersion: 2,
+        phases: [
+          {
+            id: 'implement_slice',
+            title: '单切片实现',
+            objective: 'implement',
+            writePolicy: 'open',
+            maxTurns: 8,
+          },
+        ],
+      },
+    });
+    openBotSession(home, {
+      botId: 'product-builder',
+      runId: 'blank-closed-run',
+      repoId: 'repo_blank_closed',
+    });
+    checkpointBotSessionTurn(home, {
+      runId: 'blank-closed-run',
+      summary: 'Working on next slice',
+      closedRequirementIds: ['', '   '],
+    });
+    const dir = evaluateBotSessionDirective(home, 'blank-closed-run').directive;
+    expect(dir?.dispatchHint?.summary).toBe('Working on next slice');
+    expect(dir?.dispatchHint?.directives.join(' ')).not.toContain('上轮已完成关单');
+  });
 });

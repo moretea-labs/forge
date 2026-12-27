@@ -141,13 +141,12 @@ export function verifyEvidenceRefs(
     if (!ref) continue;
     if (ref.startsWith('commit:')) {
       const sha = ref.slice('commit:'.length).trim();
-      if (!sha) {
+      if (!/^[0-9a-f]{7,40}$/i.test(sha)) {
         unverifiedRefs.push(ref);
         continue;
       }
       if (!repoRoot) {
-        if (/^[0-9a-f]{7,40}$/i.test(sha)) verifiedRefs.push(ref);
-        else unverifiedRefs.push(ref);
+        verifiedRefs.push(ref);
         continue;
       }
       try {
@@ -295,12 +294,14 @@ export function collectPhaseEvidence(
   activeRequirementId: string | null | undefined,
 ): { phaseEvidenceRefs: string[]; verifiedEvidenceRefs: string[] } {
   const scopedReqId = activeRequirementId?.trim() || null;
-  const matchingTurns = turns.filter(
-    (t) =>
-      t.phaseId === phaseKey &&
-      t.recordedAt >= phaseStartedAt &&
-      (t.selectedRequirementId?.trim() || null) === scopedReqId,
-  );
+  const phaseStartMs = Date.parse(phaseStartedAt);
+  const hasValidPhaseStart = Number.isFinite(phaseStartMs);
+  const matchingTurns = turns.filter((t) => {
+    if (t.phaseId !== phaseKey) return false;
+    if ((t.selectedRequirementId?.trim() || null) !== scopedReqId) return false;
+    const recordedMs = Date.parse(t.recordedAt);
+    return hasValidPhaseStart && Number.isFinite(recordedMs) && recordedMs >= phaseStartMs;
+  });
   return {
     phaseEvidenceRefs: Array.from(new Set(matchingTurns.flatMap((t) => t.evidenceRefs ?? []))),
     verifiedEvidenceRefs: Array.from(new Set(matchingTurns.flatMap((t) => t.verifiedEvidenceRefs ?? []))),
