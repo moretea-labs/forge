@@ -29,9 +29,12 @@ struct BrowserHistoryPopoverContent: View {
   let store: ForgeBrowserStore
   @ObservedObject var historyStore: ForgeBrowserHistoryStore
   var onDismiss: () -> Void
+  var onNotice: ((String) -> Void)? = nil
+  var onClearNotices: (() -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
   @FocusState private var queryFocused: Bool
   @State private var query: String = ""
+  @State private var errorNotice: String?
 
   var body: some View {
     let currentFiltered = historyStore.search(query: query, limit: 60)
@@ -43,12 +46,21 @@ struct BrowserHistoryPopoverContent: View {
         Spacer()
         if !historyStore.entries.isEmpty {
           Button(L10n.t("common.clearShort")) {
+            errorNotice = nil
+            onClearNotices?()
             historyStore.clear()
           }
           .buttonStyle(.plain)
           .font(.system(size: 11, weight: .medium))
           .foregroundStyle(theme.ink.tertiary.color)
         }
+      }
+
+      if let errorNotice, !errorNotice.isEmpty {
+        Text(errorNotice)
+          .font(.system(size: 11))
+          .foregroundStyle(theme.semantic.failed.color)
+          .fixedSize(horizontal: false, vertical: true)
       }
 
       HStack(spacing: 6) {
@@ -115,6 +127,8 @@ struct BrowserHistoryPopoverContent: View {
                 .buttonStyle(.plain)
 
                 Button {
+                  errorNotice = nil
+                  onClearNotices?()
                   historyStore.remove(id: item.id)
                 } label: {
                   ForgeIcon(systemName: "xmark", size: 9.5)
@@ -143,7 +157,15 @@ struct BrowserHistoryPopoverContent: View {
   }
 
   private func openHistoryItem(_ item: ForgeBrowserHistoryEntry) {
-    _ = try? store.openTab(urlString: item.url, background: false, profile: item.profile)
-    onDismiss()
+    do {
+      errorNotice = nil
+      onClearNotices?()
+      _ = try store.openTab(urlString: item.url, background: false, profile: item.profile)
+      onDismiss()
+    } catch {
+      let message = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      errorNotice = message
+      onNotice?(message)
+    }
   }
 }

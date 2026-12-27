@@ -23,6 +23,8 @@ final class ForgeNativeRemainingErrorRoutingContractTests: XCTestCase {
       ("apps/desktop-native/Sources/ForgeNative/UI/BotComposerPanel+Routing.swift", 1),
       ("apps/desktop-native/Sources/ForgeNative/UI/BotInlineSystemCardView.swift", 2),
       ("apps/desktop-native/Sources/ForgeNative/UI/BotInspectorProcessControlRow.swift", 2),
+      ("apps/desktop-native/Sources/ForgeNative/UI/BrowserBookmarksPopoverView.swift", 2),
+      ("apps/desktop-native/Sources/ForgeNative/UI/BrowserHistoryPopoverView.swift", 1),
       ("apps/desktop-native/Sources/ForgeNative/UI/BrowserPageToolsMenu.swift", 4),
       ("apps/desktop-native/Sources/ForgeNative/UI/BrowserSplitDrawerView.swift", 12),
       ("apps/desktop-native/Sources/ForgeNative/UI/BrowserStorageInspectorPopoverView.swift", 2),

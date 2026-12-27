@@ -36,9 +36,12 @@ struct BrowserBookmarksPopoverContent: View {
   @ObservedObject var store: ForgeBrowserStore
   @ObservedObject var bookmarkStore: ForgeBrowserBookmarkStore
   let onDismiss: () -> Void
+  var onNotice: ((String) -> Void)? = nil
+  var onClearNotices: (() -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
   @FocusState private var queryFocused: Bool
   @State private var query: String = ""
+  @State private var errorNotice: String?
 
   private func computeFilteredBookmarks() -> [ForgeBrowserBookmark] {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,10 +65,20 @@ struct BrowserBookmarksPopoverContent: View {
           let existing = bookmarkStore.bookmarks.first(where: { $0.url == active.url })
           Button(existing != nil ? L10n.t("browser.bookmarks.removeFavorite") : L10n.t("browser.bookmarks.addCurrentPage")) {
             if let existing {
+              errorNotice = nil
+              onClearNotices?()
               bookmarkStore.remove(id: existing.id)
             } else {
-              _ = try? bookmarkStore.add(
-                title: active.title, urlString: active.url, profile: active.profile)
+              do {
+                errorNotice = nil
+                onClearNotices?()
+                _ = try bookmarkStore.add(
+                  title: active.title, urlString: active.url, profile: active.profile)
+              } catch {
+                let message = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                errorNotice = message
+                onNotice?(message)
+              }
             }
           }
           .buttonStyle(.plain)
@@ -77,6 +90,13 @@ struct BrowserBookmarksPopoverContent: View {
           .padding(.vertical, 3)
           .background(theme.surfaces.controlSecondary.color, in: Capsule())
         }
+      }
+
+      if let errorNotice, !errorNotice.isEmpty {
+        Text(errorNotice)
+          .font(.system(size: 11))
+          .foregroundStyle(theme.semantic.failed.color)
+          .fixedSize(horizontal: false, vertical: true)
       }
 
       if !bookmarkStore.bookmarks.isEmpty {
@@ -143,6 +163,8 @@ struct BrowserBookmarksPopoverContent: View {
                 .buttonStyle(.plain)
 
                 Button {
+                  errorNotice = nil
+                  onClearNotices?()
                   bookmarkStore.remove(id: item.id)
                 } label: {
                   ForgeIcon(systemName: "xmark", size: 10)
@@ -174,8 +196,16 @@ struct BrowserBookmarksPopoverContent: View {
   }
 
   private func openBookmark(_ item: ForgeBrowserBookmark) {
-    store.activeProfile = item.profile
-    _ = try? store.openTab(urlString: item.url, background: false, profile: item.profile)
-    onDismiss()
+    do {
+      errorNotice = nil
+      onClearNotices?()
+      _ = try store.openTab(urlString: item.url, background: false, profile: item.profile)
+      store.activeProfile = item.profile
+      onDismiss()
+    } catch {
+      let message = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      errorNotice = message
+      onNotice?(message)
+    }
   }
 }

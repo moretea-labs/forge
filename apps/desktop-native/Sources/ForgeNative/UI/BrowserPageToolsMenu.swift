@@ -52,13 +52,29 @@ struct BrowserPageToolsMenu: View {
           BrowserBookmarksPopoverContent(
             store: store,
             bookmarkStore: store.bookmarkStore,
-            onDismiss: { isPresented = false }
+            onDismiss: { isPresented = false },
+            onNotice: { message in
+              infoNotice = nil
+              notice = message
+            },
+            onClearNotices: {
+              notice = nil
+              infoNotice = nil
+            }
           )
         case .history:
           BrowserHistoryPopoverContent(
             store: store,
             historyStore: store.historyStore,
-            onDismiss: { isPresented = false }
+            onDismiss: { isPresented = false },
+            onNotice: { message in
+              infoNotice = nil
+              notice = message
+            },
+            onClearNotices: {
+              notice = nil
+              infoNotice = nil
+            }
           )
         case .downloads:
           BrowserDownloadsPopoverContent(manager: store.downloadManager)
@@ -188,6 +204,8 @@ struct BrowserPageToolsMenu: View {
 
       popoverRow(icon: .trash2, title: L10n.t("browser.pageTools.clearProfileData"), muted: true) {
         isPresented = false
+        notice = nil
+        infoNotice = nil
         Task {
           let cleared = await store.clearProfileData(store.activeProfile)
           notice = nil
@@ -246,6 +264,8 @@ struct BrowserPageToolsMenu: View {
 
   private func exportActivePagePDF() {
     guard let tabId = store.activeTab?.id else { return }
+    notice = nil
+    infoNotice = nil
     Task {
       do {
         let res = try await store.exportPDF(tabId: tabId, filename: nil, asBase64: false)
