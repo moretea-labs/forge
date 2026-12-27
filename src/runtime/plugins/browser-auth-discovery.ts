@@ -108,6 +108,9 @@ const EXACT_HOST_ONLY_CLOUD_SUFFIXES = [
   'googleusercontent.com',
   'aliyuncs.com',
   'myhuaweicloud.com',
+  'loca.lt',
+  'streamlit.app',
+  'azureedge.net',
 ];
 
 function isExactHostOnlyCloudDomain(host: string): boolean {

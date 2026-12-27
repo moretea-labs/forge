@@ -114,6 +114,9 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(isSameSiteHttpsAuthRedirect('https://app-a.googleusercontent.com/app', 'https://evil.googleusercontent.com/login')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://bucket-a.oss-cn-hangzhou.aliyuncs.com/app', 'https://bucket-b.oss-cn-hangzhou.aliyuncs.com/login')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://bucket-a.obs.cn-north-4.myhuaweicloud.com/app', 'https://bucket-b.obs.cn-north-4.myhuaweicloud.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://good.loca.lt/app', 'https://evil.loca.lt/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://app-a.streamlit.app/app', 'https://app-b.streamlit.app/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://cdn-a.azureedge.net/app', 'https://cdn-b.azureedge.net/login')).toBe(false);
 
     // Legitimate same-site redirects under multi-label public suffixes remain allowed
     expect(isSameSiteHttpsAuthRedirect('https://developer.example.co.uk/contact/', 'https://idmsa.example.co.uk/signin')).toBe(true);
