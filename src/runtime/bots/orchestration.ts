@@ -7,6 +7,7 @@ import {
   getBotRepoPolicy,
   listBotProfiles,
   listBotSessionRuns,
+  mutateProfilesStore,
   readBotSessionRun,
   upsertBotProfile,
   writeBotSessionRun,
@@ -105,6 +106,8 @@ export function spawnSpecialist(
   let specialist = getBotProfile(controllerHome, specialistId);
   let reusedSpecialist = false;
   let createdNewSpecialist = false;
+  let previousSpecialistSnapshot: BotExecutionProfile | null = null;
+  let upsertedRevision: number | null = null;
   const effectiveRepoId = input.repoId?.trim() || specialist?.defaultRepoId || parent.defaultRepoId;
   const effectiveCadence = input.cadencePolicy ?? specialist?.cadencePolicy;
   const existingRun = input.runId ? readBotSessionRun(controllerHome, assertValidRunId(input.runId)) : null;
@@ -139,7 +142,11 @@ export function spawnSpecialist(
     reusedSpecialist = true;
   } else {
     const name = input.name?.trim() || specialist?.name || specialistId;
-    createdNewSpecialist = !specialist;
+    if (specialist) {
+      previousSpecialistSnapshot = structuredClone(specialist);
+    } else {
+      createdNewSpecialist = true;
+    }
     specialist = upsertBotProfile(
       controllerHome,
       {
@@ -157,6 +164,7 @@ export function spawnSpecialist(
       },
       now,
     );
+    upsertedRevision = specialist.revision;
   }
 
   let opened: ReturnType<typeof openBotSession>;
@@ -177,6 +185,21 @@ export function spawnSpecialist(
     if (createdNewSpecialist) {
       try {
         deleteBotProfile(controllerHome, specialist.botId, now);
+      } catch {
+        // Preserve the original session-open error.
+      }
+    } else if (previousSpecialistSnapshot) {
+      try {
+        const snapshot = previousSpecialistSnapshot;
+        mutateProfilesStore(controllerHome, (store) => {
+          const current = store.profiles[snapshot.botId];
+          if (!current || (upsertedRevision !== null && current.revision !== upsertedRevision)) {
+            return { result: false, changed: false };
+          }
+          store.profiles[snapshot.botId] = snapshot;
+          store.updatedAt = now.toISOString();
+          return { result: true, changed: true };
+        });
       } catch {
         // Preserve the original session-open error.
       }

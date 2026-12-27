@@ -956,4 +956,81 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect(JSON.stringify(failedSpawn)).toContain('BOT_RUN_OWNER_MISMATCH');
     expect(getBotProfile(h, 'orphan-specialist')).toBeNull();
   });
+
+  test('spawnSpecialist rolls back archived specialist profile when openBotSession fails', async () => {
+    const h = tempHome();
+    const repoId = 'repo_spawn_arch_rollback';
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'rba-parent',
+      arguments: {
+        bot_id: 'rba-parent-assistant',
+        name: 'Parent Assistant',
+        tier: 'assistant',
+        default_repo_id: repoId,
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'rba-spec',
+      arguments: {
+        bot_id: 'rba-archived-specialist',
+        name: 'Archived Specialist',
+        tier: 'specialist',
+        parent_bot_id: 'rba-parent-assistant',
+        lifecycle: 'archived',
+        role_summary: 'Original archived role',
+        default_repo_id: repoId,
+      },
+    });
+    const before = getBotProfile(h, 'rba-archived-specialist');
+    expect(before?.lifecycle).toBe('archived');
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'rba-other',
+      arguments: {
+        bot_id: 'rba-other-bot',
+        name: 'Other Bot',
+        tier: 'assistant',
+        default_repo_id: repoId,
+      },
+    });
+    const openedOther = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'rba-open-other',
+      arguments: {
+        bot_id: 'rba-other-bot',
+        run_id: 'run-rba-owned-by-other',
+        repo_id: repoId,
+        requirement_id: 'REQ-RBA-OTHER',
+        new_run: true,
+      },
+    });
+    expect(openedOther?.isError).not.toBe(true);
+
+    const failedSpawn = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'spawn_specialist',
+      request_id: 'rba-spawn-fail',
+      arguments: {
+        parent_bot_id: 'rba-parent-assistant',
+        specialist_id: 'rba-archived-specialist',
+        name: 'Mutated Specialist Name',
+        role_summary: 'Mutated role',
+        lifecycle: 'ephemeral',
+        run_id: 'run-rba-owned-by-other',
+        repo_id: repoId,
+        requirement_id: 'REQ-RBA-NEW',
+      },
+    });
+    expect(failedSpawn?.isError).toBe(true);
+    expect(JSON.stringify(failedSpawn)).toContain('BOT_RUN_OWNER_MISMATCH');
+    expect(getBotProfile(h, 'rba-archived-specialist')).toEqual(before);
+  });
 });
