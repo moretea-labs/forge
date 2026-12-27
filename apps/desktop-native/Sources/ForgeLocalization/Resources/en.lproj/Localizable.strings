@@ -1353,6 +1353,9 @@
 "browser.workspace.addressPlaceholder" = "Enter URL or search (⌘L)";
 "conversationMinimap.taskSteps" = "Task · %@ steps";
 "conversationMinimap.loadEarlier" = "Load %@ earlier (%@ more above)";
+"conversationMinimap.warmSummary" = "Warm · %@";
+"conversationMinimap.coldSummary" = "Archived · %@";
+"conversationMinimap.toolCallsCount" = "%@ tools";
 "conversationMinimap.loadNewer" = "Load %@ newer (%@ more below)";
 "conversationMinimap.jumpToLatest" = "Jump to Latest";
 "conversationMinimap.reply" = "Reply";

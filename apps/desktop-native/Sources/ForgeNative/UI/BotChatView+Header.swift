@@ -58,10 +58,10 @@ extension BotChatView {
               showThreadHistory.wrappedValue = false
               model.selectThread(id)
             },
-            onNewThread: {
+            onNewThread: clientMode == .agent ? {
               showThreadHistory.wrappedValue = false
               model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
-            }
+            } : nil
           )
         }
       }

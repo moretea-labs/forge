@@ -135,22 +135,94 @@ struct ConversationMinimapView: View {
 
 struct ConversationSegmentTopPill: View {
   let hiddenBefore: Int
+  var warmSummary: ConversationHistorySegmentSummary? = nil
+  var coldSummary: ConversationHistorySegmentSummary? = nil
   let onLoadOlder: () -> Void
+  @State private var showSummaryDetails = false
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
     if hiddenBefore > 0 {
-      Button(action: onLoadOlder) {
-        Text(L10n.t("conversationMinimap.loadEarlier", "\(min(18, hiddenBefore))", "\(hiddenBefore)"))
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 6)
-          .background(theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
+      VStack(spacing: 6) {
+        if warmSummary != nil || coldSummary != nil {
+          VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+              if let cold = coldSummary {
+                tierBadge(
+                  text: L10n.t("conversationMinimap.coldSummary", "\(cold.messageCount)"),
+                  tint: theme.ink.tertiary.color
+                )
+              }
+              if let warm = warmSummary {
+                tierBadge(
+                  text: L10n.t("conversationMinimap.warmSummary", "\(warm.messageCount)"),
+                  tint: theme.ink.secondary.color
+                )
+              }
+              let totalTools = (coldSummary?.toolCallCount ?? 0) + (warmSummary?.toolCallCount ?? 0)
+              if totalTools > 0 {
+                Text(L10n.t("conversationMinimap.toolCallsCount", "\(totalTools)"))
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(theme.ink.tertiary.color)
+              }
+              Spacer(minLength: 4)
+              if !(warmSummary?.highlights.isEmpty ?? true) || !(coldSummary?.highlights.isEmpty ?? true) {
+                Button {
+                  showSummaryDetails.toggle()
+                } label: {
+                  ForgeIcon(showSummaryDetails ? .chevronUp : .chevronDown, size: 10)
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+              }
+            }
+            if showSummaryDetails {
+              let combined = Array(((coldSummary?.highlights ?? []) + (warmSummary?.highlights ?? [])).prefix(4))
+              VStack(alignment: .leading, spacing: 3) {
+                ForEach(combined, id: \.self) { item in
+                  Text("· \(item)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.ink.secondary.color)
+                    .lineLimit(1)
+                }
+              }
+            }
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 7)
+          .frame(maxWidth: 460, alignment: .leading)
+          .background(
+            theme.surfaces.controlSecondary.color.opacity(0.45),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .stroke(theme.strokes.hairline.color.opacity(0.6), lineWidth: 0.5)
+          )
+        }
+
+        Button(action: onLoadOlder) {
+          Text(L10n.t("conversationMinimap.loadEarlier", "\(min(18, hiddenBefore))", "\(hiddenBefore)"))
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
+        }
+        .buttonStyle(.plain)
       }
-      .buttonStyle(.plain)
       .frame(maxWidth: .infinity, alignment: .center)
     }
+  }
+
+  private func tierBadge(text: String, tint: Color) -> some View {
+    Text(text)
+      .font(.system(size: 10.5, weight: .medium))
+      .foregroundStyle(tint)
+      .padding(.horizontal, 7)
+      .padding(.vertical, 2)
+      .background(theme.surfaces.input.color.opacity(0.7), in: Capsule())
   }
 }
 

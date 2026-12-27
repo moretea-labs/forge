@@ -212,7 +212,12 @@ struct BotChatView: View {
                       }
                       return (leading, anchored, trailing)
                     }()
-                  ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
+                  let hiddenSummary = windowModel.hiddenHistorySummary(totalCount: currentMessages.count)
+                  ConversationSegmentTopPill(
+                    hiddenBefore: hiddenBefore,
+                    warmSummary: hiddenSummary.warm,
+                    coldSummary: hiddenSummary.cold
+                  ) {
                     windowModel.loadOlderSegment(
                       totalCount: currentMessages.count, messages: currentMessages,
                       scrollProxy: proxy)

@@ -390,7 +390,7 @@ struct BotThreadHistoryPopover: View {
   let botName: String
   let threads: [ThreadRow]
   let onSelectThread: (String) -> Void
-  let onNewThread: () -> Void
+  var onNewThread: (() -> Void)? = nil
 
   @State private var query = ""
   @Environment(\.forgeTheme) private var theme
@@ -412,8 +412,10 @@ struct BotThreadHistoryPopover: View {
           .font(.system(size: 11, weight: .semibold))
           .foregroundStyle(theme.ink.tertiary.color)
         Spacer()
-        Button(L10n.t("nav.newChat")) { onNewThread() }
-          .buttonStyle(.forgeGhost)
+        if let onNewThread {
+          Button(L10n.t("nav.newChat")) { onNewThread() }
+            .buttonStyle(.forgeGhost)
+        }
       }
       .padding(.horizontal, 6)
 
@@ -511,6 +513,7 @@ struct ShellSidebarHeaderBar: View {
   let navigateBack: () -> Void
   let navigateForward: () -> Void
   let onOpenCommandPalette: () -> Void
+  var showNewThread: Bool = true
   let onNewThread: () -> Void
 
   var body: some View {
@@ -531,12 +534,14 @@ struct ShellSidebarHeaderBar: View {
       )
       .accessibilityIdentifier("forge.shell.commandPalette")
 
-      ForgeFlatIconButton(
-        systemName: "square.and.pencil",
-        helpText: L10n.t("nav.newChatShortcut"),
-        action: onNewThread
-      )
-      .accessibilityIdentifier("forge.shell.newThread")
+      if showNewThread {
+        ForgeFlatIconButton(
+          systemName: "square.and.pencil",
+          helpText: L10n.t("nav.newChatShortcut"),
+          action: onNewThread
+        )
+        .accessibilityIdentifier("forge.shell.newThread")
+      }
     }
     .padding(.horizontal, 10)
     .frame(height: 44)

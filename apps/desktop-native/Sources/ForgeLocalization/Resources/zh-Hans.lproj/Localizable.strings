@@ -1353,6 +1353,9 @@
 "browser.workspace.addressPlaceholder" = "输入网址或搜索内容（⌘L）";
 "conversationMinimap.taskSteps" = "任务 · %@步";
 "conversationMinimap.loadEarlier" = "加载更早的 %@ 条（上方还有 %@ 条）";
+"conversationMinimap.warmSummary" = "温层 · %@ 条";
+"conversationMinimap.coldSummary" = "归档 · %@ 条";
+"conversationMinimap.toolCallsCount" = "%@ 次工具";
 "conversationMinimap.loadNewer" = "向下加载 %@ 条（下方还有 %@ 条）";
 "conversationMinimap.jumpToLatest" = "回到底部最新";
 "conversationMinimap.reply" = "回复";

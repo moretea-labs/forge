@@ -470,6 +470,7 @@ struct ForgeShellView: View {
             commandPaletteShown = true
           }
         },
+        showNewThread: clientMode == .agent,
         onNewThread: {
           selectDestination(.bot, nav: navigationBindings)
           if model.thread?.messages.isEmpty != true || !model.draft.isEmpty {

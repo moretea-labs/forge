@@ -1,6 +1,20 @@
 import Foundation
 import SwiftUI
 
+enum ConversationHistoryTier: String, Equatable, Sendable {
+  case hot
+  case warm
+  case cold
+}
+
+struct ConversationHistorySegmentSummary: Equatable, Sendable {
+  let tier: ConversationHistoryTier
+  let messageCount: Int
+  let range: Range<Int>
+  let highlights: [String]
+  let toolCallCount: Int
+}
+
 enum ConversationKeyNodeKind: String, Equatable, Sendable {
   case userTurn
   case taskMilestone
@@ -211,6 +225,7 @@ final class ConversationWindowModel: ObservableObject {
   private var currentThreadId: String = ""
   private var preloadTask: Task<Void, Never>?
   private let tailWindowSize = 24
+  private let warmWindowSize = 36
   private let primaryRadius = 4
   private let preloadRadius = 12
   private let scrollSegmentStep = 18
@@ -379,6 +394,48 @@ final class ConversationWindowModel: ObservableObject {
         scrollProxy.scrollTo(lastMessageId, anchor: .bottom)
       }
     }
+  }
+
+  func hiddenHistorySummary(
+    totalCount: Int
+  ) -> (warm: ConversationHistorySegmentSummary?, cold: ConversationHistorySegmentSummary?) {
+    let hiddenCount = max(0, min(loadedRange.lowerBound, totalCount))
+    guard hiddenCount > 0 else { return (nil, nil) }
+
+    let warmLower = max(0, hiddenCount - warmWindowSize)
+    let warmRange = warmLower..<hiddenCount
+    let coldRange = 0..<warmLower
+
+    let warmSummary = summarizeHiddenSegment(tier: .warm, range: warmRange)
+    let coldSummary = coldRange.isEmpty ? nil : summarizeHiddenSegment(tier: .cold, range: coldRange)
+    return (warmSummary, coldSummary)
+  }
+
+  private func summarizeHiddenSegment(
+    tier: ConversationHistoryTier,
+    range: Range<Int>
+  ) -> ConversationHistorySegmentSummary {
+    var highlights: [String] = []
+    var seen = Set<String>()
+    var toolCallCount = 0
+
+    for node in keyNodes where range.contains(node.messageIndex) {
+      toolCallCount += node.toolCount
+      let trimmed = node.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, highlights.count < 3 else { continue }
+      let key = trimmed.lowercased()
+      if seen.insert(key).inserted {
+        highlights.append(trimmed)
+      }
+    }
+
+    return ConversationHistorySegmentSummary(
+      tier: tier,
+      messageCount: range.count,
+      range: range,
+      highlights: highlights,
+      toolCallCount: toolCallCount
+    )
   }
 
   func visibleSlice(from messages: [ChatMessage]) -> ArraySlice<ChatMessage> {
