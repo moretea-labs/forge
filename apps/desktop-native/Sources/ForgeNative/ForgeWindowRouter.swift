@@ -49,6 +49,10 @@ final class ForgeWindowRouter: ObservableObject {
   /// Monotonic counter useful for deterministic tests and diagnostics.
   @Published private(set) var dispatchCount: UInt64 = 0
 
+  /// Localized browser open/navigation error awaiting display in `BrowserSplitDrawerView`
+  /// or `BrowserWorkspaceView`.
+  @Published var pendingBrowserErrorNotice: String?
+
   init() {}
 
   func send(_ route: ForgeWindowRoute) {

@@ -150,9 +150,22 @@ struct BrowserSplitDrawerSlot: View {
     }
   }
 
+  static func localizedNavigationError(
+    _ error: Error,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription, language: language).message
+  }
+
   private func applyNavigationIfNeeded(_ req: ForgeBrowserPaneRequest) {
     let raw = req.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if !raw.isEmpty, let resolved = ForgeBrowserURLPolicy.resolveOmniboxInput(raw)?.absoluteString {
+    if !raw.isEmpty {
+      guard let resolved = ForgeBrowserURLPolicy.resolveOmniboxInput(raw)?.absoluteString else {
+        ForgeWindowRouter.shared.pendingBrowserErrorNotice =
+          Self.localizedNavigationError(ForgeBrowserError.invalidURL(raw))
+        return
+      }
+      ForgeWindowRouter.shared.pendingBrowserErrorNotice = nil
       if !req.newTab,
         let existing = browserStore.tabs.first(where: {
           $0.url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -163,16 +176,50 @@ struct BrowserSplitDrawerSlot: View {
         return
       }
       if req.newTab || browserStore.activeTab == nil {
-        _ = try? browserStore.openTab(urlString: resolved, background: false)
+        do {
+          _ = try browserStore.openTab(urlString: resolved, background: false)
+        } catch {
+          ForgeWindowRouter.shared.pendingBrowserErrorNotice =
+            Self.localizedNavigationError(error)
+        }
       } else if let tabId = browserStore.activeTab?.id {
-        Task {
-          _ = try? await browserStore.navigate(
-            tabId: tabId, urlString: resolved, waitUntilLoad: false)
+        Task { @MainActor in
+          do {
+            _ = try await browserStore.navigate(
+              tabId: tabId, urlString: resolved, waitUntilLoad: false)
+          } catch {
+            ForgeWindowRouter.shared.pendingBrowserErrorNotice =
+              Self.localizedNavigationError(error)
+          }
         }
       }
     } else if req.newTab {
-      _ = try? browserStore.openTab(urlString: "about:blank", background: false)
-      browserStore.addressInput = ""
+      ForgeWindowRouter.shared.pendingBrowserErrorNotice = nil
+      do {
+        _ = try browserStore.openTab(urlString: "about:blank", background: false)
+        browserStore.addressInput = ""
+      } catch {
+        ForgeWindowRouter.shared.pendingBrowserErrorNotice =
+          Self.localizedNavigationError(error)
+      }
+    }
+  }
+}
+
+extension View {
+  func consumePendingBrowserErrorNotice(
+    errorNotice: Binding<String?>,
+    infoNotice: Binding<String?>
+  ) -> some View {
+    onReceive(ForgeWindowRouter.shared.$pendingBrowserErrorNotice) { pending in
+      guard let pending, !pending.isEmpty else { return }
+      infoNotice.wrappedValue = nil
+      errorNotice.wrappedValue = pending
+      Task { @MainActor in
+        if ForgeWindowRouter.shared.pendingBrowserErrorNotice == pending {
+          ForgeWindowRouter.shared.pendingBrowserErrorNotice = nil
+        }
+      }
     }
   }
 }

@@ -202,11 +202,8 @@ struct BrowserWorkspaceView: View {
         }
       }
     }
-    .onAppear {
-      if let active = store.activeTab, store.addressInput.isEmpty {
-        store.addressInput = active.url
-      }
-    }
+    .onAppear { if let active = store.activeTab, store.addressInput.isEmpty { store.addressInput = active.url } }
+    .consumePendingBrowserErrorNotice(errorNotice: $errorNotice, infoNotice: $infoNotice)
   }
 
   private var navigationControls: some View {

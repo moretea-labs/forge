@@ -161,6 +161,7 @@ struct BrowserSplitDrawerView: View {
         store.addressInput = active.url
       }
     }
+    .consumePendingBrowserErrorNotice(errorNotice: $errorNotice, infoNotice: $infoNotice)
   }
 
   private var resizeHandle: some View {
