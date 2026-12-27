@@ -872,4 +872,31 @@ final class ForgeBrowserHostTests: XCTestCase {
       try failingManager.resolveDestinationURL(profile: "default", filename: "file.zip")
     )
   }
+
+  @MainActor
+  func testRestoreSessionPreservesSelectedTabWhenEarlierTabFails() throws {
+    let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "forge-session-restore-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let sessionURL = tempRoot.appendingPathComponent("session.json")
+    let saved = ForgeBrowserPersistedSession(
+      activeProfile: "default",
+      selectedIndex: 1,
+      tabs: [
+        ForgeBrowserPersistedTab(url: "javascript:alert(1)", profile: "default", title: "Bad"),
+        ForgeBrowserPersistedTab(url: "https://example.com/first-valid", profile: "default", title: "First"),
+        ForgeBrowserPersistedTab(url: "https://example.com/second-valid", profile: "default", title: "Second"),
+      ]
+    )
+    try ForgeBrowserSessionStore.saveSession(saved, to: sessionURL)
+
+    let browserStore = ForgeBrowserStore(ephemeral: false, sessionFileURL: sessionURL)
+    let restoredCount = browserStore.restoreSessionIfNeeded()
+    XCTAssertEqual(restoredCount, 2)
+    XCTAssertEqual(browserStore.tabs.count, 2)
+    XCTAssertEqual(browserStore.selectedTabId, browserStore.tabs[0].id)
+    XCTAssertEqual(browserStore.tabs[0].url, "https://example.com/first-valid")
+  }
 }

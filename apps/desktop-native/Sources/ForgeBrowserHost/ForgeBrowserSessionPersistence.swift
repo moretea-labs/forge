@@ -27,7 +27,7 @@ public struct ForgeBrowserPersistedSession: Codable, Equatable, Sendable {
 
 @MainActor
 public final class ForgeBrowserSessionStore {
-  private nonisolated static let logger = Logger(
+  nonisolated static let logger = Logger(
     subsystem: "com.forge.desktop", category: "ForgeBrowserSessionStore")
 
   private let fileURL: URL?
@@ -143,14 +143,24 @@ extension ForgeBrowserStore {
     guard tabs.isEmpty, let saved = sessionStore.loadOnce() else { return 0 }
     activeProfile = ForgeBrowserProfileStore.normalizeProfileId(saved.activeProfile)
     var openedIds: [String] = []
-    for item in saved.tabs.prefix(12) {
-      if let snap = try? openTab(urlString: item.url, background: false, profile: item.profile) {
+    var selectedOpenedId: String?
+    for (rawIndex, item) in saved.tabs.prefix(12).enumerated() {
+      do {
+        let snap = try openTab(urlString: item.url, background: false, profile: item.profile)
         openedIds.append(snap.id)
+        if rawIndex == saved.selectedIndex {
+          selectedOpenedId = snap.id
+        }
+      } catch {
+        ForgeBrowserSessionStore.logger.error(
+          "ForgeBrowserSession restore skipped tab \(rawIndex) (\(item.url, privacy: .public)): \(error.localizedDescription, privacy: .public)"
+        )
       }
     }
     if !openedIds.isEmpty {
-      let idx = min(max(0, saved.selectedIndex), openedIds.count - 1)
-      selectTab(openedIds[idx])
+      let targetId =
+        selectedOpenedId ?? openedIds[min(max(0, saved.selectedIndex), openedIds.count - 1)]
+      selectTab(targetId)
     }
     return openedIds.count
   }
