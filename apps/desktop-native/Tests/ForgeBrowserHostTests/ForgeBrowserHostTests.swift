@@ -947,4 +947,33 @@ final class ForgeBrowserHostTests: XCTestCase {
       XCTAssertLessThan(Date().timeIntervalSince(start), 2.5)
     }
   }
+
+  func testRpcServerEncodeHTTPResponseReturns500OnInvalidJSONPayload() throws {
+    let okResponse = ForgeBrowserRpcServer.encodeHTTPResponse(
+      status: 200,
+      payload: ["ok": true, "value": 42]
+    )
+    XCTAssertEqual(okResponse.status, 200)
+    let okObject = try JSONSerialization.jsonObject(with: okResponse.body) as? [String: Any]
+    XCTAssertEqual(okObject?["ok"] as? Bool, true)
+
+    let invalidResponse = ForgeBrowserRpcServer.encodeHTTPResponse(
+      status: 200,
+      payload: ["ok": true, "bad": Double.nan]
+    )
+    XCTAssertEqual(invalidResponse.status, 500)
+    let errObject = try JSONSerialization.jsonObject(with: invalidResponse.body) as? [String: Any]
+    XCTAssertEqual(errObject?["ok"] as? Bool, false)
+    XCTAssertEqual(errObject?["error"] as? String, "INVALID_JSON_RESPONSE")
+  }
+
+  @MainActor
+  func testRpcServerStopSucceedsWhenManifestAlreadyRemoved() {
+    let browserStore = ForgeBrowserStore(ephemeral: true)
+    let missingManifestURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-browser-missing-manifest-\(UUID().uuidString).json")
+    let server = ForgeBrowserRpcServer(store: browserStore, manifestURL: missingManifestURL)
+    server.stop()
+    XCTAssertNil(browserStore.rpcPort)
+  }
 }

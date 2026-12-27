@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Security
+import os
 
 /// Local loopback HTTP JSON-RPC 2.0 server exposing `ForgeBrowserStore` to Forge Runtime.
 /// Strictly binds to `127.0.0.1` with a per-launch 256-bit Bearer token written to `0600` manifest.
@@ -15,6 +16,9 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
   ]
 
   public static let defaultRequestReadTimeoutSeconds: TimeInterval = 15
+
+  private nonisolated static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "ForgeBrowserRpcServer")
 
   private let store: ForgeBrowserStore
   private let manifestURL: URL
@@ -107,7 +111,18 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
     port = 0
     let targetStore = store
     Task { @MainActor in targetStore.rpcPort = nil }
-    try? FileManager.default.removeItem(at: manifestURL)
+    do {
+      try FileManager.default.removeItem(at: manifestURL)
+    } catch let error as NSError {
+      let isMissing =
+        (error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError)
+        || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
+      if !isMissing {
+        Self.logger.error(
+          "ForgeBrowserRpcServer failed to remove manifest \(self.manifestURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+        )
+      }
+    }
   }
 
   private func writeManifest(_ manifest: ForgeBrowserHostManifest) throws {
@@ -642,16 +657,26 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
     return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
   }
 
-  private func sendHTTPResponse(connection: NWConnection, response: (Int, [String: Any])) {
-    let (status, payload) = response
-    let bodyData: Data
-    if JSONSerialization.isValidJSONObject(payload),
-      let encoded = try? JSONSerialization.data(withJSONObject: payload)
-    {
-      bodyData = encoded
+  static func encodeHTTPResponse(status: Int, payload: [String: Any]) -> (status: Int, body: Data) {
+    if JSONSerialization.isValidJSONObject(payload) {
+      do {
+        let encoded = try JSONSerialization.data(withJSONObject: payload)
+        return (status, encoded)
+      } catch {
+        logger.error(
+          "ForgeBrowserRpcServer failed to serialize HTTP response JSON (status=\(status)): \(error.localizedDescription, privacy: .public)"
+        )
+      }
     } else {
-      bodyData = Data(#"{"ok":false,"error":"INVALID_JSON_RESPONSE"}"#.utf8)
+      logger.error(
+        "ForgeBrowserRpcServer received non-JSON-serializable HTTP response payload (status=\(status))"
+      )
     }
+    return (500, Data(#"{"ok":false,"error":"INVALID_JSON_RESPONSE"}"#.utf8))
+  }
+
+  private func sendHTTPResponse(connection: NWConnection, response: (Int, [String: Any])) {
+    let (status, bodyData) = Self.encodeHTTPResponse(status: response.0, payload: response.1)
     let statusText: String
     switch status {
     case 200: statusText = "OK"

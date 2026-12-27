@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import WebKit
+import os
 
 public enum ForgeBrowserError: LocalizedError, Sendable {
   case invalidURL(String)
@@ -367,8 +368,19 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
     )
   }
 
+  private nonisolated static let tabLogger = Logger(
+    subsystem: "com.forge.desktop", category: "ForgeBrowserTabController")
+
   func webViewDidClose(_ webView: WKWebView) {
-    try? store?.closeTab(id)
+    do {
+      try store?.closeTab(id)
+    } catch ForgeBrowserError.tabNotFound {
+      return
+    } catch {
+      Self.tabLogger.error(
+        "ForgeBrowserTabController webViewDidClose failed for tab \(self.id, privacy: .public): \(error.localizedDescription, privacy: .public)"
+      )
+    }
   }
 
   private func recordDialog(
