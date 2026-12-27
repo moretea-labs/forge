@@ -407,4 +407,57 @@ final class RuntimeBotControlStoreTests: XCTestCase {
     let directiveCall = try XCTUnwrap(recorder.calls.first(where: { $0.0 == "session_directive" }))
     XCTAssertEqual(directiveCall.1["run_id"] as? String, "botrun-active-1")
   }
+
+  @MainActor
+  func testWorkflowMemoriesFallbackRecallsActiveRunAndClearsWhenNoActiveRun() async throws {
+    final class State: @unchecked Sendable {
+      var hasActiveRun = true
+    }
+    let state = State()
+    let tempDir = try makeTempProfilesURL().deletingLastPathComponent()
+    let fallbackURL = tempDir.appendingPathComponent("workflow-memories.json")
+    let store = RuntimeBotControlStore(
+      profilesURL: tempDir.appendingPathComponent("profiles.json"),
+      workflowMemoriesURL: fallbackURL
+    ) { action, _ in
+      switch action {
+      case "list_workflow_memories":
+        throw NSError(domain: "forge.test", code: 404, userInfo: [NSLocalizedDescriptionKey: "action not supported"])
+      case "list_runs":
+        if state.hasActiveRun {
+          return ["runs": [["runId": "botrun-live-2", "status": "active"]]]
+        }
+        return ["runs": []]
+      case "session_directive":
+        return [
+          "recalledWorkflowMemories": [
+            [
+              "memory": [
+                "memoryId": "wfmem-fallback-1",
+                "botId": "product-builder",
+                "repoId": "repo_123",
+                "workflowId": "build-loop",
+                "lastRunId": "run-prev",
+                "successCount": 1,
+              ],
+              "score": 0.75,
+              "matchReasons": ["repo"],
+            ]
+          ]
+        ]
+      default:
+        return [:]
+      }
+    }
+
+    // 1. Even when list_workflow_memories fails (pre-cutover runtime), active-run recall still runs.
+    await store.refreshWorkflowMemoriesAsync(repoId: "repo_123")
+    XCTAssertEqual(store.recalledWorkflowMemories.count, 1)
+    XCTAssertEqual(store.recalledWorkflowMemories[0].id, "wfmem-fallback-1")
+
+    // 2. When no active run remains, stale recalledWorkflowMemories are cleared.
+    state.hasActiveRun = false
+    await store.refreshWorkflowMemoriesAsync(repoId: "repo_123")
+    XCTAssertTrue(store.recalledWorkflowMemories.isEmpty)
+  }
 }

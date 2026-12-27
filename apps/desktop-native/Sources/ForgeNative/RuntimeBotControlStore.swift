@@ -619,6 +619,7 @@ final class RuntimeBotControlStore: ObservableObject {
           try RuntimeBotWorkflowMemoryIO.loadMemories(from: url, botId: botId, repoId: repoId, limit: limit)
         }.value
         self.workflowMemories = fallback
+        await self.recallActiveRunWorkflowMemoriesIfAvailable(botId: botId, repoId: repoId)
         self.isLoadingWorkflowMemories = false
       } catch let fallbackError {
         let notice = Self.describeNotice(fallbackError)
@@ -636,6 +637,7 @@ final class RuntimeBotControlStore: ObservableObject {
     do {
       let runsResponse = try await transport("list_runs", listArgs)
       guard let activeRunId = RuntimeBotWorkflowMemoryIO.parseActiveRunId(fromListRunsResponse: runsResponse) else {
+        self.recalledWorkflowMemories = []
         return
       }
       await recallWorkflowMemoriesForRunAsync(runId: activeRunId)
