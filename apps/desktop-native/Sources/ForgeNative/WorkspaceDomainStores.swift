@@ -22,6 +22,7 @@ final class WorkflowGovernanceStore: ObservableObject {
   @Published var eventRules: [EventAutomationRuleItem] = []
   @Published var loading = false
   @Published var error: String?
+  @Published var errorDiagnostic: String?
   @Published var securityScanReport: LocalSecurityScanReport?
   @Published var securityScanLoading = false
   @Published var securityScanError: String?
@@ -80,6 +81,7 @@ final class RuntimeConnectionStore: ObservableObject {
   @Published var mcpServiceStatus: McpServiceStatusDetail?
   @Published var mcpServiceLoading = false
   @Published var mcpServiceError: String?
+  @Published var mcpServiceErrorDiagnostic: String?
   @Published var localDatabaseHealth: LocalDatabaseHealthDetail?
 }
 
@@ -274,6 +276,7 @@ final class UserRequestsStatusStore: ObservableObject {
   @Published var loading = false
   @Published var resolving = false
   @Published var error: String?
+  @Published var errorDiagnostic: String?
   @Published var hasLoadedOnce = false
   @Published var lastLoadedAt: Date?
   @Published var possiblyTruncated = false

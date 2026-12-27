@@ -17,6 +17,7 @@ extension NativeWorkspace {
   func loadMcpServiceStatus() async {
     runtimeStore.mcpServiceLoading = true
     runtimeStore.mcpServiceError = nil
+    runtimeStore.mcpServiceErrorDiagnostic = nil
     defer { runtimeStore.mcpServiceLoading = false }
     do {
       let raw = try await ForgeBridge.request("read_mcp_service_status", [:])
@@ -32,14 +33,19 @@ extension NativeWorkspace {
         tunnelRunning: raw["tunnelRunning"] as? Bool ?? false
       )
     } catch {
-      let localized = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-      runtimeStore.mcpServiceError = localized.isEmpty ? L10n.t("settings.runtime.mcp.loadFailed") : localized
+      let notice = ForgeBridgeErrorLocalizer.contextualNotice(
+        error.localizedDescription,
+        fallbackKey: "settings.runtime.mcp.loadFailed"
+      )
+      runtimeStore.mcpServiceError = notice.message
+      runtimeStore.mcpServiceErrorDiagnostic = notice.diagnosticDetail
     }
   }
 
   func setMcpServiceEnabled(_ enabled: Bool, includeTunnel: Bool = false) async {
     runtimeStore.mcpServiceLoading = true
     runtimeStore.mcpServiceError = nil
+    runtimeStore.mcpServiceErrorDiagnostic = nil
     defer { runtimeStore.mcpServiceLoading = false }
     do {
       let raw = try await ForgeBridge.request(
@@ -58,8 +64,12 @@ extension NativeWorkspace {
         tunnelRunning: raw["tunnelRunning"] as? Bool ?? false
       )
     } catch {
-      let localized = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-      runtimeStore.mcpServiceError = localized.isEmpty ? L10n.t("settings.runtime.mcp.toggleFailed") : localized
+      let notice = ForgeBridgeErrorLocalizer.contextualNotice(
+        error.localizedDescription,
+        fallbackKey: "settings.runtime.mcp.toggleFailed"
+      )
+      runtimeStore.mcpServiceError = notice.message
+      runtimeStore.mcpServiceErrorDiagnostic = notice.diagnosticDetail
     }
   }
 }

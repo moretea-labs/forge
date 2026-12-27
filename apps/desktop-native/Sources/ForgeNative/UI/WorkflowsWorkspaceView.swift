@@ -185,17 +185,12 @@ struct WorkflowsWorkspaceView: View {
               )
             }
             if let err = governanceStore.error, !err.isEmpty {
-              HStack(spacing: 8) {
-                ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5).foregroundStyle(
-                  theme.semantic.decision.color)
-                Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
-                  .font(.system(size: 12)).foregroundStyle(theme.ink.secondary.color)
-                  .lineLimit(2)
-                Spacer()
-                Button(L10n.t("task.action.retry")) { Task { await reload() } }.buttonStyle(.forgeSecondary)
-              }
-              .padding(.horizontal, 12).padding(.vertical, 8).background(
-                theme.surfaces.canvasRecessed.color, in: Capsule())
+              ForgeRecoverableErrorBanner(
+                message: err,
+                diagnosticDetail: governanceStore.errorDiagnostic,
+                isLoading: governanceStore.loading,
+                onRetry: { Task { await reload() } }
+              )
             }
             WorkflowsCatalogSection(
               catalog: catalog,

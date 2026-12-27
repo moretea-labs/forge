@@ -32,6 +32,7 @@ public enum ForgeBridgeErrorLocalizer {
     ("BOT_TASK_", "bridge.error.category.botTask"),
     ("REQUIREMENT_CREATE_", "bridge.error.category.requirementCreate"),
     ("WORKFLOW_POLICIES_", "bridge.error.category.workflowPolicies"),
+    ("SELECTED_SKILL", "bridge.error.category.agent"),
     ("AGENT_", "bridge.error.category.agent"),
   ]
 

@@ -17,8 +17,6 @@ struct BotDecisionCardsSection: View {
   @ObservedObject private var botStreamStore = BotStreamStore.shared
   @State private var resolvingDecisionIds: Set<String> = []
   @State private var expandedInActiveChat: Bool = false
-  @State private var showErrorDiagnostics: Bool = false
-  @State private var copiedErrorDiagnostics: Bool = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -101,49 +99,12 @@ struct BotDecisionCardsSection: View {
           }
         }
         if let error = userRequestsStatusStore.error, !error.isEmpty, !pendingDecisionCards.isEmpty {
-          let notice = ForgeBridgeErrorLocalizer.presentableNotice(error)
-          VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-              Text(notice.message)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.semantic.decision.color)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-              Spacer(minLength: 4)
-              if notice.diagnosticDetail != nil {
-                Button(L10n.t(copiedErrorDiagnostics ? "notice.copied" : "notice.copyDiagnostics")) {
-                  NSPasteboard.general.clearContents()
-                  NSPasteboard.general.setString(error, forType: .string)
-                  copiedErrorDiagnostics = true
-                  Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    copiedErrorDiagnostics = false
-                  }
-                }
-                .buttonStyle(.forgeGhost)
-                .accessibilityIdentifier("bot.decisions.copyErrorDiagnostics")
-              }
-            }
-            if let diagnosticDetail = notice.diagnosticDetail, !diagnosticDetail.isEmpty {
-              DisclosureGroup(isExpanded: $showErrorDiagnostics) {
-                Text(diagnosticDetail)
-                  .font(.system(size: 10.5, design: .monospaced))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                  .textSelection(.enabled)
-                  .fixedSize(horizontal: false, vertical: true)
-                  .padding(.top, 3)
-              } label: {
-                Text(L10n.t("notice.technicalDetails"))
-                  .font(.system(size: 11, weight: .medium))
-                  .foregroundStyle(theme.ink.tertiary.color)
-              }
-            }
-          }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 8)
-          .background(
-            theme.surfaces.canvasRecessed.color.opacity(0.65),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+          ForgeRecoverableErrorBanner(
+            message: error,
+            diagnosticDetail: userRequestsStatusStore.errorDiagnostic,
+            isLoading: userRequestsStatusStore.loading,
+            onRetry: { Task { await model.loadUserRequests() } },
+            copyAccessibilityId: "bot.decisions.copyErrorDiagnostics"
           )
         }
       }

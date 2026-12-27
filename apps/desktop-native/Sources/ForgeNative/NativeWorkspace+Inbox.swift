@@ -130,6 +130,7 @@ extension NativeWorkspace {
       userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
       userRequestsTotalCount = Self.userRequestsTotalCount(value)
       userRequestsError = nil
+      userRequestsErrorDiagnostic = nil
       userRequestsStatusStore.hasLoadedOnce = true
       userRequestsStatusStore.lastLoadedAt = Date()
     } catch {
@@ -140,11 +141,12 @@ extension NativeWorkspace {
       } else {
         guard userRequestsRequestGeneration == requestGeneration else { return }
       }
-      userRequestsError =
-        ForgeBridgeErrorLocalizer.contextualNotice(
-          error.localizedDescription,
-          fallbackKey: "workspace.inbox.loadFailed"
-        ).message
+      let notice = ForgeBridgeErrorLocalizer.contextualNotice(
+        error.localizedDescription,
+        fallbackKey: "workspace.inbox.loadFailed"
+      )
+      userRequestsError = notice.message
+      userRequestsErrorDiagnostic = notice.diagnosticDetail
     }
   }
 
@@ -189,10 +191,12 @@ extension NativeWorkspace {
     let normalized = decision.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !normalized.isEmpty else {
       userRequestsError = L10n.t("workspace.inbox.enterDecisionFirst")
+      userRequestsErrorDiagnostic = nil
       return false
     }
     guard request.supportsGenericDecision else {
       userRequestsError = L10n.t("workspace.inbox.requiresTrustedSurface")
+      userRequestsErrorDiagnostic = nil
       return false
     }
     guard request.status == "pending",
@@ -200,6 +204,7 @@ extension NativeWorkspace {
         .contains(where: { $0.primaryRequest == request })
     else {
       userRequestsError = L10n.t("workspace.inbox.requestStateChanged")
+      userRequestsErrorDiagnostic = nil
       return false
     }
     userRequestsRequestGeneration += 1
@@ -224,6 +229,7 @@ extension NativeWorkspace {
           receipt, requestId: request.requestId, expectedDecision: normalized)
       else {
         userRequestsError = L10n.t("workspace.inbox.decisionUnconfirmed")
+        userRequestsErrorDiagnostic = nil
         return false
       }
       let value = try await ForgeBridge.request(
@@ -240,9 +246,11 @@ extension NativeWorkspace {
       userRequestsTotalCount = Self.userRequestsTotalCount(value)
       if rows.contains(where: { $0.requestId == request.requestId && $0.status == "pending" }) {
         userRequestsError = L10n.t("workspace.inbox.decisionReceiptNotSynced")
+        userRequestsErrorDiagnostic = nil
         return false
       }
       userRequestsError = nil
+      userRequestsErrorDiagnostic = nil
       let outcome =
         normalized == "approved"
         ? L10n.t("workspace.inbox.statusApproved")
@@ -259,7 +267,9 @@ extension NativeWorkspace {
       }
       // Submission may have been accepted before transport failed.
       // Keep the draft and ask for a read-only refresh, never resubmit.
-      userRequestsError = Self.userRequestResolutionFailureMessage(error.localizedDescription)
+      let rawError = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+      userRequestsError = Self.userRequestResolutionFailureMessage(rawError)
+      userRequestsErrorDiagnostic = rawError.isEmpty ? nil : rawError
       return false
     }
   }

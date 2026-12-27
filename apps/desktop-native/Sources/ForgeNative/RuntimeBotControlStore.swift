@@ -185,6 +185,7 @@ final class RuntimeBotControlStore: ObservableObject {
   @Published private(set) var isLoading = false
   @Published private(set) var isMutating = false
   @Published private(set) var errorMessage: String?
+  @Published private(set) var errorDiagnostic: String?
 
   private let profilesURL: URL
   private let transport: Transport
@@ -227,6 +228,7 @@ final class RuntimeBotControlStore: ObservableObject {
   func refreshAsync() async {
     isLoading = true
     errorMessage = nil
+    errorDiagnostic = nil
     let transport = self.transport
     let url = self.profilesURL
     do {
@@ -242,7 +244,9 @@ final class RuntimeBotControlStore: ObservableObject {
         self.groups = fallback
         self.isLoading = false
       } catch let fallbackError {
-        self.errorMessage = Self.describe(fallbackError)
+        let notice = Self.describeNotice(fallbackError)
+        self.errorMessage = notice.message
+        self.errorDiagnostic = notice.diagnosticDetail
         self.isLoading = false
       }
     }
@@ -260,6 +264,7 @@ final class RuntimeBotControlStore: ObservableObject {
     let cleanName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard Self.isValidBotId(cleanId), !cleanName.isEmpty else {
       errorMessage = Self.describe(RuntimeBotControlStoreError.invalidSpecialistId)
+      errorDiagnostic = nil
       return false
     }
     var args: [String: Any] = [
@@ -416,6 +421,7 @@ final class RuntimeBotControlStore: ObservableObject {
   private func performRpcMutation(action: String, arguments: [String: Any]) async -> Bool {
     isMutating = true
     errorMessage = nil
+    errorDiagnostic = nil
     defer { isMutating = false }
     do {
       _ = try await transport(action, arguments)
@@ -423,7 +429,9 @@ final class RuntimeBotControlStore: ObservableObject {
       self.groups = try RuntimeBotProfilesStoreIO.parseGroups(fromListResponse: refreshed)
       return true
     } catch {
-      self.errorMessage = Self.describe(error)
+      let notice = Self.describeNotice(error)
+      self.errorMessage = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
       return false
     }
   }
@@ -436,23 +444,47 @@ final class RuntimeBotControlStore: ObservableObject {
     return firstAllowed.contains(first) && value.unicodeScalars.allSatisfy { allowed.contains($0) }
   }
 
-  private static func describe(_ error: Error) -> String {
+  private static func describeNotice(_ error: Error) -> ForgeBridgeErrorLocalizer.LocalizedNotice {
     if let storeError = error as? RuntimeBotControlStoreError {
       switch storeError {
       case .legacyOrInvalidSchema(let version):
-        return L10n.t("settings.specialists.error.incompatibleSchema", version.map(String.init) ?? "unknown")
+        return ForgeBridgeErrorLocalizer.LocalizedNotice(
+          message: L10n.t("settings.specialists.error.incompatibleSchema", version.map(String.init) ?? "unknown")
+        )
       case .profileNotFound(let id):
-        return L10n.t("settings.specialists.error.profileNotFound", id)
+        return ForgeBridgeErrorLocalizer.LocalizedNotice(
+          message: L10n.t("settings.specialists.error.profileNotFound", id)
+        )
       case .profileLocked(let id):
-        return L10n.t("settings.specialists.error.profileLocked", id)
+        return ForgeBridgeErrorLocalizer.LocalizedNotice(
+          message: L10n.t("settings.specialists.error.profileLocked", id)
+        )
       case .noSnapshotsAvailable(let id):
-        return L10n.t("settings.specialists.error.noSnapshots", id)
+        return ForgeBridgeErrorLocalizer.LocalizedNotice(
+          message: L10n.t("settings.specialists.error.noSnapshots", id)
+        )
       case .invalidSpecialistId:
-        return L10n.t("settings.specialists.error.invalidId")
+        return ForgeBridgeErrorLocalizer.LocalizedNotice(
+          message: L10n.t("settings.specialists.error.invalidId")
+        )
       case .remote(let message):
-        return ForgeBridgeErrorLocalizer.presentableNotice(message).message
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notice = ForgeBridgeErrorLocalizer.presentableNotice(trimmed)
+        return ForgeBridgeErrorLocalizer.LocalizedNotice(
+          message: notice.message,
+          diagnosticDetail: notice.diagnosticDetail ?? (trimmed != notice.message && !trimmed.isEmpty ? trimmed : nil)
+        )
       }
     }
-    return ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    let trimmed = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+    let notice = ForgeBridgeErrorLocalizer.presentableNotice(trimmed)
+    return ForgeBridgeErrorLocalizer.LocalizedNotice(
+      message: notice.message,
+      diagnosticDetail: notice.diagnosticDetail ?? (trimmed != notice.message && !trimmed.isEmpty ? trimmed : nil)
+    )
+  }
+
+  private static func describe(_ error: Error) -> String {
+    describeNotice(error).message
   }
 }

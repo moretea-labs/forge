@@ -106,10 +106,13 @@ struct RuntimeSpecialistHierarchySection: View {
         .accessibilityIdentifier("settings.bot.specialists.refresh")
       }
 
-      if let errorMessage = store.errorMessage {
-        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorMessage).message)
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.semantic.failed.color)
+      if let errorMessage = store.errorMessage, !errorMessage.isEmpty {
+        ForgeRecoverableErrorBanner(
+          message: errorMessage,
+          diagnosticDetail: store.errorDiagnostic,
+          isLoading: store.isLoading,
+          onRetry: { store.refresh() }
+        )
       }
 
       if isExpanded {

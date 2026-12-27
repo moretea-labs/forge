@@ -179,18 +179,29 @@ extension WorkflowGovernanceStore {
     return order.compactMap { byId[$0] }
   }
 
+  nonisolated static func localizedOperationNotice(
+    _ error: Error,
+    templateKey: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> ForgeBridgeErrorLocalizer.LocalizedNotice {
+    let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+    let inner = ForgeBridgeErrorLocalizer.contextualNotice(
+      raw,
+      fallbackKey: "bridge.error.generic",
+      language: language
+    )
+    return ForgeBridgeErrorLocalizer.LocalizedNotice(
+      message: L10n.t(templateKey, language: language, inner.message),
+      diagnosticDetail: inner.diagnosticDetail ?? (raw.isEmpty ? nil : raw)
+    )
+  }
+
   nonisolated static func localizedOperationError(
     _ error: Error,
     templateKey: String,
     language: ForgeAppLanguage = L10n.currentLanguage
   ) -> String {
-    let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-    let reason = ForgeBridgeErrorLocalizer.contextualNotice(
-      raw,
-      fallbackKey: "bridge.error.generic",
-      language: language
-    ).message
-    return L10n.t(templateKey, language: language, reason)
+    localizedOperationNotice(error, templateKey: templateKey, language: language).message
   }
 
   private func scopeProjectIdForWorkflow(_ workflowId: String) -> String? {
@@ -228,6 +239,7 @@ extension WorkflowGovernanceStore {
     guard requestGeneration == generation else { return }
 
     var errors: [String] = []
+    var diagnostics: [String] = []
     switch controllerOutcome {
     case .success(let controllerDict):
       let controllerItems = Self.workflowCatalogItems(controllerDict)
@@ -235,8 +247,10 @@ extension WorkflowGovernanceStore {
       workflowCatalog = Self.mergeWorkflowCatalogs(
         controller: controllerItems, project: projectItems)
     case .failure(let error):
-      errors.append(
-        Self.localizedOperationError(error, templateKey: "workflow.governance.catalogUnavailable"))
+      let notice = Self.localizedOperationNotice(
+        error, templateKey: "workflow.governance.catalogUnavailable")
+      errors.append(notice.message)
+      if let diag = notice.diagnosticDetail, !diag.isEmpty { diagnostics.append(diag) }
     }
 
     switch rulesOutcome {
@@ -244,13 +258,15 @@ extension WorkflowGovernanceStore {
       eventRules = Self.eventAutomationRules(dict)
     case .failure(let error):
       if errors.isEmpty {
-        errors.append(
-          Self.localizedOperationError(
-            error, templateKey: "workflow.governance.eventRulesUnavailable"))
+        let notice = Self.localizedOperationNotice(
+          error, templateKey: "workflow.governance.eventRulesUnavailable")
+        errors.append(notice.message)
+        if let diag = notice.diagnosticDetail, !diag.isEmpty { diagnostics.append(diag) }
       }
     }
 
     error = errors.isEmpty ? nil : errors.joined(separator: " · ")
+    errorDiagnostic = diagnostics.isEmpty ? nil : diagnostics.joined(separator: "\n")
   }
 
   func setWorkflowLifecycle(
@@ -269,10 +285,13 @@ extension WorkflowGovernanceStore {
     do {
       _ = try await ForgeBridge.request("set_workflow_lifecycle", args)
       error = nil
+      errorDiagnostic = nil
       await loadWorkflowGovernance(projectId: projectId)
     } catch {
-      self.error = Self.localizedOperationError(
+      let notice = Self.localizedOperationNotice(
         error, templateKey: "workflow.governance.toggleStatusFailed")
+      self.error = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
     }
   }
 
@@ -291,11 +310,14 @@ extension WorkflowGovernanceStore {
     do {
       _ = try await ForgeBridge.request("uninstall_workflow", args)
       error = nil
+      errorDiagnostic = nil
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = Self.localizedOperationError(
+      let notice = Self.localizedOperationNotice(
         error, templateKey: "workflow.governance.uninstallFailed")
+      self.error = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
       return false
     }
   }
@@ -308,11 +330,14 @@ extension WorkflowGovernanceStore {
     do {
       _ = try await ForgeBridge.request("install_workflow_package", args)
       error = nil
+      errorDiagnostic = nil
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = Self.localizedOperationError(
+      let notice = Self.localizedOperationNotice(
         error, templateKey: "workflow.governance.installPackageFailed")
+      self.error = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
       return false
     }
   }
@@ -328,6 +353,7 @@ extension WorkflowGovernanceStore {
         Self.parseConfigState(dict["config"])
         ?? WorkflowConfigState(values: [:], bindings: [:], updatedAt: nil)
       error = nil
+      errorDiagnostic = nil
       return WorkflowConfigDetail(
         workflowId: (dict["workflowId"] as? String) ?? workflowId,
         configSchema: Self.parseConfigSchema(dict["configSchema"]),
@@ -337,8 +363,10 @@ extension WorkflowGovernanceStore {
         config: config
       )
     } catch {
-      self.error = Self.localizedOperationError(
+      let notice = Self.localizedOperationNotice(
         error, templateKey: "workflow.governance.loadConfigFailed")
+      self.error = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
       return nil
     }
   }
@@ -387,11 +415,14 @@ extension WorkflowGovernanceStore {
     do {
       _ = try await ForgeBridge.request("save_workflow_config", args)
       error = nil
+      errorDiagnostic = nil
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = Self.localizedOperationError(
+      let notice = Self.localizedOperationNotice(
         error, templateKey: "workflow.governance.saveConfigFailed")
+      self.error = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
       return false
     }
   }

@@ -386,6 +386,10 @@ extension NativeWorkspace {
     get { userRequestsStatusStore.error }
     set { userRequestsStatusStore.error = newValue }
   }
+  var userRequestsErrorDiagnostic: String? {
+    get { userRequestsStatusStore.errorDiagnostic }
+    set { userRequestsStatusStore.errorDiagnostic = newValue }
+  }
   var userRequestsPossiblyTruncated: Bool {
     get { userRequestsStatusStore.possiblyTruncated }
     set { userRequestsStatusStore.possiblyTruncated = newValue }

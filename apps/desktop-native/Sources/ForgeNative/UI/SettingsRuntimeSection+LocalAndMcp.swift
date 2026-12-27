@@ -154,70 +154,16 @@ extension SettingsRuntimeSection {
         }
       }
       if let err = runtimeStore.mcpServiceError, !err.isEmpty {
-        McpServiceErrorBanner(
-          error: err,
+        ForgeRecoverableErrorBanner(
+          message: err,
+          diagnosticDetail: runtimeStore.mcpServiceErrorDiagnostic,
           isLoading: runtimeStore.mcpServiceLoading,
           onRetry: {
             Task { await model.loadMcpServiceStatus() }
           }
         )
+        .padding(.top, 4)
       }
-    }
-  }
-
-}
-
-private struct McpServiceErrorBanner: View {
-  let error: String
-  let isLoading: Bool
-  let onRetry: () -> Void
-  @State private var showDiagnostics = false
-  @State private var copiedDiagnostics = false
-  @Environment(\.forgeTheme) private var theme
-
-  var body: some View {
-    let notice = ForgeBridgeErrorLocalizer.contextualNotice(
-      error,
-      fallbackKey: "settings.runtime.mcp.loadFailed"
-    )
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text(notice.message)
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.semantic.decision.color)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 8)
-        Button(L10n.t("task.action.retry"), action: onRetry)
-          .buttonStyle(.forgeGhost)
-          .disabled(isLoading)
-      }
-      if let diagnosticDetail = notice.diagnosticDetail, !diagnosticDetail.isEmpty {
-        DisclosureGroup(isExpanded: $showDiagnostics) {
-          VStack(alignment: .leading, spacing: 6) {
-            Text(diagnosticDetail)
-              .font(.system(size: 10.5, design: .monospaced))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .textSelection(.enabled)
-              .fixedSize(horizontal: false, vertical: true)
-            Button(L10n.t(copiedDiagnostics ? "notice.copied" : "notice.copyDiagnostics")) {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(diagnosticDetail, forType: .string)
-              copiedDiagnostics = true
-            }
-            .buttonStyle(.forgeGhost)
-          }
-          .padding(.top, 4)
-        } label: {
-          Text(L10n.t("notice.technicalDetails"))
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-      }
-    }
-    .padding(.top, 4)
-    .onChange(of: error) { _ in
-      showDiagnostics = false
-      copiedDiagnostics = false
     }
   }
 }
