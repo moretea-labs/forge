@@ -96,6 +96,15 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(isSameSiteHttpsAuthRedirect('https://shop-a.myshopify.com/account', 'https://evil.myshopify.com/login')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://site-a.fly.dev/app', 'https://evil.fly.dev/login')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://app-a.firebaseapp.com/app', 'https://evil.firebaseapp.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://victim-app.us-east-1.elasticbeanstalk.com/app', 'https://evil-app.us-east-1.elasticbeanstalk.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://victim-app.us-east-1.elasticbeanstalk.com/app', 'https://victim-app.us-east-1.elasticbeanstalk.com/login')).toBe(true);
+    expect(isSameSiteHttpsAuthRedirect('https://bucket-a.s3.cn-north-1.amazonaws.com.cn/app', 'https://bucket-b.s3.cn-north-1.amazonaws.com.cn/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://svc-a.a.run.app/portal', 'https://evil.a.run.app/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://svc-a.uc.r.appspot.com/home', 'https://evil.uc.r.appspot.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://vm-a.eastus.cloudapp.azure.com/app', 'https://evil.eastus.cloudapp.azure.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://acct-a.blob.core.windows.net/app', 'https://acct-b.blob.core.windows.net/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://tenant-a.azurestaticapps.net/app', 'https://tenant-b.azurestaticapps.net/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://app-a.ondigitalocean.app/home', 'https://evil.ondigitalocean.app/login')).toBe(false);
 
     // Legitimate same-site redirects under multi-label public suffixes remain allowed
     expect(isSameSiteHttpsAuthRedirect('https://developer.example.co.uk/contact/', 'https://idmsa.example.co.uk/signin')).toBe(true);

@@ -83,12 +83,30 @@ const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
   'workers.dev', 'fly.dev', 'onrender.com', 'railway.app', 'firebaseapp.com',
   'amplifyapp.com', 'myshopify.com', 'wordpress.com', 'blogspot.com',
   'r2.dev', 'deno.dev', 'surge.sh', 'glitch.me', 'replit.app', 'repl.co',
-  'elasticbeanstalk.com',
+  'azurestaticapps.net', 'ondigitalocean.app', 'cloudfunctions.net',
 ]);
 
 const THREE_LABEL_PUBLIC_SUFFIXES = new Set([
   'service.gov.uk',
 ]);
+
+const EXACT_HOST_ONLY_CLOUD_SUFFIXES = [
+  'amazonaws.com',
+  'amazonaws.com.cn',
+  'elasticbeanstalk.com',
+  'run.app',
+  'appspot.com',
+  'cloudapp.azure.com',
+  'azurecontainer.io',
+  'blob.core.windows.net',
+  'storage.googleapis.com',
+];
+
+function isExactHostOnlyCloudDomain(host: string): boolean {
+  return EXACT_HOST_ONLY_CLOUD_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  );
+}
 
 function isIpLiteralHostname(host: string): boolean {
   return host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
@@ -96,7 +114,7 @@ function isIpLiteralHostname(host: string): boolean {
 
 function getRegistrableSite(host: string): string | undefined {
   if (isIpLiteralHostname(host)) return undefined;
-  if (host === 'amazonaws.com' || host.endsWith('.amazonaws.com')) return undefined;
+  if (isExactHostOnlyCloudDomain(host)) return undefined;
   const parts = host.split('.').filter(Boolean);
   if (parts.length < 2) return undefined;
   if (parts.length >= 3) {
