@@ -13,7 +13,7 @@ final class ForgeNativeRemainingErrorRoutingContractTests: XCTestCase {
     ]
     let targets: [(relPath: String, minSites: Int)] = [
       ("apps/desktop-native/Sources/ForgeNative/AutomationWorkspaceStore+Schedules.swift", 3),
-      ("apps/desktop-native/Sources/ForgeNative/BotBrowserSlashCommand.swift", 1),
+      ("apps/desktop-native/Sources/ForgeNative/BotBrowserSlashCommand.swift", 5),
       ("apps/desktop-native/Sources/ForgeNative/CredentialVaultModels.swift", 10),
       ("apps/desktop-native/Sources/ForgeNative/GlobalRequirementActivity.swift", 8),
       ("apps/desktop-native/Sources/ForgeNative/KnowledgeWorkspaceStore+Operations.swift", 3),

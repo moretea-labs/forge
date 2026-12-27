@@ -103,6 +103,7 @@ extension NativeWorkspace {
   /// Executes `/browser` / `/web` slash commands and short exact browser open/close phrases locally.
   func handleBrowserSlashCommand(_ trimmed: String) -> Bool {
     guard let cmd = ForgeBrowserSlashCommandParser.parse(trimmed) else { return false }
+    self.error = nil
     let store = ForgeBrowserStore.shared
     switch cmd {
     case .open(let url, let newTab):
@@ -124,22 +125,39 @@ extension NativeWorkspace {
       return true
     case .back:
       draft = ""
-      if let id = store.activeTab?.id { _ = try? store.goBack(tabId: id) }
+      if let id = store.activeTab?.id {
+        do {
+          _ = try store.goBack(tabId: id)
+        } catch {
+          self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        }
+      }
       ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
       return true
     case .forward:
       draft = ""
-      if let id = store.activeTab?.id { _ = try? store.goForward(tabId: id) }
+      if let id = store.activeTab?.id {
+        do {
+          _ = try store.goForward(tabId: id)
+        } catch {
+          self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        }
+      }
       ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
       return true
     case .reload:
       draft = ""
-      if let id = store.activeTab?.id { _ = try? store.reload(tabId: id) }
+      if let id = store.activeTab?.id {
+        do {
+          _ = try store.reload(tabId: id)
+        } catch {
+          self.error = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        }
+      }
       ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
       return true
     case .handoffToggle:
       draft = ""
-      self.error = nil
       if let tab = store.activeTab {
         do {
           if tab.controlState == .awaitingHandoff {
