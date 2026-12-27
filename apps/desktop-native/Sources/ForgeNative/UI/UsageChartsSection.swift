@@ -189,10 +189,18 @@ struct UsageChartsSection: View {
     points: [UsageTimeSeriesPoint],
     colorMap: [String: Color]
   ) -> some View {
-    let bucketPoints = points.filter {
-      $0.bucketKey == bucketKey && $0.value(for: chartMetric) > 0
-    }
+    let bucketPoints = points
+      .filter { $0.bucketKey == bucketKey && $0.value(for: chartMetric) > 0 }
+      .sorted { lhs, rhs in
+        let lVal = lhs.value(for: chartMetric)
+        let rVal = rhs.value(for: chartMetric)
+        if lVal != rVal { return lVal > rVal }
+        return lhs.seriesLabel.localizedCaseInsensitiveCompare(rhs.seriesLabel) == .orderedAscending
+      }
     let total = bucketPoints.reduce(0) { $0 + $1.value(for: chartMetric) }
+    let topPoints = Array(bucketPoints.prefix(5))
+    let remainingPoints = bucketPoints.dropFirst(5)
+    let remainingTotal = remainingPoints.reduce(0) { $0 + $1.value(for: chartMetric) }
 
     return VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 8) {
@@ -203,7 +211,7 @@ struct UsageChartsSection: View {
           .font(.system(size: 11, weight: .medium, design: .monospaced))
           .foregroundStyle(theme.ink.secondary.color)
       }
-      ForEach(bucketPoints.prefix(5)) { pt in
+      ForEach(topPoints) { pt in
         HStack(spacing: 6) {
           Circle()
             .fill(colorMap[pt.seriesLabel] ?? theme.semantic.accent.color)
@@ -215,6 +223,20 @@ struct UsageChartsSection: View {
           Text(UsageAnalyticsEngine.formatCompact(pt.value(for: chartMetric)))
             .font(.system(size: 10.5, design: .monospaced))
             .foregroundStyle(theme.ink.primary.color)
+        }
+      }
+      if !remainingPoints.isEmpty {
+        HStack(spacing: 6) {
+          Circle()
+            .fill(theme.ink.tertiary.color)
+            .frame(width: 6, height: 6)
+          Text(L10n.t("usage.charts.otherSeriesCount", "\(remainingPoints.count)"))
+            .font(.system(size: 10.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+          Spacer(minLength: 8)
+          Text(UsageAnalyticsEngine.formatCompact(remainingTotal))
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(theme.ink.secondary.color)
         }
       }
     }

@@ -1998,6 +1998,7 @@
 "usage.charts.noPlottableRecords" = "No plottable %@ records in the current filter range.";
 "usage.charts.hover" = "Hover";
 "usage.charts.dailyTrend" = "Daily Trend";
+"usage.charts.otherSeriesCount" = "Other (%@)";
 "userRequest.decision.openPermissionSettings" = "Open Permission Settings";
 "userRequest.decision.openConnectionSettings" = "Open Connection Settings";
 "userRequest.decision.approve" = "Approve";

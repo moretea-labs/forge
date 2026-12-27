@@ -1998,6 +1998,7 @@
 "usage.charts.noPlottableRecords" = "当前筛选范围内暂无可绘制的%@记录。";
 "usage.charts.hover" = "悬停";
 "usage.charts.dailyTrend" = "日期趋势";
+"usage.charts.otherSeriesCount" = "其他（%@）";
 "userRequest.decision.openPermissionSettings" = "前往权限设置";
 "userRequest.decision.openConnectionSettings" = "前往连接设置";
 "userRequest.decision.approve" = "同意";
