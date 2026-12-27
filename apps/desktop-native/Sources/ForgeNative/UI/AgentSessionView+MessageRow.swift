@@ -70,32 +70,11 @@ extension AgentSessionView {
         } else if let events = message.activityEvents, !events.isEmpty {
           let toolEvents = events.filter { $0.phase == "tool" }
           if !toolEvents.isEmpty {
-            ForgeDisclosureRow(showDivider: false) {
-              HStack(spacing: 6) {
-                Text(L10n.t("agentMessageRow.toolCallsExecuted", "\(message.toolActivityCount ?? toolEvents.count)"))
-                  .font(.system(size: 11.5))
-                  .foregroundStyle(theme.ink.secondary.color)
-                Spacer()
-                Button(L10n.t("agentMessageRow.sessionInspector")) {
-                  inspectorVisible = true
-                }
-                .buttonStyle(.forgeGhost)
-              }
-            } detail: {
-              ForEach(toolEvents.prefix(15)) { ev in
-                HStack(spacing: 8) {
-                  Text(ev.label)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(theme.ink.primary.color)
-                  Spacer()
-                  Text(ev.status)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(
-                      ev.status == "completed"
-                        ? theme.ink.tertiary.color : theme.semantic.decision.color)
-                }
-              }
-            }
+            AgentMessageToolEventsDisclosure(
+              toolEvents: toolEvents,
+              reportedCount: message.toolActivityCount ?? toolEvents.count,
+              onOpenInspector: { inspectorVisible = true }
+            )
           }
         } else if let count = message.toolActivityCount, count > 0 {
           Button {
@@ -165,6 +144,68 @@ extension AgentSessionView {
           }
           Spacer()
         }
+      }
+    }
+  }
+}
+
+private struct AgentMessageToolEventsDisclosure: View {
+  let toolEvents: [AgentLiveActivityEvent]
+  let reportedCount: Int
+  let onOpenInspector: () -> Void
+  @State private var showAllEvents = false
+  @Environment(\.forgeTheme) private var theme
+
+  private static let collapsedLimit = 15
+
+  var body: some View {
+    let visibleEvents =
+      showAllEvents ? toolEvents : Array(toolEvents.prefix(Self.collapsedLimit))
+    ForgeDisclosureRow(showDivider: false) {
+      HStack(spacing: 6) {
+        Text(L10n.t("agentMessageRow.toolCallsExecuted", "\(reportedCount)"))
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.ink.secondary.color)
+        Spacer()
+        Button(L10n.t("agentMessageRow.sessionInspector")) {
+          onOpenInspector()
+        }
+        .buttonStyle(.forgeGhost)
+      }
+    } detail: {
+      ForEach(visibleEvents) { ev in
+        HStack(spacing: 8) {
+          Text(ev.label)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(theme.ink.primary.color)
+          Spacer()
+          Text(ev.status)
+            .font(.system(size: 10.5))
+            .foregroundStyle(
+              ev.status == "completed"
+                ? theme.ink.tertiary.color : theme.semantic.decision.color)
+        }
+      }
+      if toolEvents.count > Self.collapsedLimit {
+        Button {
+          showAllEvents.toggle()
+        } label: {
+          HStack(spacing: 4) {
+            Text(
+              showAllEvents
+                ? L10n.t("botInspectorCapabilities.showLess")
+                : L10n.t("botInspectorCapabilities.showAll", "\(toolEvents.count)")
+            )
+            .font(.system(size: 11, weight: .medium))
+            ForgeIcon(systemName: showAllEvents ? "chevron.up" : "chevron.down", size: 9.5)
+            Spacer(minLength: 4)
+          }
+          .foregroundStyle(theme.semantic.accent.color)
+          .padding(.vertical, 4)
+          .forgeHoverFill(cornerRadius: 6)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
       }
     }
   }
