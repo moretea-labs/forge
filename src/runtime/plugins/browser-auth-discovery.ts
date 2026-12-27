@@ -79,7 +79,15 @@ const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
   'com.mx', 'org.mx', 'gov.mx', 'edu.mx', 'net.mx',
   'com.tr', 'org.tr', 'gov.tr', 'edu.tr', 'net.tr',
   'eu.org', 'github.io', 'gitlab.io', 'pages.dev', 'vercel.app', 'netlify.app',
-  'herokuapp.com', 'cloudfront.net', 'amazonaws.com', 'azurewebsites.net', 'web.app',
+  'herokuapp.com', 'cloudfront.net', 'azurewebsites.net', 'web.app',
+  'workers.dev', 'fly.dev', 'onrender.com', 'railway.app', 'firebaseapp.com',
+  'amplifyapp.com', 'myshopify.com', 'wordpress.com', 'blogspot.com',
+  'r2.dev', 'deno.dev', 'surge.sh', 'glitch.me', 'replit.app', 'repl.co',
+  'elasticbeanstalk.com',
+]);
+
+const THREE_LABEL_PUBLIC_SUFFIXES = new Set([
+  'service.gov.uk',
 ]);
 
 function isIpLiteralHostname(host: string): boolean {
@@ -88,8 +96,15 @@ function isIpLiteralHostname(host: string): boolean {
 
 function getRegistrableSite(host: string): string | undefined {
   if (isIpLiteralHostname(host)) return undefined;
+  if (host === 'amazonaws.com' || host.endsWith('.amazonaws.com')) return undefined;
   const parts = host.split('.').filter(Boolean);
   if (parts.length < 2) return undefined;
+  if (parts.length >= 3) {
+    const lastThree = parts.slice(-3).join('.');
+    if (THREE_LABEL_PUBLIC_SUFFIXES.has(lastThree)) {
+      return parts.length >= 4 ? parts.slice(-4).join('.') : undefined;
+    }
+  }
   const lastTwo = parts.slice(-2).join('.');
   if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo)) {
     return parts.length >= 3 ? parts.slice(-3).join('.') : undefined;

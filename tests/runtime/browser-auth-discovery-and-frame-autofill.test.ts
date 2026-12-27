@@ -87,6 +87,15 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(isSameSiteHttpsAuthRedirect('https://merchant.co.jp/account', 'https://auth.attacker.co.jp/signin')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://portal.com.cn/index', 'https://login.phish.com.cn/auth')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://co.uk/home', 'https://evil.co.uk/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://victim-bucket.s3.amazonaws.com/app', 'https://evil-bucket.s3.amazonaws.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://victim.s3.us-east-1.amazonaws.com/app', 'https://evil.s3.us-east-1.amazonaws.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://victim.s3.amazonaws.com/app', 'https://victim.s3.amazonaws.com/login')).toBe(true);
+    expect(isSameSiteHttpsAuthRedirect('https://svc-a.service.gov.uk/portal', 'https://login.svc-b.service.gov.uk/signin')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://portal.svc-a.service.gov.uk/home', 'https://auth.svc-a.service.gov.uk/signin')).toBe(true);
+    expect(isSameSiteHttpsAuthRedirect('https://app-a.workers.dev/home', 'https://phish.workers.dev/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://shop-a.myshopify.com/account', 'https://evil.myshopify.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://site-a.fly.dev/app', 'https://evil.fly.dev/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://app-a.firebaseapp.com/app', 'https://evil.firebaseapp.com/login')).toBe(false);
 
     // Legitimate same-site redirects under multi-label public suffixes remain allowed
     expect(isSameSiteHttpsAuthRedirect('https://developer.example.co.uk/contact/', 'https://idmsa.example.co.uk/signin')).toBe(true);
