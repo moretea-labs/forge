@@ -14,6 +14,9 @@ struct BotInspectorCapabilitiesTab: View {
   @State private var showAllSkills: Bool = false
   @State private var showAllProfiles: Bool = false
   @State private var showAllCommands: Bool = false
+  @State private var showAllHooks: Bool = false
+  @State private var showAllComponents: Bool = false
+  @State private var showAllSubsystems: Bool = false
 
   init(
     model: NativeWorkspace,
@@ -318,7 +321,7 @@ struct BotInspectorCapabilitiesTab: View {
       }
 
       if !filteredHooks.isEmpty {
-        let visibleHooks = isFiltering ? filteredHooks : Array(filteredHooks.prefix(8))
+        let visibleHooks = (isFiltering || showAllHooks) ? filteredHooks : Array(filteredHooks.prefix(8))
         ForgeSectionHeader(L10n.t("botInspectorCapabilities.hooksRouting"), count: filteredHooks.count)
         ForgeListContainer {
           ForEach(Array(visibleHooks.enumerated()), id: \.element.id) { idx, hook in
@@ -348,6 +351,7 @@ struct BotInspectorCapabilitiesTab: View {
             }
           }
         }
+        expandToggle(totalCount: filteredHooks.count, limit: 8, isExpanded: $showAllHooks)
       }
 
       if !filteredExecutors.isEmpty {
@@ -377,7 +381,7 @@ struct BotInspectorCapabilitiesTab: View {
       }
 
       if !components.isEmpty {
-        let visibleComponents = isFiltering ? components : Array(components.prefix(8))
+        let visibleComponents = (isFiltering || showAllComponents) ? components : Array(components.prefix(8))
         ForgeSectionHeader(L10n.t("botInspectorCapabilities.components"), count: components.count)
         ForgeListContainer {
           ForEach(Array(visibleComponents.enumerated()), id: \.element.id) { idx, entry in
@@ -410,10 +414,11 @@ struct BotInspectorCapabilitiesTab: View {
             .buttonStyle(.plain)
           }
         }
+        expandToggle(totalCount: components.count, limit: 8, isExpanded: $showAllComponents)
       }
 
       if !subsystems.isEmpty {
-        let visibleSubsystems = isFiltering ? subsystems : Array(subsystems.prefix(8))
+        let visibleSubsystems = (isFiltering || showAllSubsystems) ? subsystems : Array(subsystems.prefix(8))
         ForgeSectionHeader(L10n.t("botInspectorCapabilities.subsystems"), count: subsystems.count)
         ForgeListContainer {
           ForEach(Array(visibleSubsystems.enumerated()), id: \.element.id) { idx, entry in
@@ -450,6 +455,7 @@ struct BotInspectorCapabilitiesTab: View {
             .buttonStyle(.plain)
           }
         }
+        expandToggle(totalCount: subsystems.count, limit: 8, isExpanded: $showAllSubsystems)
       }
 
       if !isFiltering && model.pluginManagementLoading {
