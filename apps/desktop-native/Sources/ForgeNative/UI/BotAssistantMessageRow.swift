@@ -159,6 +159,10 @@ struct BotAssistantMessageRow: View {
           }
         }
 
+        if BotTurnCheckpointTerminalCard.shouldDisplay(for: message) {
+          BotTurnCheckpointTerminalCard(model: model, message: message, isBusy: isBusy)
+        }
+
         let messageActivityId = BotLiveFeedbackProjection.attributedActivityId(for: message)
         let completedSummary = BotLiveFeedbackProjection.completedSummaryLine(for: message)
         let isSummaryWarning = BotLiveFeedbackProjection.completedSummaryIsWarning(for: message)

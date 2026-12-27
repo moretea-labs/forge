@@ -19,6 +19,9 @@ struct BotInspectorPanel: View {
   @State private var expandedDiffPaths: Set<String> = []
   @State private var pendingRevertTarget: AgentGitDiff?
   @State private var revertingPath: String?
+  @State private var showRevertAllAlert = false
+  @State private var revertingAll = false
+  @State private var expandedEventOutputIds: Set<String> = []
 
   init(
     model: NativeWorkspace,
@@ -134,6 +137,26 @@ struct BotInspectorPanel: View {
     } message: { target in
       Text(L10n.t("botInspector.revertConfirmMessage", target.nameOnly.joined(separator: ", ")))
     }
+    .alert(
+      L10n.t("botInspector.revertAllConfirmTitle"),
+      isPresented: $showRevertAllAlert
+    ) {
+      Button(L10n.t("botInspector.revertCancel"), role: .cancel) {}
+      Button(L10n.t("botInspector.revertAllButton"), role: .destructive) {
+        revertingAll = true
+        Task {
+          _ = await model.revertAllTrackedAgentChanges()
+          revertingAll = false
+        }
+      }
+    } message: {
+      Text(
+        L10n.t(
+          "botInspector.revertAllConfirmMessage",
+          "\(model.agentChanges?.nameOnly.count ?? 0)"
+        )
+      )
+    }
   }
 
   @ViewBuilder
@@ -221,6 +244,42 @@ struct BotInspectorPanel: View {
                 .foregroundStyle(theme.ink.tertiary.color)
             }
           }
+        }
+        if let rawOutput = ev.output?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawOutput.isEmpty
+        {
+          let outputExpanded = expandedEventOutputIds.contains(ev.id)
+          VStack(alignment: .leading, spacing: 4) {
+            Button(
+              outputExpanded
+                ? L10n.t("botInspector.processHideLogs")
+                : L10n.t("botInspector.processViewLogs")
+            ) {
+              if outputExpanded {
+                expandedEventOutputIds.remove(ev.id)
+              } else {
+                expandedEventOutputIds.insert(ev.id)
+              }
+            }
+            .buttonStyle(.forgeGhost)
+            if outputExpanded {
+              ForgeScrollView {
+                Text(rawOutput)
+                  .font(.system(size: 10, design: .monospaced))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .textSelection(.enabled)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .frame(maxHeight: 140)
+              .padding(8)
+              .background(
+                theme.surfaces.canvasRecessed.color,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+              )
+            }
+          }
+          .padding(.leading, 14)
+          .padding(.top, 2)
         }
         if let processId = ev.runtimeProcessId {
           BotInspectorProcessControlRow(

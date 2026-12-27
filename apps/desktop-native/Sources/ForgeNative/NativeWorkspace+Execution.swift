@@ -152,6 +152,9 @@ extension NativeWorkspace {
     let imageURLs = usingPromptOverride ? [] : pendingImageURLs
     let contextPaths = usingPromptOverride ? [] : pendingContextPaths
     let turnId = UUID().uuidString
+    var turnCheckpoint = capturePreTurnCheckpoint(
+      turnId: turnId, repoId: item.repoId, checkoutId: item.checkoutId
+    )
     let previousThread = threads[indexAfterLoad]
     guard previousThread.pendingClientTurn == nil else {
       error = L10n.t("workspace.execution.originalUnconfirmed")
@@ -329,7 +332,15 @@ extension NativeWorkspace {
           clientModeUsed: recordedClientMode,
           routingModeUsed: recordedRoutingMode,
           failoverFromProvider: turnResult.failoverFromProvider,
-          failoverNote: turnResult.failoverNote
+          failoverNote: turnResult.failoverNote,
+          checkpoint: {
+            turnCheckpoint.touchedPaths = TurnCheckpointSnapshot.computeTouchedPaths(
+              preTurn: turnCheckpoint.preTurnChangedPaths,
+              postTurn: [],
+              activityEvents: activityEvents
+            )
+            return turnCheckpoint
+          }()
         ))
       threads[current].pendingClientTurn = nil
       threads[current].updatedAt = Date()
@@ -345,7 +356,12 @@ extension NativeWorkspace {
       if shouldRefreshDiff || hasResolvedRequirement {
         Task { @MainActor [weak self] in
           guard let self else { return }
-          async let diffTask: Void = { if shouldRefreshDiff { await self.refreshAgentChanges() } }()
+          async let diffTask: Void = {
+            if shouldRefreshDiff {
+              await self.refreshAgentChanges()
+              await self.enrichTurnCheckpointAfterDiffRefresh(threadId: id, turnId: turnId)
+            }
+          }()
           async let activityTask: Void = {
             if hasResolvedRequirement { await self.loadGlobalActivity() }
           }()
@@ -375,7 +391,15 @@ extension NativeWorkspace {
         incomplete: true,
         requirementId: threads.first(where: { $0.id == id })?.requirementId,
         clientTurnId: turnId,
-        effectOutcomeUnknown: failure.effectReviewRequired || !activityEvents.isEmpty ? true : nil
+        effectOutcomeUnknown: failure.effectReviewRequired || !activityEvents.isEmpty ? true : nil,
+        checkpoint: !activityEvents.isEmpty ? {
+          turnCheckpoint.touchedPaths = TurnCheckpointSnapshot.computeTouchedPaths(
+            preTurn: turnCheckpoint.preTurnChangedPaths,
+            postTurn: [],
+            activityEvents: activityEvents
+          )
+          return turnCheckpoint
+        }() : nil
       )
       let requiresReview = Self.failedTurnNeedsReview(
         incompleteReply, effectReviewRequired: failure.effectReviewRequired

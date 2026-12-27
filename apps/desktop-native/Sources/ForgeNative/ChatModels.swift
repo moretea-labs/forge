@@ -22,6 +22,7 @@ struct ChatMessage: Codable, Identifiable {
   var routingModeUsed: String? = nil
   var failoverFromProvider: String? = nil
   var failoverNote: String? = nil
+  var checkpoint: TurnCheckpointSnapshot? = nil
   var createdAt = Date()
 }
 
