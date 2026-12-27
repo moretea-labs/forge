@@ -317,10 +317,19 @@ struct BotTurnCheckpointTerminalCard: View {
       if checkpoint.repoId == model.repoId, checkpoint.checkoutId == model.checkoutId {
         await model.refreshAgentChanges(staged: false)
       }
+      let store = ForgeBrowserStore.shared
+      let currentTabURL: String? = {
+        if let savedTabId = checkpoint.browserTabId,
+           let matched = store.tabs.first(where: { $0.id == savedTabId })
+        {
+          return matched.url
+        }
+        return store.activeTab?.url
+      }()
       let plan = TurnCheckpointSnapshot.rewindPlan(
         for: checkpoint,
         currentDiff: model.gitContextStore.agentChanges,
-        currentBrowserURL: ForgeBrowserStore.shared.activeTab?.url
+        currentBrowserURL: currentTabURL
       )
       rewindPlan = plan
       revertCode = plan.hasCodeToRevert

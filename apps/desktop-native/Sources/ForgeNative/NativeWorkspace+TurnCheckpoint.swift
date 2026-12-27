@@ -108,10 +108,19 @@ extension NativeWorkspace {
 
     if revertCode, let checkpoint {
       await refreshAgentChanges(staged: false)
+      let store = ForgeBrowserStore.shared
+      let currentTabURL: String? = {
+        if let savedTabId = checkpoint.browserTabId,
+           let matched = store.tabs.first(where: { $0.id == savedTabId })
+        {
+          return matched.url
+        }
+        return store.activeTab?.url
+      }()
       let plan = TurnCheckpointSnapshot.rewindPlan(
         for: checkpoint,
         currentDiff: gitContextStore.agentChanges,
-        currentBrowserURL: ForgeBrowserStore.shared.activeTab?.url
+        currentBrowserURL: currentTabURL
       )
       for path in plan.restorableCodePaths {
         if let reviewed = await reviewAgentChanges(paths: [path], staged: false),
@@ -147,7 +156,10 @@ extension NativeWorkspace {
     }
 
     var conversationRewound = false
-    if rewindConversation,
+    if TurnCheckpointSnapshot.shouldRewindConversation(
+         requested: rewindConversation,
+         failedCodePaths: failedPaths
+       ),
        let freshThreadIdx = threads.firstIndex(where: { $0.id == threadId }),
        let freshMsgIdx = threads[freshThreadIdx].messages.firstIndex(where: { $0.id == messageId })
     {
@@ -178,7 +190,11 @@ extension NativeWorkspace {
       dirtyThreadIds.insert(threadId)
       _ = await persistDurable()
       conversationRewound = true
-    } else if !failedPaths.isEmpty || !revertedPaths.isEmpty || browserRestored,
+    } else if TurnCheckpointSnapshot.shouldMarkRewound(
+                revertedCodePaths: revertedPaths,
+                failedCodePaths: failedPaths,
+                browserRestored: browserRestored
+              ),
               let freshThreadIdx = threads.firstIndex(where: { $0.id == threadId }),
               let freshMsgIdx = threads[freshThreadIdx].messages.firstIndex(where: { $0.id == messageId })
     {
@@ -199,6 +215,7 @@ extension NativeWorkspace {
   /// Safely reverts all currently tracked uncommitted files in the bound checkout
   /// via per-file CAS-verified `reviewAgentChanges` + `restoreAgentChanges`.
   func revertAllTrackedAgentChanges() async -> (reverted: Int, failed: Int) {
+    guard !isActiveThreadBusy else { return (0, 0) }
     guard let diff = gitContextStore.agentChanges,
           !diff.staged,
           !diff.truncated,

@@ -188,4 +188,48 @@ final class TurnCheckpointTests: XCTestCase {
     )
     XCTAssertTrue(BotTurnCheckpointTerminalCard.shouldDisplay(for: withOutput))
   }
+
+  func testRewindFailureGuardsPreserveConversationAndAvoidStaleRewoundTimestamp() {
+    XCTAssertTrue(TurnCheckpointSnapshot.shouldRewindConversation(requested: true, failedCodePaths: []))
+    XCTAssertFalse(TurnCheckpointSnapshot.shouldRewindConversation(requested: false, failedCodePaths: []))
+    XCTAssertFalse(
+      TurnCheckpointSnapshot.shouldRewindConversation(requested: true, failedCodePaths: ["A.swift"])
+    )
+
+    XCTAssertFalse(
+      TurnCheckpointSnapshot.shouldMarkRewound(
+        revertedCodePaths: [],
+        failedCodePaths: ["A.swift"],
+        browserRestored: false
+      )
+    )
+    XCTAssertFalse(
+      TurnCheckpointSnapshot.shouldMarkRewound(
+        revertedCodePaths: ["A.swift"],
+        failedCodePaths: ["B.swift"],
+        browserRestored: false
+      )
+    )
+    XCTAssertFalse(
+      TurnCheckpointSnapshot.shouldMarkRewound(
+        revertedCodePaths: [],
+        failedCodePaths: [],
+        browserRestored: false
+      )
+    )
+    XCTAssertTrue(
+      TurnCheckpointSnapshot.shouldMarkRewound(
+        revertedCodePaths: ["A.swift"],
+        failedCodePaths: [],
+        browserRestored: false
+      )
+    )
+    XCTAssertTrue(
+      TurnCheckpointSnapshot.shouldMarkRewound(
+        revertedCodePaths: [],
+        failedCodePaths: [],
+        browserRestored: true
+      )
+    )
+  }
 }

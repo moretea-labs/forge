@@ -206,4 +206,19 @@ struct TurnCheckpointSnapshot: Codable, Equatable {
       canRewindConversation: canRewindConversation
     )
   }
+
+  /// Preserves conversation history and the checkpoint card when any requested code revert fails,
+  /// so the user retains visibility and can retry restoring the failed files.
+  static func shouldRewindConversation(requested: Bool, failedCodePaths: [String]) -> Bool {
+    requested && failedCodePaths.isEmpty
+  }
+
+  /// Marks a checkpoint as rewound only when at least one revert/restore action succeeded with no failures.
+  static func shouldMarkRewound(
+    revertedCodePaths: [String],
+    failedCodePaths: [String],
+    browserRestored: Bool
+  ) -> Bool {
+    failedCodePaths.isEmpty && (!revertedCodePaths.isEmpty || browserRestored)
+  }
 }
