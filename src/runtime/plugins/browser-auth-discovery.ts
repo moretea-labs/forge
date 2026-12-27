@@ -230,14 +230,19 @@ export function buildBrowserAuthHints(input: {
       : 'An active Forge local vault grant is ready and the local vault is unlocked. Call autofill_forge_vault_password with the exact origin, credential_ref, and password selector (plus frame_url/frame_name if inside an iframe).';
   } else if (hasVaultGrant && vaultStatus.unlocked && input.browserProvider === 'macos-apple-events') {
     recommendedAction = 'unlock_local_vault_or_use_saved_password';
-    guidance =
-      'An active Forge local vault grant exists and the local vault is unlocked, but autofill_forge_vault_password is not supported on macos-apple-events. Use autofill_saved_password or switch to a Playwright-backed browser session for direct vault autofill.';
+    guidance = hasSavedPasswordGrant
+      ? 'An active Forge local vault grant exists and the local vault is unlocked, but autofill_forge_vault_password is not supported on macos-apple-events. An active browser_password_manager grant is ready for autofill_saved_password, or switch to a Playwright-backed browser session for direct vault autofill.'
+      : 'An active Forge local vault grant exists and the local vault is unlocked, but autofill_forge_vault_password is not supported on macos-apple-events. Use autofill_saved_password or switch to a Playwright-backed browser session for direct vault autofill.';
   } else if (hasVaultGrant) {
     recommendedAction = 'unlock_local_vault_or_use_saved_password';
-    handoffRecommended = isClientWebView && detectedAuthPage;
+    handoffRecommended = isClientWebView && detectedAuthPage && !hasSavedPasswordGrant;
     guidance = isClientWebView
-      ? 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac, or call request_human_handoff to complete login in the native drawer and resume.'
-      : 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac or fall back to autofill_saved_password.';
+      ? hasSavedPasswordGrant
+        ? 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. An active browser_password_manager grant is ready: call autofill_saved_password (routes via Playwright fallback), or unlock the local vault on this Mac.'
+        : 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac, or call request_human_handoff to complete login in the native drawer and resume.'
+      : hasSavedPasswordGrant
+        ? 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. An active browser_password_manager grant is ready: call autofill_saved_password, or unlock the local vault on this Mac.'
+        : 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac or fall back to autofill_saved_password.';
   } else if (hasSavedPasswordGrant) {
     recommendedAction = 'autofill_saved_password';
     guidance = isClientWebView

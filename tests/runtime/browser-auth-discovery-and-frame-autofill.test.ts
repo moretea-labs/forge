@@ -282,6 +282,26 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(unlocked?.requiresHumanSubmitConfirmation).toBe(true);
     expect(unlocked?.guidance).toContain('Playwright fallback');
     detach();
+
+    // Locked vault + active browser_password_manager grant on forge-client-webview -> no false handoff recommendation
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred_cwv_saved',
+      endpoint: origin,
+      provider: 'browser_password_manager',
+      account: 'dev@example.test',
+      confirmAuthorization: true,
+    });
+    const lockedWithSaved = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'forge-client-webview',
+    });
+    expect(lockedWithSaved?.recommendedAction).toBe('unlock_local_vault_or_use_saved_password');
+    expect(lockedWithSaved?.handoffRecommended).toBe(false);
+    expect(lockedWithSaved?.guidance).toContain('autofill_saved_password');
+    expect(lockedWithSaved?.guidance).toContain('browser_password_manager');
+    expect(lockedWithSaved?.guidance).toContain('Playwright fallback');
   });
 });
 
