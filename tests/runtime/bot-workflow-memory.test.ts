@@ -162,4 +162,47 @@ describe('bot workflow memory reuse', () => {
     expect(recalled[0]!.memory.repoId).toBe('repo_target');
     expect(recalled[0]!.score).toBeGreaterThan(recalled[1]!.score);
   });
+
+  test('handles repo-less bot sessions without throwing on recall or clean completion capture', () => {
+    const home = makeTempHome();
+    upsertBotProfile(home, {
+      botId: 'assistant-general',
+      name: 'General Assistant',
+      workflowId: 'wf-general-ops',
+    });
+
+    const first = openBotSession(home, {
+      botId: 'assistant-general',
+      requirementId: 'REQ-GENERAL-1',
+      newRun: true,
+    });
+    expect(first.run.repoId).toBeUndefined();
+    expect(first.recalledWorkflowMemories).toEqual([]);
+
+    const firstDirective = evaluateBotSessionDirective(home, first.run.runId);
+    expect(firstDirective.recalledWorkflowMemories).toEqual([]);
+
+    const done = completeBotSessionRun(home, {
+      runId: first.run.runId,
+      outcome: 'clean',
+      summary: 'Completed repo-less workflow cleanly.',
+    });
+    expect(done.completed).toBe(true);
+    expect(done.recordedWorkflowMemory).toBeDefined();
+    expect(done.recordedWorkflowMemory?.repoId).toBeUndefined();
+    expect(done.recordedWorkflowMemory?.workflowId).toBe('wf-general-ops');
+    expect(done.recordedWorkflowMemory?.successCount).toBe(1);
+
+    const second = openBotSession(home, {
+      botId: 'assistant-general',
+      requirementId: 'REQ-GENERAL-2',
+      newRun: true,
+    });
+    expect(second.recalledWorkflowMemories.length).toBe(1);
+    expect(second.recalledWorkflowMemories[0]!.memory.memoryId).toBe(done.recordedWorkflowMemory?.memoryId);
+    expect(second.recalledWorkflowMemories[0]!.replayAction.arguments.repo_id).toBeUndefined();
+
+    const secondDirective = evaluateBotSessionDirective(home, second.run.runId);
+    expect(secondDirective.recalledWorkflowMemories.length).toBe(1);
+  });
 });

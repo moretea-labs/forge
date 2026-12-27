@@ -571,8 +571,8 @@ export function setBotGovernance(
 
 const ENFORCEMENT_MODES = new Set<BotEnforcementMode>(['off', 'advisory', 'strict']);
 
-export function getBotRepoPolicy(controllerHome: string, repoId: string): BotRepoPolicy | null {
-  const cleanRepoId = repoId.trim();
+export function getBotRepoPolicy(controllerHome: string, repoId?: string | null): BotRepoPolicy | null {
+  const cleanRepoId = typeof repoId === 'string' ? repoId.trim() : '';
   if (!cleanRepoId) return null;
   const store = readProfilesStore(controllerHome);
   const policy = store.repoPolicies?.[cleanRepoId];

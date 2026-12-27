@@ -360,7 +360,7 @@ export function recallWorkflowMemoriesForRun(
     repoId: run.repoId,
     workflowId: run.workflowId ?? bot.workflowId,
     requirementId: run.activeRequirementId,
-    focusScopes: getBotRepoPolicy(controllerHome, run.repoId)?.focusScopes,
+    focusScopes: run.repoId ? getBotRepoPolicy(controllerHome, run.repoId)?.focusScopes : undefined,
   });
 }
 
@@ -373,7 +373,7 @@ export function captureWorkflowMemoryOnCleanCompletion(
 ): BotWorkflowMemoryRecord | undefined {
   if (!bot) return undefined;
   try {
-    const repoPolicy = getBotRepoPolicy(controllerHome, run.repoId);
+    const repoPolicy = run.repoId ? getBotRepoPolicy(controllerHome, run.repoId) : undefined;
     return recordSuccessfulWorkflowMemory(controllerHome, {
       bot,
       run,
