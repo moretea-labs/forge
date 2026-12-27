@@ -93,6 +93,40 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
         encoding: .utf8))
     XCTAssertTrue(inspectorSource.contains("botInspectorAttachments.expired"))
     XCTAssertTrue(inspectorSource.contains("NSSavePanel"))
+    XCTAssertTrue(inspectorSource.contains("copyAttachmentSafely"))
+    XCTAssertFalse(inspectorSource.contains("try? FileManager.default.copyItem"))
+  }
+
+  func testCopyAttachmentSafelyHandlesNewOverwriteSameFileAndMissingSource() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("forge-att-save-\(UUID().uuidString)")
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+
+    let src = dir.appendingPathComponent("source.txt")
+    let dest = dir.appendingPathComponent("dest.txt")
+    try Data("v1".utf8).write(to: src)
+
+    try BotInspectorPanel.copyAttachmentSafely(from: src, to: dest, fileManager: fm)
+    XCTAssertEqual(try Data(contentsOf: dest), Data("v1".utf8))
+
+    try Data("v2".utf8).write(to: src)
+    try BotInspectorPanel.copyAttachmentSafely(from: src, to: dest, fileManager: fm)
+    XCTAssertEqual(try Data(contentsOf: dest), Data("v2".utf8))
+
+    try BotInspectorPanel.copyAttachmentSafely(from: src, to: src, fileManager: fm)
+    XCTAssertEqual(try Data(contentsOf: src), Data("v2".utf8))
+
+    let missing = dir.appendingPathComponent("missing.txt")
+    XCTAssertThrowsError(
+      try BotInspectorPanel.copyAttachmentSafely(from: missing, to: dest, fileManager: fm)
+    )
+    XCTAssertEqual(try Data(contentsOf: dest), Data("v2".utf8))
+
+    let leftovers = try fm.contentsOfDirectory(atPath: dir.path).filter {
+      $0.hasPrefix(".forge-save-")
+    }
+    XCTAssertTrue(leftovers.isEmpty)
   }
 
   func testActivityDetailSurfacesAutopilotObservabilityFields() throws {

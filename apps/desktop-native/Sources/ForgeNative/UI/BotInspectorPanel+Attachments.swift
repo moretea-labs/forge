@@ -134,7 +134,15 @@ extension BotInspectorPanel {
                     let panel = NSSavePanel()
                     panel.nameFieldStringValue = src.lastPathComponent
                     if panel.runModal() == .OK, let dest = panel.url {
-                      try? FileManager.default.copyItem(at: src, to: dest)
+                      do {
+                        try Self.copyAttachmentSafely(from: src, to: dest)
+                      } catch {
+                        model.error = L10n.t(
+                          "botInspectorAttachments.saveFailed",
+                          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription)
+                            .message
+                        )
+                      }
                     }
                   }
                   .buttonStyle(.forgeGhost)
@@ -158,6 +166,32 @@ extension BotInspectorPanel {
         return existing
       }.value
       if !Task.isCancelled { existingSentPaths.wrappedValue = checked }
+    }
+  }
+
+  static func copyAttachmentSafely(
+    from src: URL,
+    to dest: URL,
+    fileManager: FileManager = .default
+  ) throws {
+    let standardizedSrc = src.standardizedFileURL.resolvingSymlinksInPath()
+    let standardizedDest = dest.standardizedFileURL.resolvingSymlinksInPath()
+    if standardizedSrc == standardizedDest {
+      return
+    }
+    let parentDir = dest.deletingLastPathComponent()
+    let tempURL = parentDir.appendingPathComponent(
+      ".forge-save-\(UUID().uuidString)-\(dest.lastPathComponent)")
+    defer {
+      if fileManager.fileExists(atPath: tempURL.path) {
+        try? fileManager.removeItem(at: tempURL)
+      }
+    }
+    try fileManager.copyItem(at: src, to: tempURL)
+    if fileManager.fileExists(atPath: dest.path) {
+      _ = try fileManager.replaceItemAt(dest, withItemAt: tempURL)
+    } else {
+      try fileManager.moveItem(at: tempURL, to: dest)
     }
   }
 }

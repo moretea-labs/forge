@@ -1159,6 +1159,7 @@
 "botInspectorAttachments.addImage" = "添加图片";
 "botInspectorAttachments.addFile" = "添加文件";
 "botInspectorAttachments.remove" = "移除";
+"botInspectorAttachments.saveFailed" = "保存文件失败：%@";
 "botInspector.previousRunLog" = "上一轮执行记录";
 "botInspector.globalActivity" = "全局活动";
 "botInspector.linkedWorkItems" = "关联推进项";

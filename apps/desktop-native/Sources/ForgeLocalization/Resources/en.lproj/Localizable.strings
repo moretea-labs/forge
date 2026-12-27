@@ -1159,6 +1159,7 @@
 "botInspectorAttachments.addImage" = "Add Image";
 "botInspectorAttachments.addFile" = "Add File";
 "botInspectorAttachments.remove" = "Remove";
+"botInspectorAttachments.saveFailed" = "Failed to save file: %@";
 "botInspector.previousRunLog" = "Previous Run";
 "botInspector.globalActivity" = "Global Activity";
 "botInspector.linkedWorkItems" = "Linked Work Items";
