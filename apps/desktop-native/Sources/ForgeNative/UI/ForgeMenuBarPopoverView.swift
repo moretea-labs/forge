@@ -9,6 +9,11 @@ struct ForgeMenuBarPopoverView: View {
   @ObservedObject private var globalActivityStore: GlobalActivityStore
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @State private var scopeRevision: UInt64 = 0
+  @State private var showAllActiveTasks = false
+  @State private var showAllPendingDecisions = false
+
+  private static let collapsedActiveTaskLimit = 6
+  private static let collapsedPendingDecisionLimit = 4
   @Environment(\.forgeTheme) private var theme
   @Environment(\.forgeLocaleId) private var localeId
   let onOpenMainWindow: (DetaillessDestination, String?) -> Void
@@ -140,7 +145,11 @@ struct ForgeMenuBarPopoverView: View {
               .font(.system(size: 10.5, weight: .semibold))
               .foregroundStyle(theme.ink.tertiary.color)
 
-            ForEach(activeTasks.prefix(6)) { item in
+            let visibleActiveTasks =
+              showAllActiveTasks
+              ? activeTasks
+              : Array(activeTasks.prefix(Self.collapsedActiveTaskLimit))
+            ForEach(visibleActiveTasks) { item in
               Button {
                 if item.status == .waitingDecision {
                   Task {
@@ -173,6 +182,14 @@ struct ForgeMenuBarPopoverView: View {
               }
               .buttonStyle(.plain)
             }
+            if activeTasks.count > Self.collapsedActiveTaskLimit {
+              expandToggleButton(
+                isExpanded: showAllActiveTasks,
+                totalCount: activeTasks.count
+              ) {
+                showAllActiveTasks.toggle()
+              }
+            }
           }
 
           if !pendingDecisions.isEmpty {
@@ -181,7 +198,11 @@ struct ForgeMenuBarPopoverView: View {
               .foregroundStyle(theme.ink.tertiary.color)
               .padding(.top, 2)
 
-            ForEach(pendingDecisions.prefix(4)) { item in
+            let visiblePendingDecisions =
+              showAllPendingDecisions
+              ? pendingDecisions
+              : Array(pendingDecisions.prefix(Self.collapsedPendingDecisionLimit))
+            ForEach(visiblePendingDecisions) { item in
               Button {
                 workspace.openRequestInOwningBot(item.primaryRequest)
                 onOpenMainWindow(.bot, nil)
@@ -199,6 +220,14 @@ struct ForgeMenuBarPopoverView: View {
                 .forgeHoverFill(cornerRadius: 7)
               }
               .buttonStyle(.plain)
+            }
+            if pendingDecisions.count > Self.collapsedPendingDecisionLimit {
+              expandToggleButton(
+                isExpanded: showAllPendingDecisions,
+                totalCount: pendingDecisions.count
+              ) {
+                showAllPendingDecisions.toggle()
+              }
             }
           }
 
@@ -225,5 +254,30 @@ struct ForgeMenuBarPopoverView: View {
     ) { _ in
       scopeRevision &+= 1
     }
+  }
+
+  private func expandToggleButton(
+    isExpanded: Bool,
+    totalCount: Int,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Text(
+          isExpanded
+            ? L10n.t("botInspectorCapabilities.showLess")
+            : L10n.t("botInspectorCapabilities.showAll", "\(totalCount)")
+        )
+        .font(.system(size: 11, weight: .medium))
+        ForgeIcon(systemName: isExpanded ? "chevron.up" : "chevron.down", size: 9.5)
+        Spacer(minLength: 4)
+      }
+      .foregroundStyle(theme.semantic.accent.color)
+      .padding(.horizontal, 8)
+      .padding(.vertical, 4)
+      .forgeHoverFill(cornerRadius: 6)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 }
