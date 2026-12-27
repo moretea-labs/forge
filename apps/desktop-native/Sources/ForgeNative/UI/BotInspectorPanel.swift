@@ -22,6 +22,7 @@ struct BotInspectorPanel: View {
   @State private var showRevertAllAlert = false
   @State private var revertingAll = false
   @State private var expandedEventOutputIds: Set<String> = []
+  @State private var showAllKnowledgeItems = false
 
   init(
     model: NativeWorkspace,
@@ -711,9 +712,11 @@ struct BotInspectorPanel: View {
       }
     } else {
       ForgeSectionHeader(L10n.t("botInspector.projectMemory"), count: items.count)
+      let visibleItems =
+        showAllKnowledgeItems ? items : Array(items.prefix(12))
       ForgeListContainer {
-        ForEach(Array(items.prefix(12).enumerated()), id: \.element.id) { idx, item in
-          ForgeListRow(showDivider: idx < min(items.count, 12) - 1, verticalPadding: 7) {
+        ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, item in
+          ForgeListRow(showDivider: idx < visibleItems.count - 1, verticalPadding: 7) {
             VStack(alignment: .leading, spacing: 4) {
               Text(item.canonicalText)
                 .font(.system(size: 11.5))
@@ -727,6 +730,27 @@ struct BotInspectorPanel: View {
           }
         }
       }
+      if items.count > 12 {
+        HStack {
+          Button {
+            showAllKnowledgeItems.toggle()
+          } label: {
+            HStack(spacing: 4) {
+              Text(
+                showAllKnowledgeItems
+                  ? L10n.t("botInspectorCapabilities.showLess")
+                  : L10n.t("botInspectorCapabilities.showAll", "\(items.count)")
+              )
+              .font(.system(size: 11, weight: .medium))
+              ForgeIcon(systemName: showAllKnowledgeItems ? "chevron.up" : "chevron.down", size: 9.5)
+            }
+            .foregroundStyle(theme.semantic.accent.color)
+          }
+          .buttonStyle(.plain)
+          Spacer()
+        }
+        .padding(.top, -4)
+      }
     }
   }
 
@@ -739,6 +763,7 @@ struct BotInspectorPanel: View {
     case .changes:
       Task { await model.refreshAgentChanges() }
     case .knowledge:
+      showAllKnowledgeItems = false
       Task { await model.searchKnowledge(requireKnowledgePage: false, forceCurrentProject: true) }
     case .capabilities:
       Task {
