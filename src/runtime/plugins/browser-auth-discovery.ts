@@ -100,6 +100,14 @@ const EXACT_HOST_ONLY_CLOUD_SUFFIXES = [
   'azurecontainer.io',
   'blob.core.windows.net',
   'storage.googleapis.com',
+  'trycloudflare.com',
+  'ngrok-free.app',
+  'ngrok.io',
+  'ngrok.app',
+  'hf.space',
+  'googleusercontent.com',
+  'aliyuncs.com',
+  'myhuaweicloud.com',
 ];
 
 function isExactHostOnlyCloudDomain(host: string): boolean {

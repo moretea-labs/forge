@@ -105,6 +105,15 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(isSameSiteHttpsAuthRedirect('https://acct-a.blob.core.windows.net/app', 'https://acct-b.blob.core.windows.net/login')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://tenant-a.azurestaticapps.net/app', 'https://tenant-b.azurestaticapps.net/login')).toBe(false);
     expect(isSameSiteHttpsAuthRedirect('https://app-a.ondigitalocean.app/home', 'https://evil.ondigitalocean.app/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://good.trycloudflare.com/app', 'https://evil.trycloudflare.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://good.trycloudflare.com/app', 'https://good.trycloudflare.com/login')).toBe(true);
+    expect(isSameSiteHttpsAuthRedirect('https://good.ngrok-free.app/app', 'https://evil.ngrok-free.app/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://good.ngrok.io/app', 'https://evil.ngrok.io/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://good.ngrok.app/app', 'https://evil.ngrok.app/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://org-space-a.hf.space/app', 'https://org-space-b.hf.space/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://app-a.googleusercontent.com/app', 'https://evil.googleusercontent.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://bucket-a.oss-cn-hangzhou.aliyuncs.com/app', 'https://bucket-b.oss-cn-hangzhou.aliyuncs.com/login')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect('https://bucket-a.obs.cn-north-4.myhuaweicloud.com/app', 'https://bucket-b.obs.cn-north-4.myhuaweicloud.com/login')).toBe(false);
 
     // Legitimate same-site redirects under multi-label public suffixes remain allowed
     expect(isSameSiteHttpsAuthRedirect('https://developer.example.co.uk/contact/', 'https://idmsa.example.co.uk/signin')).toBe(true);
