@@ -110,10 +110,13 @@ struct BrowserSplitDrawerView: View {
                 handoffReason: active.handoffReason,
                 highlight: active.lastActionHighlight,
                 onTakeOver: {
+                  errorNotice = nil
+                  infoNotice = nil
                   _ = try? store.setControlState(tabId: active.id, state: .idle)
                 },
                 onHandBack: {
                   errorNotice = nil
+                  infoNotice = nil
                   do {
                     _ = try store.resolveHandoff(tabId: active.id)
                     let label = active.title.isEmpty ? active.url : active.title
@@ -323,6 +326,8 @@ struct BrowserSplitDrawerView: View {
         .background(theme.surfaces.controlSecondary.color, in: Capsule())
       } else {
         Button(L10n.t("browser.splitDrawer.takeOver")) {
+          errorNotice = nil
+          infoNotice = nil
           _ = try? store.setControlState(tabId: tab.id, state: .idle)
         }
         .buttonStyle(.plain)
