@@ -108,6 +108,7 @@ export function evolveBotProfile(
   return mutateProfilesStore(controllerHome, (store) => {
     const existing = store.profiles[botId];
     if (!existing) throw new Error(`BOT_PROFILE_NOT_FOUND: ${botId}`);
+    if (existing.lifecycle === 'archived') throw new Error(`BOT_PROFILE_ARCHIVED: ${botId}`);
     if (existing.evolution.locked) throw new Error(`BOT_EVOLUTION_LOCKED: ${botId}`);
     if (input.expectedRevision !== undefined && existing.revision !== input.expectedRevision) {
       throw new Error(`BOT_REVISION_CONFLICT: expected ${input.expectedRevision}, actual ${existing.revision}`);
@@ -157,6 +158,7 @@ export function rollbackBotProfile(
   return mutateProfilesStore(controllerHome, (store) => {
     const existing = store.profiles[botId];
     if (!existing) throw new Error(`BOT_PROFILE_NOT_FOUND: ${botId}`);
+    if (existing.lifecycle === 'archived') throw new Error(`BOT_PROFILE_ARCHIVED: ${botId}`);
     const nowIso = (input.now ?? new Date()).toISOString();
     const rolled = applyRollbackInStore(existing, {
       botId,
@@ -207,6 +209,7 @@ export function recordBotOutcomeTelemetry(
     if (
       rollbackThreshold > 0 &&
       existing.tier === 'specialist' &&
+      existing.lifecycle !== 'archived' &&
       !existing.evolution.locked &&
       failuresSinceEvolution >= rollbackThreshold &&
       existing.evolution.snapshots.length > 0
@@ -249,7 +252,9 @@ export function gcBotSpecialists(
       }
 
       const lastRef = bot.evolution.lastUsedAt ?? bot.updatedAt ?? bot.createdAt;
-      const idleMs = Math.max(0, now.getTime() - Date.parse(lastRef));
+      const lastRefMs = Date.parse(lastRef);
+      if (!Number.isFinite(lastRefMs)) continue;
+      const idleMs = Math.max(0, now.getTime() - lastRefMs);
 
       if (bot.lifecycle === 'ephemeral') {
         const ttlMs = (bot.ttlHours ?? 24) * 60 * 60 * 1000;

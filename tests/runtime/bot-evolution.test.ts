@@ -223,6 +223,30 @@ describe('evolveBotProfile', () => {
     expect(latest.bot.evolution.snapshots.map((s) => s.revision)).toEqual([2, 3]);
     expect(latest.bot.evolution.snapshots.map((s) => s.systemInstructions)).toEqual(['r2', 'r3']);
   });
+
+  it('rejects evolving an archived bot profile without mutating it', () => {
+    upsertBotProfile(home, {
+      botId: 'archived-evolve-bot',
+      name: 'Archived Evolve',
+      tier: 'assistant',
+      lifecycle: 'archived',
+      systemInstructions: 'frozen-v1',
+    }, new Date(baseIso));
+
+    expect(() =>
+      evolveBotProfile(home, {
+        botId: 'archived-evolve-bot',
+        summary: 'should fail',
+        systemInstructions: 'mutated-v2',
+      }),
+    ).toThrow('BOT_PROFILE_ARCHIVED: archived-evolve-bot');
+
+    const profile = getBotProfile(home, 'archived-evolve-bot');
+    expect(profile?.lifecycle).toBe('archived');
+    expect(profile?.revision).toBe(1);
+    expect(profile?.systemInstructions).toBe('frozen-v1');
+    expect(profile?.evolution.snapshots).toEqual([]);
+  });
 });
 
 describe('rollbackBotProfile', () => {
@@ -281,6 +305,29 @@ describe('rollbackBotProfile', () => {
     expect(rolled.bot.evolution.snapshots).toEqual([]);
     expect(rolled.bot.evolution.consecutiveFailures).toBe(0);
     expect(rolled.bot.evolution.failuresSinceEvolution).toBe(0);
+  });
+
+  it('rejects rolling back an archived bot profile without mutating it', () => {
+    ensureAssistant('lead');
+    upsertBotProfile(home, {
+      botId: 'archived-rb-bot',
+      name: 'Archived Rollback',
+      tier: 'specialist',
+      parentBotId: 'lead',
+      lifecycle: 'reusable',
+      systemInstructions: 'v1',
+    }, new Date(baseIso));
+    evolveBotProfile(home, { botId: 'archived-rb-bot', summary: 'v2', systemInstructions: 'v2' });
+    setBotGovernance(home, { botId: 'archived-rb-bot', lifecycle: 'archived' });
+
+    expect(() => rollbackBotProfile(home, { botId: 'archived-rb-bot' })).toThrow(
+      'BOT_PROFILE_ARCHIVED: archived-rb-bot',
+    );
+
+    const profile = getBotProfile(home, 'archived-rb-bot');
+    expect(profile?.lifecycle).toBe('archived');
+    expect(profile?.systemInstructions).toBe('v2');
+    expect(profile?.evolution.snapshots).toHaveLength(1);
   });
 });
 
@@ -361,6 +408,31 @@ describe('recordBotOutcomeTelemetry', () => {
     const lockedRes = recordBotOutcomeTelemetry(home, { botId: 'locked-spec', outcome: 'failed' });
     expect(lockedRes.autoRolledBackFromRevision).toBeNull();
     expect(lockedRes.bot.systemInstructions).toBe('v2');
+  });
+
+  it('records failure telemetry on archived specialists without triggering auto-rollback', () => {
+    ensureAssistant('lead');
+    upsertBotProfile(home, {
+      botId: 'archived-spec',
+      name: 'Archived Spec',
+      tier: 'specialist',
+      parentBotId: 'lead',
+      lifecycle: 'reusable',
+      systemInstructions: 'v1',
+      evolutionPolicy: { autoRollbackAfterFailures: 2 },
+    }, new Date(baseIso));
+    evolveBotProfile(home, { botId: 'archived-spec', summary: 'v2', systemInstructions: 'v2' });
+    setBotGovernance(home, { botId: 'archived-spec', lifecycle: 'archived' });
+
+    recordBotOutcomeTelemetry(home, { botId: 'archived-spec', outcome: 'failed' });
+    const archivedRes = recordBotOutcomeTelemetry(home, { botId: 'archived-spec', outcome: 'failed' });
+    expect(archivedRes.autoRolledBackFromRevision).toBeNull();
+    expect(archivedRes.bot.lifecycle).toBe('archived');
+    expect(archivedRes.bot.systemInstructions).toBe('v2');
+    expect(archivedRes.bot.evolution.uses).toBe(2);
+    expect(archivedRes.bot.evolution.failures).toBe(2);
+    expect(archivedRes.bot.evolution.failuresSinceEvolution).toBe(2);
+    expect(archivedRes.bot.evolution.snapshots).toHaveLength(1);
   });
 });
 
