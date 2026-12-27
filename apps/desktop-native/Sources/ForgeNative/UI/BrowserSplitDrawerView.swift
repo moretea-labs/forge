@@ -87,7 +87,18 @@ struct BrowserSplitDrawerView: View {
         }
 
         if findBarShown, store.activeTab != nil {
-          BrowserFindBarView(store: store, isPresented: $findBarShown)
+          BrowserFindBarView(
+            store: store,
+            isPresented: $findBarShown,
+            onNotice: {
+              infoNotice = nil
+              errorNotice = $0
+            },
+            onClearNotices: {
+              errorNotice = nil
+              infoNotice = nil
+            }
+          )
           Rectangle()
             .fill(theme.strokes.hairline.color.opacity(0.6))
             .frame(height: 0.5)
@@ -224,7 +235,18 @@ struct BrowserSplitDrawerView: View {
       }
 
       if store.activeTab != nil {
-        BrowserDiagnosticsToolbarButton(store: store, onContinueInBot: onContinueInBot)
+        BrowserDiagnosticsToolbarButton(
+          store: store,
+          onContinueInBot: onContinueInBot,
+          onNotice: {
+            infoNotice = nil
+            errorNotice = $0
+          },
+          onClearNotices: {
+            errorNotice = nil
+            infoNotice = nil
+          }
+        )
         BrowserPageToolsMenu(
           store: store,
           notice: $errorNotice,

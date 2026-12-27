@@ -4,10 +4,13 @@ import SwiftUI
 struct BrowserFindBarView: View {
   @ObservedObject var store: ForgeBrowserStore
   @Binding var isPresented: Bool
+  var onNotice: ((String) -> Void)? = nil
+  var onClearNotices: (() -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
   @FocusState private var queryFocused: Bool
   @State private var query: String = ""
   @State private var lastMatched: Bool?
+  @State private var errorNotice: String?
   @State private var findTask: Task<Void, Never>?
 
   private var hasQuery: Bool {
@@ -30,9 +33,17 @@ struct BrowserFindBarView: View {
             findTask?.cancel()
             findTask = nil
             lastMatched = nil
+            errorNotice = nil
+            onClearNotices?()
           } else {
             runFind(backwards: false, debounceMs: 120)
           }
+        }
+        .onChange(of: store.activeTab?.id) { _ in
+          findTask?.cancel()
+          findTask = nil
+          lastMatched = nil
+          errorNotice = nil
         }
 
       if !query.isEmpty {
@@ -41,6 +52,8 @@ struct BrowserFindBarView: View {
           findTask?.cancel()
           findTask = nil
           lastMatched = nil
+          errorNotice = nil
+          onClearNotices?()
           queryFocused = true
         } label: {
           ForgeIcon(systemName: "xmark.circle.fill", size: 11)
@@ -50,7 +63,13 @@ struct BrowserFindBarView: View {
         .help(L10n.t("browser.findBar.clearQuery"))
       }
 
-      if let lastMatched {
+      if let errorNotice, !errorNotice.isEmpty {
+        Text(errorNotice)
+          .font(.system(size: 10.5, weight: .medium))
+          .foregroundStyle(theme.semantic.failed.color)
+          .lineLimit(1)
+          .help(errorNotice)
+      } else if let lastMatched {
         Text(lastMatched ? L10n.t("browser.findBar.matched") : L10n.t("browser.findBar.noResults"))
           .font(.system(size: 10.5, weight: .medium))
           .foregroundStyle(lastMatched ? theme.semantic.running.color : theme.semantic.failed.color)
@@ -88,6 +107,8 @@ struct BrowserFindBarView: View {
       Button {
         findTask?.cancel()
         findTask = nil
+        errorNotice = nil
+        onClearNotices?()
         isPresented = false
       } label: {
         ForgeIcon(systemName: "xmark", size: 11)
@@ -114,15 +135,27 @@ struct BrowserFindBarView: View {
     guard let tabId = store.activeTab?.id, hasQuery else { return }
     let current = query
     findTask?.cancel()
+    errorNotice = nil
+    onClearNotices?()
     findTask = Task {
       if debounceMs > 0 {
         try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
-        guard !Task.isCancelled, query == current else { return }
+        guard !Task.isCancelled, query == current, store.activeTab?.id == tabId else { return }
       }
-      let matched =
-        (try? await store.findInPage(tabId: tabId, query: current, backwards: backwards)) ?? false
-      guard !Task.isCancelled, query == current else { return }
-      lastMatched = matched
+      do {
+        let matched = try await store.findInPage(tabId: tabId, query: current, backwards: backwards)
+        guard !Task.isCancelled, query == current, store.activeTab?.id == tabId else { return }
+        errorNotice = nil
+        lastMatched = matched
+      } catch {
+        guard !Task.isCancelled, !(error is CancellationError), query == current,
+          store.activeTab?.id == tabId
+        else { return }
+        let message = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        lastMatched = nil
+        errorNotice = message
+        onNotice?(message)
+      }
     }
   }
 }

@@ -52,7 +52,7 @@ struct BrowserWorkspaceView: View {
           }
           .keyboardShortcut("t", modifiers: .command)
           if store.activeTab != nil {
-            BrowserDiagnosticsToolbarButton(store: store, onContinueInBot: onContinueInBot)
+            BrowserDiagnosticsToolbarButton(store: store, onContinueInBot: onContinueInBot, onNotice: { infoNotice = nil; errorNotice = $0 }, onClearNotices: { errorNotice = nil; infoNotice = nil })
           }
           BrowserPageToolsMenu(
             store: store,
@@ -147,7 +147,7 @@ struct BrowserWorkspaceView: View {
         }
 
         if findBarShown, store.activeTab != nil {
-          BrowserFindBarView(store: store, isPresented: $findBarShown)
+          BrowserFindBarView(store: store, isPresented: $findBarShown, onNotice: { infoNotice = nil; errorNotice = $0 }, onClearNotices: { errorNotice = nil; infoNotice = nil })
           Rectangle()
             .fill(theme.strokes.hairline.color.opacity(0.65))
             .frame(height: 0.5)

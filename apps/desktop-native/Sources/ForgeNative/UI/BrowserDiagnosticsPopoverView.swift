@@ -5,35 +5,69 @@ import SwiftUI
 struct BrowserDiagnosticsToolbarButton: View {
   @ObservedObject var store: ForgeBrowserStore
   var onContinueInBot: ((String) -> Void)? = nil
+  var onNotice: ((String) -> Void)? = nil
+  var onClearNotices: (() -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
   @State private var shown = false
 
-  private var activeDiagnostics: [ForgeBrowserDiagnosticEntry] {
-    guard let tabId = store.activeTab?.id else { return [] }
-    return (try? store.diagnostics(tabId: tabId)) ?? []
+  private struct LoadedSnapshot {
+    let entries: [ForgeBrowserDiagnosticEntry]
+    let dialogs: [ForgeBrowserDialogRecord]
+    let diagnosticsError: String?
+    let dialogsError: String?
+
+    var firstError: String? { diagnosticsError ?? dialogsError }
   }
 
-  private var activeDialogs: [ForgeBrowserDialogRecord] {
-    guard let tabId = store.activeTab?.id else { return [] }
-    return (try? store.dialogs(tabId: tabId)) ?? []
+  private func loadSnapshot() -> LoadedSnapshot {
+    guard let tabId = store.activeTab?.id else {
+      return LoadedSnapshot(entries: [], dialogs: [], diagnosticsError: nil, dialogsError: nil)
+    }
+    var entries: [ForgeBrowserDiagnosticEntry] = []
+    var diagnosticsError: String?
+    do {
+      entries = try store.diagnostics(tabId: tabId)
+    } catch {
+      diagnosticsError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
+    var dialogs: [ForgeBrowserDialogRecord] = []
+    var dialogsError: String?
+    do {
+      dialogs = try store.dialogs(tabId: tabId)
+    } catch {
+      dialogsError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
+    return LoadedSnapshot(
+      entries: entries,
+      dialogs: dialogs,
+      diagnosticsError: diagnosticsError,
+      dialogsError: dialogsError
+    )
   }
 
   var body: some View {
-    let entries = activeDiagnostics
-    let dialogs = activeDialogs
+    let snapshot = loadSnapshot()
+    let entries = snapshot.entries
+    let dialogs = snapshot.dialogs
     let total = entries.count + dialogs.count
+    let hasError = snapshot.firstError != nil
+    let iconColor = hasError
+      ? theme.semantic.failed.color
+      : (entries.isEmpty ? theme.ink.secondary.color : theme.semantic.decision.color)
     return Button {
-      shown.toggle()
+      let willShow = !shown
+      shown = willShow
+      if willShow, let errorMessage = snapshot.firstError {
+        onNotice?(errorMessage)
+      }
     } label: {
       HStack(spacing: 4) {
         ForgeIcon(systemName: "exclamationmark.triangle", size: 11.5)
-          .foregroundStyle(
-            entries.isEmpty ? theme.ink.secondary.color : theme.semantic.decision.color)
+          .foregroundStyle(iconColor)
         if total > 0 {
           Text("\(total)")
             .font(.system(size: 11, weight: .semibold).monospacedDigit())
-            .foregroundStyle(
-              entries.isEmpty ? theme.ink.secondary.color : theme.semantic.decision.color)
+            .foregroundStyle(iconColor)
         }
       }
       .padding(.horizontal, 8)
@@ -41,13 +75,16 @@ struct BrowserDiagnosticsToolbarButton: View {
       .background(theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
     }
     .buttonStyle(.plain)
-    .help(L10n.t("browser.diagnostics.tooltip"))
+    .help(snapshot.firstError ?? L10n.t("browser.diagnostics.tooltip"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserDiagnosticsPopoverContent(
         store: store,
         entries: entries,
         dialogs: dialogs,
+        diagnosticsError: snapshot.diagnosticsError,
+        dialogsError: snapshot.dialogsError,
         onContinueInBot: onContinueInBot,
+        onClearNotices: onClearNotices,
         onDismiss: { shown = false }
       )
     }
@@ -58,7 +95,10 @@ private struct BrowserDiagnosticsPopoverContent: View {
   let store: ForgeBrowserStore
   let entries: [ForgeBrowserDiagnosticEntry]
   let dialogs: [ForgeBrowserDialogRecord]
+  let diagnosticsError: String?
+  let dialogsError: String?
   var onContinueInBot: ((String) -> Void)?
+  var onClearNotices: (() -> Void)?
   var onDismiss: () -> Void
   @Environment(\.forgeTheme) private var theme
   @State private var selectedTab: String = "diagnostics"
@@ -88,9 +128,12 @@ private struct BrowserDiagnosticsPopoverContent: View {
     .frame(width: 370)
     .background(theme.surfaces.canvasOpaque.color)
     .onAppear {
-      if entries.isEmpty && !dialogs.isEmpty {
+      if entries.isEmpty && diagnosticsError == nil && (!dialogs.isEmpty || dialogsError != nil) {
         selectedTab = "dialogs"
       }
+    }
+    .onChange(of: store.activeTab?.id) { _ in
+      copiedIndex = nil
     }
   }
 
@@ -116,7 +159,13 @@ private struct BrowserDiagnosticsPopoverContent: View {
 
   @ViewBuilder
   private var diagnosticsList: some View {
-    if entries.isEmpty {
+    if let diagnosticsError, !diagnosticsError.isEmpty {
+      Text(diagnosticsError)
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.semantic.failed.color)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 6)
+    } else if entries.isEmpty {
       Text(L10n.t("browser.diagnostics.emptyErrors"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)
@@ -182,7 +231,13 @@ private struct BrowserDiagnosticsPopoverContent: View {
 
   @ViewBuilder
   private var dialogsList: some View {
-    if dialogs.isEmpty {
+    if let dialogsError, !dialogsError.isEmpty {
+      Text(dialogsError)
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.semantic.failed.color)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 6)
+    } else if dialogs.isEmpty {
       Text(L10n.t("browser.diagnostics.emptyDialogs"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)
@@ -227,6 +282,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
 
   private func sendDiagnosticsToBot() {
     guard let active = store.activeTab, let onContinueInBot else { return }
+    onClearNotices?()
     onDismiss()
     let lines = entries.suffix(10).map { item in
       let status = item.status.map { " [HTTP \($0)]" } ?? ""
