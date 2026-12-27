@@ -166,17 +166,23 @@ struct BrowserSplitDrawerView: View {
   private var compactTopChrome: some View {
     HStack(spacing: 4) {
       ForgeFlatIconButton(systemName: "chevron.left", helpText: L10n.t("browser.splitDrawer.back")) {
-        if let id = store.activeTab?.id { _ = try? store.goBack(tabId: id) }
+        if let id = store.activeTab?.id {
+          runStoreAction { _ = try store.goBack(tabId: id) }
+        }
       }
       .disabled(!(store.activeTab?.canGoBack ?? false))
 
       ForgeFlatIconButton(systemName: "chevron.right", helpText: L10n.t("browser.splitDrawer.forward")) {
-        if let id = store.activeTab?.id { _ = try? store.goForward(tabId: id) }
+        if let id = store.activeTab?.id {
+          runStoreAction { _ = try store.goForward(tabId: id) }
+        }
       }
       .disabled(!(store.activeTab?.canGoForward ?? false))
 
       ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: L10n.t("common.refresh")) {
-        if let id = store.activeTab?.id { _ = try? store.reload(tabId: id) }
+        if let id = store.activeTab?.id {
+          runStoreAction { _ = try store.reload(tabId: id) }
+        }
       }
       .disabled(store.activeTab == nil)
 
@@ -259,7 +265,7 @@ struct BrowserSplitDrawerView: View {
               .lineLimit(1)
               .frame(maxWidth: 132, alignment: .leading)
             Button {
-              try? store.closeTab(tab.id)
+              runStoreAction { try store.closeTab(tab.id) }
             } label: {
               ForgeIcon(systemName: "xmark", size: 9)
                 .foregroundStyle(theme.ink.tertiary.color)
@@ -278,16 +284,26 @@ struct BrowserSplitDrawerView: View {
             in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
           )
           .contentShape(Rectangle())
-          .onTapGesture { store.selectTab(tab.id) }
+          .onTapGesture {
+            errorNotice = nil
+            infoNotice = nil
+            store.selectTab(tab.id)
+          }
           .contextMenu {
-            Button(L10n.t("browser.splitDrawer.reload")) { _ = try? store.reload(tabId: tab.id) }
-            Button(L10n.t("browser.splitDrawer.duplicateTab")) { _ = try? store.duplicateTab(tabId: tab.id) }
+            Button(L10n.t("browser.splitDrawer.reload")) {
+              runStoreAction { _ = try store.reload(tabId: tab.id) }
+            }
+            Button(L10n.t("browser.splitDrawer.duplicateTab")) {
+              runStoreAction { _ = try store.duplicateTab(tabId: tab.id) }
+            }
             Button(L10n.t("browser.splitDrawer.copyLink")) {
               NSPasteboard.general.clearContents()
               NSPasteboard.general.setString(tab.url, forType: .string)
             }
             Divider()
-            Button(L10n.t("browser.splitDrawer.closeThisTab")) { try? store.closeTab(tab.id) }
+            Button(L10n.t("browser.splitDrawer.closeThisTab")) {
+              runStoreAction { try store.closeTab(tab.id) }
+            }
           }
         }
         ForgeFlatIconButton(systemName: "plus", helpText: L10n.t("browser.splitDrawer.newTab")) {
@@ -383,6 +399,16 @@ struct BrowserSplitDrawerView: View {
     }
     .padding(20)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func runStoreAction(_ action: () throws -> Void) {
+    errorNotice = nil
+    infoNotice = nil
+    do {
+      try action()
+    } catch {
+      errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
   }
 
   private func openNewTab() {

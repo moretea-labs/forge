@@ -70,20 +70,30 @@ struct BrowserWorkspaceView: View {
               if store.activeTab != nil { findBarShown.toggle() }
             }
             .keyboardShortcut("f", modifiers: .command)
-            Button("") { _ = try? store.reopenLastClosedTab() }
+            Button("") {
+              if !store.recentlyClosedTabs.isEmpty {
+                runStoreAction { _ = try store.reopenLastClosedTab() }
+              }
+            }
               .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("") { addressFocused = true }
               .keyboardShortcut("l", modifiers: .command)
             Button("") {
-              if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, delta: 0.15) }
+              if let id = store.activeTab?.id {
+                runStoreAction { _ = try store.adjustZoom(tabId: id, delta: 0.15) }
+              }
             }
             .keyboardShortcut("=", modifiers: .command)
             Button("") {
-              if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, delta: -0.15) }
+              if let id = store.activeTab?.id {
+                runStoreAction { _ = try store.adjustZoom(tabId: id, delta: -0.15) }
+              }
             }
             .keyboardShortcut("-", modifiers: .command)
             Button("") {
-              if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, reset: true) }
+              if let id = store.activeTab?.id {
+                runStoreAction { _ = try store.adjustZoom(tabId: id, reset: true) }
+              }
             }
             .keyboardShortcut("0", modifiers: .command)
           }
@@ -202,19 +212,25 @@ struct BrowserWorkspaceView: View {
   private var navigationControls: some View {
     HStack(spacing: 4) {
       ForgeFlatIconButton(systemName: "chevron.left", helpText: L10n.t("browser.workspace.backShortcut")) {
-        if let id = store.activeTab?.id { _ = try? store.goBack(tabId: id) }
+        if let id = store.activeTab?.id {
+          runStoreAction { _ = try store.goBack(tabId: id) }
+        }
       }
       .keyboardShortcut("[", modifiers: .command)
       .disabled(!(store.activeTab?.canGoBack ?? false))
 
       ForgeFlatIconButton(systemName: "chevron.right", helpText: L10n.t("browser.workspace.forwardShortcut")) {
-        if let id = store.activeTab?.id { _ = try? store.goForward(tabId: id) }
+        if let id = store.activeTab?.id {
+          runStoreAction { _ = try store.goForward(tabId: id) }
+        }
       }
       .keyboardShortcut("]", modifiers: .command)
       .disabled(!(store.activeTab?.canGoForward ?? false))
 
       ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: L10n.t("browser.workspace.reloadShortcut")) {
-        if let id = store.activeTab?.id { _ = try? store.reload(tabId: id) }
+        if let id = store.activeTab?.id {
+          runStoreAction { _ = try store.reload(tabId: id) }
+        }
       }
       .keyboardShortcut("r", modifiers: .command)
       .disabled(store.activeTab == nil)
@@ -282,7 +298,7 @@ struct BrowserWorkspaceView: View {
                 .background(theme.surfaces.controlSecondary.color, in: Capsule())
             }
             Button {
-              try? store.closeTab(tab.id)
+              runStoreAction { try store.closeTab(tab.id) }
             } label: {
               ForgeIcon(systemName: "xmark", size: 9.5)
                 .foregroundStyle(theme.ink.tertiary.color)
@@ -302,11 +318,17 @@ struct BrowserWorkspaceView: View {
           )
           .contentShape(Rectangle())
           .onTapGesture {
+            errorNotice = nil
+            infoNotice = nil
             store.selectTab(tab.id)
           }
           .contextMenu {
-            Button(L10n.t("browser.splitDrawer.reload")) { _ = try? store.reload(tabId: tab.id) }
-            Button(L10n.t("browser.splitDrawer.duplicateTab")) { _ = try? store.duplicateTab(tabId: tab.id) }
+            Button(L10n.t("browser.splitDrawer.reload")) {
+              runStoreAction { _ = try store.reload(tabId: tab.id) }
+            }
+            Button(L10n.t("browser.splitDrawer.duplicateTab")) {
+              runStoreAction { _ = try store.duplicateTab(tabId: tab.id) }
+            }
             Button(L10n.t("browser.splitDrawer.copyLink")) {
               NSPasteboard.general.clearContents()
               NSPasteboard.general.setString(tab.url, forType: .string)
@@ -316,11 +338,21 @@ struct BrowserWorkspaceView: View {
             }
             Divider()
             Button(L10n.t("browser.workspace.closeOtherTabs")) {
-              for other in store.tabs where other.id != tab.id {
-                try? store.closeTab(other.id)
+              runStoreAction {
+                var firstError: Error?
+                for other in store.tabs where other.id != tab.id {
+                  do {
+                    try store.closeTab(other.id)
+                  } catch {
+                    if firstError == nil { firstError = error }
+                  }
+                }
+                if let firstError { throw firstError }
               }
             }
-            Button(L10n.t("browser.splitDrawer.closeThisTab")) { try? store.closeTab(tab.id) }
+            Button(L10n.t("browser.splitDrawer.closeThisTab")) {
+              runStoreAction { try store.closeTab(tab.id) }
+            }
           }
         }
       }
@@ -411,6 +443,16 @@ struct BrowserWorkspaceView: View {
       .buttonStyle(.plain)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func runStoreAction(_ action: () throws -> Void) {
+    errorNotice = nil
+    infoNotice = nil
+    do {
+      try action()
+    } catch {
+      errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
   }
 
   private func openBlankOrDefaultTab() {
