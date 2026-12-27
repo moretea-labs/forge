@@ -30,6 +30,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertEqual(model.statusLabel, "1 saved · vault unlocked")
     XCTAssertEqual(model.recommendedActionLabel, "Vault autofill ready")
     XCTAssertFalse(model.shouldHighlightAction)
+    XCTAssertFalse(model.showHandoffAction)
     XCTAssertEqual(model.grantSummaries, ["Forge Vault · alice@example.com"])
     XCTAssertEqual(model.guidanceText, "An active Forge local vault grant is ready and unlocked.")
     XCTAssertTrue(model.hasDetails)
@@ -62,6 +63,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertEqual(model.recommendedActionLabel, "Saved password autofill")
     XCTAssertEqual(model.grantSummaries, ["Browser Password"])
     XCTAssertFalse(model.shouldHighlightAction)
+    XCTAssertFalse(model.showHandoffAction)
   }
 
   func testLockedVaultAndHandoffHighlightRecommendedAction() {
@@ -90,6 +92,11 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertEqual(lockedModel.statusLabel, "1 saved · vault locked")
     XCTAssertEqual(lockedModel.recommendedActionLabel, "Unlock vault or use saved")
     XCTAssertTrue(lockedModel.shouldHighlightAction)
+    XCTAssertTrue(lockedModel.showHandoffAction)
+    XCTAssertEqual(
+      lockedModel.handoffReason,
+      "Unlock the local vault on this Mac, or call request_human_handoff."
+    )
 
     let handoffHints = ForgeBrowserAuthHints(
       detectedAuthPage: true,
@@ -109,6 +116,8 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertEqual(handoffModel.statusLabel, "Auth page detected · manual login")
     XCTAssertEqual(handoffModel.recommendedActionLabel, "Manual sign-in handoff")
     XCTAssertTrue(handoffModel.shouldHighlightAction)
+    XCTAssertTrue(handoffModel.showHandoffAction)
+    XCTAssertEqual(handoffModel.handoffReason, "Manual sign-in required on sso.example.com.")
     XCTAssertNil(handoffModel.guidanceText)
     XCTAssertFalse(handoffModel.hasDetails)
   }

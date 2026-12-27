@@ -57,7 +57,17 @@ struct BrowserSplitDrawerView: View {
             hints: hints,
             onDismiss: {
               _ = try? store.setAuthHints(tabId: active.id, authHints: nil)
-            }
+            },
+            onRequestHandoff: active.controlState == .awaitingHandoff
+              ? nil
+              : { reason in
+                errorNotice = nil
+                do {
+                  _ = try store.requestHandoff(tabId: active.id, reason: reason)
+                } catch {
+                  errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                }
+              }
           )
           .id("\(active.id)|\(hints.origin)")
           Rectangle()

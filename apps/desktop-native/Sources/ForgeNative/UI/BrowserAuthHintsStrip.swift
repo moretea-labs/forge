@@ -9,6 +9,8 @@ struct BrowserAuthHintsPresentation: Equatable {
   let statusLabel: String
   let recommendedActionLabel: String
   let shouldHighlightAction: Bool
+  let showHandoffAction: Bool
+  let handoffReason: String
   let grantSummaries: [String]
   let guidanceText: String?
 
@@ -47,6 +49,10 @@ struct BrowserAuthHintsPresentation: Equatable {
       hints.handoffRecommended
       || hints.recommendedAction == "unlock_local_vault_or_use_saved_password"
       || hints.recommendedAction == "request_human_handoff"
+    self.showHandoffAction =
+      hints.handoffRecommended
+      || hints.recommendedAction == "request_human_handoff"
+    self.handoffReason = Self.defaultHandoffReason(for: hints)
 
     self.grantSummaries = hints.matchingGrants.map { grant in
       let providerLabel = Self.label(forProvider: grant.provider)
@@ -58,6 +64,14 @@ struct BrowserAuthHintsPresentation: Equatable {
 
     let trimmedGuidance = hints.guidance.trimmingCharacters(in: .whitespacesAndNewlines)
     self.guidanceText = trimmedGuidance.isEmpty ? nil : trimmedGuidance
+  }
+
+  static func defaultHandoffReason(for hints: ForgeBrowserAuthHints) -> String {
+    let trimmedGuidance = hints.guidance.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmedGuidance.isEmpty {
+      return trimmedGuidance
+    }
+    return "Manual sign-in required on \(hints.originHost)."
   }
 
   static func label(forRecommendedAction action: String) -> String {
@@ -100,6 +114,7 @@ struct BrowserAuthHintsStrip: View {
   @Environment(\.forgeTheme) private var theme
   let hints: ForgeBrowserAuthHints
   let onDismiss: () -> Void
+  var onRequestHandoff: ((String) -> Void)? = nil
   @State private var isExpanded = false
 
   private var presentation: BrowserAuthHintsPresentation {
@@ -153,6 +168,27 @@ struct BrowserAuthHintsStrip: View {
           if model.hasDetails {
             isExpanded.toggle()
           }
+        }
+        if model.showHandoffAction, let onRequestHandoff {
+          Button {
+            onRequestHandoff(model.handoffReason)
+          } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "person.badge.key.fill")
+                .font(.system(size: 9, weight: .semibold))
+              Text("Hand off")
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+            }
+            .foregroundStyle(theme.semantic.decision.color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(theme.semantic.decision.color.opacity(0.14), in: Capsule())
+            .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .fixedSize()
+          .accessibilityLabel("Start manual sign-in handoff")
         }
         if model.hasDetails {
           Button {
