@@ -920,6 +920,8 @@
 "activityCorner.completedStepsSummary" = "已完成：%@";
 "activityCorner.runningStepsSummary" = "正在进行：%@";
 "activityCorner.listSeparator" = "、";
+"activityCorner.jumpTargetNotFound" = "未在当前活动列表中找到「%@」，可能已归档或尚未同步。";
+"activityCorner.dismissJumpNotice" = "关闭提示";
 "activityTopology.completedCount" = "%@ 项完成";
 "activityTopology.parallelCount" = "%@ 项并行";
 "activityTopology.inProgressCount" = "%@ 项推进中";

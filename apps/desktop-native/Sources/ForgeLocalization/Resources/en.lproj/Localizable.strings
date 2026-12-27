@@ -920,6 +920,8 @@
 "activityCorner.completedStepsSummary" = "Completed: %@";
 "activityCorner.runningStepsSummary" = "In progress: %@";
 "activityCorner.listSeparator" = ", ";
+"activityCorner.jumpTargetNotFound" = "Could not find activity record \"%@\" in the current list. It may be archived or not yet synced.";
+"activityCorner.dismissJumpNotice" = "Dismiss notice";
 "activityTopology.completedCount" = "%@ Completed";
 "activityTopology.parallelCount" = "%@ Parallel";
 "activityTopology.inProgressCount" = "%@ In Progress";

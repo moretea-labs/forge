@@ -13,6 +13,52 @@ enum ActivityFilterTab: String, CaseIterable, Identifiable {
   var title: String { L10n.t("enum.activityFilterTab.\(rawValue)") }
 }
 
+enum ActivityPanelJumpResolution: Equatable, Sendable {
+  case matched(itemId: String, needsFilterReset: Bool)
+  case missing(targetId: String)
+}
+
+enum ActivityPanelJumpResolver {
+  static func matchItem(
+    targetId: String,
+    in items: [DetaillessActivityItem]
+  ) -> DetaillessActivityItem? {
+    let trimmed = targetId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if let exact = items.first(where: { $0.id == trimmed }) { return exact }
+    if let byRunId = items.first(where: { $0.runId == trimmed }) { return byRunId }
+    if let byReqId = items.first(where: { $0.requirementId == trimmed }) { return byReqId }
+    return nil
+  }
+
+  static func matchesFilter(
+    _ item: DetaillessActivityItem,
+    filter: ActivityFilterTab
+  ) -> Bool {
+    switch filter {
+    case .all: return true
+    case .running: return item.actuallyRunning || item.status == .running || item.status == .queued
+    case .needsMe: return TaskWorkspaceFilter.needsMe.matches(item.dimensions)
+    case .ended: return TaskWorkspaceFilter.ended.matches(item.dimensions)
+    }
+  }
+
+  static func resolve(
+    targetId: String,
+    in items: [DetaillessActivityItem],
+    currentFilter: ActivityFilterTab
+  ) -> ActivityPanelJumpResolution {
+    let trimmed = targetId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let matched = matchItem(targetId: trimmed, in: items) else {
+      return .missing(targetId: trimmed)
+    }
+    return .matched(
+      itemId: matched.id,
+      needsFilterReset: !matchesFilter(matched, filter: currentFilter)
+    )
+  }
+}
+
 /// Compact floating task list shown on hovering the global top-right Activity icon.
 struct ActivityHoverTaskPopover: View {
   let items: [DetaillessActivityItem]
@@ -151,6 +197,7 @@ struct ActivityCornerPanelView: View {
   let liveActivity: AgentLiveActivity?
   let isBusy: Bool
   @Binding var selectedItemId: String?
+  let jumpToken: UInt64
   let onRefreshAutopilot: () async -> Void
   let onClose: () -> Void
   var onReturnToMessage: (() -> Void)? = nil
@@ -168,6 +215,7 @@ struct ActivityCornerPanelView: View {
     liveActivity: AgentLiveActivity?,
     isBusy: Bool,
     selectedItemId: Binding<String?>,
+    jumpToken: UInt64 = 0,
     onRefreshAutopilot: @escaping () async -> Void,
     onClose: @escaping () -> Void,
     onReturnToMessage: (() -> Void)? = nil,
@@ -184,6 +232,7 @@ struct ActivityCornerPanelView: View {
     self.liveActivity = liveActivity
     self.isBusy = isBusy
     self._selectedItemId = selectedItemId
+    self.jumpToken = jumpToken
     self.onRefreshAutopilot = onRefreshAutopilot
     self.onClose = onClose
     self.onReturnToMessage = onReturnToMessage
@@ -196,6 +245,7 @@ struct ActivityCornerPanelView: View {
   @State private var filter: ActivityFilterTab = .all
   @State private var searchQuery = ""
   @State private var debouncedSearchQuery = ""
+  @State private var missingJumpTargetId: String? = nil
   @Environment(\.forgeTheme) private var theme
 
   private var filteredConversationActivities: [BotLiveFeedbackProjection.ConversationActivityEntry] {
@@ -225,7 +275,25 @@ struct ActivityCornerPanelView: View {
   }
 
   private func isExecuting(_ item: DetaillessActivityItem) -> Bool {
-    item.actuallyRunning || item.status == .running || item.status == .queued
+    ActivityPanelJumpResolver.matchesFilter(item, filter: .running)
+  }
+
+  private func applyExplicitJump(to targetId: String?, all: [DetaillessActivityItem]) {
+    guard let targetId else { return }
+    let trimmed = targetId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    panelTab = .activity
+    if !searchQuery.isEmpty { searchQuery = "" }
+    if !debouncedSearchQuery.isEmpty { debouncedSearchQuery = "" }
+    switch ActivityPanelJumpResolver.resolve(targetId: trimmed, in: all, currentFilter: filter) {
+    case .matched(let itemId, let needsFilterReset):
+      if needsFilterReset { filter = .all }
+      if selectedItemId != itemId { selectedItemId = itemId }
+      missingJumpTargetId = nil
+    case .missing(let missingId):
+      filter = .all
+      missingJumpTargetId = missingId.isEmpty ? nil : missingId
+    }
   }
 
   private func filteredItems(from all: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
@@ -252,8 +320,13 @@ struct ActivityCornerPanelView: View {
     let filtered = filteredItems(from: all)
     let visibleConversationActivities = filteredConversationActivities
     let resolvedSelectedId: String? = {
-      if let selectedItemId, all.contains(where: { $0.id == selectedItemId }) {
-        return selectedItemId
+      if let selectedItemId,
+        let matched = ActivityPanelJumpResolver.matchItem(targetId: selectedItemId, in: all)
+      {
+        return matched.id
+      }
+      if missingJumpTargetId != nil {
+        return nil
       }
       return filtered.first?.id
     }()
@@ -351,6 +424,28 @@ struct ActivityCornerPanelView: View {
 
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 12) {
+          if let missingId = missingJumpTargetId {
+            ForgeCard(style: .inset, horizontalPadding: 10, verticalPadding: 8) {
+              HStack(alignment: .top, spacing: 8) {
+                ForgeIcon(systemName: "info.circle", size: 12)
+                  .foregroundStyle(theme.semantic.decision.color)
+                  .padding(.top, 1)
+                Text(L10n.t("activityCorner.jumpTargetNotFound", missingId))
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                  missingJumpTargetId = nil
+                } label: {
+                  ForgeIcon(systemName: "xmark", size: 10)
+                    .foregroundStyle(theme.ink.tertiary.color)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("activityCorner.dismissJumpNotice"))
+              }
+            }
+          }
           if !visibleConversationActivities.isEmpty {
             LazyVStack(alignment: .leading, spacing: 6) {
               Text(L10n.t("activityCorner.currentChatSection"))
@@ -395,6 +490,7 @@ struct ActivityCornerPanelView: View {
               ForEach(filtered) { item in
                 let isSelected = resolvedSelectedId == item.id
                 Button {
+                  missingJumpTargetId = nil
                   selectedItemId = item.id
                 } label: {
                   VStack(alignment: .leading, spacing: 6) {
@@ -479,19 +575,25 @@ struct ActivityCornerPanelView: View {
       debouncedSearchQuery = trimmed
     }
     .onAppear {
-      if let selectedItemId,
-        let matched = allItems.first(where: { $0.id == selectedItemId }),
-        !isExecuting(matched)
-      {
-        filter = .all
+      if let selectedItemId, !selectedItemId.isEmpty {
+        applyExplicitJump(to: selectedItemId, all: allItems)
       }
     }
-    .onChange(of: selectedItemId) { nextId in
-      if let nextId,
-        let matched = allItems.first(where: { $0.id == nextId }),
-        !isExecuting(matched)
-      {
-        filter = .all
+    .onChange(of: jumpToken) { _ in
+      if let selectedItemId, !selectedItemId.isEmpty {
+        applyExplicitJump(to: selectedItemId, all: allItems)
+      }
+    }
+    .onChange(of: allItems.map(\.id)) { _ in
+      if let missingId = missingJumpTargetId {
+        let current = allItems
+        if case .matched(let itemId, let needsFilterReset) =
+          ActivityPanelJumpResolver.resolve(targetId: missingId, in: current, currentFilter: filter)
+        {
+          if needsFilterReset { filter = .all }
+          if selectedItemId != itemId { selectedItemId = itemId }
+          missingJumpTargetId = nil
+        }
       }
     }
     .task {

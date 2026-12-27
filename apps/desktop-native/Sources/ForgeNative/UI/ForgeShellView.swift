@@ -49,6 +49,7 @@ struct ForgeShellView: View {
   @State private var activeDocumentRequest: ForgeDocumentWorkspaceRequest?
   @State private var documentExpanded = false
   @State private var activityPanelSelectedId: String?
+  @State private var activityPanelJumpToken: UInt64 = 0
   @State private var activityReturnMessageId: String?
   @State private var activityReturnClientMode: ForgeClientMode?
   @State private var commandPaletteShown = false
@@ -227,6 +228,7 @@ struct ForgeShellView: View {
             artifacts: BotArtifactsCollector.collect(thread: model.thread, botName: model.activeBot.name, browserTabs: ForgeBrowserStore.shared.tabs),
             liveActivity: activeLiveActivity, isBusy: model.hasAnyRunningExecution,
             selectedItemId: $activityPanelSelectedId,
+            jumpToken: activityPanelJumpToken,
             onRefreshAutopilot: { await model.refreshPlanningAutopilotStatuses() },
             onClose: {
               rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
@@ -336,7 +338,10 @@ struct ForgeShellView: View {
       if clientMode == .bot, let sourceMessageId = req.sourceMessageId {
         captureBotReturnAnchor(messageId: sourceMessageId, sourceLabel: req.itemId)
       }
-      if let itemId = req.itemId, !itemId.isEmpty { activityPanelSelectedId = itemId }
+      if let itemId = req.itemId, !itemId.isEmpty {
+        activityPanelSelectedId = itemId
+        activityPanelJumpToken &+= 1
+      }
       activityReturnMessageId = req.sourceMessageId
       rightRailPane = .activity
     case .openDocumentWorkspace(let req):
@@ -374,6 +379,7 @@ struct ForgeShellView: View {
             liveActivityTitle: activeLiveActivity?.lastActivity ?? activeLiveActivity?.phase,
             onSelectItem: { item in
               activityPanelSelectedId = item.id
+              activityPanelJumpToken &+= 1
               rightRailPane = .activity
             },
             onOpenPanel: { rightRailPane = .activity }
