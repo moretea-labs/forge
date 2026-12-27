@@ -1230,4 +1230,117 @@ describe('bot.control opt-in capability', () => {
       { requirementId: 'REQ-SINGLE-CLOSE-1', status: 'already_closed', state: 'done', revision: 3 },
     ]);
   });
+
+  test('failed canonical closure restores activeRequirementId, allowedPaths, and phaseArtifacts', async () => {
+    const h = tempHome();
+    createRequirement(
+      { controllerHome: h },
+      {
+        requirementId: 'REQ-CLOSE-FAIL-KEEP-BIND',
+        title: 'Closure failure preserves active binding',
+        outcomeStatement: 'When canonical closure fails without verified evidence, BotRun keeps binding and scope',
+        status: 'active',
+      },
+    );
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'close-fail-upsert',
+      arguments: {
+        bot_id: 'close-fail-bot',
+        name: 'Close Fail Bot',
+        cadence_policy: {
+          schemaVersion: 2,
+          phases: [{ id: 'implement', title: 'Implement', objective: 'Deliver and close', maxTurns: 4 }],
+        },
+      },
+    });
+
+    const opened = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'close-fail-open',
+        arguments: {
+          bot_id: 'close-fail-bot',
+          repo_id: 'repo_close_fail',
+          requirement_id: 'REQ-CLOSE-FAIL-KEEP-BIND',
+          allowed_paths: ['src/runtime/bots/'],
+          now: '2026-12-27T04:00:00.000Z',
+        },
+      }),
+    );
+    const runId = (opened.run as { runId: string }).runId;
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_checkpoint',
+      request_id: 'close-fail-seed-artifact',
+      arguments: {
+        run_id: runId,
+        summary: 'Implemented slice awaiting verified evidence',
+        artifacts: { sliceNote: 'keep-me' },
+        now: '2026-12-27T04:01:00.000Z',
+      },
+    });
+
+    const cpFail = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'close-fail-attempt',
+        arguments: {
+          run_id: runId,
+          summary: 'Attempt close without verified evidence',
+          closed_requirement_ids: ['REQ-CLOSE-FAIL-KEEP-BIND'],
+          now: '2026-12-27T04:02:00.000Z',
+        },
+      }),
+    );
+    expect(cpFail.requirementClosureStatus).toEqual([
+      {
+        requirementId: 'REQ-CLOSE-FAIL-KEEP-BIND',
+        status: 'failed',
+        reason: 'BOT_VERIFIED_EVIDENCE_REQUIRED',
+      },
+    ]);
+    const runAfterFail = cpFail.run as {
+      activeRequirementId: string | null;
+      allowedPaths: string[];
+      phaseArtifacts?: Record<string, Record<string, string>>;
+    };
+    expect(runAfterFail.activeRequirementId).toBe('REQ-CLOSE-FAIL-KEEP-BIND');
+    expect(runAfterFail.allowedPaths).toEqual(['src/runtime/bots/']);
+    expect(runAfterFail.phaseArtifacts?.implement?.sliceNote).toBe('keep-me');
+    expect((cpFail.directive as { activeRequirementId: string | null }).activeRequirementId).toBe(
+      'REQ-CLOSE-FAIL-KEEP-BIND',
+    );
+    expect(readRequirement({ controllerHome: h }, 'REQ-CLOSE-FAIL-KEEP-BIND')?.value.state).toBe('active');
+
+    // Now supply accepted evidence and verify closure succeeds + unbinds cleanly
+    reviseRequirementSemantic({ controllerHome: h }, 'REQ-CLOSE-FAIL-KEEP-BIND', {
+      expectedRevision: 1,
+      acceptedEvidenceRefs: ['artifact:verified-close-fail'],
+    });
+    const cpOk = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'close-fail-retry-ok',
+        arguments: {
+          run_id: runId,
+          summary: 'Close after verified evidence attached',
+          closed_requirement_ids: ['REQ-CLOSE-FAIL-KEEP-BIND'],
+          now: '2026-12-27T04:03:00.000Z',
+        },
+      }),
+    );
+    expect(cpOk.requirementClosureStatus).toEqual([
+      { requirementId: 'REQ-CLOSE-FAIL-KEEP-BIND', status: 'closed', state: 'done', revision: 3 },
+    ]);
+    const runAfterOk = cpOk.run as { activeRequirementId: string | null; allowedPaths: string[] };
+    expect(runAfterOk.activeRequirementId).toBeNull();
+    expect(runAfterOk.allowedPaths).toEqual([]);
+  });
 });

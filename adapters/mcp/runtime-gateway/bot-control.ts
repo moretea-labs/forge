@@ -28,6 +28,7 @@ import {
   shiftBotSessionPhase,
   spawnSpecialist,
   upsertBotProfile,
+  writeBotSessionRun,
   type BotCadencePolicy,
   type BotEnforcementMode,
   type BotEvolutionPolicy,
@@ -418,13 +419,20 @@ export function executeBotControlAction(
         return null;
       }
     })();
+    const allowedPathsInput = optionalStringArray(input, 'allowed_paths');
+    const preCheckpointActiveReqId =
+      selectedRequirementId?.trim() || preCheckpointRun?.activeRequirementId?.trim() || null;
+    const preCheckpointAllowedPaths =
+      allowedPathsInput && allowedPathsInput.length > 0 ? allowedPathsInput : (preCheckpointRun?.allowedPaths ?? []);
+    const preCheckpointPhaseKey = preCheckpointRun?.activePhaseId ?? 'unphased';
+    const preCheckpointPhaseArtifacts = preCheckpointRun?.phaseArtifacts?.[preCheckpointPhaseKey];
     const checkpointed = checkpointBotSessionTurn(controllerHome, {
       runId,
       summary,
       focusTag: optionalString(input, 'focus_tag'),
       selectedRequirementId,
       touchedTargets: optionalStringArray(input, 'touched_targets'),
-      allowedPaths: optionalStringArray(input, 'allowed_paths'),
+      allowedPaths: allowedPathsInput,
       closedRequirementIds,
       evidenceRefs: optionalStringArray(input, 'evidence_refs'),
       artifacts,
@@ -444,6 +452,33 @@ export function executeBotControlAction(
         evidenceRefs: latestTurn?.evidenceRefs,
         recordedAt: latestTurn?.recordedAt,
       });
+      const failedActiveClosure = Boolean(
+        preCheckpointActiveReqId &&
+          !checkpointed.run.activeRequirementId &&
+          requirementClosureStatus.some(
+            (r) => r.requirementId === preCheckpointActiveReqId && r.status === 'failed',
+          ),
+      );
+      if (failedActiveClosure && preCheckpointActiveReqId) {
+        checkpointed.run.activeRequirementId = preCheckpointActiveReqId;
+        if (
+          (!checkpointed.run.allowedPaths || checkpointed.run.allowedPaths.length === 0) &&
+          preCheckpointAllowedPaths.length > 0
+        ) {
+          checkpointed.run.allowedPaths = [...preCheckpointAllowedPaths];
+        }
+        if (preCheckpointPhaseArtifacts && Object.keys(preCheckpointPhaseArtifacts).length > 0) {
+          const currentPhaseArtifacts = checkpointed.run.phaseArtifacts?.[preCheckpointPhaseKey] ?? {};
+          checkpointed.run.phaseArtifacts = {
+            ...(checkpointed.run.phaseArtifacts ?? {}),
+            [preCheckpointPhaseKey]: { ...preCheckpointPhaseArtifacts, ...currentPhaseArtifacts },
+          };
+        }
+        if (checkpointed.directive) {
+          checkpointed.directive.activeRequirementId = preCheckpointActiveReqId;
+        }
+        writeBotSessionRun(controllerHome, checkpointed.run);
+      }
     }
     const closed = requirementClosureStatus?.filter((r) => r.status === 'closed').map((r) => r.requirementId) ?? [];
     const hasAuditFindings = Boolean(
