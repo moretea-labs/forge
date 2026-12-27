@@ -22,6 +22,10 @@ import { executionPlacement, scopeRef, semanticRecordMetadata } from '../../pack
 import { createPlanContract } from '../../src/runtime/control-plane/facade/plan-contract-store';
 import { buildRequirementBoard } from '../../src/runtime/control-plane/facade/requirement-board';
 import {
+  REQUIREMENT_LOOKUP_SCAN_LIMIT,
+  listRequirementsForProject,
+} from '../../src/runtime/control-plane/facade/requirement-authority';
+import {
   createProjectIdentity,
   readProjectIdentity,
   writeProjectIdentity,
@@ -1181,4 +1185,60 @@ test('propagateSpecReconcile filters terminal direct children and dependents bef
   expect(readRequirement(options, activeDependent.requirementId)?.value.reconcileRequired).toBe(true);
   expect(readRequirement(options, 'REQ-CAP-DONE-CHILD-000')?.value.reconcileRequired).toBeUndefined();
   expect(readRequirement(options, 'REQ-CAP-DONE-DEP-000')?.value.reconcileRequired).toBeUndefined();
+});
+
+test('listRequirementsForProject handles >1000 requirements without throwing or truncating newest records', () => {
+  const controllerHome = '/tmp/forge-req-scale-test';
+  const options = { controllerHome };
+  const baseTs = Date.parse('2026-12-01T00:00:00.000Z');
+  const makeRecord = (index: number) => {
+    const ts = new Date(baseTs + index * 1000).toISOString();
+    const requirementId = `REQ-SCALE-${String(index).padStart(4, '0')}`;
+    return {
+      namespace: 'requirements',
+      scope: 'global',
+      recordKey: requirementId,
+      schemaVersion: 1,
+      revision: 1,
+      createdAt: ts,
+      updatedAt: ts,
+      value: {
+        requirementId,
+        projectId: 'proj-scale',
+        title: `Scale requirement ${index}`,
+        outcomeStatement: 'Verify 5000 scan limit.',
+        state: 'planned' as const,
+        acceptanceCriteria: [],
+        requiredDeliveryReferences: [],
+        progressSummary: '',
+        remainingWork: [],
+        acceptedEvidenceRefs: [],
+        auditRefs: [],
+        dependsOnRequirementIds: [],
+        legacyAliases: [],
+        createdAt: ts,
+        updatedAt: ts,
+        revision: 1,
+        specRevision: 1,
+      },
+    };
+  };
+
+  expect(REQUIREMENT_LOOKUP_SCAN_LIMIT).toBe(5_000);
+  const over1k = Array.from({ length: 1_005 }, (_, i) => makeRecord(i));
+  const result = listRequirementsForProject(options, 'proj-scale', undefined, {
+    allRequirements: over1k as unknown as ReturnType<typeof listRequirements>,
+    allPlacements: [],
+  });
+  expect(result).toHaveLength(1_005);
+  expect(result[0]?.value.requirementId).toBe('REQ-SCALE-1004');
+  expect(result.at(-1)?.value.requirementId).toBe('REQ-SCALE-0000');
+
+  const atCeiling = Array.from({ length: REQUIREMENT_LOOKUP_SCAN_LIMIT }, (_, i) => makeRecord(i));
+  expect(() =>
+    listRequirementsForProject(options, 'proj-scale', undefined, {
+      allRequirements: atCeiling as unknown as ReturnType<typeof listRequirements>,
+      allPlacements: [],
+    }),
+  ).toThrow('REQUIREMENT_PROJECT_TASK_LOOKUP_LIMIT');
 });

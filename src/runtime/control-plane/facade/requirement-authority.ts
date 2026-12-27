@@ -155,6 +155,8 @@ export interface ProjectRequirementLookupSnapshot {
   plansByRepoId?: Map<string, readonly PlanContract[]>;
 }
 
+export const REQUIREMENT_LOOKUP_SCAN_LIMIT = 5_000;
+
 export function listRequirementsForRepository(
   options: RequirementStoreOptions,
   repoIdInput?: string,
@@ -163,7 +165,7 @@ export function listRequirementsForRepository(
   allRequirements?: ReturnType<typeof listRequirements>,
 ) {
   const repoId = String(repoIdInput ?? '').trim();
-  const all = allRequirements ?? listRequirements(options, 1000);
+  const all = allRequirements ?? listRequirements(options, REQUIREMENT_LOOKUP_SCAN_LIMIT);
   if (!repoId) return all.slice(0, limit);
   // Reuse the board's canonical Plan snapshot instead of rematerializing rows.
   const relatedRequirementIds = new Set(
@@ -191,13 +193,13 @@ export function listRequirementsForRepository(
 export function listRequirementsForProject(
   options: RequirementStoreOptions,
   projectIdInput: string,
-  limit = 1000,
+  limit = REQUIREMENT_LOOKUP_SCAN_LIMIT,
   snapshot?: ProjectRequirementLookupSnapshot,
 ) {
   const projectId = String(projectIdInput ?? '').trim();
   if (!projectId) throw new Error('REQUIREMENT_PROJECT_REQUIRED');
-  const all = snapshot?.allRequirements ?? listRequirements(options, 1000);
-  if (all.length >= 1000) throw new Error('REQUIREMENT_PROJECT_TASK_LOOKUP_LIMIT');
+  const all = snapshot?.allRequirements ?? listRequirements(options, REQUIREMENT_LOOKUP_SCAN_LIMIT);
+  if (all.length >= REQUIREMENT_LOOKUP_SCAN_LIMIT) throw new Error('REQUIREMENT_PROJECT_TASK_LOOKUP_LIMIT');
 
   const byId = new Map(
     all
@@ -222,7 +224,7 @@ export function listRequirementsForProject(
         repoPlans = readPlanContractStore({ controllerHome: options.controllerHome, repoId }).contracts;
         snapshot?.plansByRepoId?.set(repoId, repoPlans);
       }
-      for (const record of listRequirementsForRepository(options, repoId, 1000, repoPlans, all)) {
+      for (const record of listRequirementsForRepository(options, repoId, REQUIREMENT_LOOKUP_SCAN_LIMIT, repoPlans, all)) {
         if (record.value.projectId && record.value.projectId !== projectId) continue;
         if (record.value.repoId && record.value.repoId !== repoId) continue;
         byId.set(record.value.requirementId, record);
@@ -236,7 +238,7 @@ export function listRequirementsForProject(
         right.updatedAt.localeCompare(left.updatedAt) ||
         left.value.requirementId.localeCompare(right.value.requirementId),
     )
-    .slice(0, Math.max(1, Math.min(Math.trunc(limit), 1000)));
+    .slice(0, Math.max(1, Math.min(Math.trunc(limit), REQUIREMENT_LOOKUP_SCAN_LIMIT)));
 }
 
 export type RequirementCandidatePromotionDecision = RequirementAdmissionDecision | 'candidate_already_promoted';
@@ -306,7 +308,7 @@ function requirementByCandidateAuditRef(
   options: RequirementStoreOptions,
   candidateAuditRef: string,
 ): Requirement | undefined {
-  return listRequirements(options, 1000)
+  return listRequirements(options, REQUIREMENT_LOOKUP_SCAN_LIMIT)
     .map((record) => record.value)
     .find((requirement) => requirement.auditRefs.includes(candidateAuditRef));
 }
