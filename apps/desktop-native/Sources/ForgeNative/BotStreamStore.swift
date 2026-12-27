@@ -39,6 +39,10 @@ final class BotStreamStore: ObservableObject {
     persistence.flush()
   }
 
+  var lastPersistenceError: String? {
+    persistence.lastError
+  }
+
   func items(for threadId: String?) -> [BotInlineSystemItem] {
     guard let threadId, !threadId.isEmpty else { return [] }
     return inlineItemsByThread[threadId] ?? []
