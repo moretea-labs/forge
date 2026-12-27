@@ -39,19 +39,29 @@ export function resolveDispatchHint(input: {
 }): NonNullable<BotSessionDirective['dispatchHint']> {
   const { policy, phase, run, phaseArtifacts, projectStage } = input;
   const latestTurn = run.turns.length > 0 ? run.turns[run.turns.length - 1] : null;
-  const rawSummary =
+  const justClosedActiveReq =
+    Boolean(latestTurn && latestTurn.closedRequirementIds.length > 0) &&
+    !run.activeRequirementId &&
+    (!latestTurn?.selectedRequirementId ||
+      latestTurn.closedRequirementIds.includes(latestTurn.selectedRequirementId));
+  const explicitNextSummary =
     latestTurn?.artifacts?.minimalSlice ||
     latestTurn?.artifacts?.nextPriority ||
     phaseArtifacts.minimalSlice ||
     phaseArtifacts.nextPriority ||
-    latestTurn?.summary ||
     '';
+  const rawSummary =
+    explicitNextSummary ||
+    (justClosedActiveReq
+      ? `上轮已关单（${latestTurn!.closedRequirementIds.join(', ')}）并自动解绑，当前无绑定需求，请直接领取下一最高优待办切片。`
+      : latestTurn?.summary || '');
   const summary = rawSummary.replace(/\s+/g, ' ').trim() || null;
 
   const isPlanner = run.botId.toLowerCase() === 'product-planner';
   const readonlyStreak = countTrailingReadonlyTurns(policy, run);
   const reverifyLoopDetected =
     !isPlanner &&
+    !justClosedActiveReq &&
     phase.writePolicy !== 'readonly' &&
     Boolean(
       (summary && REVERIFY_SUMMARY_RE.test(summary)) ||
@@ -67,6 +77,10 @@ export function resolveDispatchHint(input: {
   } else if (reverifyLoopDetected) {
     directives.push(
       '当前提交已验证，勿重复重跑门禁，请关单(closed_requirement_ids)并切下一活跃需求或 review_optimize。',
+    );
+  } else if (justClosedActiveReq) {
+    directives.push(
+      '上轮已完成关单并自动解绑旧需求，请直接切入下一最高优待办切片，勿重复复核已关单需求。',
     );
   }
 

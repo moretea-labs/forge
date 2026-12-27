@@ -1,4 +1,5 @@
 import { RELEASE_MANAGER, releaseAllows, releaseEvidence, releaseScope } from './release';
+import { readRequirement } from '../control-plane/persistence/requirement-store';
 import { applyAutoStageTransition, projectStagePolicy, stageDirectiveFields, type AutoStageTransitionResult } from './stage';
 import { randomUUID } from 'node:crypto';
 import { resolveBoundWorkflowSummary, type BoundWorkflowSummary } from './bound-workflow';
@@ -86,6 +87,37 @@ function resetPhaseState(run: BotSessionRun, phase: BotCadencePhase | undefined,
   run.lastTargets = [];
   run.lastFocusTag = null;
   run.blockedReason = null;
+}
+
+function isCanonicalRequirementClosed(controllerHome: string, requirementId: string | null | undefined): boolean {
+  const cleanId = requirementId?.trim();
+  if (!cleanId) return false;
+  try {
+    const rec = readRequirement({ controllerHome }, cleanId);
+    return rec?.value.state === 'done' || rec?.value.state === 'cancelled';
+  } catch {
+    return false;
+  }
+}
+
+function unbindClosedActiveRequirement(controllerHome: string, run: BotSessionRun, nowIso: string): boolean {
+  if (run.status !== 'active' || !run.activeRequirementId) return false;
+  if (run.botId === RELEASE_MANAGER && releaseAllows(controllerHome, run.repoId, run.activeRequirementId)) {
+    return false;
+  }
+  if (!isCanonicalRequirementClosed(controllerHome, run.activeRequirementId)) return false;
+  run.activeRequirementId = null;
+  run.allowedPaths = [];
+  run.lastTargets = [];
+  run.lastFocusTag = null;
+  run.consecutiveSameTargetTurns = 0;
+  run.consecutiveSameFocusTurns = 0;
+  run.consecutiveNoProgressTurns = 0;
+  if (run.lastReview?.requirementId && isCanonicalRequirementClosed(controllerHome, run.lastReview.requirementId)) {
+    run.lastReview = null;
+  }
+  run.updatedAt = nowIso;
+  return true;
 }
 
 function resolvePhase(policy: BotCadencePolicy, index: number): { phase: BotCadencePhase; index: number } {
@@ -341,6 +373,9 @@ export function openBotSession(
     });
   }
 
+  if (resumed && run.status === 'active' && unbindClosedActiveRequirement(controllerHome, run, nowIso)) {
+    writeBotSessionRun(controllerHome, run);
+  }
   if (
     resumed &&
     run.status === 'active' &&
@@ -439,6 +474,9 @@ export function evaluateBotSessionDirective(
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${runId}`);
   const bot = getBotProfile(controllerHome, run.botId);
   if (!bot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${run.botId}`);
+  if (unbindClosedActiveRequirement(controllerHome, run, now.toISOString())) {
+    writeBotSessionRun(controllerHome, run);
+  }
   return { bot, boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId), run, directive: projectDirective(controllerHome, bot, run, now), recalledWorkflowMemories: recallWorkflowMemoriesForRun(controllerHome, bot, run) };
 }
 
@@ -703,13 +741,29 @@ export function checkpointBotSessionTurn(
   }
 
   if (selectedRequirementId) run.activeRequirementId = selectedRequirementId;
+  const activeRequirementClosed = Boolean(
+    run.activeRequirementId && closedRequirementIds.includes(run.activeRequirementId),
+  );
+  const previousRequirementClosed = Boolean(
+    previousRequirementId && closedRequirementIds.includes(previousRequirementId),
+  );
+  if (activeRequirementClosed) {
+    run.activeRequirementId = null;
+  }
   if (closedRequirementIds.length > 0 && run.lastReview?.requirementId && closedRequirementIds.includes(run.lastReview.requirementId)) {
     run.lastReview = null;
   }
-  if (allowedPathsInput.length > 0) run.allowedPaths = allowedPathsInput;
-  if (requirementSwitched) {
+  if (activeRequirementClosed) {
+    run.allowedPaths = [];
+  } else if (allowedPathsInput.length > 0) {
+    run.allowedPaths = allowedPathsInput;
+  } else if (requirementSwitched && previousRequirementClosed) {
+    run.allowedPaths = [];
+  }
+  if (requirementSwitched || activeRequirementClosed) {
     const nextPhaseArtifacts = { ...(run.phaseArtifacts ?? {}) };
-    if (Object.keys(mergedArtifacts).length > 0) nextPhaseArtifacts[phaseKey] = mergedArtifacts;
+    const artifactsForNext = activeRequirementClosed ? newArtifacts : mergedArtifacts;
+    if (Object.keys(artifactsForNext).length > 0) nextPhaseArtifacts[phaseKey] = artifactsForNext;
     else delete nextPhaseArtifacts[phaseKey];
     run.phaseArtifacts = nextPhaseArtifacts;
   } else if (Object.keys(mergedArtifacts).length > 0) {
@@ -744,6 +798,13 @@ export function checkpointBotSessionTurn(
     run.lastFocusTag = effectiveFocusTag;
   } else if (madeRequirementProgress) {
     run.consecutiveSameFocusTurns = 0;
+  }
+  if (activeRequirementClosed) {
+    run.lastTargets = [];
+    run.lastFocusTag = null;
+    run.consecutiveSameTargetTurns = 0;
+    run.consecutiveSameFocusTurns = 0;
+    run.consecutiveNoProgressTurns = 0;
   }
 
   if (currentPhase && !wantsManualExit) {
