@@ -66,6 +66,7 @@ struct ActivityHoverTaskPopover: View {
   var liveActivityTitle: String? = nil
   let onSelectItem: (DetaillessActivityItem) -> Void
   let onOpenPanel: () -> Void
+  @State private var showAllItems = false
   @Environment(\.forgeTheme) private var theme
 
   private var activeCount: Int {
@@ -129,7 +130,8 @@ struct ActivityHoverTaskPopover: View {
               }
               .buttonStyle(.plain)
             }
-            ForEach(items.prefix(12)) { item in
+            let visibleItems = showAllItems ? items : Array(items.prefix(12))
+            ForEach(visibleItems) { item in
               Button {
                 onSelectItem(item)
               } label: {
@@ -156,6 +158,28 @@ struct ActivityHoverTaskPopover: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
+                .forgeHoverFill(cornerRadius: 7)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+            if items.count > 12 {
+              Button {
+                showAllItems.toggle()
+              } label: {
+                HStack(spacing: 4) {
+                  Text(
+                    showAllItems
+                      ? L10n.t("botInspectorCapabilities.showLess")
+                      : L10n.t("botInspectorCapabilities.showAll", "\(items.count)")
+                  )
+                  .font(.system(size: 11, weight: .medium))
+                  ForgeIcon(systemName: showAllItems ? "chevron.up" : "chevron.down", size: 9.5)
+                  Spacer(minLength: 4)
+                }
+                .foregroundStyle(theme.semantic.accent.color)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .forgeHoverFill(cornerRadius: 7)
                 .contentShape(Rectangle())
               }
