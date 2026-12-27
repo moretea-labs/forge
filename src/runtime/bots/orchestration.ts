@@ -348,18 +348,6 @@ export function handoffBotSession(
   if (!requirementId) throw new Error('BOT_HANDOFF_REQUIREMENT_REQUIRED');
   if (!releaseAllows(controllerHome, sourceRun.repoId, requirementId)) throw new Error('BOT_RELEASE_OUT_OF_SCOPE');
 
-  if (targetBot.lifecycle === 'archived' && !input.targetRunId) {
-    const repoPolicy = sourceRun.repoId ? getBotRepoPolicy(controllerHome, sourceRun.repoId) : null;
-    const redirectBotId = repoPolicy?.defaultBotId?.trim();
-    const redirectTarget =
-      redirectBotId && redirectBotId !== targetBot.botId ? getBotProfile(controllerHome, redirectBotId) : null;
-    if (redirectTarget && redirectTarget.lifecycle !== 'archived') {
-      targetBot = redirectTarget;
-    } else {
-      throw new Error(`BOT_PROFILE_ARCHIVED: ${targetBot.botId}`);
-    }
-  }
-
   const allowedPaths = normalizeTargets(
     input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
   );
@@ -377,6 +365,17 @@ export function handoffBotSession(
       if (existingTargetRun.status === 'completed') {
         throw new Error(`BOT_RUN_ALREADY_COMPLETED: ${explicitTargetRunId}`);
       }
+    }
+  }
+  if (targetBot.lifecycle === 'archived' && !existingTargetRun) {
+    const repoPolicy = sourceRun.repoId ? getBotRepoPolicy(controllerHome, sourceRun.repoId) : null;
+    const redirectBotId = repoPolicy?.defaultBotId?.trim();
+    const redirectTarget =
+      redirectBotId && redirectBotId !== targetBot.botId ? getBotProfile(controllerHome, redirectBotId) : null;
+    if (redirectTarget && redirectTarget.lifecycle !== 'archived') {
+      targetBot = redirectTarget;
+    } else {
+      throw new Error(`BOT_PROFILE_ARCHIVED: ${targetBot.botId}`);
     }
   }
   const targetWritePolicy = resolveActiveWritePolicy(

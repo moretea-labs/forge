@@ -280,7 +280,9 @@ export function openBotSession(
   const nowIso = now.toISOString();
   const effectiveRepoId = input.repoId?.trim() || bot.defaultRepoId;
 
-  if (bot.lifecycle === 'archived' && !input.runId) {
+  const explicitRunId = input.runId ? assertValidRunId(input.runId) : null;
+  const existingExplicitRun = explicitRunId ? readBotSessionRun(controllerHome, explicitRunId) : null;
+  if (bot.lifecycle === 'archived' && !existingExplicitRun) {
     const repoPolicy = effectiveRepoId ? getBotRepoPolicy(controllerHome, effectiveRepoId) : null;
     const redirectBotId = repoPolicy?.defaultBotId?.trim();
     const redirectTarget =

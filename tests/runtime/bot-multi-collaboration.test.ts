@@ -1177,5 +1177,60 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
     expect((okHandoff.sourceRun as Record<string, unknown>).activeRequirementId).toBeNull();
     expect((okHandoff.directive as Record<string, unknown>).phaseId).toBe('implement');
     expect((okHandoff.directive as Record<string, unknown>).writePolicy).toBe('open');
+
+    // Re-open competing writer and pass an explicit non-existent target_run_id:
+    // redirect must still occur before exclusivity check and when opening the new run.
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'har-open-writer-2',
+      arguments: {
+        bot_id: 'har-existing-writer',
+        run_id: 'run-har-existing-writer-2',
+        repo_id: repoId,
+        requirement_id: 'REQ-HAR-2',
+        new_run: true,
+      },
+    });
+    const blockedExplicitNew = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'har-handoff-explicit-new-blocked',
+      arguments: {
+        from_run_id: 'run-har-src',
+        target_bot_id: 'har-archived-readonly',
+        target_run_id: 'run-har-redirect-explicit-blocked',
+        requirement_id: 'REQ-HAR-2',
+      },
+    });
+    expect(blockedExplicitNew?.isError).toBe(true);
+    expect(JSON.stringify(blockedExplicitNew)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_complete',
+      request_id: 'har-complete-writer-2',
+      arguments: {
+        run_id: 'run-har-existing-writer-2',
+        outcome: 'clean',
+      },
+    });
+    const okExplicitNew = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_handoff',
+        request_id: 'har-handoff-explicit-new-ok',
+        arguments: {
+          from_run_id: 'run-har-src',
+          target_bot_id: 'har-archived-readonly',
+          target_run_id: 'run-har-redirect-explicit-ok',
+          requirement_id: 'REQ-HAR-2',
+        },
+      }),
+    );
+    expect((okExplicitNew.targetBot as Record<string, unknown>).botId).toBe('har-default-writer');
+    expect((okExplicitNew.targetRun as Record<string, unknown>).runId).toBe('run-har-redirect-explicit-ok');
+    expect((okExplicitNew.targetRun as Record<string, unknown>).botId).toBe('har-default-writer');
+    expect((okExplicitNew.directive as Record<string, unknown>).writePolicy).toBe('open');
   });
 });
