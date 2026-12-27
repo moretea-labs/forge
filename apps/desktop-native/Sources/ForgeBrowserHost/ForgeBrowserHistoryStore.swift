@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public struct ForgeBrowserHistoryEntry: Identifiable, Codable, Equatable, Sendable {
   public let id: String
@@ -27,7 +28,11 @@ public struct ForgeBrowserHistoryEntry: Identifiable, Codable, Equatable, Sendab
 
 @MainActor
 public final class ForgeBrowserHistoryStore: ObservableObject {
+  private nonisolated static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "ForgeBrowserHistoryStore")
+
   @Published public private(set) var entries: [ForgeBrowserHistoryEntry] = []
+  @Published public private(set) var lastPersistenceError: String?
 
   private let ephemeral: Bool
   private let fileURL: URL
@@ -113,26 +118,71 @@ public final class ForgeBrowserHistoryStore: ObservableObject {
     persistAsync()
   }
 
+  public nonisolated static func loadEntries(
+    from url: URL,
+    fileManager: FileManager = .default
+  ) throws -> [ForgeBrowserHistoryEntry]? {
+    guard fileManager.fileExists(atPath: url.path) else {
+      return nil
+    }
+    let data = try Data(contentsOf: url)
+    return try JSONDecoder().decode([ForgeBrowserHistoryEntry].self, from: data)
+  }
+
+  public nonisolated static func saveEntries(
+    _ entries: [ForgeBrowserHistoryEntry],
+    to url: URL,
+    fileManager: FileManager = .default
+  ) throws {
+    let data = try JSONEncoder().encode(entries)
+    let dir = url.deletingLastPathComponent()
+    try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
+  }
+
   private func loadFromDisk() {
-    guard let data = try? Data(contentsOf: fileURL),
-      let decoded = try? JSONDecoder().decode([ForgeBrowserHistoryEntry].self, from: data)
-    else { return }
-    entries = Array(decoded.prefix(Self.maxEntries))
+    do {
+      guard let decoded = try Self.loadEntries(from: fileURL) else {
+        lastPersistenceError = nil
+        return
+      }
+      entries = Array(decoded.prefix(Self.maxEntries))
+      lastPersistenceError = nil
+    } catch {
+      let message = error.localizedDescription
+      lastPersistenceError = message
+      Self.logger.error(
+        "ForgeBrowserHistoryStore load failed for \(self.fileURL.path, privacy: .public): \(message, privacy: .public)"
+      )
+    }
   }
 
   private var persistTask: Task<Void, Never>?
+
+  public func flushPersistence() async {
+    await persistTask?.value
+  }
 
   private func persistAsync() {
     guard !ephemeral else { return }
     let snapshot = entries
     let target = fileURL
     let previous = persistTask
-    persistTask = Task.detached(priority: .utility) {
+    persistTask = Task.detached(priority: .utility) { [weak self] in
       await previous?.value
-      let dir = target.deletingLastPathComponent()
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      if let data = try? JSONEncoder().encode(snapshot) {
-        try? data.write(to: target, options: .atomic)
+      do {
+        try Self.saveEntries(snapshot, to: target)
+        await MainActor.run { [weak self] in
+          self?.lastPersistenceError = nil
+        }
+      } catch {
+        let message = error.localizedDescription
+        Self.logger.error(
+          "ForgeBrowserHistoryStore save failed for \(target.path, privacy: .public): \(message, privacy: .public)"
+        )
+        await MainActor.run { [weak self] in
+          self?.lastPersistenceError = message
+        }
       }
     }
   }

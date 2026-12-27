@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public struct ForgeBrowserPersistedTab: Codable, Equatable, Sendable {
   public let url: String
@@ -26,9 +27,13 @@ public struct ForgeBrowserPersistedSession: Codable, Equatable, Sendable {
 
 @MainActor
 public final class ForgeBrowserSessionStore {
+  private nonisolated static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "ForgeBrowserSessionStore")
+
   private let fileURL: URL?
   private var pendingSaveTask: Task<Void, Never>?
   private var restoredOnce = false
+  public private(set) var lastPersistenceError: String?
 
   public init(ephemeral: Bool = false, fileURL: URL? = nil) {
     self.fileURL = ephemeral ? nil : (fileURL ?? Self.defaultFileURL())
@@ -41,31 +46,72 @@ public final class ForgeBrowserSessionStore {
       .appendingPathComponent("client-browser-session.json")
   }
 
+  public nonisolated static func loadSession(
+    from url: URL,
+    fileManager: FileManager = .default
+  ) throws -> ForgeBrowserPersistedSession? {
+    guard fileManager.fileExists(atPath: url.path) else {
+      return nil
+    }
+    let data = try Data(contentsOf: url)
+    return try JSONDecoder().decode(ForgeBrowserPersistedSession.self, from: data)
+  }
+
+  public nonisolated static func saveSession(
+    _ session: ForgeBrowserPersistedSession,
+    to url: URL,
+    fileManager: FileManager = .default
+  ) throws {
+    let data = try JSONEncoder().encode(session)
+    let dir = url.deletingLastPathComponent()
+    try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
+  }
+
+  public func flushPersistence() async {
+    await pendingSaveTask?.value
+  }
+
   public func loadOnce() -> ForgeBrowserPersistedSession? {
     guard !restoredOnce, let url = fileURL else { return nil }
     restoredOnce = true
-    guard let data = try? Data(contentsOf: url),
-      let decoded = try? JSONDecoder().decode(ForgeBrowserPersistedSession.self, from: data)
-    else {
+    do {
+      let decoded = try Self.loadSession(from: url)
+      lastPersistenceError = nil
+      return decoded
+    } catch {
+      let message = error.localizedDescription
+      lastPersistenceError = message
+      Self.logger.error(
+        "ForgeBrowserSessionStore load failed for \(url.path, privacy: .public): \(message, privacy: .public)"
+      )
       return nil
     }
-    return decoded
   }
 
   public func scheduleSave(_ session: ForgeBrowserPersistedSession, debounceMs: UInt64 = 600) {
     guard let url = fileURL else { return }
     let previous = pendingSaveTask
     previous?.cancel()
-    pendingSaveTask = Task.detached(priority: .utility) {
+    pendingSaveTask = Task.detached(priority: .utility) { [weak self] in
       await previous?.value
       if debounceMs > 0 {
         try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
       }
       if Task.isCancelled { return }
-      let dir = url.deletingLastPathComponent()
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      if let data = try? JSONEncoder().encode(session) {
-        try? data.write(to: url, options: .atomic)
+      do {
+        try Self.saveSession(session, to: url)
+        await MainActor.run { [weak self] in
+          self?.lastPersistenceError = nil
+        }
+      } catch {
+        let message = error.localizedDescription
+        Self.logger.error(
+          "ForgeBrowserSessionStore save failed for \(url.path, privacy: .public): \(message, privacy: .public)"
+        )
+        await MainActor.run { [weak self] in
+          self?.lastPersistenceError = message
+        }
       }
     }
   }

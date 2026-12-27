@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public struct ForgeBrowserBookmark: Identifiable, Codable, Equatable, Sendable {
   public let id: String
@@ -24,9 +25,14 @@ public struct ForgeBrowserBookmark: Identifiable, Codable, Equatable, Sendable {
 
 @MainActor
 public final class ForgeBrowserBookmarkStore: ObservableObject {
+  private nonisolated static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "ForgeBrowserBookmarkStore")
+
   @Published public private(set) var bookmarks: [ForgeBrowserBookmark] = []
+  @Published public private(set) var lastPersistenceError: String?
 
   private let fileURL: URL?
+  private var loadFailed = false
 
   public nonisolated static let defaultBookmarks: [ForgeBrowserBookmark] = [
     ForgeBrowserBookmark(
@@ -46,14 +52,45 @@ public final class ForgeBrowserBookmarkStore: ObservableObject {
     }
     let resolvedURL = fileURL ?? Self.defaultFileURL()
     self.fileURL = resolvedURL
-    if let data = try? Data(contentsOf: resolvedURL),
-      let decoded = try? JSONDecoder().decode([ForgeBrowserBookmark].self, from: data),
-      !decoded.isEmpty
-    {
-      self.bookmarks = decoded
-    } else {
+    do {
+      if let decoded = try Self.loadBookmarks(from: resolvedURL), !decoded.isEmpty {
+        self.bookmarks = decoded
+      } else {
+        self.bookmarks = Self.defaultBookmarks
+      }
+      self.loadFailed = false
+      self.lastPersistenceError = nil
+    } catch {
+      let message = error.localizedDescription
       self.bookmarks = Self.defaultBookmarks
+      self.loadFailed = true
+      self.lastPersistenceError = message
+      Self.logger.error(
+        "ForgeBrowserBookmarkStore load failed for \(resolvedURL.path, privacy: .public): \(message, privacy: .public)"
+      )
     }
+  }
+
+  public nonisolated static func loadBookmarks(
+    from url: URL,
+    fileManager: FileManager = .default
+  ) throws -> [ForgeBrowserBookmark]? {
+    guard fileManager.fileExists(atPath: url.path) else {
+      return nil
+    }
+    let data = try Data(contentsOf: url)
+    return try JSONDecoder().decode([ForgeBrowserBookmark].self, from: data)
+  }
+
+  public nonisolated static func saveBookmarks(
+    _ bookmarks: [ForgeBrowserBookmark],
+    to url: URL,
+    fileManager: FileManager = .default
+  ) throws {
+    let data = try JSONEncoder().encode(bookmarks)
+    let dir = url.deletingLastPathComponent()
+    try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
   }
 
   public nonisolated static func defaultFileURL() -> URL {
@@ -110,16 +147,35 @@ public final class ForgeBrowserBookmarkStore: ObservableObject {
 
   private var persistTask: Task<Void, Never>?
 
+  public func flushPersistence() async {
+    await persistTask?.value
+  }
+
   private func persistAsync() {
     guard let url = fileURL else { return }
+    if loadFailed {
+      let message = "Skipped bookmark save to avoid overwriting unreadable file at \(url.path)."
+      lastPersistenceError = message
+      Self.logger.error("\(message, privacy: .public)")
+      return
+    }
     let snapshot = bookmarks
     let previous = persistTask
-    persistTask = Task.detached(priority: .utility) {
+    persistTask = Task.detached(priority: .utility) { [weak self] in
       await previous?.value
-      let dir = url.deletingLastPathComponent()
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      if let data = try? JSONEncoder().encode(snapshot) {
-        try? data.write(to: url, options: .atomic)
+      do {
+        try Self.saveBookmarks(snapshot, to: url)
+        await MainActor.run { [weak self] in
+          self?.lastPersistenceError = nil
+        }
+      } catch {
+        let message = error.localizedDescription
+        Self.logger.error(
+          "ForgeBrowserBookmarkStore save failed for \(url.path, privacy: .public): \(message, privacy: .public)"
+        )
+        await MainActor.run { [weak self] in
+          self?.lastPersistenceError = message
+        }
       }
     }
   }
