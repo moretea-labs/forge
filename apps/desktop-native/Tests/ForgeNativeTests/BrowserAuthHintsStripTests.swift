@@ -26,6 +26,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     )
 
     let model = BrowserAuthHintsPresentation(hints: hints)
+    XCTAssertEqual(model.iconSystemName, "lock.open.fill")
     XCTAssertEqual(model.statusLabel, "1 saved · vault unlocked")
     XCTAssertEqual(model.recommendedActionLabel, "Vault autofill ready")
     XCTAssertFalse(model.shouldHighlightAction)
@@ -56,6 +57,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     )
 
     let model = BrowserAuthHintsPresentation(hints: hints)
+    XCTAssertEqual(model.iconSystemName, "key.fill")
     XCTAssertEqual(model.statusLabel, "1 saved · browser password")
     XCTAssertEqual(model.recommendedActionLabel, "Saved password autofill")
     XCTAssertEqual(model.grantSummaries, ["Browser Password"])
@@ -84,6 +86,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     )
 
     let lockedModel = BrowserAuthHintsPresentation(hints: lockedHints)
+    XCTAssertEqual(lockedModel.iconSystemName, "lock.shield")
     XCTAssertEqual(lockedModel.statusLabel, "1 saved · vault locked")
     XCTAssertEqual(lockedModel.recommendedActionLabel, "Unlock vault or use saved")
     XCTAssertTrue(lockedModel.shouldHighlightAction)
@@ -102,6 +105,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     )
 
     let handoffModel = BrowserAuthHintsPresentation(hints: handoffHints)
+    XCTAssertEqual(handoffModel.iconSystemName, "person.badge.key.fill")
     XCTAssertEqual(handoffModel.statusLabel, "Auth page detected · manual login")
     XCTAssertEqual(handoffModel.recommendedActionLabel, "Manual sign-in handoff")
     XCTAssertTrue(handoffModel.shouldHighlightAction)

@@ -5,6 +5,7 @@ import SwiftUI
 /// so compact strip badges, expandable grant/guidance metadata, and action cues
 /// stay consistent and unit-testable.
 struct BrowserAuthHintsPresentation: Equatable {
+  let iconSystemName: String
   let statusLabel: String
   let recommendedActionLabel: String
   let shouldHighlightAction: Bool
@@ -24,13 +25,21 @@ struct BrowserAuthHintsPresentation: Equatable {
       if hasVaultGrant {
         let vaultState = hints.localVaultUnlocked ? "vault unlocked" : "vault locked"
         self.statusLabel = "\(count) saved · \(vaultState)"
+        self.iconSystemName = hints.localVaultUnlocked ? "lock.open.fill" : "lock.shield"
       } else if hasSavedPasswordGrant {
         self.statusLabel = "\(count) saved · browser password"
+        self.iconSystemName = "key.fill"
       } else {
         self.statusLabel = "\(count) saved"
+        self.iconSystemName = "key.horizontal.fill"
       }
     } else {
       self.statusLabel = hints.detectedAuthPage ? "Auth page detected · manual login" : "Origin grant metadata"
+      if hints.handoffRecommended || hints.recommendedAction == "request_human_handoff" {
+        self.iconSystemName = "person.badge.key.fill"
+      } else {
+        self.iconSystemName = hints.detectedAuthPage ? "lock.shield" : "shield.lefthalf.filled"
+      }
     }
 
     self.recommendedActionLabel = Self.label(forRecommendedAction: hints.recommendedAction)
@@ -101,42 +110,50 @@ struct BrowserAuthHintsStrip: View {
     let model = presentation
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
-        Image(systemName: hints.localVaultUnlocked ? "lock.open.fill" : "lock.shield")
-          .font(.system(size: 11, weight: .semibold))
-          .foregroundStyle(
-            hints.handoffRecommended ? theme.semantic.decision.color : theme.ink.secondary.color
-          )
-        Text(hints.originHost)
-          .font(.system(size: 11, weight: .semibold, design: .monospaced))
-          .foregroundStyle(theme.ink.primary.color)
-          .lineLimit(1)
-        Text(model.statusLabel)
-          .font(.system(size: 11))
-          .foregroundStyle(theme.ink.secondary.color)
-          .lineLimit(1)
-        Text(model.recommendedActionLabel)
-          .font(.system(size: 10, weight: .medium))
-          .foregroundStyle(
-            model.shouldHighlightAction ? theme.semantic.decision.color : theme.ink.secondary.color
-          )
-          .padding(.horizontal, 6)
-          .padding(.vertical, 2)
-          .background(
-            (model.shouldHighlightAction ? theme.semantic.decision.color : theme.ink.secondary.color)
-              .opacity(0.12),
-            in: Capsule()
-          )
-          .lineLimit(1)
-        if hints.requiresHumanSubmitConfirmation {
-          Text("Confirm submit")
+        HStack(spacing: 8) {
+          Image(systemName: model.iconSystemName)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(
+              model.shouldHighlightAction ? theme.semantic.decision.color : theme.ink.secondary.color
+            )
+          Text(hints.originHost)
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundStyle(theme.ink.primary.color)
+            .lineLimit(1)
+          Text(model.statusLabel)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+          Text(model.recommendedActionLabel)
             .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(theme.semantic.decision.color)
+            .foregroundStyle(
+              model.shouldHighlightAction ? theme.semantic.decision.color : theme.ink.secondary.color
+            )
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(theme.semantic.decision.color.opacity(0.12), in: Capsule())
+            .background(
+              (model.shouldHighlightAction ? theme.semantic.decision.color : theme.ink.secondary.color)
+                .opacity(0.12),
+              in: Capsule()
+            )
             .lineLimit(1)
+          if hints.requiresHumanSubmitConfirmation {
+            Text("Confirm submit")
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(theme.semantic.decision.color)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(theme.semantic.decision.color.opacity(0.12), in: Capsule())
+              .lineLimit(1)
+          }
+          Spacer(minLength: 4)
         }
-        Spacer(minLength: 4)
+        .contentShape(Rectangle())
+        .onTapGesture {
+          if model.hasDetails {
+            isExpanded.toggle()
+          }
+        }
         if model.hasDetails {
           Button {
             isExpanded.toggle()
@@ -144,6 +161,8 @@ struct BrowserAuthHintsStrip: View {
             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
               .font(.system(size: 9, weight: .semibold))
               .foregroundStyle(theme.ink.tertiary.color)
+              .padding(4)
+              .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityLabel(isExpanded ? "Collapse auth hint details" : "Expand auth hint details")
@@ -152,18 +171,20 @@ struct BrowserAuthHintsStrip: View {
           Image(systemName: "xmark")
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(theme.ink.tertiary.color)
+            .padding(4)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Dismiss auth hint")
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 5)
-      .help(model.guidanceText ?? "")
+      .help(isExpanded ? "" : (model.guidanceText ?? ""))
 
       if isExpanded, model.hasDetails {
         VStack(alignment: .leading, spacing: 5) {
           if !model.grantSummaries.isEmpty {
-            HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
               ForEach(Array(model.grantSummaries.enumerated()), id: \.offset) { _, summary in
                 HStack(spacing: 4) {
                   Image(systemName: "key.fill")
@@ -171,6 +192,7 @@ struct BrowserAuthHintsStrip: View {
                   Text(summary)
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 }
                 .foregroundStyle(theme.ink.secondary.color)
                 .padding(.horizontal, 6)
