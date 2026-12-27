@@ -1,4 +1,5 @@
 import ForgeBrowserHost
+import ForgeLocalization
 import SwiftUI
 
 /// Strictly non-secret presentation model derived from `ForgeBrowserAuthHints`
@@ -18,25 +19,36 @@ struct BrowserAuthHintsPresentation: Equatable {
     guidanceText != nil || !grantSummaries.isEmpty
   }
 
+  static func shouldDisplayStrip(
+    for controlState: ForgeBrowserControlState,
+    authHints: ForgeBrowserAuthHints?
+  ) -> Bool {
+    guard authHints != nil else { return false }
+    return controlState != .awaitingHandoff
+  }
+
   init(hints: ForgeBrowserAuthHints) {
     let hasVaultGrant = hints.matchingGrants.contains { $0.provider == "forge_local_vault" }
     let hasSavedPasswordGrant = hints.matchingGrants.contains { $0.provider == "browser_password_manager" }
 
     if !hints.matchingGrants.isEmpty {
-      let count = hints.matchingGrants.count
+      let count = String(hints.matchingGrants.count)
       if hasVaultGrant {
-        let vaultState = hints.localVaultUnlocked ? "vault unlocked" : "vault locked"
-        self.statusLabel = "\(count) saved · \(vaultState)"
+        self.statusLabel = hints.localVaultUnlocked
+          ? L10n.t("browser.authHints.status.savedVaultUnlocked", count)
+          : L10n.t("browser.authHints.status.savedVaultLocked", count)
         self.iconSystemName = hints.localVaultUnlocked ? "lock.open.fill" : "lock.shield"
       } else if hasSavedPasswordGrant {
-        self.statusLabel = "\(count) saved · browser password"
+        self.statusLabel = L10n.t("browser.authHints.status.savedBrowserPassword", count)
         self.iconSystemName = "key.fill"
       } else {
-        self.statusLabel = "\(count) saved"
+        self.statusLabel = L10n.t("browser.authHints.status.savedCount", count)
         self.iconSystemName = "key.horizontal.fill"
       }
     } else {
-      self.statusLabel = hints.detectedAuthPage ? "Auth page detected · manual login" : "Origin grant metadata"
+      self.statusLabel = hints.detectedAuthPage
+        ? L10n.t("browser.authHints.status.manualLogin")
+        : L10n.t("browser.authHints.status.originMetadata")
       if hints.handoffRecommended || hints.recommendedAction == "request_human_handoff" {
         self.iconSystemName = "person.badge.key.fill"
       } else {
@@ -71,38 +83,38 @@ struct BrowserAuthHintsPresentation: Equatable {
     if !trimmedGuidance.isEmpty {
       return trimmedGuidance
     }
-    return "Manual sign-in required on \(hints.originHost)."
+    return L10n.t("browser.authHints.defaultHandoffReason", hints.originHost)
   }
 
   static func label(forRecommendedAction action: String) -> String {
     switch action {
     case "autofill_forge_vault_password":
-      return "Vault autofill ready"
+      return L10n.t("browser.authHints.action.vaultAutofillReady")
     case "autofill_saved_password":
-      return "Saved password autofill"
+      return L10n.t("browser.authHints.action.savedPasswordAutofill")
     case "unlock_local_vault_or_use_saved_password":
-      return "Unlock vault or use saved"
+      return L10n.t("browser.authHints.action.unlockVaultOrUseSaved")
     case "enroll_or_authorize_credential":
-      return "Authorize credential"
+      return L10n.t("browser.authHints.action.authorizeCredential")
     case "request_human_handoff":
-      return "Manual sign-in handoff"
+      return L10n.t("browser.authHints.action.manualHandoff")
     default:
       let humanized = action.replacingOccurrences(of: "_", with: " ")
         .trimmingCharacters(in: .whitespacesAndNewlines)
-      return humanized.isEmpty ? "Auth action" : humanized
+      return humanized.isEmpty ? L10n.t("browser.authHints.action.generic") : humanized
     }
   }
 
   static func label(forProvider provider: String) -> String {
     switch provider {
     case "forge_local_vault":
-      return "Forge Vault"
+      return L10n.t("browser.authHints.provider.forgeVault")
     case "browser_password_manager":
-      return "Browser Password"
+      return L10n.t("browser.authHints.provider.browserPassword")
     default:
       let humanized = provider.replacingOccurrences(of: "_", with: " ")
         .trimmingCharacters(in: .whitespacesAndNewlines)
-      return humanized.isEmpty ? "Grant" : humanized
+      return humanized.isEmpty ? L10n.t("browser.authHints.provider.generic") : humanized
     }
   }
 }
@@ -135,10 +147,13 @@ struct BrowserAuthHintsStrip: View {
             .font(.system(size: 11, weight: .semibold, design: .monospaced))
             .foregroundStyle(theme.ink.primary.color)
             .lineLimit(1)
+            .truncationMode(.middle)
+            .layoutPriority(1)
           Text(model.statusLabel)
             .font(.system(size: 11))
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(1)
+            .truncationMode(.tail)
           Text(model.recommendedActionLabel)
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(
@@ -152,14 +167,16 @@ struct BrowserAuthHintsStrip: View {
               in: Capsule()
             )
             .lineLimit(1)
+            .truncationMode(.tail)
           if hints.requiresHumanSubmitConfirmation {
-            Text("Confirm submit")
+            Text(L10n.t("browser.authHints.confirmSubmit"))
               .font(.system(size: 10, weight: .medium))
               .foregroundStyle(theme.semantic.decision.color)
               .padding(.horizontal, 6)
               .padding(.vertical, 2)
               .background(theme.semantic.decision.color.opacity(0.12), in: Capsule())
               .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
           }
           Spacer(minLength: 4)
         }
@@ -176,7 +193,7 @@ struct BrowserAuthHintsStrip: View {
             HStack(spacing: 4) {
               Image(systemName: "person.badge.key.fill")
                 .font(.system(size: 9, weight: .semibold))
-              Text("Hand off")
+              Text(L10n.t("browser.authHints.handOff"))
                 .font(.system(size: 10, weight: .semibold))
                 .lineLimit(1)
             }
@@ -188,7 +205,8 @@ struct BrowserAuthHintsStrip: View {
           }
           .buttonStyle(.plain)
           .fixedSize()
-          .accessibilityLabel("Start manual sign-in handoff")
+          .layoutPriority(2)
+          .accessibilityLabel(L10n.t("browser.authHints.a11y.handOff"))
         }
         if model.hasDetails {
           Button {
@@ -201,7 +219,11 @@ struct BrowserAuthHintsStrip: View {
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .accessibilityLabel(isExpanded ? "Collapse auth hint details" : "Expand auth hint details")
+          .accessibilityLabel(
+            isExpanded
+              ? L10n.t("browser.authHints.a11y.collapse")
+              : L10n.t("browser.authHints.a11y.expand")
+          )
         }
         Button(action: onDismiss) {
           Image(systemName: "xmark")
@@ -211,7 +233,7 @@ struct BrowserAuthHintsStrip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Dismiss auth hint")
+        .accessibilityLabel(L10n.t("browser.authHints.a11y.dismiss"))
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 5)

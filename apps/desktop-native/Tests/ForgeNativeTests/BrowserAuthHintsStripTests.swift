@@ -1,4 +1,5 @@
 import ForgeBrowserHost
+import ForgeLocalization
 import XCTest
 
 @testable import ForgeNative
@@ -27,11 +28,11 @@ final class BrowserAuthHintsStripTests: XCTestCase {
 
     let model = BrowserAuthHintsPresentation(hints: hints)
     XCTAssertEqual(model.iconSystemName, "lock.open.fill")
-    XCTAssertEqual(model.statusLabel, "1 saved · vault unlocked")
-    XCTAssertEqual(model.recommendedActionLabel, "Vault autofill ready")
+    XCTAssertEqual(model.statusLabel, L10n.t("browser.authHints.status.savedVaultUnlocked", "1"))
+    XCTAssertEqual(model.recommendedActionLabel, L10n.t("browser.authHints.action.vaultAutofillReady"))
     XCTAssertFalse(model.shouldHighlightAction)
     XCTAssertFalse(model.showHandoffAction)
-    XCTAssertEqual(model.grantSummaries, ["Forge Vault · alice@example.com"])
+    XCTAssertEqual(model.grantSummaries, ["\(L10n.t("browser.authHints.provider.forgeVault")) · alice@example.com"])
     XCTAssertEqual(model.guidanceText, "An active Forge local vault grant is ready and unlocked.")
     XCTAssertTrue(model.hasDetails)
   }
@@ -59,9 +60,9 @@ final class BrowserAuthHintsStripTests: XCTestCase {
 
     let model = BrowserAuthHintsPresentation(hints: hints)
     XCTAssertEqual(model.iconSystemName, "key.fill")
-    XCTAssertEqual(model.statusLabel, "1 saved · browser password")
-    XCTAssertEqual(model.recommendedActionLabel, "Saved password autofill")
-    XCTAssertEqual(model.grantSummaries, ["Browser Password"])
+    XCTAssertEqual(model.statusLabel, L10n.t("browser.authHints.status.savedBrowserPassword", "1"))
+    XCTAssertEqual(model.recommendedActionLabel, L10n.t("browser.authHints.action.savedPasswordAutofill"))
+    XCTAssertEqual(model.grantSummaries, [L10n.t("browser.authHints.provider.browserPassword")])
     XCTAssertFalse(model.shouldHighlightAction)
     XCTAssertFalse(model.showHandoffAction)
   }
@@ -89,8 +90,8 @@ final class BrowserAuthHintsStripTests: XCTestCase {
 
     let lockedModel = BrowserAuthHintsPresentation(hints: lockedHints)
     XCTAssertEqual(lockedModel.iconSystemName, "lock.shield")
-    XCTAssertEqual(lockedModel.statusLabel, "1 saved · vault locked")
-    XCTAssertEqual(lockedModel.recommendedActionLabel, "Unlock vault or use saved")
+    XCTAssertEqual(lockedModel.statusLabel, L10n.t("browser.authHints.status.savedVaultLocked", "1"))
+    XCTAssertEqual(lockedModel.recommendedActionLabel, L10n.t("browser.authHints.action.unlockVaultOrUseSaved"))
     XCTAssertTrue(lockedModel.shouldHighlightAction)
     XCTAssertTrue(lockedModel.showHandoffAction)
     XCTAssertEqual(
@@ -113,13 +114,40 @@ final class BrowserAuthHintsStripTests: XCTestCase {
 
     let handoffModel = BrowserAuthHintsPresentation(hints: handoffHints)
     XCTAssertEqual(handoffModel.iconSystemName, "person.badge.key.fill")
-    XCTAssertEqual(handoffModel.statusLabel, "Auth page detected · manual login")
-    XCTAssertEqual(handoffModel.recommendedActionLabel, "Manual sign-in handoff")
+    XCTAssertEqual(handoffModel.statusLabel, L10n.t("browser.authHints.status.manualLogin"))
+    XCTAssertEqual(handoffModel.recommendedActionLabel, L10n.t("browser.authHints.action.manualHandoff"))
     XCTAssertTrue(handoffModel.shouldHighlightAction)
     XCTAssertTrue(handoffModel.showHandoffAction)
-    XCTAssertEqual(handoffModel.handoffReason, "Manual sign-in required on sso.example.com.")
+    XCTAssertEqual(
+      handoffModel.handoffReason,
+      L10n.t("browser.authHints.defaultHandoffReason", "sso.example.com")
+    )
     XCTAssertNil(handoffModel.guidanceText)
     XCTAssertFalse(handoffModel.hasDetails)
+  }
+
+  func testStripHiddenWhileAwaitingHandoffToAvoidDoubleBanner() {
+    let hints = ForgeBrowserAuthHints(
+      detectedAuthPage: true,
+      origin: "https://sso.example.com",
+      browserProvider: "forge-client-webview",
+      localVaultAttached: false,
+      localVaultUnlocked: false,
+      matchingGrants: [],
+      recommendedAction: "request_human_handoff",
+      requiresHumanSubmitConfirmation: true,
+      handoffRecommended: true,
+      guidance: ""
+    )
+
+    XCTAssertTrue(BrowserAuthHintsPresentation.shouldDisplayStrip(for: .idle, authHints: hints))
+    XCTAssertTrue(
+      BrowserAuthHintsPresentation.shouldDisplayStrip(for: .agentRunning, authHints: hints)
+    )
+    XCTAssertFalse(
+      BrowserAuthHintsPresentation.shouldDisplayStrip(for: .awaitingHandoff, authHints: hints)
+    )
+    XCTAssertFalse(BrowserAuthHintsPresentation.shouldDisplayStrip(for: .idle, authHints: nil))
   }
 
   func testOriginStringNormalizesDefaultPortsAndRejectsNonHttpSchemes() {

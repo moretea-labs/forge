@@ -52,22 +52,27 @@ struct BrowserSplitDrawerView: View {
             .frame(height: 0.5)
         }
 
-        if let active = store.activeTab, let hints = active.authHints {
+        if let active = store.activeTab,
+          BrowserAuthHintsPresentation.shouldDisplayStrip(
+            for: active.controlState,
+            authHints: active.authHints
+          ),
+          let hints = active.authHints
+        {
           BrowserAuthHintsStrip(
             hints: hints,
             onDismiss: {
               _ = try? store.setAuthHints(tabId: active.id, authHints: nil)
             },
-            onRequestHandoff: active.controlState == .awaitingHandoff
-              ? nil
-              : { reason in
-                errorNotice = nil
-                do {
-                  _ = try store.requestHandoff(tabId: active.id, reason: reason)
-                } catch {
-                  errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-                }
+            onRequestHandoff: { reason in
+              errorNotice = nil
+              infoNotice = nil
+              do {
+                _ = try store.requestHandoff(tabId: active.id, reason: reason)
+              } catch {
+                errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
               }
+            }
           )
           .id("\(active.id)|\(hints.origin)")
           Rectangle()
