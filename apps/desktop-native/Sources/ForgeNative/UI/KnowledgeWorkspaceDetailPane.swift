@@ -18,8 +18,13 @@ struct KnowledgeWorkspaceDetailPane: View {
   let onReviseInBot: ((String) -> Void)?
   let onMarkStale: (KnowledgeItemDetail) -> Void
 
+  @State private var showAllConcepts = false
+  @State private var showAllRelations = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private static let collapsedConceptLimit = 8
+  private static let collapsedRelationLimit = 5
 
   var body: some View {
     let split = KnowledgeWorkspaceView.splitHeadlineAndBody(detail.memory.canonicalText)
@@ -69,41 +74,61 @@ struct KnowledgeWorkspaceDetailPane: View {
         )
 
         if !detail.memory.concepts.isEmpty {
-          ForgeFlowLayout(alignment: .leading, spacing: 6) {
-            ForEach(detail.memory.concepts.prefix(8), id: \.self) { concept in
-              let isActive = selectedTag?.caseInsensitiveCompare(concept) == .orderedSame
-              Button {
-                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-                  selectedTag = isActive ? nil : concept
+          let visibleConcepts =
+            showAllConcepts
+            ? detail.memory.concepts
+            : Array(detail.memory.concepts.prefix(Self.collapsedConceptLimit))
+          VStack(alignment: .leading, spacing: 6) {
+            ForgeFlowLayout(alignment: .leading, spacing: 6) {
+              ForEach(visibleConcepts, id: \.self) { concept in
+                let isActive = selectedTag?.caseInsensitiveCompare(concept) == .orderedSame
+                Button {
+                  withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                    selectedTag = isActive ? nil : concept
+                  }
+                } label: {
+                  Text("#\(concept)")
+                    .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+                    .foregroundStyle(
+                      isActive
+                        ? theme.semantic.primaryButtonForeground.color
+                        : theme.ink.secondary.color
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                      isActive
+                        ? theme.semantic.accent.color
+                        : theme.surfaces.controlSecondary.color,
+                      in: Capsule()
+                    )
                 }
-              } label: {
-                Text("#\(concept)")
-                  .font(.system(size: 11, weight: isActive ? .semibold : .medium))
-                  .foregroundStyle(
-                    isActive
-                      ? theme.semantic.primaryButtonForeground.color
-                      : theme.ink.secondary.color
-                  )
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 3)
-                  .background(
-                    isActive
-                      ? theme.semantic.accent.color
-                      : theme.surfaces.controlSecondary.color,
-                    in: Capsule()
-                  )
+                .buttonStyle(.plain)
               }
-              .buttonStyle(.plain)
+            }
+            if detail.memory.concepts.count > Self.collapsedConceptLimit {
+              expandToggleButton(
+                isExpanded: showAllConcepts,
+                totalCount: detail.memory.concepts.count
+              ) {
+                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                  showAllConcepts.toggle()
+                }
+              }
             }
           }
         }
 
         if let relations = detail.relations, !relations.isEmpty {
+          let visibleRelations =
+            showAllRelations
+            ? relations
+            : Array(relations.prefix(Self.collapsedRelationLimit))
           VStack(alignment: .leading, spacing: 6) {
             Text(L10n.t("knowledgeWorkspace.relatedMemories"))
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
-            ForEach(relations.prefix(5)) { rel in
+            ForEach(visibleRelations) { rel in
               let targetId = rel.fromId == detail.memory.id ? rel.toId : rel.fromId
               let linkedItem = allItems.first(where: { $0.memory.id == targetId })
               Button {
@@ -131,6 +156,16 @@ struct KnowledgeWorkspaceDetailPane: View {
               }
               .buttonStyle(.plain)
               .disabled(linkedItem == nil)
+            }
+            if relations.count > Self.collapsedRelationLimit {
+              expandToggleButton(
+                isExpanded: showAllRelations,
+                totalCount: relations.count
+              ) {
+                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                  showAllRelations.toggle()
+                }
+              }
             }
           }
         }
@@ -179,6 +214,32 @@ struct KnowledgeWorkspaceDetailPane: View {
       .padding(.vertical, 18)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onChange(of: detail.memory.id) { _ in
+      showAllConcepts = false
+      showAllRelations = false
+    }
+  }
+
+  private func expandToggleButton(
+    isExpanded: Bool,
+    totalCount: Int,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Text(
+          isExpanded
+            ? L10n.t("botInspectorCapabilities.showLess")
+            : L10n.t("botInspectorCapabilities.showAll", "\(totalCount)")
+        )
+        .font(.system(size: 11, weight: .medium))
+        ForgeIcon(systemName: isExpanded ? "chevron.up" : "chevron.down", size: 9.5)
+      }
+      .foregroundStyle(theme.semantic.accent.color)
+      .padding(.vertical, 2)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 
   private func copyMemoryToPasteboard() {
