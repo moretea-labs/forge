@@ -33,7 +33,9 @@ private struct BrowserStorageInspectorContent: View {
   @State private var loading = false
   @State private var filterQuery: String = ""
   @State private var copiedId: String?
+  @State private var deletingId: String?
   @State private var errorNotice: String?
+  @State private var statusNotice: String?
 
   private var activeDomain: String? {
     guard let urlStr = store.activeTab?.url, let url = URL(string: urlStr) else { return nil }
@@ -108,6 +110,11 @@ private struct BrowserStorageInspectorContent: View {
           .font(.system(size: 11))
           .foregroundStyle(theme.semantic.failed.color)
           .fixedSize(horizontal: false, vertical: true)
+      } else if let statusNotice, !statusNotice.isEmpty {
+        Text(statusNotice)
+          .font(.system(size: 11))
+          .foregroundStyle(theme.semantic.delivered.color)
+          .fixedSize(horizontal: false, vertical: true)
       }
 
       if loading {
@@ -176,10 +183,11 @@ private struct BrowserStorageInspectorContent: View {
                     badge("Secure")
                   }
                 }
-                Text(String(cookie.value.prefix(48)))
+                Text(previewValue(cookie.value, limit: 48))
                   .font(.system(size: 10.5, design: .monospaced))
                   .foregroundStyle(theme.ink.tertiary.color)
                   .lineLimit(1)
+                  .help(cookie.value.count > 48 ? previewValue(cookie.value, limit: 240) : "")
               }
               Spacer(minLength: 4)
               let copyId = "c:\(cookie.storageInspectorKey)"
@@ -194,19 +202,32 @@ private struct BrowserStorageInspectorContent: View {
               }
               .buttonStyle(.plain)
               .help(copiedId == copyId ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
+              let deleteId = "dc:\(cookie.storageInspectorKey)"
               Button {
+                guard deletingId == nil else { return }
+                deletingId = deleteId
+                errorNotice = nil
+                statusNotice = nil
                 Task {
-                  _ = await store.deleteCookie(
+                  let result = await store.deleteCookie(
                     profile: store.activeTab?.profile, name: cookie.name, domain: cookie.domain,
                     path: cookie.path)
-                  await reloadData()
+                  if result.deleted > 0 {
+                    await reloadData(clearStatus: false)
+                    setStatusNotice(L10n.t("browser.storage.deletedCookie", cookie.name))
+                  } else {
+                    errorNotice = L10n.t("browser.storage.deleteCookieNotFound", cookie.name)
+                  }
+                  deletingId = nil
                 }
               } label: {
                 ForgeIcon(systemName: "trash", size: 11)
                   .foregroundStyle(theme.semantic.failed.color)
+                  .opacity(deletingId == deleteId ? 0.45 : 1)
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
+              .disabled(deletingId != nil)
               .help(L10n.t("browser.storage.deleteCookie"))
             }
             .padding(8)
@@ -238,10 +259,11 @@ private struct BrowserStorageInspectorContent: View {
                   .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                   .foregroundStyle(theme.ink.primary.color)
                   .lineLimit(1)
-                Text(String(entry.value.prefix(64)))
+                Text(previewValue(entry.value, limit: 64))
                   .font(.system(size: 10.5, design: .monospaced))
                   .foregroundStyle(theme.ink.tertiary.color)
                   .lineLimit(1)
+                  .help(entry.value.count > 64 ? previewValue(entry.value, limit: 240) : "")
               }
               Spacer(minLength: 4)
               let copyId = "s:\(entry.key)"
@@ -256,26 +278,33 @@ private struct BrowserStorageInspectorContent: View {
               }
               .buttonStyle(.plain)
               .help(copiedId == copyId ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
+              let deleteId = "ds:\(entry.key)"
               Button {
-                guard let tabId = store.activeTab?.id else { return }
+                guard deletingId == nil, let tabId = store.activeTab?.id else { return }
+                deletingId = deleteId
+                errorNotice = nil
+                statusNotice = nil
                 Task {
                   do {
-                    errorNotice = nil
                     _ = try await store.storageSet(
                       tabId: tabId, kind: "local", key: entry.key, value: nil, remove: true)
-                    await reloadData()
+                    await reloadData(clearStatus: false)
+                    setStatusNotice(L10n.t("browser.storage.deletedEntry", entry.key))
                   } catch {
                     errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(
                       error.localizedDescription
                     ).message
                   }
+                  deletingId = nil
                 }
               } label: {
                 ForgeIcon(systemName: "trash", size: 11)
                   .foregroundStyle(theme.semantic.failed.color)
+                  .opacity(deletingId == deleteId ? 0.45 : 1)
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
+              .disabled(deletingId != nil)
               .help(L10n.t("browser.storage.deleteKey"))
             }
             .padding(8)
@@ -298,9 +327,22 @@ private struct BrowserStorageInspectorContent: View {
       .background(theme.surfaces.controlSecondary.color, in: Capsule())
   }
 
-  private func reloadData() async {
+  private func previewValue(_ value: String, limit: Int) -> String {
+    guard value.count > limit else { return value }
+    return String(value.prefix(limit)) + "…"
+  }
+
+  private func setStatusNotice(_ message: String) {
+    statusNotice = message
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+      if statusNotice == message { statusNotice = nil }
+    }
+  }
+
+  private func reloadData(clearStatus: Bool = true) async {
     loading = true
     errorNotice = nil
+    if clearStatus { statusNotice = nil }
     defer { loading = false }
     let profile = store.activeTab?.profile ?? store.activeProfile
     let cookieRes = await store.listCookies(profile: profile, domain: activeDomain)

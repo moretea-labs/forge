@@ -1336,6 +1336,9 @@
 "browser.storage.tooltip" = "查看当前页面 Cookie 与 LocalStorage";
 "browser.storage.filterPlaceholder" = "筛选名称、键或值…";
 "browser.storage.loading" = "读取中…";
+"browser.storage.deletedCookie" = "已删除 Cookie “%@”";
+"browser.storage.deleteCookieNotFound" = "未找到 Cookie “%@”，可能已被移除。";
+"browser.storage.deletedEntry" = "已删除键值 “%@”";
 "browser.workspace.title" = "Forge 内置浏览器";
 "browser.workspace.silentControl" = "Forge 正在静默控制 · %@";
 "browser.workspace.silentControlTab" = "Forge 正在静默控制此标签页";

@@ -297,14 +297,18 @@ struct ForgeSidebarContextList: View {
       threadRow(item)
     }
 
-    if recentThreads.count > 18 && !showAllRecentThreads {
+    if recentThreads.count > 18 {
       HStack(spacing: 4) {
         Button {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-            showAllRecentThreads = true
+            showAllRecentThreads.toggle()
           }
         } label: {
-          Text(L10n.t("sidebar.expandMoreChats", recentThreads.count - 18))
+          Text(
+            showAllRecentThreads
+              ? L10n.t("botInspectorCapabilities.showLess")
+              : L10n.t("sidebar.expandMoreChats", recentThreads.count - 18)
+          )
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
             .padding(.horizontal, 10)

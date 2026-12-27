@@ -1336,6 +1336,9 @@
 "browser.storage.tooltip" = "Inspect cookies and LocalStorage for the current page";
 "browser.storage.filterPlaceholder" = "Filter by name, key, or value…";
 "browser.storage.loading" = "Loading…";
+"browser.storage.deletedCookie" = "Deleted cookie \"%@\"";
+"browser.storage.deleteCookieNotFound" = "Cookie \"%@\" was not found or already removed.";
+"browser.storage.deletedEntry" = "Deleted entry \"%@\"";
 "browser.workspace.title" = "Forge Built-in Browser";
 "browser.workspace.silentControl" = "Forge Silently Controlling · %@";
 "browser.workspace.silentControlTab" = "Forge is silently controlling this tab";
