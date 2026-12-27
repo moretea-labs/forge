@@ -173,4 +173,43 @@ final class SettingsRuntimeErrorLocalizationTests: XCTestCase {
       try ForgeClientBrowserPreferenceStore.write(true, to: invalidURL, fileManager: fm)
     )
   }
+
+  func testMcpModePreferenceStoreWritesJSONAndThrowsWhenDestinationUnwritable() throws {
+    let fm = FileManager.default
+    let tempDir = fm.temporaryDirectory.appendingPathComponent(
+      "forge-mcp-mode-pref-test-\(UUID().uuidString)",
+      isDirectory: true
+    )
+    defer { try? fm.removeItem(at: tempDir) }
+
+    let targetURL = tempDir.appendingPathComponent("nested/client-mcp-mode.json")
+    try ForgeMcpModePreferenceStore.write(
+      enabled: true,
+      updatedAt: "2026-12-28T00:00:00Z",
+      to: targetURL,
+      fileManager: fm
+    )
+    let data1 = try Data(contentsOf: targetURL)
+    let json1 = try XCTUnwrap(JSONSerialization.jsonObject(with: data1) as? [String: Any])
+    XCTAssertEqual(json1["mcpServiceEnabled"] as? Bool, true)
+    XCTAssertEqual(json1["updatedAt"] as? String, "2026-12-28T00:00:00Z")
+
+    try ForgeMcpModePreferenceStore.write(
+      enabled: false,
+      updatedAt: "2026-12-28T01:00:00Z",
+      to: targetURL,
+      fileManager: fm
+    )
+    let data2 = try Data(contentsOf: targetURL)
+    let json2 = try XCTUnwrap(JSONSerialization.jsonObject(with: data2) as? [String: Any])
+    XCTAssertEqual(json2["mcpServiceEnabled"] as? Bool, false)
+    XCTAssertEqual(json2["updatedAt"] as? String, "2026-12-28T01:00:00Z")
+
+    let blockingFileURL = tempDir.appendingPathComponent("not-a-directory")
+    try Data("x".utf8).write(to: blockingFileURL)
+    let invalidURL = blockingFileURL.appendingPathComponent("client-mcp-mode.json")
+    XCTAssertThrowsError(
+      try ForgeMcpModePreferenceStore.write(enabled: true, to: invalidURL, fileManager: fm)
+    )
+  }
 }

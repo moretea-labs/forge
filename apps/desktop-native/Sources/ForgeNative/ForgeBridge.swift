@@ -476,16 +476,33 @@ enum ForgeBridge {
     }
 
     // Persist user preference independently of MCP server
-    let prefURL = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent(".forge/client-mcp-mode.json")
-    let prefObj: [String: Any] = [
-      "mcpServiceEnabled": enabled,
-      "updatedAt": ForgeISO8601.nowString(),
-    ]
-    if let data = try? JSONSerialization.data(withJSONObject: prefObj, options: [.prettyPrinted]) {
-      try? data.write(to: prefURL, options: .atomic)
-    }
+    try ForgeMcpModePreferenceStore.write(enabled: enabled)
 
     return readLocalMcpServiceStatus()
+  }
+}
+
+enum ForgeMcpModePreferenceStore {
+  static var defaultURL: URL {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".forge/client-mcp-mode.json")
+  }
+
+  static func write(
+    enabled: Bool,
+    updatedAt: String = ForgeISO8601.nowString(),
+    to url: URL = defaultURL,
+    fileManager: FileManager = .default
+  ) throws {
+    try fileManager.createDirectory(
+      at: url.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    let prefObj: [String: Any] = [
+      "mcpServiceEnabled": enabled,
+      "updatedAt": updatedAt,
+    ]
+    let data = try JSONSerialization.data(withJSONObject: prefObj, options: [.prettyPrinted])
+    try data.write(to: url, options: .atomic)
   }
 }
