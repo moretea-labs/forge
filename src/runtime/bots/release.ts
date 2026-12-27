@@ -45,9 +45,20 @@ function ensureManager(home: string, policy: BotRepoPolicy | null) {
       throw new Error('BOT_RELEASE_PROFILE_CONFLICT');
     return;
   }
-  const preferred = policy?.defaultBotId && getBotProfile(home, policy.defaultBotId);
+  const preferred = policy?.defaultBotId ? getBotProfile(home, policy.defaultBotId) : null;
+  const activePreferred = preferred && preferred.lifecycle !== 'archived' ? preferred : null;
+  const preferredParent = activePreferred?.parentBotId
+    ? getBotProfile(home, activePreferred.parentBotId)
+    : null;
+  const resolvedPreferredParentId =
+    activePreferred &&
+    (preferredParent && preferredParent.lifecycle !== 'archived'
+      ? preferredParent.botId
+      : activePreferred.tier === 'assistant'
+        ? activePreferred.botId
+        : undefined);
   const parentBotId =
-    (preferred && (preferred.parentBotId ?? preferred.botId)) ||
+    resolvedPreferredParentId ||
     listBotProfiles(home, { includeArchived: false }).find((p) => p.tier === 'assistant')?.botId;
   if (!parentBotId) throw new Error('BOT_RELEASE_ASSISTANT_REQUIRED');
   upsertBotProfile(home, {

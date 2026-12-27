@@ -634,3 +634,41 @@ test('evaluateBotWriteGuard covers non-mutating release bypass, empty phases, co
     }),
   ).toMatchObject({ allowed: true, reasons: [], warnings: [], violatedPaths: [] });
 });
+
+test('evaluateBotWriteGuard omits archived defaultBotId from suggestedBotIds', () => {
+  const repoArchived = 'repo_archived_default';
+  upsertBotProfile(home, {
+    botId: 'bot-archived-default',
+    name: 'Archived Default',
+    tier: 'assistant',
+    lifecycle: 'archived',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'impl', title: 'Impl', objective: 'Write', writePolicy: 'open' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'bot-active-bound',
+    name: 'Active Bound',
+    tier: 'assistant',
+    defaultRepoId: repoArchived,
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'impl', title: 'Impl', objective: 'Write', writePolicy: 'open' }],
+    },
+  });
+  setBotRepoPolicy(home, {
+    repoId: repoArchived,
+    enforcementMode: 'strict',
+    defaultBotId: 'bot-archived-default',
+  });
+  const res = evaluateBotWriteGuard({
+    controllerHome: home,
+    repoId: repoArchived,
+    isMutating: true,
+    operation: 'direct_edit',
+    targetPaths: ['src/index.ts'],
+  });
+  expect(res.allowed).toBe(false);
+  expect(res.suggestedBotIds).toEqual(['bot-active-bound']);
+});

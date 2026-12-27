@@ -1158,3 +1158,77 @@ test('releaseAllows scopes child requirements to active release targets and bloc
   expect(releaseScope(home, repoId)?.mode).toBe('maintenance');
   expect(releaseAllows(home, repoId, 'REQ-CHILD-OK')).toBe(false);
 });
+
+test('configureRelease ensureManager skips archived defaultBotId and archived parentBotId', () => {
+  upsertBotProfile(home, {
+    botId: 'archived-assistant',
+    name: 'Archived Assistant',
+    tier: 'assistant',
+    lifecycle: 'archived',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'audit', title: 'audit', objective: 'audit', writePolicy: 'readonly' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'specialist-with-archived-parent',
+    name: 'Specialist With Archived Parent',
+    tier: 'specialist',
+    parentBotId: 'archived-assistant',
+    lifecycle: 'pinned',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'audit', title: 'audit', objective: 'audit', writePolicy: 'readonly' }],
+    },
+  });
+  // Case 1: archived defaultBotId should fall back to active assistant ('main').
+  configureRelease(home, { ...policy, defaultBotId: 'archived-assistant' });
+  expect(getBotProfile(home, 'release-manager')?.parentBotId).toBe('main');
+
+  // Case 2: active specialist defaultBotId whose parent is archived should also fall back to active assistant ('main').
+  rmSync(home, { recursive: true, force: true });
+  home = mkdtempSync(join(tmpdir(), 'forge-release-'));
+  upsertBotProfile(home, {
+    botId: 'main',
+    name: 'main',
+    tier: 'assistant',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'audit', title: 'audit', objective: 'audit', writePolicy: 'readonly' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'archived-assistant',
+    name: 'Archived Assistant',
+    tier: 'assistant',
+    lifecycle: 'archived',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'audit', title: 'audit', objective: 'audit', writePolicy: 'readonly' }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'specialist-with-archived-parent',
+    name: 'Specialist With Archived Parent',
+    tier: 'specialist',
+    parentBotId: 'archived-assistant',
+    lifecycle: 'pinned',
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'audit', title: 'audit', objective: 'audit', writePolicy: 'readonly' }],
+    },
+  });
+  createRequirement(
+    { controllerHome: home },
+    {
+      repoId,
+      requirementId: rc,
+      title: rc,
+      status: 'active',
+      outcomeStatement: 'verify',
+      acceptanceCriteria: ['validate device'],
+    },
+  );
+  configureRelease(home, { ...policy, defaultBotId: 'specialist-with-archived-parent' });
+  expect(getBotProfile(home, 'release-manager')?.parentBotId).toBe('main');
+});

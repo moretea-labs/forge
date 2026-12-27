@@ -374,7 +374,9 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
             ? pickFirstProfile('product-dev', 'product-builder')
             : toStage === 'release_converge'
               ? pickFirstProfile('release-manager')
-              : policy.defaultBotId;
+              : isActiveProfile(policy.defaultBotId)
+                ? policy.defaultBotId
+                : undefined;
 
   const exitingReleaseToDev =
     (fromStage === 'maintenance' || fromStage === 'release_converge') &&

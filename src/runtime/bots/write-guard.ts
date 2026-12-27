@@ -140,11 +140,18 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
       };
     }
 
+    const defaultProfile = repoPolicy.defaultBotId
+      ? getBotProfile(input.controllerHome, repoPolicy.defaultBotId)
+      : null;
+    const activeDefaultBotId =
+      repoPolicy.defaultBotId && defaultProfile?.lifecycle !== 'archived'
+        ? repoPolicy.defaultBotId
+        : undefined;
     const boundBots = listBotProfiles(input.controllerHome, { includeArchived: false })
       .filter((bot) => bot.defaultRepoId === cleanRepoId || Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)))
       .map((bot) => bot.botId);
     const suggestedBotIds = Array.from(
-      new Set([...(repoPolicy.defaultBotId ? [repoPolicy.defaultBotId] : []), ...boundBots]),
+      new Set([...(activeDefaultBotId ? [activeDefaultBotId] : []), ...boundBots]),
     );
     const botHint = suggestedBotIds.length > 0 ? ` Suggested bot_id(s): ${suggestedBotIds.join(', ')}.` : '';
 
