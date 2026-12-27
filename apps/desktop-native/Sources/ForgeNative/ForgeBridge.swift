@@ -286,13 +286,13 @@ enum ForgeBridge {
       }.value
 
     case "ext_catalog", "ext_subsystem_ui", "read_user_requests":
-      return await Task.detached(priority: .userInitiated) {
-        LocalControlPlaneStore.tryHandleLocalFilesystemOperation(name, arguments: arguments)
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.tryHandleLocalFilesystemOperation(name, arguments: arguments)
       }.value
 
     case "ext_mutate_def", "control_user_request":
-      let result = await Task.detached(priority: .userInitiated) {
-        LocalControlPlaneStore.tryHandleLocalFilesystemOperation(name, arguments: arguments)
+      let result = try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.tryHandleLocalFilesystemOperation(name, arguments: arguments)
       }.value
       if result != nil {
         await ForgeBridgeReadCoalescer.shared.invalidateAll()

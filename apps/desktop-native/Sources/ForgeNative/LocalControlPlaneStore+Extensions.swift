@@ -47,7 +47,7 @@ extension LocalControlPlaneStore {
   static func tryHandleLocalFilesystemOperation(
     _ name: String,
     arguments: [String: Any]
-  ) -> [String: Any]? {
+  ) throws -> [String: Any]? {
     switch name {
     case "ext_catalog":
       guard arguments["componentPreviewRequest"] == nil else { return nil }
@@ -63,13 +63,13 @@ extension LocalControlPlaneStore {
         let id = arguments["id"] as? String,
         let enabled = arguments["enabled"] as? Bool
       else { return nil }
-      return setExtensionEnabled(kind: kind, id: id, enabled: enabled)
+      return try setExtensionEnabled(kind: kind, id: id, enabled: enabled)
 
     case "read_user_requests":
       return readUserRequests(arguments)
 
     case "control_user_request":
-      return controlUserRequest(arguments)
+      return try controlUserRequest(arguments)
 
     default:
       return nil
@@ -126,7 +126,7 @@ extension LocalControlPlaneStore {
     id: String,
     enabled: Bool,
     overrideRoot: URL? = nil
-  ) -> [String: Any]? {
+  ) throws -> [String: Any]? {
     guard isSafeExtensionId(id),
       let root = resolveExtensionsRootURL(overrideRoot: overrideRoot)
     else { return nil }
@@ -135,6 +135,7 @@ extension LocalControlPlaneStore {
       var entries = registryObj["entries"] as? [[String: Any]]
     else { return nil }
 
+    let previousRegistryObj = registryObj
     let now = isoNow()
     var matchedIndex: Int?
     for idx in entries.indices {
@@ -147,7 +148,7 @@ extension LocalControlPlaneStore {
     }
     guard matchedIndex != nil else { return nil }
     registryObj["entries"] = entries
-    guard writeJSONObjectAtomic(registryObj, to: registryURL) else { return nil }
+    try writeJSONObjectAtomic(registryObj, to: registryURL)
 
     let subdir = kind == "subsystem" ? "subsystems" : (kind == "component" ? "components" : nil)
     if let subdir {
@@ -155,7 +156,12 @@ extension LocalControlPlaneStore {
       if var manifest = readJSONObject(at: manifestURL) {
         manifest["enabled"] = enabled
         manifest["updatedAt"] = now
-        _ = writeJSONObjectAtomic(manifest, to: manifestURL)
+        do {
+          try writeJSONObjectAtomic(manifest, to: manifestURL)
+        } catch {
+          try? writeJSONObjectAtomic(previousRegistryObj, to: registryURL)
+          throw error
+        }
       }
     }
 
@@ -263,7 +269,7 @@ extension LocalControlPlaneStore {
   static func controlUserRequest(
     _ arguments: [String: Any],
     overrideControllerHome: URL? = nil
-  ) -> [String: Any]? {
+  ) throws -> [String: Any]? {
     guard let requestId = (arguments["requestId"] as? String)?
       .trimmingCharacters(in: .whitespacesAndNewlines),
       !requestId.isEmpty,
@@ -298,7 +304,7 @@ extension LocalControlPlaneStore {
     guard let item = updatedItem else { return nil }
     if changed {
       storeObj["requests"] = rawRequests
-      guard writeJSONObjectAtomic(storeObj, to: storeURL) else { return nil }
+      try writeJSONObjectAtomic(storeObj, to: storeURL)
     }
     return ["item": item, "source": "local_disk"]
   }
@@ -316,17 +322,21 @@ extension LocalControlPlaneStore {
     return obj
   }
 
-  private static func writeJSONObjectAtomic(_ obj: [String: Any], to url: URL) -> Bool {
-    guard JSONSerialization.isValidJSONObject(obj),
-      let data = try? JSONSerialization.data(
-        withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
-    else { return false }
-    do {
-      try data.write(to: url, options: .atomic)
-      return true
-    } catch {
-      return false
+  static func writeJSONObjectAtomic(
+    _ obj: [String: Any],
+    to url: URL,
+    fileManager: FileManager = .default
+  ) throws {
+    guard JSONSerialization.isValidJSONObject(obj) else {
+      throw ForgeBridgeError.remote("LOCAL_JSON_INVALID_OBJECT")
     }
+    try fileManager.createDirectory(
+      at: url.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    let data = try JSONSerialization.data(
+      withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
+    try data.write(to: url, options: .atomic)
   }
 
   private static func scanManifests(

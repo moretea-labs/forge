@@ -249,4 +249,78 @@ final class LocalControlPlaneStoreTests: XCTestCase {
     XCTAssertEqual(rows1.count, 30)
     XCTAssertEqual(rows1.first?["requirementId"] as? String, "REQ-WAIT-USER-OLD")
   }
+
+  func testWriteJSONObjectAtomicCreatesParentDirectoryAndRejectsInvalidJSON() throws {
+    let nestedURL = tempDir
+      .appendingPathComponent("nested/extensions")
+      .appendingPathComponent("registry.json")
+    try LocalControlPlaneStore.writeJSONObjectAtomic(["schemaVersion": 1, "entries": []], to: nestedURL)
+    let data = try Data(contentsOf: nestedURL)
+    let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(decoded["schemaVersion"] as? Int, 1)
+
+    XCTAssertThrowsError(
+      try LocalControlPlaneStore.writeJSONObjectAtomic(["bad": Date()], to: nestedURL)
+    )
+  }
+
+  func testSetExtensionEnabledSyncsManifestAndRollsBackOnManifestWriteFailure() throws {
+    let fm = FileManager.default
+    let extRoot = tempDir.appendingPathComponent("extensions")
+    let componentDir = extRoot.appendingPathComponent("components/demo")
+    try fm.createDirectory(at: componentDir, withIntermediateDirectories: true)
+
+    let registryURL = extRoot.appendingPathComponent("registry.json")
+    let manifestURL = componentDir.appendingPathComponent("manifest.json")
+
+    try LocalControlPlaneStore.writeJSONObjectAtomic(
+      [
+        "schemaVersion": 1,
+        "entries": [["kind": "component", "id": "demo", "enabled": true]],
+      ],
+      to: registryURL
+    )
+    try LocalControlPlaneStore.writeJSONObjectAtomic(
+      ["id": "demo", "kind": "component", "enabled": true],
+      to: manifestURL
+    )
+
+    let updated = try XCTUnwrap(
+      LocalControlPlaneStore.setExtensionEnabled(
+        kind: "component", id: "demo", enabled: false, overrideRoot: extRoot
+      )
+    )
+    XCTAssertEqual(updated["ok"] as? Bool, true)
+    XCTAssertEqual(updated["enabled"] as? Bool, false)
+
+    let regAfter = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: try Data(contentsOf: registryURL)) as? [String: Any]
+    )
+    let entriesAfter = try XCTUnwrap(regAfter["entries"] as? [[String: Any]])
+    XCTAssertEqual(entriesAfter.first?["enabled"] as? Bool, false)
+
+    let manAfter = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: try Data(contentsOf: manifestURL)) as? [String: Any]
+    )
+    XCTAssertEqual(manAfter["enabled"] as? Bool, false)
+
+    // Make componentDir read-only so atomic manifest write fails; verify error propagates and registry rolls back
+    try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: componentDir.path)
+    defer {
+      try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: componentDir.path)
+    }
+
+    if geteuid() != 0 {
+      XCTAssertThrowsError(
+        try LocalControlPlaneStore.setExtensionEnabled(
+          kind: "component", id: "demo", enabled: true, overrideRoot: extRoot
+        )
+      )
+      let regRolledBack = try XCTUnwrap(
+        JSONSerialization.jsonObject(with: try Data(contentsOf: registryURL)) as? [String: Any]
+      )
+      let entriesRolledBack = try XCTUnwrap(regRolledBack["entries"] as? [[String: Any]])
+      XCTAssertEqual(entriesRolledBack.first?["enabled"] as? Bool, false)
+    }
+  }
 }
