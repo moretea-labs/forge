@@ -10,13 +10,27 @@ struct UsageBreakdownSection: View {
   @Binding var breakdownDimension: UsageDimension
   @Binding var filter: UsageFilterState
   @Binding var expandedRowIds: Set<String>
+  @State private var showAllDistributionRows = false
+  @State private var showAllProjectRows = false
+  @State private var expandedChildrenRowIds: Set<String> = []
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private static let collapsedDistributionLimit = 5
+  private static let collapsedProjectLimit = 6
+  private static let collapsedChildLimit = 8
 
   var body: some View {
     VStack(alignment: .leading, spacing: 28) {
       distributionBody
       projectDistributionBody
       breakdownBody
+    }
+    .onChange(of: distributionMode) { _ in
+      showAllDistributionRows = false
+    }
+    .onChange(of: breakdownDimension) { _ in
+      expandedChildrenRowIds.removeAll()
     }
   }
 
@@ -125,8 +139,12 @@ struct UsageBreakdownSection: View {
         if rows.isEmpty {
           ForgeInlineEmptyNotice(L10n.t("usage.breakdown.noCategoryDistributionData", "\(distributionMode.title)"))
         } else {
-          VStack(spacing: 9) {
-            ForEach(Array(rows.prefix(5).enumerated()), id: \.element.id) { _, row in
+          let visibleRows =
+            showAllDistributionRows
+            ? rows
+            : Array(rows.prefix(Self.collapsedDistributionLimit))
+          VStack(alignment: .leading, spacing: 9) {
+            ForEach(Array(visibleRows.enumerated()), id: \.element.id) { _, row in
               Button {
                 applyDistributionTap(row: row, dimension: distributionMode)
               } label: {
@@ -162,6 +180,16 @@ struct UsageBreakdownSection: View {
                 .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
+            }
+            if rows.count > Self.collapsedDistributionLimit {
+              expandToggleButton(
+                isExpanded: showAllDistributionRows,
+                totalCount: rows.count
+              ) {
+                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                  showAllDistributionRows.toggle()
+                }
+              }
             }
           }
         }
@@ -252,8 +280,12 @@ struct UsageBreakdownSection: View {
       if projectRows.isEmpty {
         ForgeInlineEmptyNotice(L10n.t("usage.breakdown.noProjectUsageData"))
       } else {
+        let visibleProjectRows =
+          showAllProjectRows
+          ? projectRows
+          : Array(projectRows.prefix(Self.collapsedProjectLimit))
         ForgeListContainer {
-          ForEach(Array(projectRows.prefix(6).enumerated()), id: \.element.id) { idx, row in
+          ForEach(Array(visibleProjectRows.enumerated()), id: \.element.id) { idx, row in
             HStack(spacing: 10) {
               Text(row.name)
                 .font(.system(size: 12, weight: .medium))
@@ -273,8 +305,18 @@ struct UsageBreakdownSection: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            if idx < min(projectRows.count, 6) - 1 {
+            if idx < visibleProjectRows.count - 1 {
               Divider().opacity(0.35)
+            }
+          }
+        }
+        if projectRows.count > Self.collapsedProjectLimit {
+          expandToggleButton(
+            isExpanded: showAllProjectRows,
+            totalCount: projectRows.count
+          ) {
+            withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+              showAllProjectRows.toggle()
             }
           }
         }
@@ -396,7 +438,12 @@ struct UsageBreakdownSection: View {
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.tertiary.color)
       }
-      ForEach(row.children.prefix(8)) { sub in
+      let showAllChildren = expandedChildrenRowIds.contains(row.id)
+      let visibleChildren =
+        showAllChildren
+        ? row.children
+        : Array(row.children.prefix(Self.collapsedChildLimit))
+      ForEach(visibleChildren) { sub in
         HStack(spacing: 8) {
           Text(sub.label)
             .font(.system(size: 11.5))
@@ -414,7 +461,43 @@ struct UsageBreakdownSection: View {
           }
         }
       }
+      if row.children.count > Self.collapsedChildLimit {
+        expandToggleButton(
+          isExpanded: showAllChildren,
+          totalCount: row.children.count
+        ) {
+          withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+            if expandedChildrenRowIds.contains(row.id) {
+              expandedChildrenRowIds.remove(row.id)
+            } else {
+              expandedChildrenRowIds.insert(row.id)
+            }
+          }
+        }
+      }
     }
     .padding(.leading, 26)
+  }
+
+  private func expandToggleButton(
+    isExpanded: Bool,
+    totalCount: Int,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Text(
+          isExpanded
+            ? L10n.t("botInspectorCapabilities.showLess")
+            : L10n.t("botInspectorCapabilities.showAll", "\(totalCount)")
+        )
+        .font(.system(size: 11, weight: .medium))
+        ForgeIcon(systemName: isExpanded ? "chevron.up" : "chevron.down", size: 9.5)
+      }
+      .foregroundStyle(theme.semantic.accent.color)
+      .padding(.vertical, 2)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 }
