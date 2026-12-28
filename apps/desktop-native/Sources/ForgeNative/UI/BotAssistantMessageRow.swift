@@ -93,13 +93,14 @@ struct BotAssistantMessageRow: View {
                     }
                   )
                 }
+                let extractedMarkdown = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: message.text)
                 let showMarkdownCard = BotMarkdownReaderSheet.shouldPromoteToDocumentCard(message.text)
-                  && (htmlDraft == nil || BotMarkdownReaderSheet.headingCount(in: message.text) >= 2)
-                if showMarkdownCard {
+                  && (htmlDraft == nil || BotMarkdownReaderSheet.headingCount(in: extractedMarkdown ?? message.text) >= 2)
+                if showMarkdownCard, let docBody = extractedMarkdown {
                   BotMarkdownDocumentCard(
-                    title: BotMarkdownReaderSheet.suggestedTitle(from: message.text),
-                    markdown: message.text,
-                    onOpenWorkspace: openInDocumentWorkspace
+                    title: BotMarkdownReaderSheet.suggestedTitle(from: docBody),
+                    markdown: docBody,
+                    onOpenWorkspace: { openMarkdownInDocumentWorkspace(docBody) }
                   )
                 }
                 BotComponentSuggestionSection(
@@ -346,12 +347,34 @@ struct BotAssistantMessageRow: View {
   }
 
   private func openInDocumentWorkspace() {
+    if let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text) {
+      let extractedMarkdown = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: message.text)
+      if extractedMarkdown == nil || BotMarkdownReaderSheet.headingCount(in: extractedMarkdown ?? "") < 2 {
+        ForgeWindowRouter.shared.send(
+          .openDocumentWorkspace(
+            ForgeDocumentWorkspaceRequest(
+              messageId: message.id,
+              title: htmlDraft.title,
+              markdown: htmlDraft.html,
+              botName: botName,
+              kind: .htmlDesign
+            )
+          )
+        )
+        return
+      }
+    }
+    let cleanMarkdown = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: message.text) ?? message.text
+    openMarkdownInDocumentWorkspace(cleanMarkdown)
+  }
+
+  private func openMarkdownInDocumentWorkspace(_ markdown: String) {
     ForgeWindowRouter.shared.send(
       .openDocumentWorkspace(
         ForgeDocumentWorkspaceRequest(
           messageId: message.id,
-          title: BotMarkdownReaderSheet.suggestedTitle(from: message.text),
-          markdown: message.text,
+          title: BotMarkdownReaderSheet.suggestedTitle(from: markdown),
+          markdown: markdown,
           botName: botName
         )
       )

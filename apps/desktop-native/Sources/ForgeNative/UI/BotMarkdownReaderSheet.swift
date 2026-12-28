@@ -30,42 +30,108 @@ struct BotMarkdownReaderSheet: View {
   @State private var saveStatus: String?
   @Environment(\.forgeTheme) private var theme
 
-  static func hasRichMarkdown(_ text: String) -> Bool {
+  private struct FenceMarker {
+    let char: Character
+    let count: Int
+    let infoToken: String
+  }
+
+  private static func parseOpeningFence(_ line: String) -> FenceMarker? {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+    let count = trimmed.prefix(while: { $0 == first }).count
+    guard count >= 3 else { return nil }
+    let rest = trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces)
+    let token = rest.split(whereSeparator: { $0.isWhitespace }).first.map { String($0).lowercased() } ?? ""
+    if first == "`" && rest.contains("`") { return nil }
+    return FenceMarker(char: first, count: count, infoToken: token)
+  }
+
+  private static func isClosingFence(_ line: String, for open: FenceMarker) -> Bool {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    guard trimmed.count >= open.count else { return false }
+    return trimmed.allSatisfy { $0 == open.char }
+  }
+
+  private static func isDocumentFenceToken(_ token: String) -> Bool {
+    token == "markdown" || token == "md" || token == "forge-doc"
+  }
+
+  private static func isInlineWidgetFenceToken(_ token: String) -> Bool {
+    token == "forge-component" || token == "forge-options"
+  }
+
+  /// Extracts inner bodies of top-level explicit Markdown document fences (`markdown`, `md`, `forge-doc`),
+  /// respecting outer non-document code fences and CommonMark marker/length closing rules.
+  static func extractMarkdownDocumentBlocks(from text: String) -> [String] {
     let stripped = stripInlineWidgetFences(text).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !stripped.isEmpty else { return false }
-    // Only auto-spawn an MD document card when the model explicitly emits a
-    // standalone Markdown document block (e.g. ```markdown / ```md / ```forge-doc).
-    // Ordinary chat replies stay inline regardless of length, headings, or tables.
-    for rawLine in stripped.components(separatedBy: .newlines) {
-      let clean = rawLine.trimmingCharacters(in: .whitespaces).lowercased()
-      if clean.hasPrefix("```markdown") || clean.hasPrefix("~~~markdown")
-        || clean.hasPrefix("```md") || clean.hasPrefix("~~~md")
-        || clean.hasPrefix("```forge-doc") || clean.hasPrefix("~~~forge-doc")
-      {
-        return true
+    guard !stripped.isEmpty else { return [] }
+    var blocks: [String] = []
+    var activeFence: FenceMarker?
+    var capturingDocument = false
+    var capturedLines: [String] = []
+
+    for line in stripped.components(separatedBy: .newlines) {
+      if let open = activeFence {
+        if isClosingFence(line, for: open) {
+          if capturingDocument {
+            let body = capturedLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty { blocks.append(body) }
+            capturedLines.removeAll(keepingCapacity: true)
+            capturingDocument = false
+          }
+          activeFence = nil
+        } else if capturingDocument {
+          capturedLines.append(line)
+        }
+        continue
+      }
+      if let opening = parseOpeningFence(line) {
+        activeFence = opening
+        capturingDocument = isDocumentFenceToken(opening.infoToken)
+        capturedLines.removeAll(keepingCapacity: true)
       }
     }
-    return false
+
+    if capturingDocument {
+      let body = capturedLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+      if !body.isEmpty { blocks.append(body) }
+    }
+    return blocks
+  }
+
+  /// Returns the primary (longest) explicit Markdown document block without wrapper fences or chatter.
+  static func extractPrimaryMarkdownDocument(from text: String) -> String? {
+    extractMarkdownDocumentBlocks(from: text).max(by: { $0.count < $1.count })
+  }
+
+  static func hasRichMarkdown(_ text: String) -> Bool {
+    !extractMarkdownDocumentBlocks(from: text).isEmpty
   }
 
   static func stripInlineWidgetFences(_ text: String) -> String {
     guard text.contains("forge-component") || text.contains("forge-options") else { return text }
     var output: [String] = []
-    var skipping = false
+    var skippingFence: FenceMarker?
+    var passthroughFence: FenceMarker?
     for line in text.components(separatedBy: .newlines) {
-      let clean = line.trimmingCharacters(in: .whitespaces)
-      if !skipping {
-        let lower = clean.lowercased()
-        if lower.hasPrefix("```forge-component") || lower.hasPrefix("~~~forge-component")
-          || lower.hasPrefix("```forge-options") || lower.hasPrefix("~~~forge-options")
-        {
-          skipping = true
+      if let skip = skippingFence {
+        if isClosingFence(line, for: skip) { skippingFence = nil }
+        continue
+      }
+      if let open = passthroughFence {
+        output.append(line)
+        if isClosingFence(line, for: open) { passthroughFence = nil }
+        continue
+      }
+      if let opening = parseOpeningFence(line) {
+        if isInlineWidgetFenceToken(opening.infoToken) {
+          skippingFence = opening
           continue
         }
-        output.append(line)
-      } else if clean.hasPrefix("```") || clean.hasPrefix("~~~") {
-        skipping = false
+        passthroughFence = opening
       }
+      output.append(line)
     }
     return output.joined(separator: "\n")
   }
@@ -73,38 +139,38 @@ struct BotMarkdownReaderSheet: View {
   /// Determines whether an assistant message is genuinely a standalone Markdown document
   /// rather than an ordinary conversational reply that happens to contain a heading, quote, or short code block.
   static func shouldPromoteToDocumentCard(_ text: String) -> Bool {
-    let stripped = stripInlineWidgetFences(text).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard hasRichMarkdown(stripped) else { return false }
-    if stripped.count >= 1200 { return true }
-    let nonEmptyLines = stripped.components(separatedBy: .newlines)
+    guard let doc = extractPrimaryMarkdownDocument(from: text) else { return false }
+    if doc.count >= 1200 { return true }
+    let nonEmptyLines = doc.components(separatedBy: .newlines)
       .map { $0.trimmingCharacters(in: .whitespaces) }
       .filter { !$0.isEmpty }
-    let longEnough = stripped.count >= 600 || nonEmptyLines.count >= 16
+    let longEnough = doc.count >= 600 || nonEmptyLines.count >= 16
     guard longEnough else { return false }
-    let hasMultipleHeadings = headingCount(in: stripped) >= 2
-    let hasTable = stripped.contains("| ---") || stripped.contains("|---")
-    let hasSubstantialCodeBlock = maxFencedCodeLines(in: stripped) >= 8
+    let hasMultipleHeadings = headingCount(in: doc) >= 2
+    let hasTable = doc.contains("| ---") || doc.contains("|---")
+    let hasSubstantialCodeBlock = maxFencedCodeLines(in: doc) >= 8
     return hasMultipleHeadings || hasTable || hasSubstantialCodeBlock
   }
 
   private static func maxFencedCodeLines(in text: String) -> Int {
     var maxLines = 0
     var current = 0
-    var inFence = false
+    var activeFence: FenceMarker?
     for rawLine in text.components(separatedBy: .newlines) {
-      let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-        if inFence {
+      if let open = activeFence {
+        if isClosingFence(rawLine, for: open) {
           maxLines = max(maxLines, current)
           current = 0
-          inFence = false
+          activeFence = nil
         } else {
-          inFence = true
-          current = 0
+          current += 1
         }
         continue
       }
-      if inFence { current += 1 }
+      if let opening = parseOpeningFence(rawLine) {
+        activeFence = opening
+        current = 0
+      }
     }
     return max(maxLines, current)
   }
@@ -118,7 +184,7 @@ struct BotMarkdownReaderSheet: View {
 
     var atomicBlocks: [String] = []
     var currentLines: [String] = []
-    var inFence = false
+    var activeFence: FenceMarker?
 
     func flushCurrent() {
       let joined = currentLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -127,16 +193,17 @@ struct BotMarkdownReaderSheet: View {
     }
 
     for line in trimmed.components(separatedBy: .newlines) {
+      if let open = activeFence {
+        currentLines.append(line)
+        if isClosingFence(line, for: open) { activeFence = nil }
+        continue
+      }
+      if let opening = parseOpeningFence(line) {
+        activeFence = opening
+        currentLines.append(line)
+        continue
+      }
       let clean = line.trimmingCharacters(in: .whitespaces)
-      if clean.hasPrefix("```") || clean.hasPrefix("~~~") {
-        inFence.toggle()
-        currentLines.append(line)
-        continue
-      }
-      if inFence {
-        currentLines.append(line)
-        continue
-      }
       if clean.isEmpty {
         flushCurrent()
       } else if (clean.hasPrefix("# ") || clean.hasPrefix("## ") || clean.hasPrefix("### "))
@@ -190,14 +257,17 @@ struct BotMarkdownReaderSheet: View {
   /// Counts Markdown ATX headings (`# `, `## `, `### `) outside fenced code blocks.
   static func headingCount(in text: String) -> Int {
     var count = 0
-    var inFence = false
+    var activeFence: FenceMarker?
     for rawLine in text.components(separatedBy: .newlines) {
-      let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-        inFence.toggle()
+      if let open = activeFence {
+        if isClosingFence(rawLine, for: open) { activeFence = nil }
         continue
       }
-      guard !inFence else { continue }
+      if let opening = parseOpeningFence(rawLine) {
+        activeFence = opening
+        continue
+      }
+      let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
       if trimmed.hasPrefix("# ") || trimmed.hasPrefix("## ") || trimmed.hasPrefix("### ") {
         count += 1
       }
@@ -209,6 +279,7 @@ struct BotMarkdownReaderSheet: View {
     for rawLine in markdown.components(separatedBy: .newlines) {
       let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else { continue }
+      if parseOpeningFence(trimmed) != nil { continue }
       let hashes = trimmed.prefix(while: { $0 == "#" })
       if (1...6).contains(hashes.count), trimmed.dropFirst(hashes.count).first == " " {
         let heading = trimmed.dropFirst(hashes.count).trimmingCharacters(in: .whitespaces)
@@ -216,12 +287,10 @@ struct BotMarkdownReaderSheet: View {
           return heading.count <= 48 ? heading : String(heading.prefix(47)) + "…"
         }
       }
-      if !trimmed.hasPrefix("```") {
-        let cleaned = trimmed
-          .replacingOccurrences(of: "**", with: "")
-          .replacingOccurrences(of: "`", with: "")
-        return cleaned.count <= 48 ? cleaned : String(cleaned.prefix(47)) + "…"
-      }
+      let cleaned = trimmed
+        .replacingOccurrences(of: "**", with: "")
+        .replacingOccurrences(of: "`", with: "")
+      return cleaned.count <= 48 ? cleaned : String(cleaned.prefix(47)) + "…"
     }
     return L10n.t("markdownReader.defaultTitle")
   }

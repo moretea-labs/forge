@@ -108,4 +108,47 @@ final class BotArtifactsCollectorTests: XCTestCase {
       "Expected trailing unbalanced paren to be trimmed, got \(urls)"
     )
   }
+
+  func testCollectorExtractsCleanMarkdownBodyAndIgnoresMdxOrNestedFences() {
+    let assistantText = """
+      Here is your requested spec:
+
+      ```markdown
+      # Clean Spec
+
+      Section one details.
+
+      ## Rollout
+
+      Section two details.
+      ```
+
+      ```mdx
+      # Ignored MDX
+      ```
+
+      ````text
+      ```md
+      # Ignored Nested
+      ```
+      ````
+      """
+    let thread = ChatThread(
+      id: "t-4",
+      title: "Clean Markdown Extraction",
+      messages: [
+        ChatMessage(id: "m-4", role: "assistant", text: assistantText)
+      ]
+    )
+    let collected = BotArtifactsCollector.collect(
+      thread: thread,
+      botName: "Architect",
+      browserTabs: []
+    )
+    let docs = collected.filter { $0.kindId == "markdown" }
+    XCTAssertEqual(docs.count, 1)
+    XCTAssertEqual(docs.first?.title, "Clean Spec")
+    XCTAssertFalse(docs.first?.content?.contains("Here is your requested spec:") ?? true)
+    XCTAssertFalse(docs.first?.content?.contains("```markdown") ?? true)
+  }
 }

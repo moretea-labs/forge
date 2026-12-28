@@ -98,9 +98,9 @@ enum BotArtifactsCollector {
         )
       )
 
-      if BotMarkdownReaderSheet.hasRichMarkdown(text) {
-        let title = BotMarkdownReaderSheet.suggestedTitle(from: text)
-        let sections = max(1, BotDocumentSection.parse(text).count)
+      if let docBody = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: text) {
+        let title = BotMarkdownReaderSheet.suggestedTitle(from: docBody)
+        let sections = max(1, BotDocumentSection.parse(docBody).count)
         items.append(
           ForgeArtifactDescriptor(
             id: "md-\(message.id)",
@@ -110,7 +110,7 @@ enum BotArtifactsCollector {
             title: title,
             subtitle: L10n.t("artifacts.markdownSubtitle", "\(sections)"),
             messageId: message.id,
-            content: text,
+            content: docBody,
             botName: botName,
             badge: "Markdown",
             actions: [

@@ -49,4 +49,73 @@ final class BotMessagePresentationTests: XCTestCase {
     XCTAssertTrue(bubbles[1].contains("print(\"b\")"))
     XCTAssertTrue(bubbles[2].contains("## 第三部分"))
   }
+
+  func testFenceParsingRejectsMdxPrefixAndNestedDocumentFences() {
+    let mdxSnippet = """
+      ```mdx
+      # Not A Forge Doc
+
+      Body text
+      ```
+      """
+    let nestedDoc = """
+      ````text
+      Example:
+      ```markdown
+      # Nested Example
+
+      Should not trigger outer doc detection.
+      ```
+      ````
+      """
+    let tildeDoc = """
+      ~~~forge-doc
+      # Tilde Report
+
+      ## Summary
+
+      Clean extracted body.
+      ~~~
+      """
+    XCTAssertFalse(BotMarkdownReaderSheet.hasRichMarkdown(mdxSnippet))
+    XCTAssertFalse(BotMarkdownReaderSheet.shouldPromoteToDocumentCard(mdxSnippet))
+    XCTAssertFalse(BotMarkdownReaderSheet.hasRichMarkdown(nestedDoc))
+    XCTAssertTrue(BotMarkdownReaderSheet.hasRichMarkdown(tildeDoc))
+    XCTAssertEqual(BotMarkdownReaderSheet.suggestedTitle(from: tildeDoc), "Tilde Report")
+    let extracted = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: "Here is the doc:\n\n" + tildeDoc)
+    XCTAssertNotNil(extracted)
+    XCTAssertTrue(extracted?.hasPrefix("# Tilde Report") == true)
+    XCTAssertFalse(extracted?.contains("Here is the doc:") == true)
+    XCTAssertFalse(extracted?.contains("~~~forge-doc") == true)
+  }
+
+  func testSplitIntoBubblesRespectsFenceMarkerAndLength() {
+    let text = """
+      ## Intro
+
+      \(String(repeating: "Lead paragraph text. ", count: 14))
+
+      ````markdown
+      # Outer Doc
+
+      ```swift
+      let x = 1
+      ```
+
+      ~~~
+      nested tilde inside backtick fence
+      ~~~
+
+      After nested fence.
+      ````
+
+      ## Outro
+
+      \(String(repeating: "Closing paragraph text. ", count: 14))
+      """
+    let bubbles = BotMarkdownReaderSheet.splitIntoBubbles(text)
+    XCTAssertEqual(bubbles.count, 3)
+    XCTAssertTrue(bubbles[1].contains("After nested fence."))
+    XCTAssertTrue(bubbles[1].contains("nested tilde inside backtick fence"))
+  }
 }
