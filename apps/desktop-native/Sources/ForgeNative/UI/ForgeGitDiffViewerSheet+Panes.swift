@@ -16,44 +16,64 @@ extension ForgeGitDiffViewerSheet {
         && (section.map { !$0.lines.isEmpty } ?? false)
         && !(activeSnapshot?.truncated ?? false)
 
-      VStack(spacing: 0) {
-        fileHeaderBar(path: path, section: section, isUntracked: isUntracked, canRevert: canRevert)
-        Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
+      let numberedLines = section.map { ForgeGitDiffParser.parseNumberedLines(from: $0.lines) } ?? []
+      let splitRows = viewMode == .split ? ForgeGitDiffParser.buildSplitRows(from: numberedLines) : []
+      let hunkTargets = viewMode == .unified
+        ? ForgeGitDiffParser.hunkIDs(from: numberedLines)
+        : ForgeGitDiffParser.hunkRowIDs(from: splitRows)
 
-        if isLoading {
-          VStack {
-            Spacer()
-            HStack(spacing: 8) {
-              ProgressView().controlSize(.small)
-              Text(L10n.t("botInspector.loadingFileDiff"))
+      ScrollViewReader { scrollProxy in
+        VStack(spacing: 0) {
+          fileHeaderBar(
+            path: path,
+            section: section,
+            isUntracked: isUntracked,
+            canRevert: canRevert,
+            hunkTargets: hunkTargets,
+            onJumpToHunk: { nextIndex in
+              guard !hunkTargets.isEmpty else { return }
+              let clamped = min(max(nextIndex, 0), hunkTargets.count - 1)
+              activeHunkIndex = clamped
+              withAnimation(.easeInOut(duration: 0.16)) {
+                scrollProxy.scrollTo(hunkTargets[clamped], anchor: .top)
+              }
+            }
+          )
+          Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
+
+          if isLoading {
+            VStack {
+              Spacer()
+              HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L10n.t("botInspector.loadingFileDiff"))
+                  .font(.system(size: 12))
+                  .foregroundStyle(theme.ink.secondary.color)
+              }
+              Spacer()
+            }
+          } else if let errorText {
+            VStack(spacing: 10) {
+              Spacer()
+              Text(L10n.t("botInspector.fileDiffLoadFailed", errorText))
                 .font(.system(size: 12))
-                .foregroundStyle(theme.ink.secondary.color)
+                .foregroundStyle(theme.semantic.failed.color)
+              Button(L10n.t("botInspector.retry")) {
+                fetchSelectedFile(path: path, force: true)
+              }
+              .buttonStyle(.forgeSecondary)
+              Spacer()
             }
-            Spacer()
-          }
-        } else if let errorText {
-          VStack(spacing: 10) {
-            Spacer()
-            Text(L10n.t("botInspector.fileDiffLoadFailed", errorText))
-              .font(.system(size: 12))
-              .foregroundStyle(theme.semantic.failed.color)
-            Button(L10n.t("botInspector.retry")) {
-              fetchSelectedFile(path: path, force: true)
+          } else if isUntracked {
+            untrackedDetailView(path: path, preview: preview)
+          } else if let section, !section.lines.isEmpty {
+            let lang = ForgeSyntaxHighlighter.detectLanguage(filePath: section.path)
+            if viewMode == .unified {
+              unifiedDiffView(lines: numberedLines, language: lang)
+            } else {
+              splitDiffView(rows: splitRows, language: lang)
             }
-            .buttonStyle(.forgeSecondary)
-            Spacer()
-          }
-        } else if isUntracked {
-          untrackedDetailView(path: path, preview: preview)
-        } else if let section, !section.lines.isEmpty {
-          let numbered = ForgeGitDiffParser.parseNumberedLines(from: section.lines)
-          let lang = ForgeSyntaxHighlighter.detectLanguage(filePath: section.path)
-          if viewMode == .unified {
-            unifiedDiffView(lines: numbered, language: lang)
           } else {
-            splitDiffView(rows: ForgeGitDiffParser.buildSplitRows(from: numbered), language: lang)
-          }
-        } else {
           VStack {
             Spacer()
             Text(L10n.t("botInspector.fileDiffEmpty"))
@@ -63,9 +83,10 @@ extension ForgeGitDiffViewerSheet {
           }
         }
 
-        if filteredPaths.count > 1 {
-          Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
-          footerNavigationBar(currentPath: path)
+          if filteredPaths.count > 1 {
+            Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
+            footerNavigationBar(currentPath: path)
+          }
         }
       }
     } else {
@@ -83,7 +104,9 @@ extension ForgeGitDiffViewerSheet {
     path: String,
     section: BotInspectorPanel.FileDiffSection?,
     isUntracked: Bool,
-    canRevert: Bool
+    canRevert: Bool,
+    hunkTargets: [Int],
+    onJumpToHunk: @escaping (Int) -> Void
   ) -> some View {
     HStack(spacing: 8) {
       Text(path)
@@ -111,6 +134,29 @@ extension ForgeGitDiffViewerSheet {
       }
 
       Spacer()
+
+      if hunkTargets.count > 1 {
+        let clampedHunk = min(max(activeHunkIndex, 0), hunkTargets.count - 1)
+        HStack(spacing: 3) {
+          ForgeFlatIconButton(
+            systemName: "chevron.up",
+            helpText: L10n.t("diffViewer.prevHunk")
+          ) {
+            onJumpToHunk(clampedHunk - 1)
+          }
+          .disabled(clampedHunk <= 0)
+          Text("\(clampedHunk + 1)/\(hunkTargets.count)")
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+          ForgeFlatIconButton(
+            systemName: "chevron.down",
+            helpText: L10n.t("diffViewer.nextHunk")
+          ) {
+            onJumpToHunk(clampedHunk + 1)
+          }
+          .disabled(clampedHunk >= hunkTargets.count - 1)
+        }
+      }
 
       Button {
         NSPasteboard.general.clearContents()
@@ -205,6 +251,7 @@ extension ForgeGitDiffViewerSheet {
           }
           .padding(.vertical, 1)
           .background(backgroundColor(for: line.kind))
+          .id(line.id)
         }
       }
       .frame(minWidth: 620, alignment: .leading)
@@ -351,8 +398,9 @@ extension ForgeGitDiffViewerSheet {
     let idx = filteredPaths.firstIndex(of: currentPath) ?? 0
     return HStack(spacing: 8) {
       Button {
-        let prev = max(idx - 1, 0)
-        selectedPath = filteredPaths[prev]
+        if let prevPath = ForgeGitDiffParser.adjacentPath(from: currentPath, in: filteredPaths, delta: -1) {
+          selectedPath = prevPath
+        }
       } label: {
         HStack(spacing: 4) {
           ForgeIcon(systemName: "chevron.left", size: 10)
@@ -361,6 +409,7 @@ extension ForgeGitDiffViewerSheet {
         }
       }
       .buttonStyle(.forgeGhost)
+      .keyboardShortcut("[", modifiers: .command)
       .disabled(idx <= 0)
 
       Spacer()
@@ -372,8 +421,9 @@ extension ForgeGitDiffViewerSheet {
       Spacer()
 
       Button {
-        let next = min(idx + 1, filteredPaths.count - 1)
-        selectedPath = filteredPaths[next]
+        if let nextPath = ForgeGitDiffParser.adjacentPath(from: currentPath, in: filteredPaths, delta: 1) {
+          selectedPath = nextPath
+        }
       } label: {
         HStack(spacing: 4) {
           Text(L10n.t("diffViewer.nextFile"))
@@ -382,6 +432,7 @@ extension ForgeGitDiffViewerSheet {
         }
       }
       .buttonStyle(.forgeGhost)
+      .keyboardShortcut("]", modifiers: .command)
       .disabled(idx >= filteredPaths.count - 1)
     }
     .padding(.horizontal, 12)

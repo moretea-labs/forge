@@ -13,7 +13,6 @@ extension BotInspectorPanel {
         Task { await model.refreshAgentChanges(staged: staged) }
       },
       onRequestRevertFile: { path in
-        showFullDiffSheet = false
         revertingPath = path
         Task {
           let reviewed = await model.reviewAgentChanges(paths: [path], staged: false)
@@ -23,6 +22,7 @@ extension BotInspectorPanel {
               reviewed, repoId: model.repoId, checkoutId: model.checkoutId
             )
           else { return }
+          showFullDiffSheet = false
           pendingRevertTarget = reviewed
         }
       },
@@ -56,6 +56,7 @@ extension BotInspectorPanel {
 
   @ViewBuilder
   func changesToolbarTrailingActions(
+    activeSnapshot: AgentGitDiff?,
     allChangedPaths: [String],
     changedPaths: [String],
     untrackedSet: Set<String>,
@@ -90,14 +91,20 @@ extension BotInspectorPanel {
           }
         }
       }
+      let commitEligibility = ForgeGitDiffParser.commitEligibility(for: activeSnapshot)
       ForgeFlatIconButton(
         systemName: "checkmark.circle",
-        helpText: L10n.t("diffViewer.commitAction")
+        helpText: commitEligibility.isEligible
+          ? L10n.t("diffViewer.commitAction")
+          : commitEligibility.helpMessage
       ) {
         withAnimation(ForgeTheme.interactiveSpring) {
           showCommitBar.toggle()
+          commitStatusMessage = nil
+          commitStatusIsError = false
         }
       }
+      .disabled(!commitEligibility.isEligible)
       ForgeFlatIconButton(
         systemName: "arrow.up.left.and.arrow.down.right",
         helpText: L10n.t("diffViewer.openFullViewer")
@@ -109,46 +116,74 @@ extension BotInspectorPanel {
   }
 
   func changesInlineCommitBar(activeSnapshot: AgentGitDiff?) -> some View {
-    HStack(spacing: 6) {
-      TextField(L10n.t("diffViewer.commitPlaceholder"), text: $commitMessageInput)
-        .textFieldStyle(.plain)
-        .font(.system(size: 11.5))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-          theme.surfaces.canvasRecessed.color,
-          in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-        )
-      Button {
-        let msg = commitMessageInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !msg.isEmpty, let snap = activeSnapshot, !isCommitting else { return }
-        isCommitting = true
-        Task {
-          let ok = await model.commitAgentChanges(snap, message: msg)
-          isCommitting = false
-          if ok {
-            commitMessageInput = ""
-            showCommitBar = false
-          }
-        }
-      } label: {
-        if isCommitting {
-          ProgressView().controlSize(.mini)
+    let eligibility = ForgeGitDiffParser.commitEligibility(for: activeSnapshot)
+    let performInlineCommit: () -> Void = {
+      let msg = commitMessageInput.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !msg.isEmpty, let snap = activeSnapshot, !isCommitting else { return }
+      guard eligibility.isEligible else {
+        commitStatusIsError = true
+        commitStatusMessage = eligibility.helpMessage
+        return
+      }
+      isCommitting = true
+      commitStatusMessage = nil
+      commitStatusIsError = false
+      Task {
+        let ok = await model.commitAgentChanges(snap, message: msg)
+        isCommitting = false
+        if ok {
+          commitMessageInput = ""
+          showCommitBar = false
+          commitStatusIsError = false
+          commitStatusMessage = L10n.t("diffViewer.commitSucceeded")
         } else {
-          Text(L10n.t("diffViewer.commitAction"))
-            .font(.system(size: 11, weight: .medium))
+          commitStatusIsError = true
+          commitStatusMessage = model.error ?? L10n.t("diffViewer.commitFailed")
         }
       }
-      .buttonStyle(.forgeSecondary)
-      .disabled(
-        isCommitting
-          || activeSnapshot == nil
-          || commitMessageInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      )
+    }
+    return VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 6) {
+        TextField(L10n.t("diffViewer.commitPlaceholder"), text: $commitMessageInput)
+          .textFieldStyle(.plain)
+          .font(.system(size: 11.5))
+          .padding(.horizontal, 8)
+          .padding(.vertical, 5)
+          .background(
+            theme.surfaces.canvasRecessed.color,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+              .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+          )
+          .onSubmit(performInlineCommit)
+        Button(action: performInlineCommit) {
+          if isCommitting {
+            ProgressView().controlSize(.mini)
+          } else {
+            Text(L10n.t("diffViewer.commitAction"))
+              .font(.system(size: 11, weight: .medium))
+          }
+        }
+        .buttonStyle(.forgeSecondary)
+        .disabled(
+          isCommitting
+            || !eligibility.isEligible
+            || commitMessageInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+      }
+      if let commitStatusMessage {
+        Text(commitStatusMessage)
+          .font(.system(size: 10.5))
+          .foregroundStyle(commitStatusIsError ? theme.semantic.failed.color : theme.semantic.delivered.color)
+          .lineLimit(2)
+      } else {
+        Text(eligibility.helpMessage)
+          .font(.system(size: 10.5))
+          .foregroundStyle(theme.ink.tertiary.color)
+          .lineLimit(1)
+      }
     }
   }
 

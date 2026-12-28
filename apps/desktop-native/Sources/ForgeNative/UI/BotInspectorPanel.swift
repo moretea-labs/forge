@@ -35,6 +35,8 @@ struct BotInspectorPanel: View {
   @State var showCommitBar = false
   @State var commitMessageInput = ""
   @State var isCommitting = false
+  @State var commitStatusMessage: String?
+  @State var commitStatusIsError = false
   @State private var expandedEventOutputIds: Set<String> = []
   @State private var showAllKnowledgeItems = false
   @State private var showAllAutopilotItems = false
@@ -476,8 +478,10 @@ struct BotInspectorPanel: View {
     let sectionsByPath = snapshotMatchesMode
       ? Self.parseFileDiffSections(from: activeSnapshot?.patch ?? "")
       : [:]
-    let totalAdditions = sectionsByPath.values.reduce(0) { $0 + $1.additions }
-    let totalDeletions = sectionsByPath.values.reduce(0) { $0 + $1.deletions }
+    let aggregateStats = ForgeGitDiffParser.aggregateLineStats(
+      paths: trackedPaths, sectionsByPath: sectionsByPath, loadedSections: perFileDiffSections,
+      scopeKey: { Self.diffScopeKey(staged: showStagedChanges, path: $0) })
+    let (totalAdditions, totalDeletions) = (aggregateStats.additions, aggregateStats.deletions)
     let isCombinedTruncated = snapshotMatchesMode && (activeSnapshot?.truncated ?? false)
 
     VStack(alignment: .leading, spacing: 12) {
@@ -488,6 +492,7 @@ struct BotInspectorPanel: View {
           ForgeMetaBadge(text: L10n.t("botInspector.branchName", "\(branch)"), tone: .neutral)
         }
         changesToolbarTrailingActions(
+          activeSnapshot: activeSnapshot,
           allChangedPaths: allChangedPaths,
           changedPaths: changedPaths,
           untrackedSet: untrackedSet,

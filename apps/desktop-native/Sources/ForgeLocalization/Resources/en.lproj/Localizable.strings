@@ -2894,6 +2894,12 @@
 "diffViewer.commitConfirm" = "Commit Changes";
 "diffViewer.commitSucceeded" = "Committed.";
 "diffViewer.commitFailed" = "Commit failed.";
+"diffViewer.commitScopeTracked" = "Commits %d tracked file(s)";
+"diffViewer.commitDisabledUntrackedOnly" = "Only untracked files are present; stage them to commit.";
+"diffViewer.commitDisabledTruncated" = "Diff is truncated; reduce scope or commit from a terminal.";
+"diffViewer.commitDisabledUnavailable" = "No committable tracked changes in this view.";
+"diffViewer.prevHunk" = "Previous hunk";
+"diffViewer.nextHunk" = "Next hunk";
 
 "workflow.workspace.createFromMemory" = "Create from Workflow Memory…";
 "workflow.workspace.createFromMemoryPrompt" = "Review my recent successful Bot runs and verified workflow memories, and package the best repeatable procedure into a reusable Forge workflow.";

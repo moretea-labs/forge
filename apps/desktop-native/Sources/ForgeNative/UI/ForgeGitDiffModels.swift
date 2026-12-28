@@ -8,6 +8,32 @@ enum ForgeGitDiffViewMode: String, CaseIterable, Identifiable, Sendable {
   var id: String { rawValue }
 }
 
+enum ForgeGitDiffCommitEligibility: Equatable, Sendable {
+  case eligible(trackedCount: Int)
+  case noSnapshot
+  case truncated
+  case noTrackedFiles
+  case emptyPatch
+
+  var isEligible: Bool {
+    if case .eligible = self { return true }
+    return false
+  }
+
+  var helpMessage: String {
+    switch self {
+    case .eligible(let trackedCount):
+      return String(format: L10n.t("diffViewer.commitScopeTracked"), trackedCount)
+    case .truncated:
+      return L10n.t("diffViewer.commitDisabledTruncated")
+    case .noTrackedFiles:
+      return L10n.t("diffViewer.commitDisabledUntrackedOnly")
+    case .noSnapshot, .emptyPatch:
+      return L10n.t("diffViewer.commitDisabledUnavailable")
+    }
+  }
+}
+
 struct ForgeGitDiffLine: Identifiable, Equatable, Sendable {
   let id: Int
   let kind: ForgeInlineDiffHelper.LineKind
@@ -202,6 +228,72 @@ enum ForgeGitDiffParser {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return paths }
     return paths.filter { $0.localizedCaseInsensitiveContains(trimmed) }
+  }
+
+  /// Mirrors GitContextStore commit validation so Commit UI matches runtime rules accurately.
+  static func commitEligibility(for snapshot: AgentGitDiff?) -> ForgeGitDiffCommitEligibility {
+    guard let snapshot else { return .noSnapshot }
+    if snapshot.truncated { return .truncated }
+    if snapshot.nameOnly.isEmpty { return .noTrackedFiles }
+    if snapshot.patch.isEmpty { return .emptyPatch }
+    return .eligible(trackedCount: snapshot.nameOnly.count)
+  }
+
+  /// Computes aggregate + / - totals across combined snapshot sections and lazily loaded per-file sections.
+  static func aggregateLineStats(
+    paths: [String],
+    sectionsByPath: [String: BotInspectorPanel.FileDiffSection],
+    loadedSections: [String: BotInspectorPanel.FileDiffSection],
+    scopeKey: (String) -> String
+  ) -> (additions: Int, deletions: Int) {
+    var seen = Set<String>()
+    var additions = 0
+    var deletions = 0
+    for path in paths where seen.insert(path).inserted {
+      if let section = sectionsByPath[path] ?? loadedSections[scopeKey(path)] {
+        additions += section.additions
+        deletions += section.deletions
+      }
+    }
+    for (path, section) in sectionsByPath where seen.insert(path).inserted {
+      additions += section.additions
+      deletions += section.deletions
+    }
+    return (additions, deletions)
+  }
+
+  /// Returns ordered line IDs for hunk headers inside a unified diff.
+  static func hunkIDs(from lines: [ForgeGitDiffLine]) -> [Int] {
+    lines.compactMap { $0.kind == .hunkHeader ? $0.id : nil }
+  }
+
+  /// Returns ordered row IDs for hunk headers inside a split diff.
+  static func hunkRowIDs(from rows: [ForgeGitDiffSplitRow]) -> [Int] {
+    rows.compactMap { row in
+      if case .hunkHeader = row.content { return row.id }
+      return nil
+    }
+  }
+
+  /// Keeps the previously selected path when it remains available after switching modes or refreshing.
+  static func resolveSelectedPath(
+    current: String?,
+    allPaths: [String],
+    filteredPaths: [String]
+  ) -> String? {
+    if let current, allPaths.contains(current) {
+      return current
+    }
+    return filteredPaths.first ?? allPaths.first
+  }
+
+  /// Returns the adjacent file path offset by delta (-1 or +1), clamped to list bounds.
+  static func adjacentPath(from current: String, in paths: [String], delta: Int) -> String? {
+    guard !paths.isEmpty else { return nil }
+    let idx = paths.firstIndex(of: current) ?? 0
+    let target = min(max(idx + delta, 0), paths.count - 1)
+    guard target != idx else { return nil }
+    return paths[target]
   }
 
   /// Splits a repo-relative path into basename and optional parent directory for cleaner diff chrome.

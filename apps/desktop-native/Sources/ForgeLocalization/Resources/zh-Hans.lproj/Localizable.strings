@@ -2894,6 +2894,12 @@
 "diffViewer.commitConfirm" = "提交改动";
 "diffViewer.commitSucceeded" = "已提交。";
 "diffViewer.commitFailed" = "提交失败。";
+"diffViewer.commitScopeTracked" = "将提交 %d 个已跟踪文件";
+"diffViewer.commitDisabledUntrackedOnly" = "当前仅包含未跟踪文件；暂存后才可提交。";
+"diffViewer.commitDisabledTruncated" = "差异已截断；请缩小范围或在终端提交。";
+"diffViewer.commitDisabledUnavailable" = "当前视图没有可提交的已跟踪改动。";
+"diffViewer.prevHunk" = "上一处变更";
+"diffViewer.nextHunk" = "下一处变更";
 
 "workflow.workspace.createFromMemory" = "从流程记忆创建…";
 "workflow.workspace.createFromMemoryPrompt" = "请回顾我最近成功的 Bot 运行与已验证流程记忆，将最适合复用的步骤沉淀为可参数化、可调度的 Forge 工作流。";

@@ -25,6 +25,8 @@ struct ForgeGitDiffViewerSheet: View {
   @State var commitMessage = ""
   @State var isCommitting = false
   @State var commitStatusMessage: String?
+  @State var commitStatusIsError = false
+  @State var activeHunkIndex = 0
 
   @Environment(\.forgeTheme) var theme
 
@@ -70,19 +72,28 @@ struct ForgeGitDiffViewerSheet: View {
     BotInspectorPanel.parseFileDiffSections(from: activeSnapshot?.patch ?? "")
   }
 
-  private var totalAdditions: Int {
-    sectionsByPath.values.reduce(0) { $0 + $1.additions }
+  private var commitEligibility: ForgeGitDiffCommitEligibility {
+    ForgeGitDiffParser.commitEligibility(for: activeSnapshot)
   }
 
-  private var totalDeletions: Int {
-    sectionsByPath.values.reduce(0) { $0 + $1.deletions }
+  private var aggregateStats: (additions: Int, deletions: Int) {
+    ForgeGitDiffParser.aggregateLineStats(
+      paths: trackedPaths,
+      sectionsByPath: sectionsByPath,
+      loadedSections: loadedSections,
+      scopeKey: { scopeKey(for: $0) }
+    )
   }
+
+  private var totalAdditions: Int { aggregateStats.additions }
+  private var totalDeletions: Int { aggregateStats.deletions }
 
   var currentSelectedPath: String? {
-    if let selectedPath, allPaths.contains(selectedPath) {
-      return selectedPath
-    }
-    return filteredPaths.first ?? allPaths.first
+    ForgeGitDiffParser.resolveSelectedPath(
+      current: selectedPath,
+      allPaths: allPaths,
+      filteredPaths: filteredPaths
+    )
   }
 
   var body: some View {
@@ -92,6 +103,31 @@ struct ForgeGitDiffViewerSheet: View {
 
       if showCommitBar {
         commitBar
+        Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
+      } else if let commitStatusMessage {
+        HStack(spacing: 8) {
+          ForgeIcon(
+            systemName: commitStatusIsError ? "exclamationmark.triangle" : "checkmark.circle.fill",
+            size: 11.5
+          )
+          .foregroundStyle(commitStatusIsError ? theme.semantic.failed.color : theme.semantic.delivered.color)
+          Text(commitStatusMessage)
+            .font(.system(size: 11.5))
+            .foregroundStyle(commitStatusIsError ? theme.semantic.failed.color : theme.ink.secondary.color)
+            .lineLimit(1)
+          Spacer()
+          Button {
+            self.commitStatusMessage = nil
+            commitStatusIsError = false
+          } label: {
+            ForgeIcon(systemName: "xmark", size: 10)
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(theme.surfaces.canvasRecessed.color.opacity(0.65))
         Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
       }
 
@@ -113,6 +149,7 @@ struct ForgeGitDiffViewerSheet: View {
       ensureSelectedFileLoaded()
     }
     .onChange(of: selectedPath) { _ in
+      activeHunkIndex = 0
       ensureSelectedFileLoaded()
     }
     .onChange(of: showStagedChanges) { _ in
@@ -120,8 +157,10 @@ struct ForgeGitDiffViewerSheet: View {
       loadErrors.removeAll()
       loadingPaths.removeAll()
       untrackedPreviews.removeAll()
-      selectedPath = nil
+      activeHunkIndex = 0
       commitStatusMessage = nil
+      commitStatusIsError = false
+      ensureSelectedFileLoaded()
     }
     .onChange(of: activeSnapshot?.head) { _ in
       loadedSections.removeAll()
@@ -199,6 +238,7 @@ struct ForgeGitDiffViewerSheet: View {
           withAnimation(ForgeTheme.interactiveSpring) {
             showCommitBar.toggle()
             commitStatusMessage = nil
+            commitStatusIsError = false
           }
         } label: {
           HStack(spacing: 4) {
@@ -208,6 +248,8 @@ struct ForgeGitDiffViewerSheet: View {
           }
         }
         .buttonStyle(.forgeSecondary)
+        .disabled(!commitEligibility.isEligible)
+        .help(commitEligibility.helpMessage)
       }
 
       Button(L10n.t("common.done")) {
@@ -240,16 +282,24 @@ struct ForgeGitDiffViewerSheet: View {
         )
         .onSubmit { performCommit() }
 
+      if case .eligible(let trackedCount) = commitEligibility {
+        ForgeMetaBadge(
+          text: String(format: L10n.t("diffViewer.commitScopeTracked"), trackedCount),
+          tone: .neutral
+        )
+      }
+
       if let commitStatusMessage {
         Text(commitStatusMessage)
           .font(.system(size: 11))
-          .foregroundStyle(theme.ink.secondary.color)
+          .foregroundStyle(commitStatusIsError ? theme.semantic.failed.color : theme.semantic.delivered.color)
           .lineLimit(1)
       }
 
       Button(L10n.t("common.cancel")) {
         showCommitBar = false
         commitStatusMessage = nil
+        commitStatusIsError = false
       }
       .buttonStyle(.forgeGhost)
 
@@ -265,7 +315,7 @@ struct ForgeGitDiffViewerSheet: View {
       .buttonStyle(.forgePrimary)
       .disabled(
         isCommitting
-          || activeSnapshot == nil
+          || !commitEligibility.isEligible
           || commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       )
     }
@@ -431,17 +481,25 @@ struct ForgeGitDiffViewerSheet: View {
   private func performCommit() {
     let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !message.isEmpty, let snapshot = activeSnapshot, !isCommitting else { return }
+    guard commitEligibility.isEligible else {
+      commitStatusIsError = true
+      commitStatusMessage = commitEligibility.helpMessage
+      return
+    }
     isCommitting = true
     commitStatusMessage = nil
+    commitStatusIsError = false
     Task {
       let ok = await model.commitAgentChanges(snapshot, message: message)
       isCommitting = false
       if ok {
         commitMessage = ""
         showCommitBar = false
+        commitStatusIsError = false
         commitStatusMessage = L10n.t("diffViewer.commitSucceeded")
       } else {
-        commitStatusMessage = L10n.t("diffViewer.commitFailed")
+        commitStatusIsError = true
+        commitStatusMessage = model.error ?? L10n.t("diffViewer.commitFailed")
       }
     }
   }

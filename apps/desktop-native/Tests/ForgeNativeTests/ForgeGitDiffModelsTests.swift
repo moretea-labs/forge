@@ -94,4 +94,70 @@ final class ForgeGitDiffModelsTests: XCTestCase {
     XCTAssertEqual(root.name, "README.md")
     XCTAssertNil(root.directory)
   }
+
+  func testCommitEligibilityMatchesSnapshotRules() {
+    XCTAssertEqual(ForgeGitDiffParser.commitEligibility(for: nil), .noSnapshot)
+
+    let untrackedOnly = AgentGitDiff(
+      repoId: "r", checkoutId: "c", branch: "main", head: "h",
+      staged: false, paths: [], nameOnly: [], stat: "",
+      patch: "", truncated: false, untracked: ["new.txt"]
+    )
+    XCTAssertEqual(ForgeGitDiffParser.commitEligibility(for: untrackedOnly), .noTrackedFiles)
+
+    let truncated = AgentGitDiff(
+      repoId: "r", checkoutId: "c", branch: "main", head: "h",
+      staged: false, paths: ["a.swift"], nameOnly: ["a.swift"], stat: "",
+      patch: "+x", truncated: true, untracked: []
+    )
+    XCTAssertEqual(ForgeGitDiffParser.commitEligibility(for: truncated), .truncated)
+
+    let valid = AgentGitDiff(
+      repoId: "r", checkoutId: "c", branch: "main", head: "h",
+      staged: true, paths: ["a.swift", "b.swift"], nameOnly: ["a.swift", "b.swift"], stat: "",
+      patch: "@@ -1 +1 @@\n-a\n+b", truncated: false, untracked: []
+    )
+    XCTAssertEqual(ForgeGitDiffParser.commitEligibility(for: valid), .eligible(trackedCount: 2))
+  }
+
+  func testAggregateLineStatsIncludesLoadedSections() {
+    let combined = [
+      "a.swift": BotInspectorPanel.FileDiffSection(path: "a.swift", additions: 3, deletions: 1, lines: []),
+    ]
+    let loaded = [
+      "unstaged::b.swift": BotInspectorPanel.FileDiffSection(path: "b.swift", additions: 5, deletions: 2, lines: []),
+    ]
+    let stats = ForgeGitDiffParser.aggregateLineStats(
+      paths: ["a.swift", "b.swift"],
+      sectionsByPath: combined,
+      loadedSections: loaded,
+      scopeKey: { "unstaged::\($0)" }
+    )
+    XCTAssertEqual(stats.additions, 8)
+    XCTAssertEqual(stats.deletions, 3)
+  }
+
+  func testHunkIDsAndPathNavigationHelpers() {
+    let lines = ForgeGitDiffParser.parseNumberedLines(from: [
+      "@@ -1,2 +1,2 @@",
+      "-a",
+      "+b",
+      "@@ -10,1 +10,1 @@",
+      "+c",
+    ])
+    XCTAssertEqual(ForgeGitDiffParser.hunkIDs(from: lines), [0, 3])
+    let split = ForgeGitDiffParser.buildSplitRows(from: lines)
+    XCTAssertEqual(ForgeGitDiffParser.hunkRowIDs(from: split).count, 2)
+
+    XCTAssertEqual(
+      ForgeGitDiffParser.resolveSelectedPath(current: "b.swift", allPaths: ["a.swift", "b.swift"], filteredPaths: ["a.swift"]),
+      "b.swift"
+    )
+    XCTAssertEqual(
+      ForgeGitDiffParser.resolveSelectedPath(current: "gone.swift", allPaths: ["a.swift", "b.swift"], filteredPaths: ["b.swift"]),
+      "b.swift"
+    )
+    XCTAssertEqual(ForgeGitDiffParser.adjacentPath(from: "a.swift", in: ["a.swift", "b.swift"], delta: 1), "b.swift")
+    XCTAssertNil(ForgeGitDiffParser.adjacentPath(from: "a.swift", in: ["a.swift", "b.swift"], delta: -1))
+  }
 }
