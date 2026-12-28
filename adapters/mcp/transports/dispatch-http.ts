@@ -3,6 +3,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import {
   ForgeExecutorDispatcher,
   type DispatchCompleteRequest,
+  type DispatchFollowUpRequest,
   type DispatchReleaseRequest,
   type DispatchSyncRequest,
 } from '../../../src/runtime/autopilot/executor-dispatch';
@@ -78,6 +79,12 @@ export function registerForgeDispatchHttpRoutes(
   router.post('/complete', (req: Request, res: Response) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as DispatchCompleteRequest;
     const outcome = dispatcher.complete(body);
+    res.status(outcome.ok ? 200 : 409).json(outcome);
+  });
+
+  router.post('/followup', (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as DispatchFollowUpRequest;
+    const outcome = dispatcher.followup(body);
     res.status(outcome.ok ? 200 : 409).json(outcome);
   });
 

@@ -607,6 +607,10 @@ export function setBotRepoPolicy(
     releaseSubmitPolicy?: BotReleaseSubmitPolicy | null;
     focusScopes?: string[] | null;
     wipCap?: number | null;
+    discoveryBacklogCap?: number | null;
+    journeyCoverage?: Array<
+      { journey: string; label?: string; lastAuditedAt?: string; lastDeliveredVersion?: string } | string
+    > | null;
     stageDirective?: string | null;
     releaseRequirementId?: string | null;
     releaseBugIds?: string[];
@@ -654,6 +658,8 @@ export function setBotRepoPolicy(
       releaseSubmitPolicy: input.releaseSubmitPolicy,
       focusScopes: input.focusScopes,
       wipCap: input.wipCap,
+      discoveryBacklogCap: input.discoveryBacklogCap,
+      journeyCoverage: input.journeyCoverage,
       stageDirective: input.stageDirective,
       releaseRequirementId,
       releaseBugIds: releaseBugIds ?? [],

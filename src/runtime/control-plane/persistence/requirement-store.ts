@@ -17,12 +17,7 @@ import {
   type SemanticInverseChangeRecord,
 } from './semantic-change';
 import { createHash } from 'node:crypto';
-import {
-  REQUIREMENT_PRIORITIES,
-  REQUIREMENT_STATE_TRANSITIONS,
-  type RequirementPriority,
-  type RequirementState,
-} from '../../../../packages/kernel/goal/api/index';
+import { REQUIREMENT_STATE_TRANSITIONS, type RequirementState } from '../../../../packages/kernel/goal/api/index';
 import type { ProjectIdentity, ProjectPlacement } from '../../../../packages/kernel/identity/api/index';
 import {
   bindProjectRootRequirementWithinTransaction,
@@ -50,10 +45,16 @@ export {
   type RequirementAncestryView,
 } from './requirement-hierarchy';
 export {
+  REQUIREMENT_ORIGINS,
   REQUIREMENT_PRIORITIES,
   REQUIREMENT_STATES,
+  REQUIREMENT_TRIAGE_STAGES,
+  REQUIREMENT_VERIFICATION_STATES,
+  type RequirementOrigin,
   type RequirementPriority,
   type RequirementState,
+  type RequirementTriageStage,
+  type RequirementVerificationState,
 } from '../../../../packages/kernel/goal/api/index';
 
 import type { Requirement, RequirementStoreOptions } from './requirement-types';
@@ -64,13 +65,17 @@ import {
   currentRequirementSemanticRevision,
   currentRequirementSpecRevision,
   isLegacyMachineRequirementWait,
+  normalizeRequirementAssignee as normalizeAssignee,
   normalizeRequirementDependencies,
   normalizeRequirementId as id,
   normalizeRequirementLegacyAliases,
+  normalizeRequirementPriority as normalizePriority,
+  normalizeRequirementRepositoryId as repositoryId,
   normalizeRequirementRevisionRecord,
   requirementRevisionKey,
   requirementRevisionRecordFromView,
   requirementSemanticView,
+  resolveRequirementFunnelPatch,
   semanticRequirementState,
   type RequirementRevisionRecord,
   type RequirementSemanticView,
@@ -86,6 +91,7 @@ export {
   isLegacyMachineRequirementWait,
   normalizeRequirementDependencies,
   requirementSemanticView,
+  resolveRequirementFunnelPatch,
   semanticRequirementState,
   type RequirementRevisionRecord,
   type RequirementSemanticView,
@@ -211,27 +217,6 @@ export function normalizeLegacyRequirementAcceptance(options: RequirementStoreOp
 
 function nowIso(options: RequirementStoreOptions): string {
   return options.now?.() ?? new Date().toISOString();
-}
-
-function repositoryId(value: unknown): string | undefined {
-  const normalized = String(value ?? '').trim();
-  return normalized ? normalized.slice(0, 256) : undefined;
-}
-
-function normalizePriority(value: unknown): RequirementPriority | undefined {
-  const normalized = String(value ?? '')
-    .trim()
-    .toLowerCase();
-  if (!normalized) return undefined;
-  if (!(REQUIREMENT_PRIORITIES as readonly string[]).includes(normalized))
-    throw new Error('REQUIREMENT_PRIORITY_INVALID');
-  return normalized as RequirementPriority;
-}
-
-function normalizeAssignee(value: unknown): string | undefined {
-  const normalized = String(value ?? '').trim();
-  if (normalized.length > 160) throw new Error('REQUIREMENT_ASSIGNEE_INVALID');
-  return normalized || undefined;
 }
 
 function reconstructRequirementRevisionWithinTransaction(
@@ -732,6 +717,7 @@ export function reviseRequirementSemantic(
       ...currentValue,
       ...(requestedRepoId && !current.value.repoId ? { repoId: requestedRepoId } : {}),
       priority: input.priority === undefined ? current.value.priority : normalizePriority(input.priority),
+      ...resolveRequirementFunnelPatch(current.value, input, legacyState),
       assignee: input.assignee === undefined ? current.value.assignee : normalizeAssignee(input.assignee),
       title,
       outcomeStatement,
@@ -755,13 +741,16 @@ export function reviseRequirementSemantic(
         ? { parentRequirementId: nextParentRequirementId, rootRequirementId: nextRootRequirementId }
         : {}),
       state: legacyState,
-      ...(requestedState && !(input.reconcileRequired ?? current.value.reconcileRequired) ? { needsAttention: false } : {}),
+      ...(requestedState && !(input.reconcileRequired ?? current.value.reconcileRequired)
+        ? { needsAttention: false }
+        : {}),
       semanticRevision: semanticRevision + 1,
       semanticUpdatedAt: at,
       revision: current.value.revision + 1,
       updatedAt: at,
     };
-    if (requestedState && !(input.reconcileRequired ?? current.value.reconcileRequired)) delete updated.attentionSummary;
+    if (requestedState && !(input.reconcileRequired ?? current.value.reconcileRequired))
+      delete updated.attentionSummary;
     const specDiff = classifyRequirementSpecChange(current.value, updated);
     if (specDiff.isSubstantive) {
       updated.specRevision = currentRequirementSpecRevision(current.value) + 1;
@@ -779,7 +768,12 @@ export function reviseRequirementSemantic(
     }
     const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at);
     if (specDiff.isSubstantive) {
-      const propagated = propagateSpecReconcileWithinTransaction(database, written.value, specDiff.changedSpecFields, at);
+      const propagated = propagateSpecReconcileWithinTransaction(
+        database,
+        written.value,
+        specDiff.changedSpecFields,
+        at,
+      );
       if (propagated.projectId && propagated.impactedIds.length > 0) {
         pendingBroadcast = {
           projectId: propagated.projectId,
@@ -834,9 +828,7 @@ export function reviseRequirementSemantic(
       author: { kind: 'controller', id: 'requirement-store' },
       provenance: { source: 'requirement_spec_change', requirementId: pendingBroadcast.source.requirementId },
       observedAt: pendingBroadcast.at,
-      evidenceRefs: [
-        { kind: 'requirement', ref: `${pendingBroadcast.source.requirementId}:spec:r${sourceSpecRev}` },
-      ],
+      evidenceRefs: [{ kind: 'requirement', ref: `${pendingBroadcast.source.requirementId}:spec:r${sourceSpecRev}` }],
     });
   }
   return result;
@@ -863,6 +855,9 @@ export function createRequirement(options: RequirementStoreOptions, input: Creat
     ...(repoId ? { repoId } : {}),
     ...(projectId ? { projectId } : {}),
     ...(normalizePriority(input.priority) ? { priority: normalizePriority(input.priority) } : {}),
+    ...Object.fromEntries(
+      Object.entries(resolveRequirementFunnelPatch({}, input)).filter(([, value]) => value !== undefined),
+    ),
     ...(normalizeAssignee(input.assignee) ? { assignee: normalizeAssignee(input.assignee) } : {}),
     legacyAliases,
     ...(dependsOnRequirementIds.length > 0 ? { dependsOnRequirementIds } : {}),

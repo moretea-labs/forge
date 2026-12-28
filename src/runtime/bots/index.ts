@@ -8,6 +8,7 @@ export type {
   BotEvolutionSnapshot,
   BotEvolutionState,
   BotExecutionProfile,
+  BotJourneyCoverageEntry,
   BotMutationReceipt,
   BotFocusPathRule,
   BotLifecycle,
@@ -102,10 +103,27 @@ export {
 } from './adaptive-budget';
 
 export {
+  DEFAULT_DISCOVERY_BACKLOG_CAP,
+  effectiveRequirementOrigin,
+  effectiveRequirementTriageStage,
+  isRequirementDeferred,
   projectStagePolicy,
+  recordJourneyCoverageAudit,
   resolveWorkflowMode,
+  selectNextAuditJourney,
   type ProjectStagePolicyView,
 } from './stage';
+
+export {
+  resolveNextBotLaneDispatch,
+  sampleHostResourceSnapshot,
+  type BotDispatchLane,
+  type BotLaneDispatchDecision,
+  type BotResourceProfile,
+  type CurrentSessionContext,
+  type HostResourceSnapshot,
+  type ResolveBotLaneDispatchOptions,
+} from './lane-scheduler';
 
 export {
   ensureReadonlyBackfillForBlockedRuns,

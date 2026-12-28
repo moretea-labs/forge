@@ -1,0 +1,305 @@
+import {
+  resolveNextBotLaneDispatch,
+  type BotDispatchLane,
+  type BotResourceProfile,
+  type HostResourceSnapshot,
+} from '../bots/lane-scheduler';
+import type { DispatchLease, DispatchProject } from './executor-dispatch';
+
+export interface DispatchFollowUpRequest {
+  protocolVersion?: string;
+  executorId?: string;
+  leaseId?: string;
+  projectId?: string;
+  accountId?: string;
+  botId?: string;
+  botRunId?: string;
+  lane?: BotDispatchLane;
+  targetRequirementId?: string | null;
+  round?: number;
+  lastSummary?: string;
+  now?: number;
+}
+
+export interface DispatchFollowUpResponse {
+  ok: boolean;
+  action: 'followup' | 'reset_session' | 'wait';
+  reason?: string;
+  resetReason?: string;
+  prompt?: string;
+  promptSource?: 'forge_lane_scheduler';
+  lane?: BotDispatchLane;
+  resourceProfile?: BotResourceProfile;
+  botId?: string;
+  botRunId?: string;
+  targetRequirementId?: string | null;
+  journeyTag?: string;
+}
+
+export const HEAVY_LOCAL_DEFER_MS = 5 * 60 * 1000;
+
+export function hasHostPressureSignal(text: string): boolean {
+  return /\b(HOST_RESOURCE_PRESSURE|cpu_overloaded|heavy_local_busy|resource_pressure)\b/i.test(text);
+}
+
+export function normalizeProjectKeyHelper(value: string): string {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function normalizeStringListHelper(values?: string[]): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function normalizeRootPathKey(value?: string): string {
+  return String(value || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+}
+
+function isOpaqueGeneratedProjectId(id: string): boolean {
+  return /^(?:project|repo)_[a-f0-9]{12,}$/i.test(id);
+}
+
+function hasRepoMetadata(proj: DispatchProject): boolean {
+  return Boolean(String(proj.repositoryId || '').trim() || normalizeRootPathKey(proj.rootPath));
+}
+
+function hasConflictingRepoMetadata(a: DispatchProject, b: DispatchProject): boolean {
+  const repoA = String(a.repositoryId || '').trim();
+  const repoB = String(b.repositoryId || '').trim();
+  if (repoA && repoB && repoA !== repoB) return true;
+  const pathA = normalizeRootPathKey(a.rootPath);
+  const pathB = normalizeRootPathKey(b.rootPath);
+  return Boolean(pathA && pathB && pathA !== pathB);
+}
+
+export function collectProjectLookupKeys(proj: DispatchProject): string[] {
+  const keys = new Set<string>();
+  const add = (raw?: string) => {
+    const norm = normalizeProjectKeyHelper(raw || '');
+    if (norm) keys.add(norm);
+  };
+  add(proj.id);
+  add(proj.name);
+  for (const alias of proj.aliases ?? []) add(alias);
+  return [...keys];
+}
+
+function projectsRepresentSameTarget(a: DispatchProject, b: DispatchProject): boolean {
+  if (hasConflictingRepoMetadata(a, b)) return false;
+  if (a.id === b.id) return true;
+  const repoA = String(a.repositoryId || '').trim();
+  const repoB = String(b.repositoryId || '').trim();
+  if (repoA && repoB && repoA === repoB) return true;
+  const pathA = normalizeRootPathKey(a.rootPath);
+  const pathB = normalizeRootPathKey(b.rootPath);
+  if (pathA && pathB && pathA === pathB) return true;
+  const keysA = new Set(collectProjectLookupKeys(a));
+  return collectProjectLookupKeys(b).some((keyB) => keysA.has(keyB));
+}
+
+function pickCanonicalProject(a: DispatchProject, b: DispatchProject): [DispatchProject, DispatchProject] {
+  const aHasRepo = hasRepoMetadata(a);
+  const bHasRepo = hasRepoMetadata(b);
+  if (aHasRepo !== bHasRepo) return aHasRepo ? [a, b] : [b, a];
+  const aOpaque = isOpaqueGeneratedProjectId(a.id);
+  const bOpaque = isOpaqueGeneratedProjectId(b.id);
+  if (aOpaque !== bOpaque) return aOpaque ? [b, a] : [a, b];
+  return [a, b];
+}
+
+function mergeDispatchProjects(a: DispatchProject, b: DispatchProject): DispatchProject {
+  const [primary, secondary] = pickCanonicalProject(a, b);
+  const mergedAliases = normalizeStringListHelper([
+    ...(primary.aliases ?? []),
+    ...(secondary.aliases ?? []),
+    secondary.id,
+    secondary.name,
+    primary.name,
+  ]).filter((alias) => normalizeProjectKeyHelper(alias) !== primary.id);
+  const aUpdated = Number(a.lastUpdatedAt) || 0;
+  const bUpdated = Number(b.lastUpdatedAt) || 0;
+  const latestSummary =
+    bUpdated > aUpdated
+      ? (b.lastSummary ?? a.lastSummary)
+      : aUpdated > bUpdated
+        ? (a.lastSummary ?? b.lastSummary)
+        : (primary.lastSummary ?? secondary.lastSummary);
+  const latestUpdatedAt = Math.max(aUpdated, bUpdated) || undefined;
+  return {
+    ...secondary,
+    ...primary,
+    id: primary.id,
+    name: primary.name || secondary.name || primary.id,
+    ...(mergedAliases.length > 0 ? { aliases: mergedAliases } : {}),
+    connectorName: primary.connectorName || secondary.connectorName || 'Forge MCP',
+    priority: Math.max(
+      Number.isFinite(primary.priority) ? primary.priority : 10,
+      Number.isFinite(secondary.priority) ? secondary.priority : 10,
+    ),
+    ...(primary.repositoryId || secondary.repositoryId
+      ? { repositoryId: primary.repositoryId || secondary.repositoryId }
+      : {}),
+    ...(primary.rootPath || secondary.rootPath ? { rootPath: primary.rootPath || secondary.rootPath } : {}),
+    ...(latestSummary !== undefined ? { lastSummary: latestSummary } : {}),
+    ...(latestUpdatedAt !== undefined ? { lastUpdatedAt: latestUpdatedAt } : {}),
+  };
+}
+
+export function canonicalizeProjectCatalog(discovered: DispatchProject[]): DispatchProject[] {
+  const merged: DispatchProject[] = [];
+  for (const proj of discovered) {
+    const id = normalizeProjectKeyHelper(proj.id || proj.name);
+    if (!id) continue;
+    const aliases = normalizeStringListHelper(proj.aliases);
+    let current: DispatchProject = {
+      ...proj,
+      id,
+      name: String(proj.name || id),
+      ...(aliases.length > 0 ? { aliases } : {}),
+      priority: Number.isFinite(proj.priority) ? proj.priority : 10,
+    };
+    const nextMerged: DispatchProject[] = [];
+    for (const existing of merged) {
+      if (projectsRepresentSameTarget(existing, current)) current = mergeDispatchProjects(existing, current);
+      else nextMerged.push(existing);
+    }
+    nextMerged.push(current);
+    merged.length = 0;
+    merged.push(...nextMerged);
+  }
+  return merged;
+}
+
+export function resolveLaneForAssignment(input: {
+  controllerHome?: string;
+  project: DispatchProject;
+  peerLanes: BotDispatchLane[];
+  peerAccountCount: number;
+  hostPressure?: Partial<HostResourceSnapshot>;
+  heavyLocalDeferred: boolean;
+  now: number;
+}) {
+  if (!input.controllerHome || !input.project.repositoryId) return null;
+  return resolveNextBotLaneDispatch(
+    input.controllerHome,
+    input.project.repositoryId,
+    input.project.name || input.project.id,
+    {
+      peerLanes: input.peerLanes,
+      peerAccountCount: input.peerAccountCount,
+      hostPressure: input.hostPressure,
+      heavyLocalDeferred: input.heavyLocalDeferred,
+      now: new Date(input.now),
+    },
+  );
+}
+
+export function evaluateLeaseFollowUp(input: {
+  controllerHome?: string;
+  lease: DispatchLease;
+  project: DispatchProject;
+  peerLanes: BotDispatchLane[];
+  hostPressure?: Partial<HostResourceSnapshot>;
+  heavyLocalDeferred: boolean;
+  leaseTtlMs: number;
+  request: DispatchFollowUpRequest;
+  now: number;
+}): { response: DispatchFollowUpResponse; mutatedLease: boolean } {
+  const { controllerHome, lease, project, peerLanes, hostPressure, heavyLocalDeferred, leaseTtlMs, request, now } =
+    input;
+  const summarySignal = String(request.lastSummary || '');
+  if (!controllerHome || !project.repositoryId) {
+    const round = Number.isInteger(request.round) && (request.round ?? 0) > 0 ? request.round! : 1;
+    if (round >= 6) {
+      return {
+        response: { ok: true, action: 'reset_session', resetReason: 'max_session_rounds_reached' },
+        mutatedLease: false,
+      };
+    }
+    return {
+      response: {
+        ok: true,
+        action: 'followup',
+        prompt: `继续推进「${project.name || project.id}」当前阶段目标（同会话第 ${round + 1} 轮）：基于最新仓库状态完成下一步核心改动并验证；完成请输出 TASK_STATUS: COMPLETE。`,
+      },
+      mutatedLease: false,
+    };
+  }
+
+  const decision = resolveNextBotLaneDispatch(controllerHome, project.repositoryId, project.name || project.id, {
+    peerLanes,
+    peerAccountCount: peerLanes.length,
+    hostPressure,
+    heavyLocalDeferred,
+    currentSession: {
+      botId: request.botId ?? lease.botId,
+      botRunId: request.botRunId ?? lease.botRunId,
+      lane: request.lane ?? lease.lane,
+      requirementId:
+        request.targetRequirementId !== undefined ? request.targetRequirementId : lease.targetRequirementId,
+      round: Number.isInteger(request.round) ? request.round : 1,
+      lastSummary: summarySignal,
+    },
+    now: new Date(now),
+  });
+
+  if (!decision) {
+    return { response: { ok: true, action: 'reset_session', resetReason: 'no_lane_decision' }, mutatedLease: false };
+  }
+  if (decision.resetSession) {
+    return {
+      response: {
+        ok: true,
+        action: 'reset_session',
+        resetReason: decision.resetReason ?? 'perspective_changed',
+        lane: decision.lane,
+        resourceProfile: decision.resourceProfile,
+        botId: decision.botId,
+        ...(decision.botRunId ? { botRunId: decision.botRunId } : {}),
+        targetRequirementId: decision.targetRequirementId ?? null,
+        ...(decision.journeyTag ? { journeyTag: decision.journeyTag } : {}),
+      },
+      mutatedLease: false,
+    };
+  }
+
+  lease.renewedAt = now;
+  lease.expiresAt = now + leaseTtlMs;
+  lease.lane = decision.lane;
+  lease.resourceProfile = decision.resourceProfile;
+  lease.botId = decision.botId;
+  if (decision.botRunId) lease.botRunId = decision.botRunId;
+  lease.targetRequirementId = decision.targetRequirementId ?? null;
+  if (decision.journeyTag) lease.journeyTag = decision.journeyTag;
+
+  return {
+    response: {
+      ok: true,
+      action: 'followup',
+      prompt: decision.prompt,
+      promptSource: decision.promptSource,
+      lane: decision.lane,
+      resourceProfile: decision.resourceProfile,
+      botId: decision.botId,
+      ...(decision.botRunId ? { botRunId: decision.botRunId } : {}),
+      targetRequirementId: decision.targetRequirementId ?? null,
+      ...(decision.journeyTag ? { journeyTag: decision.journeyTag } : {}),
+    },
+    mutatedLease: true,
+  };
+}

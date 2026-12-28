@@ -1,6 +1,10 @@
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import { configureRelease, releaseScope } from '../../../src/runtime/bots/release';
-import { applyAutoStageTransition, projectStagePolicy, retireStaleRunsForStagePolicy } from '../../../src/runtime/bots/stage';
+import {
+  applyAutoStageTransition,
+  projectStagePolicy,
+  retireStaleRunsForStagePolicy,
+} from '../../../src/runtime/bots/stage';
 import { reconcileReleaseManagerHandoff } from '../../../src/runtime/bots/orchestration';
 import { getBotRepoPolicy } from '../../../src/runtime/bots/store';
 import type { BotEnforcementMode, BotProjectStage, BotReleaseSubmitPolicy } from '../../../src/runtime/bots/types';
@@ -37,18 +41,17 @@ export function executeBotRepoPolicyAction(
     const transition = applyAutoStageTransition(controllerHome, repoId, now);
     const handoff = reconcileReleaseManagerHandoff(controllerHome, repoId, now);
     const currentPolicy = getBotRepoPolicy(controllerHome, repoId);
-    const closedRunIds =
-      transition.transitioned
-        ? (transition.closedRunIds ?? [])
-        : currentPolicy?.defaultBotId
-          ? retireStaleRunsForStagePolicy(
-              controllerHome,
-              repoId,
-              currentPolicy.defaultBotId,
-              `阶段对账（${currentPolicy.stage ?? 'current'} -> ${currentPolicy.defaultBotId}）：自动收口与当前默认执行 Bot 不一致的过期活跃会话，避免继续空转。`,
-              { now },
-            )
-          : [];
+    const closedRunIds = transition.transitioned
+      ? (transition.closedRunIds ?? [])
+      : currentPolicy?.defaultBotId
+        ? retireStaleRunsForStagePolicy(
+            controllerHome,
+            repoId,
+            currentPolicy.defaultBotId,
+            `阶段对账（${currentPolicy.stage ?? 'current'} -> ${currentPolicy.defaultBotId}）：自动收口与当前默认执行 Bot 不一致的过期活跃会话，避免继续空转。`,
+            { now },
+          )
+        : [];
     return result({
       repoId,
       transition,
@@ -66,8 +69,7 @@ export function executeBotRepoPolicyAction(
   const now = optDate(input.now);
   const previousPolicy = getBotRepoPolicy(controllerHome, repoId);
   const policy = configureRelease(controllerHome, {
-    releaseRequirementId:
-      input.release_requirement_id === null ? null : optStr(input, 'release_requirement_id'),
+    releaseRequirementId: input.release_requirement_id === null ? null : optStr(input, 'release_requirement_id'),
     expectedReleaseRequirementId:
       input.expected_release_requirement_id === null ? null : optStr(input, 'expected_release_requirement_id'),
     releaseTaskIds: Array.isArray(input.release_task_ids) ? (input.release_task_ids as string[]) : undefined,
@@ -77,7 +79,11 @@ export function executeBotRepoPolicyAction(
     defaultBotId,
     stage: input.stage === null ? null : (optStr(input, 'stage') as BotProjectStage | undefined),
     autoTransition:
-      input.auto_transition === null ? null : typeof input.auto_transition === 'boolean' ? input.auto_transition : undefined,
+      input.auto_transition === null
+        ? null
+        : typeof input.auto_transition === 'boolean'
+          ? input.auto_transition
+          : undefined,
     releaseSubmitPolicy:
       input.release_submit_policy === null
         ? null
@@ -89,8 +95,22 @@ export function executeBotRepoPolicyAction(
           ? (input.focus_scopes as string[])
           : undefined,
     wipCap: input.wip_cap === null ? null : (input.wip_cap as number | undefined),
+    discoveryBacklogCap:
+      input.discovery_backlog_cap === null ? null : (input.discovery_backlog_cap as number | undefined),
+    journeyCoverage:
+      input.journey_coverage === null
+        ? null
+        : Array.isArray(input.journey_coverage)
+          ? (input.journey_coverage as Array<
+              string | { journey: string; label?: string; lastAuditedAt?: string; lastDeliveredVersion?: string }
+            >)
+          : undefined,
     stageDirective:
-      input.stage_directive === null ? null : typeof input.stage_directive === 'string' ? input.stage_directive : undefined,
+      input.stage_directive === null
+        ? null
+        : typeof input.stage_directive === 'string'
+          ? input.stage_directive
+          : undefined,
     now,
   });
   const stageOrBotChanged =
@@ -105,8 +125,7 @@ export function executeBotRepoPolicyAction(
           {
             now,
             previousReleaseReqId: previousPolicy?.releaseRequirementId ?? null,
-            leavingRelease:
-              previousPolicy?.stage === 'maintenance' || previousPolicy?.stage === 'release_converge',
+            leavingRelease: previousPolicy?.stage === 'maintenance' || previousPolicy?.stage === 'release_converge',
           },
         )
       : [];

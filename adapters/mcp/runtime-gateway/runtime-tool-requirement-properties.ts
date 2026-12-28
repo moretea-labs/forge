@@ -1,4 +1,10 @@
-import { REQUIREMENT_PRIORITIES, REQUIREMENT_STATES } from '../../../packages/kernel/goal/api/index';
+import {
+  REQUIREMENT_ORIGINS,
+  REQUIREMENT_PRIORITIES,
+  REQUIREMENT_STATES,
+  REQUIREMENT_TRIAGE_STAGES,
+  REQUIREMENT_VERIFICATION_STATES,
+} from '../../../packages/kernel/goal/api/index';
 
 export const rhProjectRequirementProperties: Record<string, unknown> = {
   requirement_id: {
@@ -110,6 +116,41 @@ export const rhProjectRequirementProperties: Record<string, unknown> = {
     type: 'string',
     enum: [...REQUIREMENT_PRIORITIES],
     description: 'Task priority for requirement_create/requirement_revise or exact requirement_list filter.',
+  },
+  requirement_origin: {
+    type: 'string',
+    enum: [...REQUIREMENT_ORIGINS],
+    description:
+      'Requirement source (user | bot_discovery | acceptance_blocker). User and acceptance_blocker items are never throttled by discovery backlog caps.',
+  },
+  requirement_triage_stage: {
+    type: 'string',
+    enum: [...REQUIREMENT_TRIAGE_STAGES],
+    description:
+      'Governance funnel stage (inbox | ready). Bot discoveries enter inbox for global synthesis/triage before advancing to ready for implementation.',
+  },
+  requirement_journey_tag: {
+    type: ['string', 'null'],
+    maxLength: 128,
+    description:
+      'Product journey or domain cluster tag used to prevent local bias and group related requirements during global triage.',
+  },
+  requirement_verification_state: {
+    type: 'string',
+    enum: [...REQUIREMENT_VERIFICATION_STATES],
+    description:
+      'Independent verification state (none | awaiting_verification | verified) decoupling implementation delivery from post-merge end-to-end acceptance.',
+  },
+  requirement_deferred_until: {
+    type: ['string', 'null'],
+    maxLength: 64,
+    description:
+      'Task-level ISO timestamp until which automatic dispatch defers this requirement without cooling down the whole project.',
+  },
+  requirement_defer_reason: {
+    type: ['string', 'null'],
+    maxLength: 240,
+    description: 'Reason for task-level deferral (e.g. host_resource_pressure, waiting_for_device).',
   },
   requirement_assignee: {
     type: 'string',

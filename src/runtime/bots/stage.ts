@@ -1,19 +1,88 @@
 import { listRequirements } from '../control-plane/persistence/requirement-store';
 import type { Requirement } from '../control-plane/persistence/requirement-types';
-import {
-  getBotProfile,
-  getBotRepoPolicy,
-  listBotSessionRuns,
-  setBotRepoPolicy,
-  writeBotSessionRun,
-} from './store';
+import { getBotProfile, getBotRepoPolicy, listBotSessionRuns, setBotRepoPolicy, writeBotSessionRun } from './store';
 import { releaseScope } from './release';
 import type {
+  BotJourneyCoverageEntry,
   BotProjectStage,
   BotRepoPolicy,
   BotStageTransitionSuggestion,
   BotWorkflowMode,
 } from './types';
+
+export const DEFAULT_DISCOVERY_BACKLOG_CAP = 6;
+
+export function isRequirementDeferred(req: Pick<Requirement, 'deferredUntil'>, nowMs = Date.now()): boolean {
+  if (!req.deferredUntil) return false;
+  const untilMs = Date.parse(req.deferredUntil);
+  return Number.isFinite(untilMs) && untilMs > nowMs;
+}
+
+export function effectiveRequirementOrigin(
+  req: Pick<Requirement, 'origin'>,
+): 'user' | 'bot_discovery' | 'acceptance_blocker' {
+  return req.origin ?? 'user';
+}
+
+export function effectiveRequirementTriageStage(req: Pick<Requirement, 'triageStage'>): 'inbox' | 'ready' {
+  return req.triageStage ?? 'ready';
+}
+
+function originRank(req: Pick<Requirement, 'origin'>): number {
+  const origin = effectiveRequirementOrigin(req);
+  if (origin === 'acceptance_blocker') return 3;
+  if (origin === 'user') return 2;
+  return 1;
+}
+
+export function selectNextAuditJourney(
+  coverage: BotJourneyCoverageEntry[] | undefined,
+): BotJourneyCoverageEntry | undefined {
+  if (!Array.isArray(coverage) || coverage.length === 0) return undefined;
+  return [...coverage].sort((a, b) => {
+    const aMs = a.lastAuditedAt ? Date.parse(a.lastAuditedAt) : 0;
+    const bMs = b.lastAuditedAt ? Date.parse(b.lastAuditedAt) : 0;
+    const normA = Number.isFinite(aMs) ? aMs : 0;
+    const normB = Number.isFinite(bMs) ? bMs : 0;
+    if (normA !== normB) return normA - normB;
+    return a.journey.localeCompare(b.journey);
+  })[0];
+}
+
+export function recordJourneyCoverageAudit(
+  home: string,
+  repoId: string | undefined,
+  journeyRaw: string | undefined,
+  now: Date = new Date(),
+): boolean {
+  const cleanRepoId = repoId?.trim();
+  const cleanJourney = journeyRaw?.trim();
+  if (!cleanRepoId || !cleanJourney) return false;
+  const policy = getBotRepoPolicy(home, cleanRepoId);
+  if (!policy) return false;
+  const current = policy.journeyCoverage ?? [];
+  const lower = cleanJourney.toLowerCase();
+  const nowIso = now.toISOString();
+  let matched = false;
+  const next = current.map((entry) => {
+    if (entry.journey.toLowerCase() === lower || entry.label?.toLowerCase() === lower) {
+      matched = true;
+      return { ...entry, lastAuditedAt: nowIso };
+    }
+    return entry;
+  });
+  if (!matched) {
+    if (current.length === 0) return false;
+    next.push({ journey: cleanJourney.slice(0, 128), lastAuditedAt: nowIso });
+  }
+  setBotRepoPolicy(home, {
+    repoId: cleanRepoId,
+    enforcementMode: policy.enforcementMode,
+    journeyCoverage: next,
+    now,
+  });
+  return true;
+}
 
 export function resolveWorkflowMode(stage: BotProjectStage): BotWorkflowMode {
   if (stage === 'build' || stage === 'discovery') return 'build';
@@ -75,16 +144,22 @@ function selectNextPlannedRequirement(
   reqById: Map<string, Requirement>,
   activeFocusScopes: string[],
   depReqById: Map<string, Requirement> = reqById,
+  nowMs = Date.now(),
 ): Requirement | undefined {
   const openFocusReqIds = new Set(
     activeFocusScopes.filter((scope) => {
       const req = reqById.get(scope);
-      return Boolean(req && req.state === 'planned');
+      return Boolean(req && req.state === 'planned' && effectiveRequirementTriageStage(req) === 'ready');
     }),
   );
   const candidates = repoRequirements
     .map((rec) => rec.value)
-    .filter((req) => req.state === 'planned');
+    .filter(
+      (req) =>
+        req.state === 'planned' &&
+        effectiveRequirementTriageStage(req) === 'ready' &&
+        !isRequirementDeferred(req, nowMs),
+    );
   if (candidates.length === 0) return undefined;
 
   const hasOpenDep = (req: Requirement): boolean =>
@@ -94,10 +169,12 @@ function selectNextPlannedRequirement(
     });
 
   candidates.sort((a, b) => {
-    const focusDiff = Number(openFocusReqIds.has(b.requirementId)) - Number(openFocusReqIds.has(a.requirementId));
-    if (focusDiff !== 0) return focusDiff;
     const depDiff = Number(hasOpenDep(a)) - Number(hasOpenDep(b));
     if (depDiff !== 0) return depDiff;
+    const originDiff = originRank(b) - originRank(a);
+    if (originDiff !== 0) return originDiff;
+    const focusDiff = Number(openFocusReqIds.has(b.requirementId)) - Number(openFocusReqIds.has(a.requirementId));
+    if (focusDiff !== 0) return focusDiff;
     const prioDiff = priorityRank(b.priority) - priorityRank(a.priority);
     if (prioDiff !== 0) return prioDiff;
     return (b.updatedAt || '').localeCompare(a.updatedAt || '');
@@ -115,6 +192,15 @@ export interface ProjectStagePolicyView {
   wipCap?: number;
   activeRequirementCount: number;
   plannedRequirementCount?: number;
+  inboxCount: number;
+  userInboxCount: number;
+  readyCount: number;
+  awaitingVerificationCount: number;
+  acceptanceBlockerCount: number;
+  botDiscoveryOpenCount: number;
+  discoveryBacklogCap: number;
+  discoveryBackpressureActive: boolean;
+  nextAuditJourney?: string;
   plannedBacklogHigh?: boolean;
   doneRequirementCount: number;
   wipCapReached: boolean;
@@ -123,7 +209,11 @@ export interface ProjectStagePolicyView {
   transitionSuggestion: BotStageTransitionSuggestion | null;
 }
 
-export function projectStagePolicy(home: string, repoId?: string): ProjectStagePolicyView | undefined {
+export function projectStagePolicy(
+  home: string,
+  repoId?: string,
+  now: Date = new Date(),
+): ProjectStagePolicyView | undefined {
   if (!repoId?.trim()) return undefined;
   const cleanRepoId = repoId.trim();
   const policy = getBotRepoPolicy(home, cleanRepoId);
@@ -145,42 +235,72 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
   const REQUIREMENTS_SCAN_LIMIT = 5000;
   const allRequirements = listRequirements({ controllerHome: home }, REQUIREMENTS_SCAN_LIMIT);
   const requirementsTruncated = allRequirements.length >= REQUIREMENTS_SCAN_LIMIT;
-  const repoRequirements = allRequirements.filter(
-    (rec) => rec.value.repoId === cleanRepoId && !rec.value.archivedAt,
-  );
-  const reqById = new Map<string, Requirement>(
-    repoRequirements.map((rec) => [rec.value.requirementId, rec.value]),
-  );
+  const repoRequirements = allRequirements.filter((rec) => rec.value.repoId === cleanRepoId && !rec.value.archivedAt);
+  const reqById = new Map<string, Requirement>(repoRequirements.map((rec) => [rec.value.requirementId, rec.value]));
   const globalReqById = new Map<string, Requirement>(
-    allRequirements
-      .filter((rec) => !rec.value.archivedAt)
-      .map((rec) => [rec.value.requirementId, rec.value]),
+    allRequirements.filter((rec) => !rec.value.archivedAt).map((rec) => [rec.value.requirementId, rec.value]),
   );
   const { activeFocusScopes: focusScopes, staleFocusScopes } = partitionFocusScopes(rawFocusScopes, globalReqById);
   const directiveStale = directiveReferencesOnlyClosedReqs(stageDirective, globalReqById);
+  const nowMs = now.getTime();
   const nextPlannedRequirement =
     effectiveStage === 'build' || effectiveStage === 'discovery' || effectiveStage === 'beta_hardening'
-      ? selectNextPlannedRequirement(repoRequirements, reqById, focusScopes, globalReqById)
+      ? selectNextPlannedRequirement(repoRequirements, reqById, focusScopes, globalReqById, nowMs)
       : undefined;
-  const activeRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'active').length;
-  const plannedRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'planned').length;
+  const openReqs = repoRequirements.map((rec) => rec.value).filter((req) => !isClosedRequirementState(req.state));
+  const activeRequirementCount = openReqs.filter(
+    (req) => req.state === 'active' && req.verificationState !== 'awaiting_verification',
+  ).length;
+  const plannedRequirementCount = openReqs.filter((req) => req.state === 'planned').length;
+  const inboxReqs = openReqs.filter(
+    (req) => req.state === 'planned' && effectiveRequirementTriageStage(req) === 'inbox',
+  );
+  const inboxCount = inboxReqs.length;
+  const userInboxCount = inboxReqs.filter((req) => effectiveRequirementOrigin(req) === 'user').length;
+  const readyCount = openReqs.filter(
+    (req) =>
+      req.state === 'planned' && effectiveRequirementTriageStage(req) === 'ready' && !isRequirementDeferred(req, nowMs),
+  ).length;
+  const awaitingVerificationCount = openReqs.filter(
+    (req) => req.verificationState === 'awaiting_verification' && !isRequirementDeferred(req, nowMs),
+  ).length;
+  const acceptanceBlockerCount = openReqs.filter(
+    (req) => effectiveRequirementOrigin(req) === 'acceptance_blocker' && !isRequirementDeferred(req, nowMs),
+  ).length;
+  const botDiscoveryOpenCount = openReqs.filter((req) => effectiveRequirementOrigin(req) === 'bot_discovery').length;
+  const discoveryBacklogCap = policy?.discoveryBacklogCap ?? DEFAULT_DISCOVERY_BACKLOG_CAP;
+  const discoveryBackpressureActive = botDiscoveryOpenCount >= discoveryBacklogCap;
+  const nextAuditJourneyEntry = selectNextAuditJourney(policy?.journeyCoverage);
+  const nextAuditJourney = nextAuditJourneyEntry?.label
+    ? `${nextAuditJourneyEntry.journey}（${nextAuditJourneyEntry.label}）`
+    : nextAuditJourneyEntry?.journey;
   const doneRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'done').length;
-  const plannedBacklogHigh = plannedRequirementCount >= 10;
+  const plannedBacklogHigh = discoveryBackpressureActive || readyCount >= 10 || plannedRequirementCount >= 10;
   const wipCapReached = wipCap !== undefined && activeRequirementCount >= wipCap;
   const scopeText = focusScopes.length > 0 ? `焦点模块（${focusScopes.join(', ')}）` : '当前核心模块';
 
   const parts: string[] = [];
   if (effectiveStage === 'build') {
     parts.push(
-      plannedBacklogHigh
-        ? `阶段[build]（产品建设闭环·存量消费优先）：当前 planned 池已积压 ${plannedRequirementCount} 条待办，暂停批量新挖需求，聚焦${scopeText}直接领取存量最高优 P0/P1 整块实现并自测关单（仅在发现阻塞级真缺陷时登记）。【反微切片硬规】同类根因须一次全仓打包修完，严禁按单文件/单处日志拆成碎 commit 与碎需求。`
-        : `阶段[build]（产品建设闭环）：产品分析、深度需求挖掘与直接开发合体。聚焦${scopeText}，先深挖产品定位、商业化边界、信息架构重叠、交互死角与需求缺口并全部去重登记到 Forge Requirements（planned 池，标 P0/P1/P2），再在同一上下文内锁定 1 个完整功能切片直接写代码并自测关单。【反微切片硬规】同类根因须一次全仓打包修完，严禁按单文件/单处日志拆成碎 commit 与碎需求。`,
+      discoveryBackpressureActive
+        ? `阶段[build]（产品建设闭环·存量消费优先）：AI 挖掘未消化 ${botDiscoveryOpenCount}/${discoveryBacklogCap} 条（用户需求永不限流），暂停批量 AI 新挖，聚焦${scopeText}直接消费 ready 池最高优需求整块实现并自测交付（仅在发现阻塞级真缺陷时登记）。【反微切片硬规】同类根因须一次全仓打包修完，严禁按单文件/单处日志拆成碎 commit 与碎需求。`
+        : plannedBacklogHigh
+          ? `阶段[build]（产品建设闭环·存量消费优先）：当前 planned 池已积压 ${plannedRequirementCount} 条待办（ready=${readyCount}, inbox=${inboxCount}），优先消化已治理 ready 方案，用户新需求与阻塞缺陷仍零阻力入池。`
+          : `阶段[build]（产品建设闭环）：遵循「关联旅程挖掘(inbox) → 全局治理方案冻结(ready) → 整块实现 → 独立验收」漏斗。聚焦${scopeText}${nextAuditJourney ? `（下轮覆盖旅程：${nextAuditJourney}）` : ''}，用户需求直通优先，AI 挖掘先入 inbox 聚类治理后再落码。【反微切片硬规】同类根因须一次全仓打包修完，严禁拆碎 commit。`,
     );
+    if (userInboxCount > 0 || inboxCount >= 3) {
+      parts.push(
+        `待全局治理 inbox=${inboxCount}（其中用户需求 ${userInboxCount} 条）：优先由 product-planner 聚类治理、对齐全局架构与验收标准后再晋升 ready。`,
+      );
+    }
+    if (awaitingVerificationCount > 0) {
+      parts.push(`待独立验收切片 ${awaitingVerificationCount} 条，资源空闲时安排 qa-hardener 独立视角批量验收。`);
+    }
     if (wipCap !== undefined) {
       parts.push(
         wipCapReached
-          ? `当前活跃需求 ${activeRequirementCount}/${wipCap} 已达上限，优先消化闭环，新发现登记入 planned 池。`
-          : `活跃需求上限 ${activeRequirementCount}/${wipCap}。`,
+          ? `当前活跃开发需求 ${activeRequirementCount}/${wipCap} 已达上限，优先消化闭环，新发现登记入 inbox（用户需求不限流）。`
+          : `活跃开发需求上限 ${activeRequirementCount}/${wipCap}。`,
       );
     }
   } else if (effectiveStage === 'harden') {
@@ -294,6 +414,15 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     ...(wipCap !== undefined ? { wipCap } : {}),
     activeRequirementCount,
     plannedRequirementCount,
+    inboxCount,
+    userInboxCount,
+    readyCount,
+    awaitingVerificationCount,
+    acceptanceBlockerCount,
+    botDiscoveryOpenCount,
+    discoveryBacklogCap,
+    discoveryBackpressureActive,
+    ...(nextAuditJourney ? { nextAuditJourney } : {}),
     plannedBacklogHigh,
     doneRequirementCount,
     wipCapReached,
@@ -335,8 +464,7 @@ export function retireStaleRunsForStagePolicy(
     const runBot = getBotProfile(home, run.botId);
     if (runBot?.metadata?.collaborationRole === 'readonly-auditor') continue;
     if (run.botId === targetDefaultBotId) {
-      const boundToPreviousRelease =
-        Boolean(previousReleaseReqId) && run.activeRequirementId === previousReleaseReqId;
+      const boundToPreviousRelease = Boolean(previousReleaseReqId) && run.activeRequirementId === previousReleaseReqId;
       const unboundOnReleaseExit = leavingRelease && !run.activeRequirementId;
       if (!boundToPreviousRelease && !unboundOnReleaseExit) continue;
     }
@@ -391,11 +519,7 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
     (toStage === 'discovery' || toStage === 'build');
   const staleScopes = view.staleFocusScopes ?? [];
   const prunedFocusScopes =
-    staleScopes.length > 0 || exitingReleaseToDev
-      ? view.focusScopes.length > 0
-        ? view.focusScopes
-        : null
-      : undefined;
+    staleScopes.length > 0 || exitingReleaseToDev ? (view.focusScopes.length > 0 ? view.focusScopes : null) : undefined;
 
   const updated = setBotRepoPolicy(home, {
     repoId: cleanRepoId,
@@ -444,10 +568,16 @@ export function stageDirectiveFields(stagePolicy: ProjectStagePolicyView | undef
     ...(stagePolicy.wipCap !== undefined ? { wipCap: stagePolicy.wipCap } : {}),
     activeRequirementCount: stagePolicy.activeRequirementCount,
     wipCapReached: stagePolicy.wipCapReached,
+    inboxCount: stagePolicy.inboxCount,
+    userInboxCount: stagePolicy.userInboxCount,
+    readyCount: stagePolicy.readyCount,
+    awaitingVerificationCount: stagePolicy.awaitingVerificationCount,
+    botDiscoveryOpenCount: stagePolicy.botDiscoveryOpenCount,
+    discoveryBacklogCap: stagePolicy.discoveryBacklogCap,
+    discoveryBackpressureActive: stagePolicy.discoveryBackpressureActive,
+    ...(stagePolicy.nextAuditJourney ? { nextAuditJourney: stagePolicy.nextAuditJourney } : {}),
     ...(stagePolicy.stageDirective ? { stageDirective: stagePolicy.stageDirective } : {}),
-    ...(stagePolicy.nextPlannedRequirementId
-      ? { nextPlannedRequirementId: stagePolicy.nextPlannedRequirementId }
-      : {}),
+    ...(stagePolicy.nextPlannedRequirementId ? { nextPlannedRequirementId: stagePolicy.nextPlannedRequirementId } : {}),
     stageTransitionSuggestion: stagePolicy.transitionSuggestion,
   };
 }

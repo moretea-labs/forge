@@ -1,4 +1,10 @@
-import type { RequirementPriority, RequirementState } from '../../../../packages/kernel/goal/api/index';
+import type {
+  RequirementOrigin,
+  RequirementPriority,
+  RequirementState,
+  RequirementTriageStage,
+  RequirementVerificationState,
+} from '../../../../packages/kernel/goal/api/index';
 
 export interface Requirement {
   schemaVersion: 1;
@@ -12,6 +18,18 @@ export interface Requirement {
   /** Denormalized pointer to the Project's one canonical root Requirement. */
   rootRequirementId?: string;
   priority?: RequirementPriority;
+  /** Source of this Requirement. Absent defaults to 'user' so user requests are never throttled. */
+  origin?: RequirementOrigin;
+  /** Governance funnel stage. 'inbox' awaits global synthesis/triage; absent defaults to 'ready'. */
+  triageStage?: RequirementTriageStage;
+  /** Product journey / domain cluster tag used for anti-local-bias coverage and clustering. */
+  journeyTag?: string;
+  /** Decoupled verification status for independent post-implementation acceptance. */
+  verificationState?: RequirementVerificationState;
+  /** Task-level ISO timestamp until which dispatch defers this item (e.g. host pressure/external wait). */
+  deferredUntil?: string;
+  /** Human/machine reason for current task-level deferral. */
+  deferReason?: string;
   /** Display/identity label only; this metadata never grants access. */
   assignee?: string;
   legacyAliases: string[];

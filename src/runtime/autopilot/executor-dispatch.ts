@@ -1,6 +1,18 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { listAllProjectIdentities } from '../control-plane/workspace/workspace-store';
+import type { BotDispatchLane, BotResourceProfile, HostResourceSnapshot } from '../bots/lane-scheduler';
+import {
+  canonicalizeProjectCatalog,
+  collectProjectLookupKeys,
+  evaluateLeaseFollowUp,
+  hasHostPressureSignal,
+  HEAVY_LOCAL_DEFER_MS,
+  resolveLaneForAssignment,
+  type DispatchFollowUpRequest,
+  type DispatchFollowUpResponse,
+} from './executor-dispatch-lanes';
+export type { DispatchFollowUpRequest, DispatchFollowUpResponse } from './executor-dispatch-lanes';
 import { releaseAllows, releaseScope } from '../bots/release';
 import { listRepositories } from '../repositories/registry';
 import {
@@ -77,6 +89,12 @@ export interface DispatchLease {
   conversationUrl?: string;
   requireForge: boolean;
   forgeConnectorName?: string;
+  lane?: BotDispatchLane;
+  resourceProfile?: BotResourceProfile;
+  botId?: string;
+  botRunId?: string;
+  targetRequirementId?: string | null;
+  journeyTag?: string;
 }
 
 export type DispatchPromptCode = 'continue_project_handoff' | 'start_project';
@@ -91,6 +109,15 @@ export interface DispatchAssignment {
   promptCode?: DispatchPromptCode;
   promptParams?: Record<string, string | number>;
   prompt: string;
+  promptSource?: 'forge_lane_scheduler';
+  lane?: BotDispatchLane;
+  resourceProfile?: BotResourceProfile;
+  botId?: string;
+  botRunId?: string;
+  targetRequirementId?: string | null;
+  journeyTag?: string;
+  resetSession?: boolean;
+  resetReason?: string;
   exactWork?: ExactDispatchWork;
   requireForge: boolean;
   forgeConnectorName?: string;
@@ -185,6 +212,7 @@ export interface ForgeExecutorDispatcherOptions {
   exactWorkBindings?: ReadonlyArray<{ executorId: string; accountId: string }>;
   exactWorkAuthority?: ExactDispatchWorkAuthority;
   overwriteSharedConfig?: boolean;
+  hostPressureOverride?: Partial<HostResourceSnapshot>;
 }
 
 function normalizeMaxConcurrentPerAccount(value: unknown, fallback = DEFAULT_MAX_CONCURRENT_PER_ACCOUNT): number {
@@ -303,142 +331,11 @@ function defaultLoadForgeProjects(controllerHome?: string): DispatchProject[] {
   return canonicalizeProjectCatalog(discovered);
 }
 
-function normalizeRootPathKey(value?: string): string {
-  return String(value || '')
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/\/+$/, '');
-}
-
-function isOpaqueGeneratedProjectId(id: string): boolean {
-  return /^(?:project|repo)_[a-f0-9]{12,}$/i.test(id);
-}
-
-function hasRepoMetadata(proj: DispatchProject): boolean {
-  return Boolean(String(proj.repositoryId || '').trim() || normalizeRootPathKey(proj.rootPath));
-}
-
-function hasConflictingRepoMetadata(a: DispatchProject, b: DispatchProject): boolean {
-  const repoA = String(a.repositoryId || '').trim();
-  const repoB = String(b.repositoryId || '').trim();
-  if (repoA && repoB && repoA !== repoB) return true;
-  const pathA = normalizeRootPathKey(a.rootPath);
-  const pathB = normalizeRootPathKey(b.rootPath);
-  if (pathA && pathB && pathA !== pathB) return true;
-  return false;
-}
-
-function collectProjectLookupKeys(proj: DispatchProject): string[] {
-  const keys = new Set<string>();
-  const add = (raw?: string) => {
-    const norm = normalizeProjectKey(raw || '');
-    if (norm) keys.add(norm);
-  };
-  add(proj.id);
-  add(proj.name);
-  for (const alias of proj.aliases ?? []) {
-    add(alias);
-  }
-  return [...keys];
-}
-
-function projectsRepresentSameTarget(a: DispatchProject, b: DispatchProject): boolean {
-  if (hasConflictingRepoMetadata(a, b)) return false;
-  if (a.id === b.id) return true;
-  const repoA = String(a.repositoryId || '').trim();
-  const repoB = String(b.repositoryId || '').trim();
-  if (repoA && repoB && repoA === repoB) return true;
-  const pathA = normalizeRootPathKey(a.rootPath);
-  const pathB = normalizeRootPathKey(b.rootPath);
-  if (pathA && pathB && pathA === pathB) return true;
-  const keysA = new Set(collectProjectLookupKeys(a));
-  for (const keyB of collectProjectLookupKeys(b)) {
-    if (keysA.has(keyB)) return true;
-  }
-  return false;
-}
-
-function pickCanonicalProject(a: DispatchProject, b: DispatchProject): [DispatchProject, DispatchProject] {
-  const aHasRepo = hasRepoMetadata(a);
-  const bHasRepo = hasRepoMetadata(b);
-  if (aHasRepo !== bHasRepo) {
-    return aHasRepo ? [a, b] : [b, a];
-  }
-  const aOpaque = isOpaqueGeneratedProjectId(a.id);
-  const bOpaque = isOpaqueGeneratedProjectId(b.id);
-  if (aOpaque !== bOpaque) {
-    return aOpaque ? [b, a] : [a, b];
-  }
-  return [a, b];
-}
-
-function mergeDispatchProjects(a: DispatchProject, b: DispatchProject): DispatchProject {
-  const [primary, secondary] = pickCanonicalProject(a, b);
-  const mergedAliases = normalizeStringList([
-    ...(primary.aliases ?? []),
-    ...(secondary.aliases ?? []),
-    secondary.id,
-    secondary.name,
-    primary.name,
-  ]).filter((alias) => normalizeProjectKey(alias) !== primary.id);
-  const aUpdated = Number(a.lastUpdatedAt) || 0;
-  const bUpdated = Number(b.lastUpdatedAt) || 0;
-  const latestSummary =
-    bUpdated > aUpdated
-      ? (b.lastSummary ?? a.lastSummary)
-      : aUpdated > bUpdated
-        ? (a.lastSummary ?? b.lastSummary)
-        : (primary.lastSummary ?? secondary.lastSummary);
-  const latestUpdatedAt = Math.max(aUpdated, bUpdated) || undefined;
-  return {
-    ...secondary,
-    ...primary,
-    id: primary.id,
-    name: primary.name || secondary.name || primary.id,
-    ...(mergedAliases.length > 0 ? { aliases: mergedAliases } : {}),
-    connectorName: primary.connectorName || secondary.connectorName || 'Forge MCP',
-    priority: Math.max(
-      Number.isFinite(primary.priority) ? primary.priority : 10,
-      Number.isFinite(secondary.priority) ? secondary.priority : 10,
-    ),
-    ...(primary.repositoryId || secondary.repositoryId
-      ? { repositoryId: primary.repositoryId || secondary.repositoryId }
-      : {}),
-    ...(primary.rootPath || secondary.rootPath ? { rootPath: primary.rootPath || secondary.rootPath } : {}),
-    ...(latestSummary !== undefined ? { lastSummary: latestSummary } : {}),
-    ...(latestUpdatedAt !== undefined ? { lastUpdatedAt: latestUpdatedAt } : {}),
-  };
-}
-
-function canonicalizeProjectCatalog(discovered: DispatchProject[]): DispatchProject[] {
-  const merged: DispatchProject[] = [];
-  for (const proj of discovered) {
-    const id = normalizeProjectKey(proj.id || proj.name);
-    if (!id) continue;
-    const aliases = normalizeStringList(proj.aliases);
-    let current: DispatchProject = {
-      ...proj,
-      id,
-      name: String(proj.name || id),
-      ...(aliases.length > 0 ? { aliases } : {}),
-      priority: Number.isFinite(proj.priority) ? proj.priority : 10,
-    };
-    const nextMerged: DispatchProject[] = [];
-    for (const existing of merged) {
-      if (projectsRepresentSameTarget(existing, current)) {
-        current = mergeDispatchProjects(existing, current);
-      } else {
-        nextMerged.push(existing);
-      }
-    }
-    nextMerged.push(current);
-    merged.length = 0;
-    merged.push(...nextMerged);
-  }
-  return merged;
-}
-
-function buildAssignmentPrompt(project: DispatchProject, checkpoint?: DispatchCheckpoint, activeAccountCount = 0): string {
+function buildAssignmentPrompt(
+  project: DispatchProject,
+  checkpoint?: DispatchCheckpoint,
+  activeAccountCount = 0,
+): string {
   const projectLabel = project.name || project.id;
   const repoHint = project.rootPath ? `（本地目录：${project.rootPath}）` : '';
   const concurrencyHint =
@@ -476,6 +373,8 @@ export class ForgeExecutorDispatcher {
   private readonly serialAccountsByExecutor = new Map<string, Set<string>>();
   private readonly exactAccountsByExecutor = new Map<string, Set<string>>();
   private readonly exactWorkAuthority?: ExactDispatchWorkAuthority;
+  private readonly hostPressureOverride?: Partial<HostResourceSnapshot>;
+  private heavyLocalDeferredUntil = 0;
 
   private leases: DispatchLease[] = [];
   private checkpoints: Record<string, DispatchCheckpoint> = {};
@@ -519,6 +418,7 @@ export class ForgeExecutorDispatcher {
       (options.controllerHome && this.exactAccountsByExecutor.size > 0
         ? canonicalExactDispatchWorkAuthority(options.controllerHome)
         : undefined);
+    this.hostPressureOverride = options.hostPressureOverride;
     this.loadPersistedState();
 
     let initializedConfig = false;
@@ -1008,9 +908,7 @@ export class ForgeExecutorDispatcher {
     const baseAssignableProjects = pool.filter((p) => {
       if (completedCanonicalIds.has(p.id) || exactLockedProjectIds.has(p.id)) return false;
       const release =
-        this.controllerHome && p.repositoryId
-          ? releaseScope(this.controllerHome, p.repositoryId)
-          : undefined;
+        this.controllerHome && p.repositoryId ? releaseScope(this.controllerHome, p.repositoryId) : undefined;
       if (
         release &&
         this.controllerHome &&
@@ -1068,7 +966,10 @@ export class ForgeExecutorDispatcher {
       });
     };
     const assignments: DispatchAssignment[] = [];
-    const maxLoopIterations = Math.max(1, eligibleWorkers.length * effectiveMaxPerAccount + baseAssignableProjects.length);
+    const maxLoopIterations = Math.max(
+      1,
+      eligibleWorkers.length * effectiveMaxPerAccount + baseAssignableProjects.length,
+    );
     for (let iter = 0; iter < maxLoopIterations; iter += 1) {
       const candidates = baseAssignableProjects
         .filter((p) => {
@@ -1131,6 +1032,20 @@ export class ForgeExecutorDispatcher {
         this.controllerHome && project.repositoryId
           ? releaseScope(this.controllerHome, project.repositoryId)
           : undefined;
+      const peerProjectLanes = this.leases
+        .filter((l) => this.resolveCanonicalProjectId(l.projectId, aliasMap) === project.id && l.lane)
+        .map((l) => l.lane!);
+      const laneDecision = exactWork
+        ? null
+        : resolveLaneForAssignment({
+            controllerHome: this.controllerHome,
+            project,
+            peerLanes: peerProjectLanes,
+            peerAccountCount: chosenPriorActiveCount,
+            hostPressure: this.hostPressureOverride,
+            heavyLocalDeferred: this.heavyLocalDeferredUntil > now,
+            now,
+          });
       this.leaseSequence += 1;
       const leaseId = `lease_${project.id}_${now}_${this.leaseSequence}`;
       const checkpoint = this.findCheckpointForProject(project);
@@ -1150,6 +1065,16 @@ export class ForgeExecutorDispatcher {
         expiresAt: now + this.leaseTtlMs,
         requireForge: true,
         forgeConnectorName: project.connectorName || 'Forge MCP',
+        ...(laneDecision
+          ? {
+              lane: laneDecision.lane,
+              resourceProfile: laneDecision.resourceProfile,
+              botId: laneDecision.botId,
+              ...(laneDecision.botRunId ? { botRunId: laneDecision.botRunId } : {}),
+              targetRequirementId: laneDecision.targetRequirementId ?? null,
+              ...(laneDecision.journeyTag ? { journeyTag: laneDecision.journeyTag } : {}),
+            }
+          : {}),
       };
       this.leases.push(lease);
       addLeasedAccount(project.id, worker.accountId);
@@ -1161,7 +1086,7 @@ export class ForgeExecutorDispatcher {
         projectName: project.name,
         accountId: worker.accountId,
         authUserIndex: worker.authUserIndex,
-        ...(exactWork || release
+        ...(exactWork || release || laneDecision
           ? {}
           : {
               promptCode: (checkpoint?.summary ? 'continue_project_handoff' : 'start_project') as DispatchPromptCode,
@@ -1174,9 +1099,23 @@ export class ForgeExecutorDispatcher {
             }),
         prompt:
           exactWork?.prompt ??
+          laneDecision?.prompt ??
           (release
             ? `通过 Forge 继续 ${project.name.slice(0, 80)}。使用 release-manager，读取最新原生需求。${release.guidance}`
             : buildAssignmentPrompt(project, checkpoint, chosenPriorActiveCount)),
+        ...(laneDecision
+          ? {
+              promptSource: laneDecision.promptSource,
+              lane: laneDecision.lane,
+              resourceProfile: laneDecision.resourceProfile,
+              botId: laneDecision.botId,
+              ...(laneDecision.botRunId ? { botRunId: laneDecision.botRunId } : {}),
+              targetRequirementId: laneDecision.targetRequirementId ?? null,
+              ...(laneDecision.journeyTag ? { journeyTag: laneDecision.journeyTag } : {}),
+              resetSession: laneDecision.resetSession,
+              ...(laneDecision.resetReason ? { resetReason: laneDecision.resetReason } : {}),
+            }
+          : {}),
         ...(exactWork ? { exactWork: exactWork.work } : {}),
         requireForge: true,
         forgeConnectorName: lease.forgeConnectorName,
@@ -1267,13 +1206,55 @@ export class ForgeExecutorDispatcher {
     }
 
     if (released.length > 0) {
+      if (hasHostPressureSignal(`${request.reason || ''} ${request.checkpointSummary || ''}`)) {
+        this.heavyLocalDeferredUntil = Math.max(this.heavyLocalDeferredUntil, now + HEAVY_LOCAL_DEFER_MS);
+      }
       this.persistState();
     }
-    return {
-      ok: true,
-      releasedCount: released.length,
-      leases: this.leases.map((l) => ({ ...l })),
-    };
+    return { ok: true, releasedCount: released.length, leases: this.leases.map((l) => ({ ...l })) };
+  }
+
+  followup(request: DispatchFollowUpRequest = {}): DispatchFollowUpResponse {
+    const now = Number.isFinite(request.now) ? Number(request.now) : Date.now();
+    this.pruneExpiredLeases(now);
+    const targetLeaseId = String(request.leaseId || '').trim();
+    const targetProjectId = normalizeProjectKey(request.projectId || '');
+    const targetAccountId = String(request.accountId || '').trim();
+    const projects = this.resolveProjectPool();
+    const aliasMap = this.buildAliasToCanonicalMap(projects);
+    const canonicalProjectId = targetProjectId ? this.resolveCanonicalProjectId(targetProjectId, aliasMap) : '';
+    const lease = this.leases.find(
+      (l) =>
+        (targetLeaseId && l.leaseId === targetLeaseId) ||
+        (canonicalProjectId &&
+          this.resolveCanonicalProjectId(l.projectId, aliasMap) === canonicalProjectId &&
+          (!targetAccountId || l.accountId === targetAccountId)),
+    );
+    if (!lease) return { ok: false, action: 'wait', reason: 'lease_not_active' };
+    const project = projects.find((p) => p.id === this.resolveCanonicalProjectId(lease.projectId, aliasMap));
+    if (!project) return { ok: false, action: 'wait', reason: 'project_not_found' };
+    if (hasHostPressureSignal(String(request.lastSummary || ''))) {
+      this.heavyLocalDeferredUntil = Math.max(this.heavyLocalDeferredUntil, now + HEAVY_LOCAL_DEFER_MS);
+    }
+    const peerLanes = this.leases
+      .filter(
+        (l) =>
+          l.leaseId !== lease.leaseId && this.resolveCanonicalProjectId(l.projectId, aliasMap) === project.id && l.lane,
+      )
+      .map((l) => l.lane!);
+    const outcome = evaluateLeaseFollowUp({
+      controllerHome: this.controllerHome,
+      lease,
+      project,
+      peerLanes,
+      hostPressure: this.hostPressureOverride,
+      heavyLocalDeferred: this.heavyLocalDeferredUntil > now,
+      leaseTtlMs: this.leaseTtlMs,
+      request,
+      now,
+    });
+    if (outcome.mutatedLease) this.persistState();
+    return outcome.response;
   }
 
   complete(request: DispatchCompleteRequest = {}): {
@@ -1344,6 +1325,9 @@ export class ForgeExecutorDispatcher {
         updatedByAccountId: targetAccountId || undefined,
         releaseReason: request.status === 'checkpoint' ? 'checkpoint' : 'completed',
       };
+      if (hasHostPressureSignal(String(request.summary || ''))) {
+        this.heavyLocalDeferredUntil = Math.max(this.heavyLocalDeferredUntil, now + HEAVY_LOCAL_DEFER_MS);
+      }
       this.persistState();
     }
 

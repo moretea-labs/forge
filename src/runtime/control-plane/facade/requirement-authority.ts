@@ -66,6 +66,12 @@ export function normalizeRequirementAdmissionInput(input: CreateRequirementInput
     ...(String(input.repoId ?? '').trim() ? { repoId: String(input.repoId).trim().slice(0, 256) } : {}),
     ...(String(input.projectId ?? '').trim() ? { projectId: String(input.projectId).trim() } : {}),
     ...(input.priority ? { priority: input.priority } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
+    ...(input.triageStage ? { triageStage: input.triageStage } : {}),
+    ...(String(input.journeyTag ?? '').trim() ? { journeyTag: String(input.journeyTag).trim().slice(0, 128) } : {}),
+    ...(input.verificationState ? { verificationState: input.verificationState } : {}),
+    ...(String(input.deferredUntil ?? '').trim() ? { deferredUntil: String(input.deferredUntil).trim() } : {}),
+    ...(String(input.deferReason ?? '').trim() ? { deferReason: String(input.deferReason).trim().slice(0, 240) } : {}),
     ...(String(input.assignee ?? '').trim() ? { assignee: String(input.assignee).trim().slice(0, 160) } : {}),
     ...(input.status ? { status: input.status } : {}),
     ...(String(input.parentRequirementId ?? '').trim()
@@ -224,7 +230,13 @@ export function listRequirementsForProject(
         repoPlans = readPlanContractStore({ controllerHome: options.controllerHome, repoId }).contracts;
         snapshot?.plansByRepoId?.set(repoId, repoPlans);
       }
-      for (const record of listRequirementsForRepository(options, repoId, REQUIREMENT_LOOKUP_SCAN_LIMIT, repoPlans, all)) {
+      for (const record of listRequirementsForRepository(
+        options,
+        repoId,
+        REQUIREMENT_LOOKUP_SCAN_LIMIT,
+        repoPlans,
+        all,
+      )) {
         if (record.value.projectId && record.value.projectId !== projectId) continue;
         if (record.value.repoId && record.value.repoId !== repoId) continue;
         byId.set(record.value.requirementId, record);

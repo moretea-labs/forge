@@ -1,0 +1,367 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ForgeExecutorDispatcher } from '../../src/runtime/autopilot/executor-dispatch';
+import {
+  projectStagePolicy,
+  recordJourneyCoverageAudit,
+  resolveNextBotLaneDispatch,
+  setBotRepoPolicy,
+  upsertBotProfile,
+} from '../../src/runtime/bots';
+import {
+  createRequirement,
+  readRequirement,
+  reviseRequirementSemantic,
+} from '../../src/runtime/control-plane/persistence/requirement-store';
+import {
+  syncBotClosedRequirementsToAuthority,
+  syncBotDiscoveredIssuesToAuthority,
+} from '../../adapters/mcp/runtime-gateway/bot-requirement-closure';
+
+const tempDirs: string[] = [];
+
+function makeTempHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-bot-lane-funnel-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function seedStandardBots(home: string, repoId: string): void {
+  upsertBotProfile(home, {
+    botId: 'mocha',
+    name: 'Assistant',
+    tier: 'assistant',
+    lifecycle: 'pinned',
+    defaultRepoId: repoId,
+  });
+  upsertBotProfile(home, {
+    botId: 'product-discoverer',
+    name: 'Product Discoverer',
+    tier: 'specialist',
+    parentBotId: 'mocha',
+    lifecycle: 'pinned',
+    defaultRepoId: repoId,
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        {
+          id: 'live_persona_walkthrough',
+          title: 'Discover',
+          objective: 'Discover',
+          writePolicy: 'readonly',
+          maxTurns: 3,
+        },
+      ],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'product-planner',
+    name: 'Product Planner',
+    tier: 'specialist',
+    parentBotId: 'mocha',
+    lifecycle: 'pinned',
+    defaultRepoId: repoId,
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'requirement_audit', title: 'Triage', objective: 'Triage', writePolicy: 'readonly', maxTurns: 2 }],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'product-builder',
+    name: 'Product Builder',
+    tier: 'assistant',
+    lifecycle: 'pinned',
+    defaultRepoId: repoId,
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [
+        { id: 'implement_slice', title: 'Implement', objective: 'Implement', writePolicy: 'open', maxTurns: 10 },
+        { id: 'product_ux_excavate', title: 'Excavate', objective: 'Excavate', writePolicy: 'readonly', maxTurns: 2 },
+      ],
+    },
+  });
+  upsertBotProfile(home, {
+    botId: 'qa-hardener',
+    name: 'QA Hardener',
+    tier: 'assistant',
+    lifecycle: 'pinned',
+    defaultRepoId: repoId,
+    cadencePolicy: {
+      schemaVersion: 2,
+      phases: [{ id: 'test_and_accept', title: 'Verify', objective: 'Verify', writePolicy: 'open', maxTurns: 4 }],
+    },
+  });
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('Bot funnel governance, coverage map, and resource-aware lane scheduler', () => {
+  it('never throttles user requirements even when bot_discovery hits discoveryBacklogCap, and routes user inbox to global triage first', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_test_app';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      defaultBotId: 'product-builder',
+      wipCap: 3,
+      discoveryBacklogCap: 2,
+      journeyCoverage: [
+        { journey: 'onboarding', label: '首次上手体验' },
+        { journey: 'core_editor', label: '核心编辑主链路' },
+      ],
+    });
+
+    // Fill bot_discovery backlog to cap (2)
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-BOT-1',
+        repoId,
+        origin: 'bot_discovery',
+        triageStage: 'inbox',
+        journeyTag: 'onboarding',
+        title: 'Bot clue 1',
+        outcomeStatement: 'Cluster clue 1',
+      },
+    );
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-BOT-2',
+        repoId,
+        origin: 'bot_discovery',
+        triageStage: 'ready',
+        journeyTag: 'onboarding',
+        title: 'Bot ready 2',
+        outcomeStatement: 'Ready slice 2',
+      },
+    );
+
+    // User submits a brand new requirement into inbox -> must NOT be blocked and must score P0 triage
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-USER-NEW',
+        repoId,
+        origin: 'user',
+        triageStage: 'inbox',
+        title: 'User priority feature',
+        outcomeStatement: 'Ship user requested workflow',
+      },
+    );
+
+    const stage = projectStagePolicy(home, repoId);
+    expect(stage?.discoveryBackpressureActive).toBe(true);
+    expect(stage?.botDiscoveryOpenCount).toBe(2);
+    expect(stage?.userInboxCount).toBe(1);
+    expect(stage?.readyCount).toBe(1);
+    expect(stage?.nextPlannedRequirementId).toBe('REQ-BOT-2'); // inbox items never leak into executable selection
+
+    const decision = resolveNextBotLaneDispatch(home, repoId, 'TestApp', {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(decision?.lane).toBe('triage');
+    expect(decision?.botId).toBe('product-planner');
+    expect(decision?.targetRequirementId).toBe('REQ-USER-NEW');
+    expect(decision?.score).toBe(100);
+  });
+
+  it('rotates anti-local-bias journey coverage map after each discovery audit', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_cov';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      defaultBotId: 'product-builder',
+      journeyCoverage: [
+        { journey: 'onboarding', label: '引导' },
+        { journey: 'sync_recovery', label: '云同步与冲突恢复' },
+      ],
+    });
+
+    // Empty pipeline -> picks discoverer with first never-audited journey
+    const d1 = resolveNextBotLaneDispatch(home, repoId, 'CovApp', {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(d1?.lane).toBe('discover');
+    expect(d1?.botId).toBe('product-discoverer');
+    expect(d1?.journeyTag).toContain('onboarding');
+
+    recordJourneyCoverageAudit(home, repoId, 'onboarding', new Date('2026-12-28T10:00:00Z'));
+
+    const d2 = resolveNextBotLaneDispatch(home, repoId, 'CovApp', {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(d2?.lane).toBe('discover');
+    expect(d2?.journeyTag).toContain('sync_recovery');
+  });
+
+  it('decouples verification and steals work to zero_build_readonly under host pressure', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_verify';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      defaultBotId: 'product-builder',
+      journeyCoverage: [{ journey: 'export_pipeline', label: '导出与分享' }],
+    });
+
+    const req = createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-SLICE-1',
+        repoId,
+        origin: 'user',
+        triageStage: 'ready',
+        status: 'active',
+        title: 'Export redesign',
+        outcomeStatement: 'Deliver full export pipeline',
+        acceptanceCriteria: ['End-to-end export verified'],
+      },
+    );
+    reviseRequirementSemantic({ controllerHome: home }, req.requirementId, {
+      expectedRevision: 1,
+      verificationState: 'awaiting_verification',
+    });
+
+    // Host free -> dispatches independent Tier-2 verification (qa-hardener)
+    const verifyDecision = resolveNextBotLaneDispatch(home, repoId, 'VerifyApp', {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(verifyDecision?.lane).toBe('verify');
+    expect(verifyDecision?.botId).toBe('qa-hardener');
+    expect(verifyDecision?.resourceProfile).toBe('heavy_local');
+
+    // Host under heavy load -> skips heavy_local verify and steals readonly discovery/backfill
+    const pressureDecision = resolveNextBotLaneDispatch(home, repoId, 'VerifyApp', {
+      hostPressure: { heavyLocalBusy: true, writePressureHigh: true, reason: 'xcodebuild_active' },
+    });
+    expect(pressureDecision?.resourceProfile).toBe('zero_build_readonly');
+    expect(['discover', 'backfill', 'triage']).toContain(pressureDecision?.lane ?? '');
+  });
+
+  it('routes bot discoveries to inbox and QA P0 regressions to ready acceptance_blocker, and enforces session reset on lane change', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_dispatch';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      defaultBotId: 'product-builder',
+    });
+
+    const disc = syncBotDiscoveredIssuesToAuthority(home, {
+      repoId,
+      botId: 'product-discoverer',
+      runId: 'botrun-disc-1',
+      phaseId: 'live_persona_walkthrough',
+      journeyTag: 'onboarding',
+      discoveredIssues: 'P1 首次进入缺少核心能力引导与状态恢复提示',
+    });
+    expect(disc.status).toBe('created');
+    const createdDisc = readRequirement({ controllerHome: home }, disc.requirementId!)?.value;
+    expect(createdDisc?.origin).toBe('bot_discovery');
+    expect(createdDisc?.triageStage).toBe('inbox');
+    expect(createdDisc?.journeyTag).toBe('onboarding');
+
+    const qaBlocker = syncBotDiscoveredIssuesToAuthority(home, {
+      repoId,
+      botId: 'qa-hardener',
+      runId: 'botrun-qa-1',
+      phaseId: 'test_and_accept',
+      discoveredIssues: 'P0 导出 PDF 时崩溃导致用户内容丢失',
+    });
+    expect(qaBlocker.status).toBe('created');
+    const createdBlocker = readRequirement({ controllerHome: home }, qaBlocker.requirementId!)?.value;
+    expect(createdBlocker?.origin).toBe('acceptance_blocker');
+    expect(createdBlocker?.triageStage).toBe('ready');
+
+    // Dispatcher sync + followup lifecycle
+    const dispatcher = new ForgeExecutorDispatcher({
+      controllerHome: home,
+      hostPressureOverride: { heavyLocalBusy: false, writePressureHigh: false },
+      loadProjects: () => [
+        {
+          id: 'dispatch-app',
+          name: 'DispatchApp',
+          status: 'ready',
+          priority: 10,
+          repositoryId: repoId,
+        },
+      ],
+    });
+    const synced = dispatcher.sync({
+      executorId: 'ext-1',
+      workers: [
+        { workerId: 'w1', accountId: 'google:a@test.com', email: 'a@test.com', authUserIndex: 0, status: 'idle' },
+      ],
+      now: 1_700_000_000_000,
+    });
+    expect(synced.assignments.length).toBe(1);
+    const assignment = synced.assignments[0]!;
+    expect(assignment.promptSource).toBe('forge_lane_scheduler');
+    expect(assignment.lane).toBe('implement');
+    expect(assignment.targetRequirementId).toBe(qaBlocker.requirementId);
+
+    // Same lane & requirement -> stays in hot conversation
+    const fuSame = dispatcher.followup({
+      leaseId: assignment.leaseId,
+      projectId: 'dispatch-app',
+      accountId: 'google:a@test.com',
+      round: 1,
+      now: 1_700_000_060_000,
+    });
+    expect(fuSame.ok).toBe(true);
+    expect(fuSame.action).toBe('followup');
+    expect(fuSame.promptSource).toBe('forge_lane_scheduler');
+
+    // New user inbox arrives -> perspective switches from implement to triage -> forces clean new session!
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-USER-INTERRUPT',
+        repoId,
+        origin: 'user',
+        triageStage: 'inbox',
+        title: 'Urgent user request',
+        outcomeStatement: 'Needs global triage',
+      },
+    );
+    const fuSwitch = dispatcher.followup({
+      leaseId: assignment.leaseId,
+      projectId: 'dispatch-app',
+      accountId: 'google:a@test.com',
+      round: 2,
+      now: 1_700_000_120_000,
+    });
+    expect(fuSwitch.ok).toBe(true);
+    expect(fuSwitch.action).toBe('reset_session');
+    expect(fuSwitch.resetReason).toContain('lane_perspective_switched:implement->triage');
+
+    // Also test verificationPending closure handoff
+    const closeRes = syncBotClosedRequirementsToAuthority(home, {
+      repoId,
+      requirementIds: [qaBlocker.requirementId!],
+      botId: 'product-builder',
+      runId: 'botrun-builder-1',
+      summary: 'Implemented fix + unit tests passed',
+      evidenceRefs: ['requirement:' + qaBlocker.requirementId!],
+      verificationPending: true,
+    });
+    // Without observed commit/job/process ref, verification fails closed as expected
+    expect(closeRes[0]?.status).toBe('failed');
+  });
+});

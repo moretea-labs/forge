@@ -4,19 +4,20 @@ export type BotEnforcementMode = 'off' | 'advisory' | 'strict';
 
 export type BotWorkflowMode = 'build' | 'harden' | 'release_lock';
 
-export type BotProjectStage =
-  | 'build'
-  | 'harden'
-  | 'release_converge'
-  | 'discovery'
-  | 'beta_hardening'
-  | 'maintenance';
+export type BotProjectStage = 'build' | 'harden' | 'release_converge' | 'discovery' | 'beta_hardening' | 'maintenance';
 
 export type BotReleaseSubmitPolicy = 'manual_only' | 'auto_testflight' | 'auto_submit_patch';
 
 export interface BotStageTransitionSuggestion {
   targetStage: BotProjectStage;
   reason: string;
+}
+
+export interface BotJourneyCoverageEntry {
+  journey: string;
+  label?: string;
+  lastAuditedAt?: string;
+  lastDeliveredVersion?: string;
 }
 
 export interface BotRepoPolicy {
@@ -28,6 +29,10 @@ export interface BotRepoPolicy {
   releaseSubmitPolicy?: BotReleaseSubmitPolicy;
   focusScopes?: string[];
   wipCap?: number;
+  /** Backpressure cap applied ONLY to bot_discovery items; never throttles user or acceptance_blocker items. */
+  discoveryBacklogCap?: number;
+  /** Anti-local-bias product journey coverage map; scheduler picks the stalest journey for discovery. */
+  journeyCoverage?: BotJourneyCoverageEntry[];
   stageDirective?: string;
   releaseRequirementId?: string;
   releaseBugIds?: string[];
@@ -246,13 +251,7 @@ export interface BotSessionRun {
   updatedAt: string;
 }
 
-export type BotDispatchHintMode =
-  | 'implement'
-  | 'audit'
-  | 'design'
-  | 'review'
-  | 'close_verified'
-  | 'handoff';
+export type BotDispatchHintMode = 'implement' | 'audit' | 'design' | 'review' | 'close_verified' | 'handoff';
 
 export interface BotDispatchHint {
   mode: BotDispatchHintMode;
@@ -311,6 +310,14 @@ export interface BotSessionDirective {
   wipCap?: number;
   activeRequirementCount?: number;
   wipCapReached?: boolean;
+  inboxCount?: number;
+  userInboxCount?: number;
+  readyCount?: number;
+  awaitingVerificationCount?: number;
+  botDiscoveryOpenCount?: number;
+  discoveryBacklogCap?: number;
+  discoveryBackpressureActive?: boolean;
+  nextAuditJourney?: string;
   stageDirective?: string;
   stageTransitionSuggestion?: BotStageTransitionSuggestion | null;
   dispatchHint?: BotDispatchHint;

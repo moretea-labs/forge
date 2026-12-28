@@ -1,4 +1,14 @@
-import type { RequirementState, RequirementPriority } from '../../../../packages/kernel/goal/api/index';
+import {
+  REQUIREMENT_ORIGINS,
+  REQUIREMENT_PRIORITIES,
+  REQUIREMENT_TRIAGE_STAGES,
+  REQUIREMENT_VERIFICATION_STATES,
+  type RequirementOrigin,
+  type RequirementPriority,
+  type RequirementState,
+  type RequirementTriageStage,
+  type RequirementVerificationState,
+} from '../../../../packages/kernel/goal/api/index';
 import type { ScopeRef } from '../../../../packages/kernel/identity/api/index';
 import type { Requirement } from './requirement-types';
 
@@ -26,6 +36,12 @@ export interface RequirementSemanticView {
   /** Full user-facing task lifecycle state. */
   status: RequirementState;
   priority?: RequirementPriority;
+  origin?: RequirementOrigin;
+  triageStage?: RequirementTriageStage;
+  journeyTag?: string;
+  verificationState?: RequirementVerificationState;
+  deferredUntil?: string;
+  deferReason?: string;
   assignee?: string;
   specRevision?: number;
   reconcileRequired?: boolean;
@@ -129,6 +145,12 @@ export function requirementSemanticView(requirement: Requirement): RequirementSe
     state: semanticRequirementState(requirement),
     status: requirement.state,
     ...(requirement.priority ? { priority: requirement.priority } : {}),
+    ...(requirement.origin ? { origin: requirement.origin } : {}),
+    ...(requirement.triageStage ? { triageStage: requirement.triageStage } : {}),
+    ...(requirement.journeyTag ? { journeyTag: requirement.journeyTag } : {}),
+    ...(requirement.verificationState ? { verificationState: requirement.verificationState } : {}),
+    ...(requirement.deferredUntil ? { deferredUntil: requirement.deferredUntil } : {}),
+    ...(requirement.deferReason ? { deferReason: requirement.deferReason } : {}),
     ...(requirement.assignee ? { assignee: requirement.assignee } : {}),
     createdAt: requirement.createdAt,
     updatedAt: requirement.semanticUpdatedAt ?? requirement.createdAt,
@@ -185,6 +207,12 @@ export interface CreateRequirementInput {
   /** Existing canonical Project for a task without repository placement. */
   projectId?: string;
   priority?: RequirementPriority;
+  origin?: RequirementOrigin;
+  triageStage?: RequirementTriageStage;
+  journeyTag?: string;
+  verificationState?: RequirementVerificationState;
+  deferredUntil?: string;
+  deferReason?: string;
   assignee?: string;
   status?: RequirementState;
   legacyAliases?: string[];
@@ -209,6 +237,12 @@ export interface ReviseRequirementSemanticInput {
   /** Optional repository placement captured from the current repository context. */
   repoId?: string;
   priority?: RequirementPriority | null;
+  origin?: RequirementOrigin | null;
+  triageStage?: RequirementTriageStage | null;
+  journeyTag?: string | null;
+  verificationState?: RequirementVerificationState | null;
+  deferredUntil?: string | null;
+  deferReason?: string | null;
   assignee?: string | null;
   status?: RequirementState;
   title?: string;
@@ -231,4 +265,113 @@ export interface ReviseRequirementSemanticInput {
   /** Explicitly clear or set a reconcile flag after reviewing an upstream spec change. */
   reconcileRequired?: boolean;
   state?: SemanticRequirementState;
+}
+
+export function normalizeRequirementOrigin(value: unknown): RequirementOrigin | undefined {
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return undefined;
+  if (!(REQUIREMENT_ORIGINS as readonly string[]).includes(normalized)) throw new Error('REQUIREMENT_ORIGIN_INVALID');
+  return normalized as RequirementOrigin;
+}
+
+export function normalizeRequirementPriority(value: unknown): RequirementPriority | undefined {
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return undefined;
+  if (!(REQUIREMENT_PRIORITIES as readonly string[]).includes(normalized))
+    throw new Error('REQUIREMENT_PRIORITY_INVALID');
+  return normalized as RequirementPriority;
+}
+
+export function normalizeRequirementAssignee(value: unknown): string | undefined {
+  const normalized = String(value ?? '').trim();
+  if (normalized.length > 160) throw new Error('REQUIREMENT_ASSIGNEE_INVALID');
+  return normalized || undefined;
+}
+
+export function normalizeRequirementRepositoryId(value: unknown): string | undefined {
+  const normalized = String(value ?? '').trim();
+  return normalized ? normalized.slice(0, 256) : undefined;
+}
+
+export function normalizeRequirementTriageStage(value: unknown): RequirementTriageStage | undefined {
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return undefined;
+  if (!(REQUIREMENT_TRIAGE_STAGES as readonly string[]).includes(normalized))
+    throw new Error('REQUIREMENT_TRIAGE_STAGE_INVALID');
+  return normalized as RequirementTriageStage;
+}
+
+export function normalizeRequirementVerificationState(value: unknown): RequirementVerificationState | undefined {
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return undefined;
+  if (!(REQUIREMENT_VERIFICATION_STATES as readonly string[]).includes(normalized))
+    throw new Error('REQUIREMENT_VERIFICATION_STATE_INVALID');
+  return normalized as RequirementVerificationState;
+}
+
+export function normalizeRequirementJourneyTag(value: unknown): string | undefined {
+  const normalized = String(value ?? '')
+    .trim()
+    .slice(0, 128);
+  return normalized || undefined;
+}
+
+export function normalizeRequirementDeferredUntil(value: unknown): string | undefined {
+  const normalized = String(value ?? '').trim();
+  if (!normalized) return undefined;
+  const parsed = Date.parse(normalized);
+  if (!Number.isFinite(parsed)) throw new Error('REQUIREMENT_DEFERRED_UNTIL_INVALID');
+  return new Date(parsed).toISOString();
+}
+
+export function normalizeRequirementDeferReason(value: unknown): string | undefined {
+  const normalized = String(value ?? '')
+    .trim()
+    .slice(0, 240);
+  return normalized || undefined;
+}
+
+export function resolveRequirementFunnelPatch(
+  current: Partial<Requirement>,
+  input: Pick<
+    ReviseRequirementSemanticInput,
+    'origin' | 'triageStage' | 'journeyTag' | 'verificationState' | 'deferredUntil' | 'deferReason'
+  >,
+  nextState?: RequirementState,
+): Partial<Requirement> {
+  const origin = input.origin === undefined ? current.origin : normalizeRequirementOrigin(input.origin);
+  const triageStage =
+    input.triageStage === undefined ? current.triageStage : normalizeRequirementTriageStage(input.triageStage);
+  const journeyTag =
+    input.journeyTag === undefined ? current.journeyTag : normalizeRequirementJourneyTag(input.journeyTag);
+  const verificationState =
+    input.verificationState === undefined
+      ? nextState === 'done' && current.verificationState === 'awaiting_verification'
+        ? 'verified'
+        : current.verificationState
+      : normalizeRequirementVerificationState(input.verificationState);
+  const deferredUntil =
+    input.deferredUntil === undefined ? current.deferredUntil : normalizeRequirementDeferredUntil(input.deferredUntil);
+  const deferReason =
+    input.deferReason === undefined
+      ? input.deferredUntil === null
+        ? undefined
+        : current.deferReason
+      : normalizeRequirementDeferReason(input.deferReason);
+  return {
+    ...(origin ? { origin } : { origin: undefined }),
+    ...(triageStage ? { triageStage } : { triageStage: undefined }),
+    ...(journeyTag ? { journeyTag } : { journeyTag: undefined }),
+    ...(verificationState ? { verificationState } : { verificationState: undefined }),
+    ...(deferredUntil ? { deferredUntil } : { deferredUntil: undefined }),
+    ...(deferReason ? { deferReason } : { deferReason: undefined }),
+  };
 }

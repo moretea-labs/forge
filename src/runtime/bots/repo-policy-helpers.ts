@@ -1,6 +1,19 @@
-import type { BotEnforcementMode, BotProjectStage, BotReleaseSubmitPolicy, BotRepoPolicy } from './types';
+import type {
+  BotEnforcementMode,
+  BotJourneyCoverageEntry,
+  BotProjectStage,
+  BotReleaseSubmitPolicy,
+  BotRepoPolicy,
+} from './types';
 
-export const PROJECT_STAGES = new Set<BotProjectStage>(['build', 'harden', 'release_converge', 'discovery', 'beta_hardening', 'maintenance']);
+export const PROJECT_STAGES = new Set<BotProjectStage>([
+  'build',
+  'harden',
+  'release_converge',
+  'discovery',
+  'beta_hardening',
+  'maintenance',
+]);
 export const RELEASE_SUBMIT_POLICIES = new Set<BotReleaseSubmitPolicy>([
   'manual_only',
   'auto_testflight',
@@ -22,12 +35,55 @@ export function normalizeFocusScopes(values: unknown): string[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
+export function normalizeJourneyCoverage(values: unknown): BotJourneyCoverageEntry[] | undefined {
+  if (!Array.isArray(values)) return undefined;
+  const out: BotJourneyCoverageEntry[] = [];
+  const seen = new Set<string>();
+  for (const raw of values) {
+    if (typeof raw === 'string') {
+      const journey = raw.trim().slice(0, 128);
+      const key = journey.toLowerCase();
+      if (!journey || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ journey });
+    } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const obj = raw as Record<string, unknown>;
+      const journey = typeof obj.journey === 'string' ? obj.journey.trim().slice(0, 128) : '';
+      const key = journey.toLowerCase();
+      if (!journey || seen.has(key)) continue;
+      seen.add(key);
+      const label = typeof obj.label === 'string' ? obj.label.trim().slice(0, 160) : '';
+      const rawAudited = typeof obj.lastAuditedAt === 'string' ? obj.lastAuditedAt.trim() : '';
+      const lastAuditedAt =
+        rawAudited && Number.isFinite(Date.parse(rawAudited)) ? new Date(Date.parse(rawAudited)).toISOString() : '';
+      const lastDeliveredVersion =
+        typeof obj.lastDeliveredVersion === 'string' ? obj.lastDeliveredVersion.trim().slice(0, 64) : '';
+      out.push({
+        journey,
+        ...(label ? { label } : {}),
+        ...(lastAuditedAt ? { lastAuditedAt } : {}),
+        ...(lastDeliveredVersion ? { lastDeliveredVersion } : {}),
+      });
+    }
+    if (out.length >= 24) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export function buildRepoPolicyView(repoId: string, policy: BotRepoPolicy, updatedAt: string): BotRepoPolicy {
   const focusScopes = normalizeFocusScopes(policy.focusScopes);
+  const journeyCoverage = normalizeJourneyCoverage(policy.journeyCoverage);
   const stageDirective = typeof policy.stageDirective === 'string' ? policy.stageDirective.trim().slice(0, 500) : '';
   const wipCap =
     typeof policy.wipCap === 'number' && Number.isInteger(policy.wipCap) && policy.wipCap >= 1 && policy.wipCap <= 50
       ? policy.wipCap
+      : undefined;
+  const discoveryBacklogCap =
+    typeof policy.discoveryBacklogCap === 'number' &&
+    Number.isInteger(policy.discoveryBacklogCap) &&
+    policy.discoveryBacklogCap >= 1 &&
+    policy.discoveryBacklogCap <= 50
+      ? policy.discoveryBacklogCap
       : undefined;
   return {
     repoId,
@@ -39,6 +95,8 @@ export function buildRepoPolicyView(repoId: string, policy: BotRepoPolicy, updat
       : {}),
     ...(focusScopes ? { focusScopes } : {}),
     ...(wipCap !== undefined ? { wipCap } : {}),
+    ...(discoveryBacklogCap !== undefined ? { discoveryBacklogCap } : {}),
+    ...(journeyCoverage ? { journeyCoverage } : {}),
     ...(stageDirective ? { stageDirective } : {}),
     ...(policy.releaseRequirementId
       ? {
@@ -61,6 +119,8 @@ export interface MergeRepoPolicyInput {
   releaseSubmitPolicy?: BotReleaseSubmitPolicy | null;
   focusScopes?: string[] | null;
   wipCap?: number | null;
+  discoveryBacklogCap?: number | null;
+  journeyCoverage?: Array<BotJourneyCoverageEntry | string> | null;
   stageDirective?: string | null;
   releaseRequirementId?: string;
   releaseBugIds: string[];
@@ -112,6 +172,31 @@ export function mergeRepoPolicyFields(existing: BotRepoPolicy | undefined, input
     nextWipCap = input.wipCap;
   }
 
+  let nextDiscoveryBacklogCap: number | undefined =
+    typeof existing?.discoveryBacklogCap === 'number' &&
+    Number.isInteger(existing.discoveryBacklogCap) &&
+    existing.discoveryBacklogCap >= 1 &&
+    existing.discoveryBacklogCap <= 50
+      ? existing.discoveryBacklogCap
+      : undefined;
+  if (input.discoveryBacklogCap === null) nextDiscoveryBacklogCap = undefined;
+  else if (input.discoveryBacklogCap !== undefined) {
+    if (
+      !Number.isInteger(input.discoveryBacklogCap) ||
+      input.discoveryBacklogCap < 1 ||
+      input.discoveryBacklogCap > 50
+    ) {
+      throw new Error(`BOT_REPO_POLICY_DISCOVERY_BACKLOG_CAP_INVALID: ${String(input.discoveryBacklogCap)}`);
+    }
+    nextDiscoveryBacklogCap = input.discoveryBacklogCap;
+  }
+
+  let nextJourneyCoverage: BotJourneyCoverageEntry[] | undefined = normalizeJourneyCoverage(existing?.journeyCoverage);
+  if (input.journeyCoverage === null) nextJourneyCoverage = undefined;
+  else if (input.journeyCoverage !== undefined) {
+    nextJourneyCoverage = normalizeJourneyCoverage(input.journeyCoverage);
+  }
+
   let nextStageDirective: string | undefined = existing?.stageDirective?.trim() || undefined;
   if (input.stageDirective === null || input.stageDirective === '') nextStageDirective = undefined;
   else if (typeof input.stageDirective === 'string') {
@@ -126,6 +211,8 @@ export function mergeRepoPolicyFields(existing: BotRepoPolicy | undefined, input
     ...(nextReleaseSubmitPolicy ? { releaseSubmitPolicy: nextReleaseSubmitPolicy } : {}),
     ...(nextFocusScopes ? { focusScopes: nextFocusScopes } : {}),
     ...(nextWipCap !== undefined ? { wipCap: nextWipCap } : {}),
+    ...(nextDiscoveryBacklogCap !== undefined ? { discoveryBacklogCap: nextDiscoveryBacklogCap } : {}),
+    ...(nextJourneyCoverage ? { journeyCoverage: nextJourneyCoverage } : {}),
     ...(nextStageDirective ? { stageDirective: nextStageDirective } : {}),
     ...(input.releaseRequirementId
       ? {

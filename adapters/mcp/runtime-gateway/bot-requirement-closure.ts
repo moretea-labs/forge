@@ -7,7 +7,7 @@ import {
 import { observed, releaseAllows, releaseScope } from '../../../src/runtime/bots/release';
 export interface BotRequirementClosureReceipt {
   requirementId: string;
-  status: 'closed' | 'already_closed' | 'not_found' | 'failed';
+  status: 'closed' | 'awaiting_verification' | 'already_closed' | 'not_found' | 'failed';
   state?: string;
   revision?: number;
   reason?: string;
@@ -17,6 +17,9 @@ export interface BotRequirementClosureReceipt {
  * Single closure authority: delegates bot session_checkpoint closed_requirement_ids
  * directly to the canonical requirement-store (reviseRequirementSemantic -> done)
  * so bot turns and requirement authority can never drift out of sync.
+ * When verificationPending is true (decoupled Tier-1 implementation handoff),
+ * records verified build/unit evidence and advances verificationState to
+ * 'awaiting_verification' for independent Tier-2 acceptance.
  */
 export function syncBotClosedRequirementsToAuthority(
   controllerHome: string,
@@ -28,6 +31,7 @@ export function syncBotClosedRequirementsToAuthority(
     summary: string;
     evidenceRefs?: string[];
     recordedAt?: string;
+    verificationPending?: boolean;
   },
 ): BotRequirementClosureReceipt[] {
   const uniqueIds = Array.from(new Set((input.requirementIds ?? []).map((id) => id.trim()).filter(Boolean)));
@@ -71,9 +75,28 @@ export function syncBotClosedRequirementsToAuthority(
           (!!repo && observed(controllerHome, repo, ref)),
       );
       if (!acceptedEvidenceRefs.length) throw new Error('BOT_VERIFIED_EVIDENCE_REQUIRED');
+      if (input.verificationPending === true) {
+        const revised = reviseRequirementSemantic({ controllerHome }, requirementId, {
+          expectedRevision: currentRequirementSemanticRevision(existing.value),
+          status: 'active',
+          verificationState: 'awaiting_verification',
+          progressSummary:
+            `[开发交付待独立验收 | Bot ${input.botId} (${input.runId})${when}] ${input.summary.trim()}`.slice(0, 1200),
+          remainingWork: ['独立视角端到端验收（Tier-2 Acceptance）'],
+          acceptedEvidenceRefs,
+        });
+        receipts.push({
+          requirementId,
+          status: 'awaiting_verification',
+          state: revised.state,
+          revision: revised.revision,
+        });
+        continue;
+      }
       const revised = reviseRequirementSemantic({ controllerHome }, requirementId, {
         expectedRevision: currentRequirementSemanticRevision(existing.value),
         status: 'done',
+        verificationState: 'verified',
         progressSummary,
         remainingWork: [],
         acceptedEvidenceRefs,
@@ -129,6 +152,7 @@ export function syncBotDiscoveredIssuesToAuthority(
     botId: string;
     runId: string;
     phaseId?: string | null;
+    journeyTag?: string;
     discoveredIssues?: string;
     evidenceRefs?: string[];
     recordedAt?: string;
@@ -141,7 +165,10 @@ export function syncBotDiscoveredIssuesToAuthority(
 
   const repoId = input.repoId?.trim() || undefined;
   const targetReqId = input.requirementId?.trim() || undefined;
-  const mergedEvidence = Array.from(new Set((input.evidenceRefs ?? []).map((e) => e.trim()).filter(Boolean))).slice(0, 12);
+  const mergedEvidence = Array.from(new Set((input.evidenceRefs ?? []).map((e) => e.trim()).filter(Boolean))).slice(
+    0,
+    12,
+  );
 
   try {
     if (targetReqId) {
@@ -191,34 +218,72 @@ export function syncBotDiscoveredIssuesToAuthority(
       const seen = new Set(currentRemaining.map((s) => s.trim().toLowerCase()));
       const additions = items.filter((item) => !seen.has(item.toLowerCase()));
       if (additions.length === 0) {
-        return { status: 'already_recorded', requirementId: newReqId, addedCount: 0, totalRemainingWork: currentRemaining.length };
+        return {
+          status: 'already_recorded',
+          requirementId: newReqId,
+          addedCount: 0,
+          totalRemainingWork: currentRemaining.length,
+        };
       }
       const nextRemaining = [...currentRemaining, ...additions].slice(0, 24);
       const revised = reviseRequirementSemantic({ controllerHome }, newReqId, {
         expectedRevision: currentRequirementSemanticRevision(already.value),
         remainingWork: nextRemaining,
       });
-      return { status: 'appended', requirementId: newReqId, addedCount: additions.length, totalRemainingWork: (revised.remainingWork ?? nextRemaining).length };
+      return {
+        status: 'appended',
+        requirementId: newReqId,
+        addedCount: additions.length,
+        totalRemainingWork: (revised.remainingWork ?? nextRemaining).length,
+      };
     }
 
-    const { createRequirement } = require('../../../src/runtime/control-plane/persistence/requirement-store') as typeof import('../../../src/runtime/control-plane/persistence/requirement-store');
+    const { createRequirement } =
+      require('../../../src/runtime/control-plane/persistence/requirement-store') as typeof import('../../../src/runtime/control-plane/persistence/requirement-store');
     const priority = /\bP0\b/i.test(raw) ? 'urgent' : /\bP1\b/i.test(raw) ? 'high' : 'normal';
-    const created = createRequirement({ controllerHome }, {
-      requirementId: newReqId,
-      repoId,
-      priority,
-      status: 'planned',
-      title: '[Bot 发现] ' + items[0]!.slice(0, 80),
-      outcomeStatement: '由 Bot ' + input.botId + ' (' + input.runId + (input.phaseId ? ' / ' + input.phaseId : '') + ') 审计发现并自动登记至需求池：' + raw.slice(0, 1200),
-      acceptanceCriteria: items.slice(0, 8),
-      auditRefs: mergedEvidence,
-    });
+    const botIdLower = input.botId.trim().toLowerCase();
+    const isAcceptanceBlocker =
+      (botIdLower === 'qa-hardener' || botIdLower === 'release-manager') &&
+      (priority === 'urgent' || priority === 'high');
+    const created = createRequirement(
+      { controllerHome },
+      {
+        requirementId: newReqId,
+        repoId,
+        priority,
+        origin: isAcceptanceBlocker ? 'acceptance_blocker' : 'bot_discovery',
+        triageStage: isAcceptanceBlocker ? 'ready' : 'inbox',
+        ...(input.journeyTag?.trim() ? { journeyTag: input.journeyTag.trim().slice(0, 128) } : {}),
+        status: 'planned',
+        title: (isAcceptanceBlocker ? '[验收阻塞] ' : '[Bot 发现] ') + items[0]!.slice(0, 80),
+        outcomeStatement:
+          '由 Bot ' +
+          input.botId +
+          ' (' +
+          input.runId +
+          (input.phaseId ? ' / ' + input.phaseId : '') +
+          ') 审计发现并自动登记至需求漏斗：' +
+          raw.slice(0, 1200),
+        acceptanceCriteria: items.slice(0, 8),
+        auditRefs: mergedEvidence,
+      },
+    );
     reviseRequirementSemantic({ controllerHome }, created.requirementId, {
       expectedRevision: currentRequirementSemanticRevision(created),
       remainingWork: items,
     });
-    return { status: 'created', requirementId: created.requirementId, addedCount: items.length, totalRemainingWork: items.length };
+    return {
+      status: 'created',
+      requirementId: created.requirementId,
+      addedCount: items.length,
+      totalRemainingWork: items.length,
+    };
   } catch (err) {
-    return { status: 'failed', requirementId: targetReqId, addedCount: 0, reason: err instanceof Error ? err.message : String(err) };
+    return {
+      status: 'failed',
+      requirementId: targetReqId,
+      addedCount: 0,
+      reason: err instanceof Error ? err.message : String(err),
+    };
   }
 }

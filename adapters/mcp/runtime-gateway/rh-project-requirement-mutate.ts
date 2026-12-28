@@ -9,8 +9,11 @@ import {
   readRequirement,
   requirementSemanticView,
   reviseRequirementSemantic,
+  type RequirementOrigin,
   type RequirementPriority,
   type RequirementState,
+  type RequirementTriageStage,
+  type RequirementVerificationState,
 } from '../../../src/runtime/control-plane/persistence/requirement-store';
 import {
   listProjectPlacements,
@@ -40,6 +43,15 @@ function hasSemanticRevisionField(args: Record<string, unknown>): boolean {
     Array.isArray(args.requirement_dependencies) ||
     Array.isArray(args.requirement_legacy_aliases) ||
     typeof args.requirement_priority === 'string' ||
+    typeof args.requirement_origin === 'string' ||
+    typeof args.requirement_triage_stage === 'string' ||
+    typeof args.requirement_journey_tag === 'string' ||
+    args.requirement_journey_tag === null ||
+    typeof args.requirement_verification_state === 'string' ||
+    typeof args.requirement_deferred_until === 'string' ||
+    args.requirement_deferred_until === null ||
+    typeof args.requirement_defer_reason === 'string' ||
+    args.requirement_defer_reason === null ||
     typeof args.requirement_assignee === 'string' ||
     typeof args.requirement_status === 'string' ||
     typeof args.requirement_parent_id === 'string' ||
@@ -88,6 +100,22 @@ function buildRevisionPayload(
       : {}),
     ...(typeof args.requirement_priority === 'string'
       ? { priority: args.requirement_priority as RequirementPriority }
+      : {}),
+    ...(typeof args.requirement_origin === 'string' ? { origin: args.requirement_origin as RequirementOrigin } : {}),
+    ...(typeof args.requirement_triage_stage === 'string'
+      ? { triageStage: args.requirement_triage_stage as RequirementTriageStage }
+      : {}),
+    ...(typeof args.requirement_journey_tag === 'string' || args.requirement_journey_tag === null
+      ? { journeyTag: args.requirement_journey_tag }
+      : {}),
+    ...(typeof args.requirement_verification_state === 'string'
+      ? { verificationState: args.requirement_verification_state as RequirementVerificationState }
+      : {}),
+    ...(typeof args.requirement_deferred_until === 'string' || args.requirement_deferred_until === null
+      ? { deferredUntil: args.requirement_deferred_until }
+      : {}),
+    ...(typeof args.requirement_defer_reason === 'string' || args.requirement_defer_reason === null
+      ? { deferReason: args.requirement_defer_reason }
       : {}),
     ...(typeof args.requirement_assignee === 'string' ? { assignee: args.requirement_assignee } : {}),
     ...(typeof args.requirement_status === 'string' ? { status: args.requirement_status as RequirementState } : {}),
@@ -241,6 +269,18 @@ export function handleRequirementCreateOrPromote(
       ...(typeof args.requirement_priority === 'string'
         ? { priority: args.requirement_priority as RequirementPriority }
         : {}),
+      ...(typeof args.requirement_origin === 'string' ? { origin: args.requirement_origin as RequirementOrigin } : {}),
+      ...(typeof args.requirement_triage_stage === 'string'
+        ? { triageStage: args.requirement_triage_stage as RequirementTriageStage }
+        : {}),
+      ...(typeof args.requirement_journey_tag === 'string' ? { journeyTag: args.requirement_journey_tag } : {}),
+      ...(typeof args.requirement_verification_state === 'string'
+        ? { verificationState: args.requirement_verification_state as RequirementVerificationState }
+        : {}),
+      ...(typeof args.requirement_deferred_until === 'string'
+        ? { deferredUntil: args.requirement_deferred_until }
+        : {}),
+      ...(typeof args.requirement_defer_reason === 'string' ? { deferReason: args.requirement_defer_reason } : {}),
       ...(typeof args.requirement_assignee === 'string' ? { assignee: args.requirement_assignee } : {}),
       ...(typeof args.requirement_status === 'string' ? { status: args.requirement_status as RequirementState } : {}),
       legacyAliases: Array.isArray(args.requirement_legacy_aliases) ? args.requirement_legacy_aliases.map(String) : [],

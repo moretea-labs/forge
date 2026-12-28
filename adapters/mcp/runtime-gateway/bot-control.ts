@@ -1,5 +1,5 @@
 import { RELEASE_MANAGER, releaseScope } from '../../../src/runtime/bots/release';
-import { projectStagePolicy } from '../../../src/runtime/bots/stage';
+import { projectStagePolicy, recordJourneyCoverageAudit } from '../../../src/runtime/bots/stage';
 import { executeBotRepoPolicyAction } from './bot-policy-actions';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { evaluateBotWriteGuard } from '../../../src/runtime/bots';
@@ -147,8 +147,8 @@ export function resolveRepoBotGovernanceContext(
       : stagePolicy
         ? stagePolicy.guidance
         : policy.enforcementMode === 'strict'
-        ? `Repository ${cleanRepoId} enforces specialist workflow governance (strict). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") before mutating files or running write commands; this MCP session will auto-bind.`
-        : `Repository ${cleanRepoId} recommends specialist workflow governance (advisory). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") to bind this MCP session.`,
+          ? `Repository ${cleanRepoId} enforces specialist workflow governance (strict). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") before mutating files or running write commands; this MCP session will auto-bind.`
+          : `Repository ${cleanRepoId} recommends specialist workflow governance (advisory). Call bot.control(action="session_open", bot_id=..., repo_id="${cleanRepoId}") to bind this MCP session.`,
   };
 }
 
@@ -443,6 +443,20 @@ export function executeBotControlAction(
       now: optionalDate(input.now),
     });
     const latestTurn = checkpointed.run.turns[checkpointed.run.turns.length - 1];
+    const auditedJourney =
+      artifacts?.auditedJourney?.trim() ||
+      artifacts?.journeyTag?.trim() ||
+      (checkpointed.run.botId.toLowerCase() === 'product-discoverer' ? optionalString(input, 'focus_tag') : undefined);
+    if (auditedJourney) {
+      try {
+        recordJourneyCoverageAudit(controllerHome, checkpointed.run.repoId, auditedJourney, optionalDate(input.now));
+      } catch {
+        // Non-fatal coverage timestamp update
+      }
+    }
+    const verificationPending =
+      artifacts?.verificationPending?.trim().toLowerCase() === 'true' ||
+      artifacts?.awaitingVerification?.trim().toLowerCase() === 'true';
     let requirementClosureStatus: BotRequirementClosureReceipt[] | undefined;
     if (closedRequirementIds && closedRequirementIds.length > 0) {
       requirementClosureStatus = syncBotClosedRequirementsToAuthority(controllerHome, {
@@ -453,13 +467,12 @@ export function executeBotControlAction(
         summary,
         evidenceRefs: latestTurn?.evidenceRefs,
         recordedAt: latestTurn?.recordedAt,
+        verificationPending,
       });
       const failedActiveClosure = Boolean(
         preCheckpointActiveReqId &&
           !checkpointed.run.activeRequirementId &&
-          requirementClosureStatus.some(
-            (r) => r.requirementId === preCheckpointActiveReqId && r.status === 'failed',
-          ),
+          requirementClosureStatus.some((r) => r.requirementId === preCheckpointActiveReqId && r.status === 'failed'),
       );
       if (failedActiveClosure && preCheckpointActiveReqId) {
         checkpointed.run.activeRequirementId = preCheckpointActiveReqId;
@@ -521,6 +534,7 @@ export function executeBotControlAction(
         botId: checkpointed.run.botId,
         runId,
         phaseId: latestTurn?.phaseId ?? preCheckpointRun?.activePhaseId ?? checkpointed.run.activePhaseId,
+        journeyTag: auditedJourney,
         discoveredIssues: artifacts.discoveredIssues,
         evidenceRefs: latestTurn?.evidenceRefs,
         recordedAt: latestTurn?.recordedAt,
@@ -796,7 +810,11 @@ function isReadonlyVerificationCommand(rawCmd: string | string[]): boolean {
   const cmd = Array.isArray(rawCmd) ? rawCmd.join(' ') : rawCmd;
   const trimmed = cmd.trim();
   if (!trimmed) return false;
-  if (/[;&]|>>?|\btee\b|\bsed\s+-i\b|\brm\s+|\bgit\s+(?:add|commit|push|reset|checkout|restore|clean)\b|--update-baseline|--fix\b/i.test(trimmed)) {
+  if (
+    /[;&]|>>?|\btee\b|\bsed\s+-i\b|\brm\s+|\bgit\s+(?:add|commit|push|reset|checkout|restore|clean)\b|--update-baseline|--fix\b/i.test(
+      trimmed,
+    )
+  ) {
     return false;
   }
   return /^(?:python3?\s+scripts\/(?:check_[a-z0-9_]+|audit_[a-z0-9_]+)\.py|swift\s+scripts\/[a-z0-9_]+_regression\.swift|bun\s+test\b|swift\s+test\b)(?:\s|$)/i.test(

@@ -1,0 +1,613 @@
+import os from 'node:os';
+import { listRequirements } from '../control-plane/persistence/requirement-store';
+import type { Requirement } from '../control-plane/persistence/requirement-types';
+import { projectDirective } from './cadence-engine';
+import { ensureReadonlyBackfillForBlockedRuns, listBlockedRunsNeedingReadonlyBackfill } from './nonblocking-backfill';
+import { RELEASE_MANAGER, releaseScope } from './release';
+import {
+  DEFAULT_DISCOVERY_BACKLOG_CAP,
+  effectiveRequirementOrigin,
+  effectiveRequirementTriageStage,
+  isRequirementDeferred,
+  projectStagePolicy,
+} from './stage';
+import { getBotProfile, getBotRepoPolicy, listBotProfiles, listBotSessionRuns } from './store';
+import type { BotExecutionProfile, BotProjectStage, BotSessionRun } from './types';
+
+export type BotDispatchLane = 'release' | 'triage' | 'discover' | 'implement' | 'verify' | 'backfill';
+export type BotResourceProfile = 'heavy_local' | 'light_write' | 'zero_build_readonly';
+
+export interface HostResourceSnapshot {
+  loadPerCore: number;
+  freeMemoryRatio: number;
+  heavyLocalBusy: boolean;
+  writePressureHigh: boolean;
+  reason?: string;
+}
+
+export interface CurrentSessionContext {
+  botId?: string;
+  botRunId?: string;
+  lane?: BotDispatchLane;
+  requirementId?: string | null;
+  round?: number;
+  lastSummary?: string;
+}
+
+export interface ResolveBotLaneDispatchOptions {
+  peerLanes?: BotDispatchLane[];
+  peerAccountCount?: number;
+  hostPressure?: Partial<HostResourceSnapshot>;
+  heavyLocalDeferred?: boolean;
+  currentSession?: CurrentSessionContext;
+  maxPromptLength?: number;
+  maxSessionRounds?: number;
+  now?: Date;
+}
+
+export interface BotLaneDispatchDecision {
+  lane: BotDispatchLane;
+  resourceProfile: BotResourceProfile;
+  botId: string;
+  botRunId?: string;
+  activePhaseId?: string | null;
+  targetRequirementId?: string | null;
+  journeyTag?: string;
+  prompt: string;
+  promptSource: 'forge_lane_scheduler';
+  resetSession: boolean;
+  resetReason?: string;
+  score: number;
+  reason: string;
+  funnel: {
+    stage?: BotProjectStage;
+    inboxCount: number;
+    userInboxCount: number;
+    readyCount: number;
+    activeCount: number;
+    awaitingVerificationCount: number;
+    acceptanceBlockerCount: number;
+    botDiscoveryOpenCount: number;
+    discoveryBacklogCap: number;
+    discoveryBackpressureActive: boolean;
+    nextAuditJourney?: string;
+  };
+  hostPressure: HostResourceSnapshot;
+}
+
+const DEFAULT_MAX_PROMPT_LENGTH = 760;
+const DEFAULT_MAX_SESSION_ROUNDS = 6;
+
+export function sampleHostResourceSnapshot(overrides?: Partial<HostResourceSnapshot>): HostResourceSnapshot {
+  const cpus = Math.max(1, os.cpus()?.length || 1);
+  const load1m = os.loadavg?.()[0] ?? 0;
+  const loadPerCore = Number((load1m / cpus).toFixed(2));
+  const totalMem = os.totalmem?.() || 1;
+  const freeMem = os.freemem?.() || totalMem;
+  const freeMemoryRatio = Number((freeMem / totalMem).toFixed(3));
+  const autoHeavyBusy = loadPerCore >= 0.85 || freeMemoryRatio < 0.08;
+  const autoWriteHigh = loadPerCore >= 1.25 || freeMemoryRatio < 0.04;
+  const heavyLocalBusy = overrides?.heavyLocalBusy ?? autoHeavyBusy;
+  const writePressureHigh = overrides?.writePressureHigh ?? autoWriteHigh;
+  const reasons: string[] = [];
+  if (overrides?.reason) reasons.push(overrides.reason);
+  if (autoHeavyBusy) reasons.push(`load=${loadPerCore}/core,freeMem=${Math.round(freeMemoryRatio * 100)}%`);
+  return {
+    loadPerCore: overrides?.loadPerCore ?? loadPerCore,
+    freeMemoryRatio: overrides?.freeMemoryRatio ?? freeMemoryRatio,
+    heavyLocalBusy,
+    writePressureHigh,
+    ...(reasons.length > 0 ? { reason: reasons.join('; ') } : {}),
+  };
+}
+
+function isClosedState(state: string): boolean {
+  return state === 'done' || state === 'cancelled';
+}
+
+function priorityScore(priority?: string): number {
+  if (priority === 'urgent') return 4;
+  if (priority === 'high') return 3;
+  if (priority === 'normal') return 2;
+  if (priority === 'low') return 1;
+  return 2;
+}
+
+function hasOpenDependency(req: Requirement, reqById: Map<string, Requirement>): boolean {
+  return (req.dependsOnRequirementIds ?? []).some((depId) => {
+    const dep = reqById.get(depId);
+    return Boolean(dep && !isClosedState(dep.state));
+  });
+}
+
+function sortRequirementsByUrgency(list: Requirement[], reqById: Map<string, Requirement>): Requirement[] {
+  return [...list].sort((a, b) => {
+    const depDiff = Number(hasOpenDependency(a, reqById)) - Number(hasOpenDependency(b, reqById));
+    if (depDiff !== 0) return depDiff;
+    const origA = effectiveRequirementOrigin(a);
+    const origB = effectiveRequirementOrigin(b);
+    const origRank = (o: string) => (o === 'acceptance_blocker' ? 3 : o === 'user' ? 2 : 1);
+    const origDiff = origRank(origB) - origRank(origA);
+    if (origDiff !== 0) return origDiff;
+    const prioDiff = priorityScore(b.priority) - priorityScore(a.priority);
+    if (prioDiff !== 0) return prioDiff;
+    return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+  });
+}
+
+function pickActiveProfileId(
+  profiles: Map<string, BotExecutionProfile>,
+  candidates: Array<string | undefined>,
+): string | undefined {
+  for (const id of candidates) {
+    if (!id) continue;
+    const prof = profiles.get(id);
+    if (prof && prof.lifecycle !== 'archived') return prof.botId;
+  }
+  return undefined;
+}
+
+function findBestRunForBot(activeRuns: BotSessionRun[], botId: string): BotSessionRun | undefined {
+  const matches = activeRuns
+    .filter((r) => r.botId === botId)
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  return matches[0];
+}
+
+function compactPrompt(header: string, body: string, footer: string, maxLength: number): string {
+  const cap = Number.isFinite(maxLength) && maxLength >= 160 ? Math.floor(maxLength) : DEFAULT_MAX_PROMPT_LENGTH;
+  const full = `${header} ${body} ${footer}`.replace(/\s+/g, ' ').trim();
+  if (full.length <= cap) return full;
+  const availBody = cap - header.length - footer.length - 3;
+  if (availBody >= 24) {
+    return `${header} ${body.slice(0, availBody - 1).trimEnd()}… ${footer}`;
+  }
+  const availHeader = cap - footer.length - 2;
+  if (availHeader >= 24) {
+    return `${header.slice(0, availHeader - 1).trimEnd()}… ${footer}`;
+  }
+  return full.slice(0, cap);
+}
+
+interface LaneCandidate {
+  lane: BotDispatchLane;
+  resourceProfile: BotResourceProfile;
+  botId: string;
+  targetRequirementId?: string | null;
+  journeyTag?: string;
+  score: number;
+  reason: string;
+}
+
+function buildLanePrompt(input: {
+  projectName: string;
+  candidate: LaneCandidate;
+  run?: BotSessionRun;
+  stage?: BotProjectStage;
+  funnel: BotLaneDispatchDecision['funnel'];
+  hostPressure: HostResourceSnapshot;
+  peerAccountCount: number;
+  isFollowUp: boolean;
+  round: number;
+  maxLength: number;
+}): string {
+  const { projectName, candidate, run, stage, funnel, hostPressure, peerAccountCount, isFollowUp, round, maxLength } =
+    input;
+  const headerParts = [
+    isFollowUp ? `继续推进项目「${projectName}」(同会话第${round}轮)` : `推进项目「${projectName}」`,
+    `Lane:${candidate.lane}`,
+    `Bot:${candidate.botId}`,
+  ];
+  if (run?.runId) headerParts.push(`BotRun:${run.runId}`);
+  if (run?.activePhaseId) headerParts.push(`Phase:${run.activePhaseId}`);
+  if (candidate.targetRequirementId) headerParts.push(`Req:${candidate.targetRequirementId}`);
+  if (candidate.journeyTag) headerParts.push(`Journey:${candidate.journeyTag}`);
+  const header = `${headerParts.join(' | ')}。`;
+
+  const peerNote =
+    peerAccountCount > 0 ? `并发分工：另有${peerAccountCount}个账号在其他轨道推进，专注本轨道勿冲突。` : '';
+
+  let body = '';
+  if (candidate.lane === 'release') {
+    body = `发布收口模式：只推进本版验收、发布准备与已登记阻塞修复，记录真实证据，严禁扩项或自动送审。`;
+  } else if (candidate.lane === 'triage') {
+    body = `${peerNote}全程只读全局治理（inbox=${funnel.inboxCount}，用户需求=${funnel.userInboxCount}，ready=${funnel.readyCount}）：通盘审视 1.0 全貌与现有需求，优先处理用户新需求，把关联线索聚类合并成完整产品切片、淘汰碎微修、补齐验收标准与依赖后晋升 triageStage=ready。`;
+  } else if (candidate.lane === 'discover') {
+    const journeyHint = candidate.journeyTag
+      ? `本轮强制覆盖未充分审计旅程「${candidate.journeyTag}」`
+      : '围绕核心端到端用户旅程做关联簇挖掘';
+    body = `${peerNote}全程只读全局需求挖掘（AI未消化=${funnel.botDiscoveryOpenCount}/${funnel.discoveryBacklogCap}）：${journeyHint}，从用户旅程/竞品心智/信息架构一次挖透上下游关联缺口，带 journeyTag 登记到 inbox 等全局治理；严禁挑局部单文件微修或补日志凑数，checkpoint 时记录 auditedJourney。`;
+  } else if (candidate.lane === 'verify') {
+    body = `${peerNote}独立视角验收（待验=${funnel.awaitingVerificationCount}）：对已交付切片按验收标准做端到端/UI/真实流程批量验收；全部通过则关单(verificationState=verified)，发现真缺陷记为 acceptance_blocker 高优回流，严禁扩项。`;
+  } else if (candidate.lane === 'backfill') {
+    body = `${peerNote}当前本机重构建/写轨受限(${hostPressure.reason || 'blocked'})，自动切入零构建只读补位：先做 inbox 全局治理、未覆盖旅程走查或阻塞根因分析并沉淀结构化发现，避免空转。`;
+  } else {
+    const stageTag = stage ? `[${stage}]` : '';
+    body = `${peerNote}${stageTag}仅消费 ready 池与阻塞缺陷(ready=${funnel.readyCount},active=${funnel.activeCount})：整块交付用户可见闭环，同类根因一次全仓打包修完，严禁 10~30 行微切片；跑过快检后合入 main，需独立验收集齐证据设 verificationPending=true 或完成关单。`;
+  }
+
+  const footer =
+    '请先调 Forge MCP 同步 BotRun 与最新需求状态；本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。';
+  return compactPrompt(header, body, footer, maxLength);
+}
+
+export function resolveNextBotLaneDispatch(
+  controllerHome: string,
+  repoId: string,
+  projectName: string,
+  options: ResolveBotLaneDispatchOptions = {},
+): BotLaneDispatchDecision | null {
+  const cleanRepoId = repoId.trim();
+  if (!cleanRepoId) return null;
+  const now = options.now ?? new Date();
+  const nowMs = now.getTime();
+  const maxLength = options.maxPromptLength ?? DEFAULT_MAX_PROMPT_LENGTH;
+  const maxSessionRounds = options.maxSessionRounds ?? DEFAULT_MAX_SESSION_ROUNDS;
+  const peerLanes = new Set<BotDispatchLane>(options.peerLanes ?? []);
+  const peerAccountCount = options.peerAccountCount ?? peerLanes.size;
+
+  const hostPressure = sampleHostResourceSnapshot({
+    ...options.hostPressure,
+    ...(options.heavyLocalDeferred
+      ? {
+          heavyLocalBusy: true,
+          reason: options.hostPressure?.reason
+            ? `${options.hostPressure.reason}; heavy_local_deferred`
+            : 'heavy_local_deferred',
+        }
+      : {}),
+  });
+
+  const policy = getBotRepoPolicy(controllerHome, cleanRepoId);
+  const stageView = projectStagePolicy(controllerHome, cleanRepoId, now);
+  const release = releaseScope(controllerHome, cleanRepoId);
+
+  const allProfiles = listBotProfiles(controllerHome, { includeArchived: false });
+  const profileMap = new Map(allProfiles.map((p) => [p.botId, p]));
+  const activeRuns = listBotSessionRuns(controllerHome, { repoId: cleanRepoId, status: 'active', limit: 50 });
+
+  const allReqs = listRequirements({ controllerHome }, 5000)
+    .map((r) => r.value)
+    .filter((r) => !r.archivedAt);
+  const repoReqs = allReqs.filter((r) => r.repoId === cleanRepoId);
+  const globalReqById = new Map(allReqs.map((r) => [r.requirementId, r]));
+
+  const openReqs = repoReqs.filter((r) => !isClosedState(r.state));
+  const inboxReqs = sortRequirementsByUrgency(
+    openReqs.filter((r) => r.state === 'planned' && effectiveRequirementTriageStage(r) === 'inbox'),
+    globalReqById,
+  );
+  const userInboxReqs = inboxReqs.filter((r) => effectiveRequirementOrigin(r) === 'user');
+  const readyReqs = sortRequirementsByUrgency(
+    openReqs.filter(
+      (r) =>
+        r.state === 'planned' &&
+        effectiveRequirementTriageStage(r) === 'ready' &&
+        !isRequirementDeferred(r, nowMs) &&
+        !hasOpenDependency(r, globalReqById),
+    ),
+    globalReqById,
+  );
+  const activeWritableReqs = sortRequirementsByUrgency(
+    openReqs.filter(
+      (r) =>
+        r.state === 'active' && r.verificationState !== 'awaiting_verification' && !isRequirementDeferred(r, nowMs),
+    ),
+    globalReqById,
+  );
+  const awaitingVerificationReqs = sortRequirementsByUrgency(
+    openReqs.filter((r) => r.verificationState === 'awaiting_verification' && !isRequirementDeferred(r, nowMs)),
+    globalReqById,
+  );
+  const acceptanceBlockerReqs = sortRequirementsByUrgency(
+    openReqs.filter(
+      (r) =>
+        effectiveRequirementOrigin(r) === 'acceptance_blocker' &&
+        !isRequirementDeferred(r, nowMs) &&
+        !hasOpenDependency(r, globalReqById),
+    ),
+    globalReqById,
+  );
+  const botDiscoveryOpenCount = openReqs.filter((r) => effectiveRequirementOrigin(r) === 'bot_discovery').length;
+  const discoveryBacklogCap = policy?.discoveryBacklogCap ?? DEFAULT_DISCOVERY_BACKLOG_CAP;
+  const discoveryBackpressureActive = botDiscoveryOpenCount >= discoveryBacklogCap;
+
+  const funnel: BotLaneDispatchDecision['funnel'] = {
+    ...(stageView?.stage ? { stage: stageView.stage } : {}),
+    inboxCount: inboxReqs.length,
+    userInboxCount: userInboxReqs.length,
+    readyCount: readyReqs.length,
+    activeCount: activeWritableReqs.length,
+    awaitingVerificationCount: awaitingVerificationReqs.length,
+    acceptanceBlockerCount: acceptanceBlockerReqs.length,
+    botDiscoveryOpenCount,
+    discoveryBacklogCap,
+    discoveryBackpressureActive,
+    ...(stageView?.nextAuditJourney ? { nextAuditJourney: stageView.nextAuditJourney } : {}),
+  };
+
+  // Release lock takes precedence over ordinary lane work-stealing.
+  if (release?.mode === 'release') {
+    const releaseRun = findBestRunForBot(activeRuns, RELEASE_MANAGER);
+    const candidate: LaneCandidate = {
+      lane: 'release',
+      resourceProfile: 'heavy_local',
+      botId: RELEASE_MANAGER,
+      targetRequirementId: release.id,
+      score: 1000,
+      reason: 'release_lock_active',
+    };
+    const isFollowUp = Boolean(options.currentSession);
+    const round = (options.currentSession?.round ?? 0) + 1;
+    const resetCheck = evaluateSessionReset(options.currentSession, candidate, releaseRun, undefined, maxSessionRounds);
+    return {
+      lane: candidate.lane,
+      resourceProfile: candidate.resourceProfile,
+      botId: candidate.botId,
+      ...(releaseRun ? { botRunId: releaseRun.runId, activePhaseId: releaseRun.activePhaseId } : {}),
+      targetRequirementId: candidate.targetRequirementId,
+      prompt: buildLanePrompt({
+        projectName,
+        candidate,
+        run: releaseRun,
+        stage: stageView?.stage,
+        funnel,
+        hostPressure,
+        peerAccountCount,
+        isFollowUp: isFollowUp && !resetCheck.resetSession,
+        round,
+        maxLength,
+      }),
+      promptSource: 'forge_lane_scheduler',
+      ...resetCheck,
+      score: candidate.score,
+      reason: candidate.reason,
+      funnel,
+      hostPressure,
+    };
+  }
+
+  const plannerBotId = pickActiveProfileId(profileMap, ['product-planner']);
+  const discovererBotId = pickActiveProfileId(profileMap, ['product-discoverer']);
+  const defaultBot = policy?.defaultBotId;
+  const builderBotId = pickActiveProfileId(profileMap, [
+    defaultBot && !['product-planner', 'product-discoverer', RELEASE_MANAGER].includes(defaultBot)
+      ? defaultBot
+      : undefined,
+    'product-builder',
+    'feature-builder',
+    'product-dev',
+    defaultBot,
+  ]);
+  const verifierBotId = pickActiveProfileId(profileMap, ['qa-hardener', builderBotId]);
+
+  if (!plannerBotId && !discovererBotId && !builderBotId && !verifierBotId) {
+    return null;
+  }
+
+  const builderRun = builderBotId ? findBestRunForBot(activeRuns, builderBotId) : undefined;
+  const builderRunBlocked = Boolean(builderRun?.blockedReason);
+  const blockedPlan = listBlockedRunsNeedingReadonlyBackfill(controllerHome, cleanRepoId, now);
+  const candidates: LaneCandidate[] = [];
+
+  // 1. P0: User inbox or batched inbox triage (zero_build_readonly)
+  if (
+    plannerBotId &&
+    !peerLanes.has('triage') &&
+    (userInboxReqs.length > 0 || inboxReqs.length >= 3 || (inboxReqs.length > 0 && readyReqs.length === 0))
+  ) {
+    const score = userInboxReqs.length > 0 ? 100 : inboxReqs.length >= 3 ? 86 : 79;
+    candidates.push({
+      lane: 'triage',
+      resourceProfile: 'zero_build_readonly',
+      botId: plannerBotId,
+      targetRequirementId: (userInboxReqs[0] ?? inboxReqs[0])?.requirementId ?? null,
+      score,
+      reason: userInboxReqs.length > 0 ? 'user_inbox_priority_triage' : 'inbox_batch_global_triage',
+    });
+  }
+
+  // 2. P0: Acceptance blocker regression fix (light_write)
+  if (
+    acceptanceBlockerReqs.length > 0 &&
+    !hostPressure.writePressureHigh &&
+    !peerLanes.has('implement') &&
+    (builderBotId || verifierBotId)
+  ) {
+    candidates.push({
+      lane: 'implement',
+      resourceProfile: 'light_write',
+      botId: (stageView?.stage === 'harden' ? verifierBotId : builderBotId) ?? builderBotId ?? verifierBotId!,
+      targetRequirementId: acceptanceBlockerReqs[0]!.requirementId,
+      score: 96,
+      reason: 'acceptance_blocker_fix',
+    });
+  }
+
+  // 3. P1: Independent Tier-2 verification (heavy_local)
+  if (
+    verifierBotId &&
+    awaitingVerificationReqs.length > 0 &&
+    !hostPressure.heavyLocalBusy &&
+    !peerLanes.has('verify')
+  ) {
+    const score =
+      stageView?.stage === 'harden'
+        ? 94
+        : awaitingVerificationReqs.length >= 2
+          ? 89
+          : readyReqs.length === 0 && activeWritableReqs.length === 0
+            ? 88
+            : 75;
+    candidates.push({
+      lane: 'verify',
+      resourceProfile: 'heavy_local',
+      botId: verifierBotId,
+      targetRequirementId: awaitingVerificationReqs[0]!.requirementId,
+      score,
+      reason: 'independent_batch_verification',
+    });
+  }
+
+  // 4. P1: Ready implementation (light_write)
+  const nextImplReq = activeWritableReqs[0] ?? readyReqs[0];
+  const hasReadyUserReq = Boolean(nextImplReq && effectiveRequirementOrigin(nextImplReq) === 'user');
+  if (
+    builderBotId &&
+    !hostPressure.writePressureHigh &&
+    !builderRunBlocked &&
+    !peerLanes.has('implement') &&
+    (nextImplReq || (!discovererBotId && !plannerBotId))
+  ) {
+    const score = hasReadyUserReq ? 92 : stageView?.stage === 'harden' ? 83 : 85;
+    candidates.push({
+      lane: 'implement',
+      resourceProfile: 'light_write',
+      botId: builderBotId,
+      targetRequirementId: nextImplReq?.requirementId ?? builderRun?.activeRequirementId ?? null,
+      score,
+      reason: hasReadyUserReq ? 'user_ready_implementation' : 'ready_slice_implementation',
+    });
+  }
+
+  // 5. P2: Coverage-guided clustered global discovery (zero_build_readonly)
+  if (discovererBotId && !discoveryBackpressureActive && !peerLanes.has('discover')) {
+    const emptyPipeline =
+      readyReqs.length === 0 &&
+      activeWritableReqs.length === 0 &&
+      inboxReqs.length === 0 &&
+      awaitingVerificationReqs.length === 0;
+    const score =
+      stageView?.stage === 'discovery'
+        ? 90
+        : emptyPipeline
+          ? 91
+          : peerLanes.has('implement')
+            ? 82
+            : readyReqs.length <= 2
+              ? 78
+              : 68;
+    candidates.push({
+      lane: 'discover',
+      resourceProfile: 'zero_build_readonly',
+      botId: discovererBotId,
+      targetRequirementId: null,
+      journeyTag: stageView?.nextAuditJourney,
+      score,
+      reason: emptyPipeline ? 'empty_pipeline_clustered_discovery' : 'coverage_guided_global_discovery',
+    });
+  }
+
+  // 6. Work-stealing readonly backfill when heavy/write lanes are blocked or unavailable
+  if (
+    candidates.length === 0 ||
+    hostPressure.heavyLocalBusy ||
+    hostPressure.writePressureHigh ||
+    blockedPlan.candidates.length > 0
+  ) {
+    let backfillBotId = plannerBotId ?? discovererBotId ?? builderBotId!;
+    if (blockedPlan.candidates.length > 0) {
+      try {
+        const spawned = ensureReadonlyBackfillForBlockedRuns(controllerHome, {
+          repoId: cleanRepoId,
+          maxParallelBackfills: 1,
+          now,
+        });
+        if (spawned.spawned[0]?.specialistId) {
+          backfillBotId = spawned.spawned[0].specialistId;
+        }
+      } catch {
+        // Fall back to existing readonly specialist
+      }
+    }
+    candidates.push({
+      lane: 'backfill',
+      resourceProfile: 'zero_build_readonly',
+      botId: backfillBotId,
+      targetRequirementId: inboxReqs[0]?.requirementId ?? null,
+      journeyTag: stageView?.nextAuditJourney,
+      score: candidates.length === 0 ? 64 : 60,
+      reason:
+        hostPressure.heavyLocalBusy || hostPressure.writePressureHigh
+          ? 'host_pressure_readonly_steal'
+          : 'blocked_writer_readonly_backfill',
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const chosen = candidates[0]!;
+  const chosenRun = findBestRunForBot(activeRuns, chosen.botId);
+  const chosenProfile = getBotProfile(controllerHome, chosen.botId);
+  const directive = chosenProfile && chosenRun ? projectDirective(controllerHome, chosenProfile, chosenRun, now) : null;
+  const resetCheck = evaluateSessionReset(
+    options.currentSession,
+    chosen,
+    chosenRun,
+    directive?.writePolicy,
+    maxSessionRounds,
+  );
+  const isFollowUp = Boolean(options.currentSession) && !resetCheck.resetSession;
+  const round = (options.currentSession?.round ?? 0) + 1;
+
+  return {
+    lane: chosen.lane,
+    resourceProfile: chosen.resourceProfile,
+    botId: chosen.botId,
+    ...(chosenRun ? { botRunId: chosenRun.runId, activePhaseId: chosenRun.activePhaseId } : {}),
+    targetRequirementId: chosen.targetRequirementId ?? chosenRun?.activeRequirementId ?? null,
+    ...(chosen.journeyTag ? { journeyTag: chosen.journeyTag } : {}),
+    prompt: buildLanePrompt({
+      projectName,
+      candidate: chosen,
+      run: chosenRun,
+      stage: stageView?.stage,
+      funnel,
+      hostPressure,
+      peerAccountCount,
+      isFollowUp,
+      round,
+      maxLength,
+    }),
+    promptSource: 'forge_lane_scheduler',
+    ...resetCheck,
+    score: chosen.score,
+    reason: chosen.reason,
+    funnel,
+    hostPressure,
+  };
+}
+
+function evaluateSessionReset(
+  current: CurrentSessionContext | undefined,
+  next: LaneCandidate,
+  nextRun: BotSessionRun | undefined,
+  nextWritePolicy: string | undefined,
+  maxSessionRounds: number,
+): { resetSession: boolean; resetReason?: string } {
+  if (!current) return { resetSession: false };
+  if (current.lane && current.lane !== next.lane) {
+    return { resetSession: true, resetReason: `lane_perspective_switched:${current.lane}->${next.lane}` };
+  }
+  if (current.botId && current.botId !== next.botId) {
+    return { resetSession: true, resetReason: `bot_switched:${current.botId}->${next.botId}` };
+  }
+  if (current.lane === 'implement' && nextWritePolicy === 'readonly') {
+    return { resetSession: true, resetReason: 'write_to_readonly_perspective_reset' };
+  }
+  if (current.requirementId && next.targetRequirementId && current.requirementId !== next.targetRequirementId) {
+    return {
+      resetSession: true,
+      resetReason: `requirement_switched:${current.requirementId}->${next.targetRequirementId}`,
+    };
+  }
+  if (current.requirementId && !next.targetRequirementId && next.lane !== 'discover' && next.lane !== 'triage') {
+    return { resetSession: true, resetReason: 'requirement_closed_reset' };
+  }
+  if ((current.round ?? 0) >= maxSessionRounds) {
+    return { resetSession: true, resetReason: `max_session_rounds_reached:${current.round}` };
+  }
+  if (nextRun && (nextRun.consecutiveNoProgressTurns ?? 0) >= 2) {
+    return { resetSession: true, resetReason: 'no_progress_context_reset' };
+  }
+  return { resetSession: false };
+}

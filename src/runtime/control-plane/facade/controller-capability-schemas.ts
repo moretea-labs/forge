@@ -524,11 +524,55 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
               default_bot_id: { anyOf: [idField, { type: 'null' }] },
               release_requirement_id: { anyOf: [idField, { type: 'null' }] },
               expected_release_requirement_id: { anyOf: [idField, { type: 'null' }] },
-              stage: { anyOf: [{ type: 'string', enum: ['build', 'harden', 'release_converge', 'discovery', 'beta_hardening', 'maintenance'] }, { type: 'null' }] },
+              stage: {
+                anyOf: [
+                  {
+                    type: 'string',
+                    enum: ['build', 'harden', 'release_converge', 'discovery', 'beta_hardening', 'maintenance'],
+                  },
+                  { type: 'null' },
+                ],
+              },
               auto_transition: { anyOf: [{ type: 'boolean' }, { type: 'null' }] },
-              release_submit_policy: { anyOf: [{ type: 'string', enum: ['manual_only', 'auto_testflight', 'auto_submit_patch'] }, { type: 'null' }] },
-              focus_scopes: { anyOf: [{ type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 128 } }, { type: 'null' }] },
+              release_submit_policy: {
+                anyOf: [
+                  { type: 'string', enum: ['manual_only', 'auto_testflight', 'auto_submit_patch'] },
+                  { type: 'null' },
+                ],
+              },
+              focus_scopes: {
+                anyOf: [
+                  { type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 128 } },
+                  { type: 'null' },
+                ],
+              },
               wip_cap: { anyOf: [{ type: 'integer', minimum: 1, maximum: 50 }, { type: 'null' }] },
+              discovery_backlog_cap: { anyOf: [{ type: 'integer', minimum: 1, maximum: 50 }, { type: 'null' }] },
+              journey_coverage: {
+                anyOf: [
+                  {
+                    type: 'array',
+                    maxItems: 24,
+                    items: {
+                      anyOf: [
+                        { type: 'string', minLength: 1, maxLength: 128 },
+                        {
+                          type: 'object',
+                          additionalProperties: false,
+                          required: ['journey'],
+                          properties: {
+                            journey: { type: 'string', minLength: 1, maxLength: 128 },
+                            label: { type: 'string', minLength: 1, maxLength: 160 },
+                            lastAuditedAt: { type: 'string', maxLength: 64 },
+                            lastDeliveredVersion: { type: 'string', maxLength: 64 },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                  { type: 'null' },
+                ],
+              },
               stage_directive: { anyOf: [{ type: 'string', maxLength: 500 }, { type: 'null' }] },
               release_task_ids: { type: 'array', maxItems: 100, items: idField },
               release_bug_ids: { type: 'array', maxItems: 100, items: idField },
