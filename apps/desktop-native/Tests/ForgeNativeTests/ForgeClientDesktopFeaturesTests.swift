@@ -533,5 +533,36 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       BotSpotlightPanelPolicy.collectionBehavior(for: .transientSpotlight).contains(.transient))
     XCTAssertFalse(
       BotSpotlightPanelPolicy.collectionBehavior(for: .pinnedMini).contains(.transient))
+
+    // Expanding from pinned Mini Bot restores diverged botId/threadId without touching transient mode
+    let transientHandover = BotSpotlightPanelPolicy.handoverTarget(
+      mode: .transientSpotlight,
+      pinnedBotId: "bot-b",
+      pinnedThreadId: "thread-b",
+      selectedBotId: "bot-a",
+      selectedThreadId: "thread-a"
+    )
+    XCTAssertNil(transientHandover.restoreBotId)
+    XCTAssertNil(transientHandover.restoreThreadId)
+
+    let pinnedDiverged = BotSpotlightPanelPolicy.handoverTarget(
+      mode: .pinnedMini,
+      pinnedBotId: "bot-b",
+      pinnedThreadId: "thread-b",
+      selectedBotId: "bot-a",
+      selectedThreadId: "thread-a"
+    )
+    XCTAssertEqual(pinnedDiverged.restoreBotId, "bot-b")
+    XCTAssertEqual(pinnedDiverged.restoreThreadId, "thread-b")
+
+    let pinnedAligned = BotSpotlightPanelPolicy.handoverTarget(
+      mode: .pinnedMini,
+      pinnedBotId: "bot-a",
+      pinnedThreadId: "thread-a",
+      selectedBotId: "bot-a",
+      selectedThreadId: "thread-a"
+    )
+    XCTAssertNil(pinnedAligned.restoreBotId)
+    XCTAssertNil(pinnedAligned.restoreThreadId)
   }
 }

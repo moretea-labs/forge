@@ -56,6 +56,25 @@ enum BotSpotlightPanelPolicy {
       return [.canJoinAllSpaces, .fullScreenAuxiliary]
     }
   }
+
+  /// Resolves the bot/thread identity that must be restored in the main window
+  /// when expanding from a pinned Mini Bot back to the full Bot workspace.
+  static func handoverTarget(
+    mode: BotSpotlightPresentationMode,
+    pinnedBotId: String?,
+    pinnedThreadId: String?,
+    selectedBotId: String,
+    selectedThreadId: String?
+  ) -> (restoreBotId: String?, restoreThreadId: String?) {
+    guard mode == .pinnedMini else { return (nil, nil) }
+    let botToRestore: String? =
+      (pinnedBotId.flatMap { $0.isEmpty ? nil : $0 }).flatMap { $0 != selectedBotId ? $0 : nil }
+    let threadToRestore: String? =
+      (pinnedThreadId.flatMap { $0.isEmpty ? nil : $0 }).flatMap {
+        $0 != selectedThreadId ? $0 : nil
+      }
+    return (botToRestore, threadToRestore)
+  }
 }
 
 @MainActor
@@ -219,6 +238,21 @@ final class BotSpotlightPanelController: NSObject {
   }
 
   func expandToMainWindow() {
+    let handover = BotSpotlightPanelPolicy.handoverTarget(
+      mode: presentationMode,
+      pinnedBotId: pinnedState.pinnedBotId,
+      pinnedThreadId: pinnedState.pinnedThreadId,
+      selectedBotId: workspace.selectedBotId,
+      selectedThreadId: workspace.selectedThreadId
+    )
+    if let restoreBotId = handover.restoreBotId {
+      workspace.selectBot(restoreBotId)
+    }
+    if let restoreThreadId = handover.restoreThreadId,
+      workspace.threads.contains(where: { $0.id == restoreThreadId })
+    {
+      workspace.selectThread(restoreThreadId)
+    }
     hide()
     ForgeWindowRouter.shared.navigate(to: DetaillessDestination.bot)
     NSApp.activate(ignoringOtherApps: true)
@@ -227,6 +261,24 @@ final class BotSpotlightPanelController: NSObject {
     }) {
       mainWindow.makeKeyAndOrderFront(nil)
     }
+  }
+
+  private func selectPinnedBot(_ botId: String) {
+    guard workspace.bots.contains(where: { $0.id == botId }) else { return }
+    pinnedState.pinnedBotId = botId
+    let existing =
+      workspace.threads.first(where: {
+        ($0.botId ?? ForgeBotProfile.defaultId) == botId && $0.hasMessages
+      })
+      ?? workspace.threads.first(where: { ($0.botId ?? ForgeBotProfile.defaultId) == botId })
+    pinnedState.pinnedThreadId = existing?.id
+  }
+
+  private func newPinnedThread() {
+    let targetBotId = pinnedState.pinnedBotId ?? workspace.selectedBotId
+    workspace.newThread(botId: targetBotId, switchToAgentPage: false)
+    pinnedState.pinnedBotId = targetBotId
+    pinnedState.pinnedThreadId = workspace.selectedThreadId
   }
 
   private func ensurePanel() -> BotSpotlightPanel {
@@ -253,6 +305,8 @@ final class BotSpotlightPanelController: NSObject {
       pinState: pinnedState,
       focusTrigger: focusTrigger,
       onTogglePin: { [weak self] in self?.togglePinned() },
+      onSelectPinnedBot: { [weak self] botId in self?.selectPinnedBot(botId) },
+      onNewPinnedThread: { [weak self] in self?.newPinnedThread() },
       onClose: { [weak self] in self?.hide() },
       onExpandToMain: { [weak self] in self?.expandToMainWindow() },
       onLayoutHeightChange: { [weak self] hasExpandedContent in
@@ -405,6 +459,8 @@ private struct BotSpotlightHostView: View {
   @Environment(\.colorScheme) private var systemColorScheme
   @State private var isInputFocused = false
   let onTogglePin: () -> Void
+  let onSelectPinnedBot: (String) -> Void
+  let onNewPinnedThread: () -> Void
   let onClose: () -> Void
   let onExpandToMain: () -> Void
   let onLayoutHeightChange: (Bool) -> Void
@@ -421,6 +477,8 @@ private struct BotSpotlightHostView: View {
       pinnedBotId: pinState.pinnedBotId,
       pinnedThreadId: pinState.pinnedThreadId,
       onTogglePin: onTogglePin,
+      onSelectPinnedBot: onSelectPinnedBot,
+      onNewPinnedThread: onNewPinnedThread,
       onFocusChange: { isInputFocused = $0 },
       onClose: onClose,
       onExpandToMain: onExpandToMain,

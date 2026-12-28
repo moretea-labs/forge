@@ -18,11 +18,12 @@ struct BotSpotlightView: View {
   let pinnedBotId: String?
   let pinnedThreadId: String?
   let onTogglePin: () -> Void
+  let onSelectPinnedBot: (String) -> Void
+  let onNewPinnedThread: () -> Void
   let onFocusChange: (Bool) -> Void
   let onClose: () -> Void
   let onExpandToMain: () -> Void
   let onLayoutHeightChange: (Bool) -> Void
-  @State private var pinnedDraft = ""
 
   init(
     workspace: NativeWorkspace,
@@ -31,6 +32,8 @@ struct BotSpotlightView: View {
     pinnedBotId: String? = nil,
     pinnedThreadId: String? = nil,
     onTogglePin: @escaping () -> Void = {},
+    onSelectPinnedBot: @escaping (String) -> Void = { _ in },
+    onNewPinnedThread: @escaping () -> Void = {},
     onFocusChange: @escaping (Bool) -> Void = { _ in },
     onClose: @escaping () -> Void,
     onExpandToMain: @escaping () -> Void,
@@ -44,6 +47,8 @@ struct BotSpotlightView: View {
     self.pinnedBotId = pinnedBotId
     self.pinnedThreadId = pinnedThreadId
     self.onTogglePin = onTogglePin
+    self.onSelectPinnedBot = onSelectPinnedBot
+    self.onNewPinnedThread = onNewPinnedThread
     self.onFocusChange = onFocusChange
     self.onClose = onClose
     self.onExpandToMain = onExpandToMain
@@ -72,11 +77,11 @@ struct BotSpotlightView: View {
   }
 
   private var activeDraftText: String {
-    isPinned ? pinnedDraft : composerState.text
+    composerState.text
   }
 
   private var activeDraftBinding: Binding<String> {
-    isPinned ? $pinnedDraft : $composerState.text
+    $composerState.text
   }
 
   private var messages: [ChatMessage] {
@@ -121,7 +126,7 @@ struct BotSpotlightView: View {
 
         if isEffectiveThreadBusy {
           Button {
-            Task { await workspace.cancel() }
+            Task { await workspace.cancel(threadId: effectiveThreadId) }
           } label: {
             ForgeIcon(systemName: "stop.fill", size: 10)
               .foregroundStyle(theme.semantic.failed.color)
@@ -341,7 +346,13 @@ struct BotSpotlightView: View {
                 return count > 0 ? (bot.id, count) : nil
               }
             ),
-            onSelectBot: { workspace.selectBot($0) },
+            onSelectBot: { botId in
+              if isPinned {
+                onSelectPinnedBot(botId)
+              } else {
+                workspace.selectBot(botId)
+              }
+            },
             manageTitle: L10n.t("botSpotlight.manageBots"),
             onManageBots: {
               onExpandToMain()
@@ -357,7 +368,11 @@ struct BotSpotlightView: View {
         Spacer()
         if !messages.isEmpty {
           Button(L10n.t("nav.newChat")) {
-            workspace.newThread(switchToAgentPage: false)
+            if isPinned {
+              onNewPinnedThread()
+            } else {
+              workspace.newThread(switchToAgentPage: false)
+            }
           }
           .buttonStyle(.forgeGhost)
         }
@@ -395,10 +410,10 @@ struct BotSpotlightView: View {
 
   private func submitDraft() {
     guard canSend else { return }
-    if isPinned {
-      let text = pinnedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !text.isEmpty else { return }
-      pinnedDraft = ""
+    let text = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    if isPinned, effectiveThreadId != workspace.selectedThreadId {
+      composerState.text = ""
       Task {
         await workspace.sendPromptInBot(
           text,
