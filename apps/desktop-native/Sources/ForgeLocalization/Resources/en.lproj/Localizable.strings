@@ -2805,3 +2805,15 @@
 "settings.workflowMemories.copiedRunId" = "Copied";
 "settings.workflowMemories.openRun" = "Open";
 "settings.workflowMemories.openRunHelp" = "Open this BotRun in the workspace activity panel";
+"botInspector.diffModeUnstaged" = "Unstaged";
+"botInspector.diffModeStaged" = "Staged";
+"botInspector.noStagedChanges" = "No staged changes in this workspace";
+"botInspector.diffTruncatedBanner" = "Combined diff exceeded 20 KB and was truncated. Expand any file to load its diff on demand.";
+"botInspector.loadingFileDiff" = "Loading file diff…";
+"botInspector.fileDiffTruncatedNote" = "This file's diff exceeds 20 KB and is truncated.";
+"botInspector.fileDiffLoadFailed" = "Failed to load diff: %@";
+"botInspector.fileDiffEmpty" = "No diff content available for this file.";
+"botInspector.untrackedPreviewTruncated" = "Preview truncated (first %@ lines, max 32 KB).";
+"botInspector.untrackedPreviewBinary" = "Binary file — text preview unavailable.";
+"botInspector.untrackedPreviewUnavailable" = "Preview unavailable (checkout root not found or file unreadable).";
+"botInspector.retry" = "Retry";

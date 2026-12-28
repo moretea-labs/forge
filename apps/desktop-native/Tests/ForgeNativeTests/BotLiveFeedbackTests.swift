@@ -389,4 +389,71 @@ final class BotLiveFeedbackTests: XCTestCase {
     XCTAssertEqual(sections["docs/note.md"]?.additions, 2)
     XCTAssertEqual(sections["docs/note.md"]?.deletions, 1)
   }
+
+  func testDiffScopeKeyIsolatesStagedAndUnstagedModes() {
+    let unstaged = BotInspectorPanel.diffScopeKey(staged: false, path: "Sources/A.swift")
+    let staged = BotInspectorPanel.diffScopeKey(staged: true, path: "Sources/A.swift")
+    XCTAssertNotEqual(unstaged, staged)
+    XCTAssertEqual(unstaged, "U:Sources/A.swift")
+    XCTAssertEqual(staged, "S:Sources/A.swift")
+  }
+
+  func testResolveSafeCheckoutFileURLRejectsTraversalAndUnsafePaths() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("forge-diff-test-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+
+    XCTAssertNotNil(BotInspectorPanel.resolveSafeCheckoutFileURL(checkoutRoot: root.path, relativePath: "Sources/File.swift"))
+    XCTAssertNil(BotInspectorPanel.resolveSafeCheckoutFileURL(checkoutRoot: "", relativePath: "a.txt"))
+    XCTAssertNil(BotInspectorPanel.resolveSafeCheckoutFileURL(checkoutRoot: root.path, relativePath: ""))
+    XCTAssertNil(BotInspectorPanel.resolveSafeCheckoutFileURL(checkoutRoot: root.path, relativePath: "/etc/passwd"))
+    XCTAssertNil(BotInspectorPanel.resolveSafeCheckoutFileURL(checkoutRoot: root.path, relativePath: "../outside.txt"))
+    XCTAssertNil(BotInspectorPanel.resolveSafeCheckoutFileURL(checkoutRoot: root.path, relativePath: "dir/./file.txt"))
+    XCTAssertNil(BotInspectorPanel.resolveSafeCheckoutFileURL(checkoutRoot: root.path, relativePath: "dir/file\0.txt"))
+  }
+
+  func testLoadUntrackedPreviewHandlesTextTruncationBinaryAndMissing() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("forge-preview-test-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+
+    let textURL = root.appendingPathComponent("new.swift")
+    try "let a = 1\nlet b = 2\nlet c = 3\n".write(to: textURL, atomically: true, encoding: .utf8)
+    XCTAssertEqual(
+      BotInspectorPanel.loadUntrackedPreview(checkoutRoot: root.path, relativePath: "new.swift", maxBytes: 1024, maxLines: 10),
+      .text(lines: ["let a = 1", "let b = 2", "let c = 3"], truncated: false, maxLines: 10)
+    )
+    XCTAssertEqual(
+      BotInspectorPanel.loadUntrackedPreview(checkoutRoot: root.path, relativePath: "new.swift", maxBytes: 1024, maxLines: 2),
+      .text(lines: ["let a = 1", "let b = 2"], truncated: true, maxLines: 2)
+    )
+    XCTAssertEqual(
+      BotInspectorPanel.loadUntrackedPreview(checkoutRoot: root.path, relativePath: "new.swift", maxBytes: 9, maxLines: 10),
+      .text(lines: ["let a = 1"], truncated: true, maxLines: 10)
+    )
+
+    let binURL = root.appendingPathComponent("image.bin")
+    try Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01]).write(to: binURL)
+    XCTAssertEqual(
+      BotInspectorPanel.loadUntrackedPreview(checkoutRoot: root.path, relativePath: "image.bin"),
+      .binary
+    )
+
+    let subDir = root.appendingPathComponent("folder", isDirectory: true)
+    try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+    XCTAssertEqual(
+      BotInspectorPanel.loadUntrackedPreview(checkoutRoot: root.path, relativePath: "folder"),
+      .unavailable
+    )
+    XCTAssertEqual(
+      BotInspectorPanel.loadUntrackedPreview(checkoutRoot: root.path, relativePath: "missing.txt"),
+      .unavailable
+    )
+    XCTAssertEqual(
+      BotInspectorPanel.loadUntrackedPreview(checkoutRoot: nil, relativePath: "new.swift"),
+      .unavailable
+    )
+  }
 }

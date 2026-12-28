@@ -2805,3 +2805,15 @@
 "settings.workflowMemories.copiedRunId" = "已复制";
 "settings.workflowMemories.openRun" = "打开";
 "settings.workflowMemories.openRunHelp" = "在工作区活动面板中打开此 BotRun";
+"botInspector.diffModeUnstaged" = "未暂存";
+"botInspector.diffModeStaged" = "已暂存";
+"botInspector.noStagedChanges" = "当前工作区没有已暂存改动";
+"botInspector.diffTruncatedBanner" = "合并 diff 超过 20 KB 已截断，展开任意文件可按需加载完整 diff。";
+"botInspector.loadingFileDiff" = "正在加载文件 diff…";
+"botInspector.fileDiffTruncatedNote" = "该文件 diff 超过 20 KB，内容已截断。";
+"botInspector.fileDiffLoadFailed" = "加载 diff 失败：%@";
+"botInspector.fileDiffEmpty" = "该文件暂无可显示的 diff 内容。";
+"botInspector.untrackedPreviewTruncated" = "预览已截断（仅显示前 %@ 行，上限 32 KB）。";
+"botInspector.untrackedPreviewBinary" = "二进制文件，无法提供文本预览。";
+"botInspector.untrackedPreviewUnavailable" = "无法预览（未找到检出目录或文件不可读）。";
+"botInspector.retry" = "重试";
