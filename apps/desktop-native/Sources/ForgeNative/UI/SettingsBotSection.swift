@@ -267,29 +267,9 @@ struct SettingsBotSection: View {
       RuntimeSpecialistHierarchySection()
 
       RuntimeWorkflowMemoriesSection(
+        store: model.runtimeBotControlStore,
         onOpenBotRun: { botId, runId in
-          if let botId, bots.contains(where: { $0.id == botId }) {
-            model.selectBot(botId)
-          }
-          let resolvedBotId = botId ?? model.activeBot.id
-          model.registerLaunchedBotRun(
-            RuntimeBotRunSummary(
-              runId: runId,
-              botId: resolvedBotId,
-              repoId: model.repoId,
-              status: "active",
-              activePhaseId: nil,
-              activeRequirementId: nil,
-              totalTurns: 0,
-              updatedAt: ISO8601DateFormatter().string(from: Date()),
-              summary: nil
-            )
-          )
-          Task { @MainActor in
-            await model.refreshStandaloneBotRuns()
-          }
-          ForgeWindowRouter.shared.navigate(to: .bot)
-          ForgeWindowRouter.shared.openActivityPanel(itemId: runId)
+          model.openLaunchedBotRun(botId: botId, runId: runId)
         }
       )
 

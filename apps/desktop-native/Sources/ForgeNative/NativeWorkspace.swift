@@ -182,6 +182,7 @@ final class NativeWorkspace: ObservableObject {
   let extensionsStore = ExtensionsWorkspaceStore()
   let extensionHost = ForgeExtensionHostCoordinator()
   let governanceStore = WorkflowGovernanceStore()
+  let runtimeBotControlStore = RuntimeBotControlStore()
   let knowledgeStore = KnowledgeWorkspaceStore()
   var knowledgeSearchRequestGeneration: Int {
     get { knowledgeStore.searchRequestGeneration }

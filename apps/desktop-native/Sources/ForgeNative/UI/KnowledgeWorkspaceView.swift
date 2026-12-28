@@ -16,6 +16,7 @@ private struct KnowledgeReloadKey: Equatable {
 struct KnowledgeWorkspaceView: View {
   let model: NativeWorkspace
   @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
+  @ObservedObject private var navigationStore: NavigationAndSearchStore
   @Binding var sidebarCollapsed: Bool
   let onUseInBot: (KnowledgeMemoryDetail) -> Void
   var onReviseInBot: ((String) -> Void)?
@@ -28,6 +29,7 @@ struct KnowledgeWorkspaceView: View {
   ) {
     self.model = model
     self._knowledgeStore = ObservedObject(wrappedValue: model.knowledgeStore)
+    self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
     self._sidebarCollapsed = sidebarCollapsed
     self.onUseInBot = onUseInBot
     self.onReviseInBot = onReviseInBot
@@ -41,6 +43,7 @@ struct KnowledgeWorkspaceView: View {
   @State private var knowledgeError: String?
   @State private var workspaceScopeRevision: UInt64 = 0
   @State private var addSheetShown = false
+  @State private var promotingDraft: WorkflowPromotionDraft?
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -462,6 +465,9 @@ struct KnowledgeWorkspaceView: View {
                   markedStaleId: $markedStaleId,
                   onUseInBot: onUseInBot,
                   onReviseInBot: onReviseInBot,
+                  onPromoteToWorkflow: { memory in
+                    promotingDraft = .fromKnowledgeMemory(memory)
+                  },
                   onMarkStale: { target in markMemoryStale(target) }
                 )
               }
@@ -505,6 +511,24 @@ struct KnowledgeWorkspaceView: View {
         onSaved: { addSheetShown = false; workspaceScopeRevision &+= 1 }
       )
     }
+    .sheet(item: $promotingDraft) { draft in
+      WorkflowPromotionSheet(
+        model: model,
+        draft: draft,
+        onPromoteInBot: { prompt in
+          promotingDraft = nil
+          if let onReviseInBot {
+            onReviseInBot(prompt)
+          } else {
+            ForgeWindowRouter.shared.summonBot(
+              ForgeBotSummonRequest(prompt: prompt, contextTitle: L10n.t("nav.workflows"))
+            )
+          }
+        }
+      )
+    }
+    .onAppear { applyPendingKnowledgeDeepLink() }
+    .onChange(of: navigationStore.pendingKnowledgeMemoryId) { _ in applyPendingKnowledgeDeepLink() }
   }
 
   private var emptyStateView: some View {
@@ -547,6 +571,15 @@ struct KnowledgeWorkspaceView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(32)
+  }
+
+  private func applyPendingKnowledgeDeepLink() {
+    guard let pendingId = navigationStore.pendingKnowledgeMemoryId, !pendingId.isEmpty else {
+      return
+    }
+    selectedTag = nil
+    selectedMemoryId = pendingId
+    navigationStore.pendingKnowledgeMemoryId = nil
   }
 
   private func refreshKnowledge() {

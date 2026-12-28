@@ -6,6 +6,7 @@ import SwiftUI
 struct WorkflowsWorkspaceView: View {
   let model: NativeWorkspace
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
+  @ObservedObject private var botControlStore: RuntimeBotControlStore
   @ObservedObject private var navigationStore: NavigationAndSearchStore
   @ObservedObject private var automationStore: AutomationWorkspaceStore
   @ObservedObject private var globalActivityStore: GlobalActivityStore
@@ -25,6 +26,7 @@ struct WorkflowsWorkspaceView: View {
     self._tab = tab
     self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
+    self._botControlStore = ObservedObject(wrappedValue: model.runtimeBotControlStore)
     self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
     self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
     self._sidebarCollapsed = sidebarCollapsed
@@ -36,6 +38,7 @@ struct WorkflowsWorkspaceView: View {
   @State private var togglingWorkflowId: String?
   @State private var configuringWorkflow: WorkflowCatalogItem?
   @State private var runningWorkflow: WorkflowCatalogItem?
+  @State private var promotingDraft: WorkflowPromotionDraft?
   @State private var pendingUninstallWorkflow: WorkflowCatalogItem?
   @State private var showInstallSheet = false
   @State private var showAddPopover = false
@@ -128,6 +131,20 @@ struct WorkflowsWorkspaceView: View {
                 workflowAddRow(icon: .sparkles, title: L10n.t("workflow.workspace.askBotToCreate")) {
                   showAddPopover = false
                   onContinueInBot(L10n.t("workflow.workspace.createWorkflowPrompt"))
+                }
+                workflowAddRow(
+                  icon: .clock,
+                  title: L10n.t("workflow.workspace.createFromMemory")
+                ) {
+                  showAddPopover = false
+                  let topMemory =
+                    botControlStore.recalledWorkflowMemories.first
+                    ?? botControlStore.workflowMemories.first
+                  if let topMemory {
+                    promotingDraft = .fromWorkflowMemory(topMemory)
+                  } else {
+                    onContinueInBot(L10n.t("workflow.workspace.createFromMemoryPrompt"))
+                  }
                 }
                 workflowAddRow(icon: .plus, title: L10n.t("workflow.workspace.installPackageEllipsis")) {
                   showAddPopover = false
@@ -230,8 +247,26 @@ struct WorkflowsWorkspaceView: View {
                 }
               },
               onRequestUninstallWorkflow: { pendingUninstallWorkflow = $0 },
+              onOpenOriginMemory: { memoryId in
+                ForgeWindowRouter.shared.openKnowledgeMemory(memoryId)
+              },
+              onOpenOriginRun: { runId in
+                model.openLaunchedBotRun(botId: nil, runId: runId)
+              },
               onContinueInBot: onContinueInBot
             )
+            if viewMode == .list {
+              RuntimeWorkflowMemoriesSection(
+                store: botControlStore,
+                defaultExpanded: true,
+                onOpenBotRun: { botId, runId in
+                  model.openLaunchedBotRun(botId: botId, runId: runId)
+                },
+                onPromoteToCatalog: { item in
+                  promotingDraft = .fromWorkflowMemory(item)
+                }
+              )
+            }
           }
         }
         .frame(maxWidth: viewMode == .canvas && tab == .workflows ? .infinity : 960, alignment: .leading)
@@ -268,6 +303,33 @@ struct WorkflowsWorkspaceView: View {
         onContinueInBot: { prompt in
           runningWorkflow = nil
           onContinueInBot(prompt)
+        },
+        onOpenRun: { runId in
+          runningWorkflow = nil
+          model.openLaunchedBotRun(botId: nil, runId: runId)
+        },
+        onSaveOutcomeToMemory: { summary, runId, inputsSummary in
+          await model.recordWorkflowOutcomeToMemory(
+            workflow: wf,
+            runId: runId,
+            summary: summary,
+            inputsSummary: inputsSummary
+          )
+        }
+      )
+    }
+    .sheet(item: $promotingDraft) { draft in
+      WorkflowPromotionSheet(
+        model: model,
+        draft: draft,
+        onPromoteInBot: { prompt in
+          promotingDraft = nil
+          onContinueInBot(prompt)
+        },
+        onOpenExistingCanvas: { wfId in
+          promotingDraft = nil
+          canvasWorkflowId = wfId
+          viewMode = .canvas
         }
       )
     }
@@ -310,7 +372,8 @@ struct WorkflowsWorkspaceView: View {
       if model.page == .schedule { model.page = .agent }
       async let governance: Void = model.loadWorkflowGovernance()
       async let globalActivity: Void = model.loadGlobalActivityIfNeeded()
-      _ = await (governance, globalActivity)
+      async let workflowMemories: Void = botControlStore.refreshWorkflowMemoriesAsync()
+      _ = await (governance, globalActivity, workflowMemories)
       guard !Task.isCancelled, tab == .workflows else { return }
       await model.refreshSchedulesForBot()
       applyPendingCanvasDeepLink()

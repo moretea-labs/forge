@@ -35,6 +35,7 @@ enum ForgeWindowRoute: Equatable, Sendable {
   case openCredentialVault
   case openAutomationTab(AutomationTab)
   case openWorkflowCanvas(String?)
+  case openKnowledgeMemory(String)
   case summonBot(ForgeBotSummonRequest)
 }
 
@@ -92,6 +93,10 @@ final class ForgeWindowRouter: ObservableObject {
 
   func openWorkflowCanvas(workflowId: String? = nil) {
     send(.openWorkflowCanvas(workflowId))
+  }
+
+  func openKnowledgeMemory(_ memoryId: String) {
+    send(.openKnowledgeMemory(memoryId))
   }
 
   func openBrowserPane(_ request: ForgeBrowserPaneRequest = ForgeBrowserPaneRequest()) {

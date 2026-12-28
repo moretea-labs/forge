@@ -339,6 +339,11 @@ struct ForgeShellView: View {
         navigationStore.pendingCanvasWorkflowId = wfId
       }
       selectDestination(.workflows, nav: navigationBindings)
+    case .openKnowledgeMemory(let memoryId):
+      if !memoryId.isEmpty {
+        navigationStore.pendingKnowledgeMemoryId = memoryId
+      }
+      selectDestination(.knowledge, nav: navigationBindings)
     case .toggleSidebar:
       toggleSidebarMode()
     case .toggleClientMode:

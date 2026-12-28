@@ -119,6 +119,12 @@ extension WorkflowGovernanceStore {
       let permissions = (descriptor["permissions"] as? [String]) ?? []
       let config = parseConfigState(entry["config"])
       let graph = NativeWorkspace.parseGraphSpec(entry["graph"])
+      let origin = WorkflowPromotionDraft.parseOriginLineage(
+        entry: entry,
+        descriptor: descriptor,
+        packageMeta: packageMeta,
+        tags: tags
+      )
       return WorkflowCatalogItem(
         workflowId: workflowId, version: version, engine: engine, title: title,
         description: description, scopeKind: scopeKind, scopeProjectId: scopeProjectId,
@@ -129,7 +135,8 @@ extension WorkflowGovernanceStore {
         missingCapabilityBindings: missingCapabilityBindings,
         missingChildWorkflows: missingChildWorkflows, revision: revision,
         inputContract: inputContract, configSchema: configSchema, configUiJSON: configUiJSON,
-        bindingsContract: bindingsContract, permissions: permissions, config: config, graph: graph
+        bindingsContract: bindingsContract, permissions: permissions, config: config, graph: graph,
+        originMemoryId: origin.memoryId, originRunId: origin.runId
       )
     }
   }
@@ -374,7 +381,7 @@ extension WorkflowGovernanceStore {
   func executeWorkflow(
     _ workflow: WorkflowCatalogItem,
     inputs: [String: Any]
-  ) async -> (ok: Bool, summary: String) {
+  ) async -> WorkflowExecutionOutcome {
     var args: [String: Any] = ["workflowId": workflow.workflowId]
     if workflow.scopeKind == "project", let pid = workflow.scopeProjectId, !pid.isEmpty {
       args["projectId"] = pid
@@ -382,18 +389,11 @@ extension WorkflowGovernanceStore {
     if !inputs.isEmpty { args["inputs"] = inputs }
     do {
       let dict = try await ForgeBridge.request("execute_workflow", args)
-      let run = dict["run"] as? [String: Any]
-      let status = (run?["status"] as? String) ?? (dict["status"] as? String) ?? "completed"
-      let runId = (run?["runId"] as? String) ?? (dict["runId"] as? String) ?? ""
-      let detail =
-        runId.isEmpty
-        ? L10n.t("requirementDetail.statusValue", "\(status)")
-        : L10n.t("workflow.governance.runStatusSummary", "\(runId)", "\(status)")
-      return (true, detail)
+      return WorkflowExecutionOutcome.parse(from: dict)
     } catch {
-      return (
-        false,
-        Self.localizedOperationError(error, templateKey: "workflow.governance.executionFailed")
+      return WorkflowExecutionOutcome(
+        ok: false,
+        summary: Self.localizedOperationError(error, templateKey: "workflow.governance.executionFailed")
       )
     }
   }

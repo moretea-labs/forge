@@ -3,11 +3,24 @@ import SwiftUI
 /// Collapsible section displaying `bot.control(list_workflow_memories)` and `recalledWorkflowMemories`
 /// with one-click Replay / Refine action cards (never re-attaching a closed `requirement_id`).
 struct RuntimeWorkflowMemoriesSection: View {
+  @ObservedObject var store: RuntimeBotControlStore
   var onOpenBotRun: ((_ botId: String?, _ runId: String) -> Void)? = nil
-  @StateObject private var store = RuntimeBotControlStore()
-  @State private var isExpanded = false
+  var onPromoteToCatalog: ((RuntimeBotWorkflowMemoryItem) -> Void)? = nil
+  @State private var isExpanded: Bool
   @State private var copiedRunId: String?
   @Environment(\.forgeTheme) private var theme
+
+  init(
+    store: RuntimeBotControlStore,
+    defaultExpanded: Bool = false,
+    onOpenBotRun: ((_ botId: String?, _ runId: String) -> Void)? = nil,
+    onPromoteToCatalog: ((RuntimeBotWorkflowMemoryItem) -> Void)? = nil
+  ) {
+    self.store = store
+    self._isExpanded = State(initialValue: defaultExpanded)
+    self.onOpenBotRun = onOpenBotRun
+    self.onPromoteToCatalog = onPromoteToCatalog
+  }
 
   private var otherWorkflowMemories: [RuntimeBotWorkflowMemoryItem] {
     let recalledIds = Set(store.recalledWorkflowMemories.map(\.id))
@@ -303,6 +316,22 @@ struct RuntimeWorkflowMemoriesSection: View {
           .disabled(store.isMutating)
           .help(L10n.t("settings.workflowMemories.refineHelp"))
           .accessibilityIdentifier("settings.bot.workflowMemories.refine.\(memory.memoryId)")
+
+          if let onPromoteToCatalog {
+            Button {
+              onPromoteToCatalog(item)
+            } label: {
+              HStack(spacing: 4) {
+                ForgeIcon(.sparkles, size: 10)
+                Text(L10n.t("settings.workflowMemories.promote"))
+                  .font(.system(size: 11.5, weight: .medium))
+              }
+            }
+            .buttonStyle(.forgeGhost)
+            .disabled(store.isMutating)
+            .help(L10n.t("settings.workflowMemories.promoteHelp"))
+            .accessibilityIdentifier("settings.bot.workflowMemories.promote.\(memory.memoryId)")
+          }
         }
       }
     }

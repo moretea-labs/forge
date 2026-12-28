@@ -1,18 +1,28 @@
+import AppKit
 import SwiftUI
 
 /// Native structured workflow execution sheet generated from `workflow.inputContract`.
-/// Supports direct runtime invocation (`execute_workflow`) with inline receipt display,
-/// plus optional handoff to Bot for assisted parameter resolution.
+/// Supports direct runtime invocation (`execute_workflow`) with structured `runId` receipt,
+/// live run jump-to navigation, per-workflow input presets, and optional outcome-to-memory capture.
 struct WorkflowRunSheet: View {
   let workflow: WorkflowCatalogItem
-  let onExecute: ([String: Any]) async -> (ok: Bool, summary: String)
+  let onExecute: ([String: Any]) async -> WorkflowExecutionOutcome
   let onContinueInBot: (String) -> Void
+  var onOpenRun: ((_ runId: String) -> Void)? = nil
+  var onSaveOutcomeToMemory: ((_ summary: String, _ runId: String?, _ inputsSummary: String?) async -> Bool)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
   @State private var draftValues: [String: WorkflowConfigValue] = [:]
+  @State private var savedPresets: [WorkflowInputPreset] = []
+  @State private var isSavingPreset = false
+  @State private var newPresetName = ""
   @State private var running = false
-  @State private var resultBanner: (ok: Bool, text: String)?
+  @State private var resultBanner: WorkflowExecutionOutcome?
+  @State private var copiedRunId: String?
+  @State private var savingOutcomeToMemory = false
+  @State private var savedOutcomeToMemory = false
+  @State private var lastExecutedInputsSummary: String?
 
   private var missingRequiredFields: [String] {
     workflow.inputContract.compactMap { field in
@@ -36,6 +46,9 @@ struct WorkflowRunSheet: View {
         ForgeMetaBadge(text: "v\(workflow.version)", tone: .neutral)
         ForgeMetaBadge(text: workflow.scopeLabel, tone: .neutral)
         Spacer()
+        if !workflow.inputContract.isEmpty {
+          presetMenuButton
+        }
         Button {
           dismiss()
         } label: {
@@ -58,6 +71,40 @@ struct WorkflowRunSheet: View {
 
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
+      if isSavingPreset {
+        HStack(spacing: 8) {
+          TextField(L10n.t("workflow.runSheet.presetNamePlaceholder"), text: $newPresetName)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12))
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+              theme.surfaces.input.color,
+              in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+            )
+          Button(L10n.t("knowledgeWorkspace.save")) {
+            savedPresets = WorkflowInputPresetStore.savePreset(
+              workflowId: workflow.workflowId,
+              name: newPresetName,
+              values: draftValues
+            )
+            newPresetName = ""
+            isSavingPreset = false
+          }
+          .buttonStyle(.forgePrimary(size: .sm))
+          .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          Button(L10n.t("browser.tab.cancel")) {
+            newPresetName = ""
+            isSavingPreset = false
+          }
+          .buttonStyle(.forgeGhost)
+        }
+      }
+
       if workflow.inputContract.isEmpty {
         ForgeInlineEmptyNotice(L10n.t("workflow.runSheet.noInputsNeeded"))
       } else {
@@ -73,20 +120,130 @@ struct WorkflowRunSheet: View {
       }
 
       if let banner = resultBanner {
-        HStack(spacing: 8) {
-          ForgeIcon(banner.ok ? .checkCircle : .alertTriangle, size: 13)
-            .foregroundStyle(
-              banner.ok ? theme.semantic.delivered.color : theme.semantic.decision.color)
-          Text(
-            banner.ok
-              ? banner.text
-              : ForgeBridgeErrorLocalizer.presentableNotice(banner.text).message
-          )
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 8) {
+            ForgeIcon(banner.ok ? .checkCircle : .alertTriangle, size: 13)
+              .foregroundStyle(
+                banner.ok ? theme.semantic.delivered.color : theme.semantic.decision.color)
+            Text(
+              banner.ok
+                ? banner.summary
+                : ForgeBridgeErrorLocalizer.presentableNotice(banner.summary).message
+            )
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.primary.color)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-          Spacer()
+            Spacer(minLength: 4)
+          }
+
+          if banner.runId != nil || (banner.ok && onSaveOutcomeToMemory != nil) {
+            HStack(spacing: 6) {
+              if let runId = banner.runId, !runId.isEmpty {
+                Text(runId)
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                  .lineLimit(1)
+                  .truncationMode(.middle)
+                  .textSelection(.enabled)
+
+                Button {
+                  NSPasteboard.general.clearContents()
+                  NSPasteboard.general.setString(runId, forType: .string)
+                  copiedRunId = runId
+                  Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    if copiedRunId == runId { copiedRunId = nil }
+                  }
+                } label: {
+                  ForgeIcon(copiedRunId == runId ? .check : .copy, size: 10)
+                    .foregroundStyle(
+                      copiedRunId == runId
+                        ? theme.semantic.delivered.color
+                        : theme.ink.tertiary.color
+                    )
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(
+                  L10n.t(
+                    copiedRunId == runId
+                      ? "settings.workflowMemories.copiedRunId"
+                      : "settings.workflowMemories.copyRunIdHelp"
+                  )
+                )
+                .accessibilityIdentifier("workflow.runSheet.copyRunId")
+
+                Button {
+                  if let onOpenRun {
+                    onOpenRun(runId)
+                  } else {
+                    dismiss()
+                    ForgeWindowRouter.shared.navigate(to: .bot)
+                    ForgeWindowRouter.shared.openActivityPanel(itemId: runId)
+                  }
+                } label: {
+                  HStack(spacing: 3) {
+                    ForgeIcon(systemName: "arrow.up.right.square", size: 10)
+                    Text(L10n.t("settings.workflowMemories.openRun"))
+                      .font(.system(size: 11, weight: .medium))
+                  }
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .padding(.horizontal, 6)
+                  .frame(height: 20)
+                  .forgeHoverFill(cornerRadius: 5)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("settings.workflowMemories.openRunHelp"))
+                .accessibilityIdentifier("workflow.runSheet.openLiveRun")
+              }
+
+              Spacer(minLength: 4)
+
+              if banner.ok, let onSaveOutcomeToMemory {
+                Button {
+                  savingOutcomeToMemory = true
+                  Task {
+                    let ok = await onSaveOutcomeToMemory(
+                      banner.summary,
+                      banner.runId,
+                      lastExecutedInputsSummary
+                    )
+                    savingOutcomeToMemory = false
+                    if ok { savedOutcomeToMemory = true }
+                  }
+                } label: {
+                  HStack(spacing: 4) {
+                    if savingOutcomeToMemory {
+                      ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 10, height: 10)
+                    } else {
+                      ForgeIcon(savedOutcomeToMemory ? .check : .bookOpen, size: 10)
+                        .foregroundStyle(
+                          savedOutcomeToMemory
+                            ? theme.semantic.delivered.color
+                            : theme.ink.secondary.color
+                        )
+                    }
+                    Text(
+                      L10n.t(
+                        savedOutcomeToMemory
+                          ? "workflow.runSheet.savedToMemory"
+                          : "workflow.runSheet.saveToMemory"
+                      )
+                    )
+                    .font(.system(size: 11, weight: .medium))
+                  }
+                }
+                .buttonStyle(.forgeGhost)
+                .disabled(savingOutcomeToMemory || savedOutcomeToMemory)
+                .help(L10n.t("workflow.runSheet.saveToMemoryHelp"))
+                .accessibilityIdentifier("workflow.runSheet.saveToMemory")
+              }
+            }
+          }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -122,6 +279,46 @@ struct WorkflowRunSheet: View {
     .padding(18)
     .frame(width: 520)
     .background(theme.surfaces.warmCanvas.color)
+    .onAppear {
+      savedPresets = WorkflowInputPresetStore.loadPresets(workflowId: workflow.workflowId)
+      if draftValues.isEmpty && !workflow.inputContract.isEmpty {
+        let lastUsed = WorkflowInputPresetStore.loadLastUsed(workflowId: workflow.workflowId)
+        if !lastUsed.isEmpty {
+          draftValues = lastUsed
+        }
+      }
+    }
+  }
+
+  private var presetMenuButton: some View {
+    ForgeFlatMenuTrigger(
+      systemName: "slider.horizontal.3",
+      helpText: L10n.t("workflow.runSheet.presetsHelp"),
+      title: L10n.t("workflow.runSheet.presets")
+    ) {
+      Button(L10n.t("workflow.runSheet.saveCurrentPreset")) {
+        isSavingPreset = true
+      }
+      if !savedPresets.isEmpty {
+        Divider()
+        ForEach(savedPresets) { preset in
+          Button(preset.name) {
+            draftValues = preset.values.mapValues(\.toConfigValue)
+          }
+        }
+        Divider()
+        Menu(L10n.t("workflow.runSheet.deletePreset")) {
+          ForEach(savedPresets) { preset in
+            Button(preset.name, role: .destructive) {
+              savedPresets = WorkflowInputPresetStore.deletePreset(
+                workflowId: workflow.workflowId,
+                presetId: preset.id
+              )
+            }
+          }
+        }
+      }
+    }
   }
 
   @ViewBuilder
@@ -179,13 +376,17 @@ struct WorkflowRunSheet: View {
   private func triggerExecute() async {
     running = true
     resultBanner = nil
+    savedOutcomeToMemory = false
     defer { running = false }
 
     var inputs: [String: Any] = [:]
+    var summaryParts: [String] = []
     for field in workflow.inputContract {
       let resolvedVal = draftValues[field.key] ?? field.defaultValue
       if field.type == "boolean" {
-        inputs[field.key] = resolvedVal?.boolValue ?? false
+        let b = resolvedVal?.boolValue ?? false
+        inputs[field.key] = b
+        summaryParts.append("\(field.key)=\(b)")
         continue
       }
       guard let val = resolvedVal else { continue }
@@ -193,14 +394,23 @@ struct WorkflowRunSheet: View {
       if rawStr.isEmpty && !field.required { continue }
       if let converted = val.toAny(forType: field.type) {
         inputs[field.key] = converted
+        summaryParts.append("\(field.key)=\(rawStr)")
       } else {
-        resultBanner = (false, L10n.t("workflow.runSheet.invalidFieldFormat", "\(field.title)", "\(field.type)"))
+        resultBanner = WorkflowExecutionOutcome(
+          ok: false,
+          summary: L10n.t("workflow.runSheet.invalidFieldFormat", "\(field.title)", "\(field.type)")
+        )
         return
       }
     }
 
+    if !draftValues.isEmpty {
+      WorkflowInputPresetStore.saveLastUsed(workflowId: workflow.workflowId, values: draftValues)
+    }
+    lastExecutedInputsSummary = summaryParts.isEmpty ? nil : summaryParts.joined(separator: ", ")
+
     let outcome = await onExecute(inputs)
-    resultBanner = (outcome.ok, outcome.summary)
+    resultBanner = outcome
   }
 
   private func buildBotHandoffPrompt() -> String {

@@ -293,6 +293,7 @@ final class NavigationAndSearchStore: ObservableObject {
   @Published var projectDetailReturnContext: NativeProjectDetailReturnContext?
   @Published var botReturnAnchor: BotReturnAnchor?
   @Published var pendingCanvasWorkflowId: String?
+  @Published var pendingKnowledgeMemoryId: String?
   @Published var conversationScrollRequest: ConversationScrollRequest?
   @Published var search = ""
   @Published var showSearch = false

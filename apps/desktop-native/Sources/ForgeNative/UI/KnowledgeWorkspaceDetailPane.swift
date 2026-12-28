@@ -16,6 +16,7 @@ struct KnowledgeWorkspaceDetailPane: View {
   @Binding var markedStaleId: String?
   let onUseInBot: (KnowledgeMemoryDetail) -> Void
   let onReviseInBot: ((String) -> Void)?
+  var onPromoteToWorkflow: ((KnowledgeMemoryDetail) -> Void)? = nil
   let onMarkStale: (KnowledgeItemDetail) -> Void
 
   @State private var showAllConcepts = false
@@ -183,6 +184,20 @@ struct KnowledgeWorkspaceDetailPane: View {
               )
             }
             .buttonStyle(.forgeSecondary)
+          }
+
+          if let onPromoteToWorkflow {
+            Button {
+              onPromoteToWorkflow(detail.memory)
+            } label: {
+              HStack(spacing: 4) {
+                ForgeIcon(.sparkles, size: 11)
+                Text(L10n.t("knowledgeWorkspace.promoteToWorkflow"))
+              }
+            }
+            .buttonStyle(.forgeSecondary)
+            .help(L10n.t("knowledgeWorkspace.promoteToWorkflowHelp"))
+            .accessibilityIdentifier("knowledge.detail.promoteToWorkflow")
           }
 
           Button(

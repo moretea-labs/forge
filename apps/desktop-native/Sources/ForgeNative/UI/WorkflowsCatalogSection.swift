@@ -25,6 +25,8 @@ struct WorkflowsCatalogSection: View {
   let onRunWorkflow: (WorkflowCatalogItem) -> Void
   let onToggleWorkflowLifecycle: (WorkflowCatalogItem) -> Void
   let onRequestUninstallWorkflow: (WorkflowCatalogItem) -> Void
+  var onOpenOriginMemory: ((String) -> Void)? = nil
+  var onOpenOriginRun: ((String) -> Void)? = nil
   let onContinueInBot: (String) -> Void
 
   @Environment(\.forgeTheme) private var theme
@@ -377,6 +379,18 @@ struct WorkflowsCatalogSection: View {
         ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: L10n.t("common.moreActions")) {
           Button(L10n.t("workflow.catalog.configureEllipsis")) {
             onConfigureWorkflow(wf)
+          }
+          if let originMemoryId = wf.originMemoryId, !originMemoryId.isEmpty,
+            let onOpenOriginMemory
+          {
+            Button(L10n.t("workflow.catalog.viewSourceMemory")) {
+              onOpenOriginMemory(originMemoryId)
+            }
+          }
+          if let originRunId = wf.originRunId, !originRunId.isEmpty, let onOpenOriginRun {
+            Button(L10n.t("workflow.catalog.viewSourceRun")) {
+              onOpenOriginRun(originRunId)
+            }
           }
           Button(wf.isActive ? L10n.t("botInlineCard.disable") : L10n.t("activitySchedules.enable")) {
             onToggleWorkflowLifecycle(wf)

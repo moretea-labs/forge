@@ -139,6 +139,70 @@ struct WorkflowCatalogItem: Identifiable, Equatable {
   let permissions: [String]
   let config: WorkflowConfigState?
   let graph: WorkflowGraphSpec?
+  let originMemoryId: String?
+  let originRunId: String?
+
+  init(
+    workflowId: String,
+    version: String,
+    engine: String,
+    title: String?,
+    description: String?,
+    scopeKind: String,
+    scopeProjectId: String?,
+    status: String,
+    packageStatus: String?,
+    tags: [String],
+    publisherKind: String?,
+    riskLevel: String?,
+    requiresApproval: Bool,
+    capabilityDependencies: [String],
+    childWorkflowDependencies: [String],
+    missingCapabilityBindings: [String],
+    missingChildWorkflows: [String],
+    revision: Int?,
+    inputContract: [WorkflowConfigFieldSpec],
+    configSchema: [WorkflowConfigFieldSpec],
+    configUiJSON: String?,
+    bindingsContract: [WorkflowBindingSpec],
+    permissions: [String],
+    config: WorkflowConfigState?,
+    graph: WorkflowGraphSpec?,
+    originMemoryId: String? = nil,
+    originRunId: String? = nil
+  ) {
+    self.workflowId = workflowId
+    self.version = version
+    self.engine = engine
+    self.title = title
+    self.description = description
+    self.scopeKind = scopeKind
+    self.scopeProjectId = scopeProjectId
+    self.status = status
+    self.packageStatus = packageStatus
+    self.tags = tags
+    self.publisherKind = publisherKind
+    self.riskLevel = riskLevel
+    self.requiresApproval = requiresApproval
+    self.capabilityDependencies = capabilityDependencies
+    self.childWorkflowDependencies = childWorkflowDependencies
+    self.missingCapabilityBindings = missingCapabilityBindings
+    self.missingChildWorkflows = missingChildWorkflows
+    self.revision = revision
+    self.inputContract = inputContract
+    self.configSchema = configSchema
+    self.configUiJSON = configUiJSON
+    self.bindingsContract = bindingsContract
+    self.permissions = permissions
+    self.config = config
+    self.graph = graph
+    self.originMemoryId = originMemoryId
+    self.originRunId = originRunId
+  }
+
+  var hasOriginLineage: Bool {
+    (originMemoryId?.isEmpty == false) || (originRunId?.isEmpty == false)
+  }
 
   var id: String { workflowId }
 

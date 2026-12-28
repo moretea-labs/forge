@@ -1,0 +1,251 @@
+import XCTest
+@testable import ForgeNative
+
+final class WorkflowMemoryReuseClosureTests: XCTestCase {
+  private var suiteName: String!
+  private var defaults: UserDefaults!
+
+  override func setUp() {
+    super.setUp()
+    suiteName = "forge.test.workflowPresets.\(UUID().uuidString)"
+    defaults = UserDefaults(suiteName: suiteName)!
+  }
+
+  override func tearDown() {
+    defaults.removePersistentDomain(forName: suiteName)
+    defaults = nil
+    suiteName = nil
+    super.tearDown()
+  }
+
+  func testExecutionOutcomeParsesNestedRunIdAndStatus() {
+    let raw: [String: Any] = [
+      "run": [
+        "runId": "run-wf-20261228-abc",
+        "status": "running",
+      ]
+    ]
+    let outcome = WorkflowExecutionOutcome.parse(from: raw)
+    XCTAssertTrue(outcome.ok)
+    XCTAssertEqual(outcome.runId, "run-wf-20261228-abc")
+    XCTAssertEqual(outcome.status, "running")
+    XCTAssertTrue(outcome.summary.contains("run-wf-20261228-abc"))
+  }
+
+  func testExecutionOutcomeHandlesMissingOrBlankRunId() {
+    let raw: [String: Any] = ["status": "completed", "runId": "   "]
+    let outcome = WorkflowExecutionOutcome.parse(from: raw)
+    XCTAssertTrue(outcome.ok)
+    XCTAssertNil(outcome.runId)
+    XCTAssertEqual(outcome.status, "completed")
+  }
+
+  func testInputPresetStorePersistsLastUsedAndNamedPresetsPerWorkflow() {
+    let wfA = "release.verify"
+    let wfB = "daily.digest"
+
+    let valuesA: [String: WorkflowConfigValue] = [
+      "branch": .string("main"),
+      "dryRun": .bool(true),
+      "retries": .number(3),
+      "extra": .json("{\"strict\":true}"),
+    ]
+
+    XCTAssertTrue(
+      WorkflowInputPresetStore.saveLastUsed(workflowId: wfA, values: valuesA, defaults: defaults)
+    )
+    XCTAssertEqual(
+      WorkflowInputPresetStore.loadLastUsed(workflowId: wfA, defaults: defaults),
+      valuesA
+    )
+    XCTAssertTrue(
+      WorkflowInputPresetStore.loadLastUsed(workflowId: wfB, defaults: defaults).isEmpty
+    )
+
+    let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+    let t2 = Date(timeIntervalSince1970: 1_700_000_100)
+    _ = WorkflowInputPresetStore.savePreset(
+      workflowId: wfA, name: "Production", values: valuesA, defaults: defaults, now: t1
+    )
+    let presets = WorkflowInputPresetStore.savePreset(
+      workflowId: wfA, name: "Staging", values: ["branch": .string("staging")], defaults: defaults,
+      now: t2
+    )
+    XCTAssertEqual(presets.map(\.name), ["Staging", "Production"])
+
+    // Updating an existing preset by case-insensitive name replaces in place
+    let updated = WorkflowInputPresetStore.savePreset(
+      workflowId: wfA,
+      name: "production",
+      values: ["branch": .string("release/1.0")],
+      defaults: defaults,
+      now: t2.addingTimeInterval(50)
+    )
+    XCTAssertEqual(updated.count, 2)
+    XCTAssertEqual(updated.first?.name, "production")
+    XCTAssertEqual(updated.first?.values["branch"], .string("release/1.0"))
+
+    // Deleting one preset leaves the other intact
+    let afterDelete = WorkflowInputPresetStore.deletePreset(
+      workflowId: wfA, presetId: updated[0].id, defaults: defaults
+    )
+    XCTAssertEqual(afterDelete.map(\.name), ["Staging"])
+  }
+
+  func testInputPresetStoreHandlesCorruptDataGracefully() {
+    let wf = "corrupt.workflow"
+    defaults.set(
+      Data("not-json".utf8),
+      forKey: WorkflowInputPresetStore.storageKey(
+        prefix: "forge.workflow.inputs.lastUsed.v1.", workflowId: wf)
+    )
+    defaults.set(
+      Data("not-json".utf8),
+      forKey: WorkflowInputPresetStore.storageKey(
+        prefix: "forge.workflow.inputs.presets.v1.", workflowId: wf)
+    )
+    XCTAssertTrue(WorkflowInputPresetStore.loadLastUsed(workflowId: wf, defaults: defaults).isEmpty)
+    XCTAssertTrue(WorkflowInputPresetStore.loadPresets(workflowId: wf, defaults: defaults).isEmpty)
+  }
+
+  func testPromotionDraftFromKnowledgeMemoryPreservesOriginAndBuildsPrompt() {
+    let memory = KnowledgeMemoryDetail(
+      id: "mem-release-check-001",
+      revision: 1,
+      canonicalText: "# Release Pre-Flight Check\nRun swift test and verify install-preview.sh before tagging.",
+      concepts: ["release-check", "swift-test", "verification"],
+      facets: ["learning"],
+      confidence: 0.95,
+      scope: KnowledgeScopeDetail(kind: "project", id: "forge"),
+      provenance: nil
+    )
+    var draft = WorkflowPromotionDraft.fromKnowledgeMemory(memory)
+    XCTAssertEqual(draft.sourceKind, .knowledgeMemory)
+    XCTAssertEqual(draft.originMemoryId, "mem-release-check-001")
+    XCTAssertNil(draft.originRunId)
+    XCTAssertEqual(draft.workflowId, "memory.release-check")
+    XCTAssertEqual(draft.title, "Release Pre-Flight Check")
+
+    draft.scheduleCadence = "daily 09:00"
+    let prompt = draft.buildBotPromotionPrompt()
+    XCTAssertTrue(prompt.contains("origin-memory:mem-release-check-001"))
+    XCTAssertTrue(prompt.contains("daily 09:00"))
+    XCTAssertTrue(prompt.contains("memory.release-check"))
+  }
+
+  func testPromotionDraftFromWorkflowMemoryPreservesRunAndMemoryLineage() {
+    let record = RuntimeBotWorkflowMemoryRecord(
+      memoryId: "wfmem-build-42",
+      botId: "product-builder",
+      repoId: "repo_forge",
+      workflowId: "forge.desktop.verify",
+      stage: "build",
+      focusScopes: ["apps/desktop-native"],
+      triggerKeywords: ["verify", "preview"],
+      checkpointSummaries: ["Built and verified preview app"],
+      lastRunId: "botrun-product-builder-999",
+      lastRequirementId: "REQ-CLOSED-1",
+      lastSummary: "Verified desktop-native build and preview install",
+      allowedPaths: ["apps/desktop-native/Sources/ForgeNative/"],
+      successCount: 4,
+      firstSucceededAt: "2026-12-20T00:00:00Z",
+      lastSucceededAt: "2026-12-28T00:00:00Z"
+    )
+    let action = RuntimeBotWorkflowReplayAction(
+      capabilityId: "bot.control",
+      action: "session_open",
+      mode: .replay,
+      label: "Replay",
+      botId: "product-builder",
+      repoId: "repo_forge",
+      allowedPaths: ["apps/desktop-native/Sources/ForgeNative/"],
+      newRun: true
+    )
+    let item = RuntimeBotWorkflowMemoryItem(
+      memory: record,
+      score: 0.92,
+      matchReasons: ["stage"],
+      replayAction: action,
+      refineAction: action
+    )
+    let draft = WorkflowPromotionDraft.fromWorkflowMemory(item)
+    XCTAssertEqual(draft.sourceKind, .workflowMemory)
+    XCTAssertEqual(draft.workflowId, "forge.desktop.verify")
+    XCTAssertEqual(draft.originMemoryId, "wfmem-build-42")
+    XCTAssertEqual(draft.originRunId, "botrun-product-builder-999")
+    XCTAssertEqual(draft.originBotId, "product-builder")
+    let prompt = draft.buildBotPromotionPrompt()
+    XCTAssertTrue(prompt.contains("origin-memory:wfmem-build-42"))
+    XCTAssertTrue(prompt.contains("origin-run:botrun-product-builder-999"))
+  }
+
+  func testWorkflowCatalogItemsParsesOriginLineageFromMetadataAndTags() {
+    let raw: [String: Any] = [
+      "workflows": [
+        [
+          "status": "active",
+          "descriptor": [
+            "workflowId": "memory.release-check",
+            "version": "1.0.0",
+            "title": "Release Check",
+            "origin": [
+              "memoryId": "mem-100",
+              "runId": "run-200",
+            ],
+          ],
+        ],
+        [
+          "status": "active",
+          "descriptor": [
+            "workflowId": "memory.tag-lineage",
+            "version": "1.0.0",
+          ],
+          "package": [
+            "tags": ["automation", "origin-memory:mem-tag-1", "origin-run:run-tag-2"]
+          ],
+        ],
+      ]
+    ]
+    let items = WorkflowGovernanceStore.workflowCatalogItems(raw)
+    XCTAssertEqual(items.count, 2)
+    XCTAssertEqual(items[0].originMemoryId, "mem-100")
+    XCTAssertEqual(items[0].originRunId, "run-200")
+    XCTAssertTrue(items[0].hasOriginLineage)
+    XCTAssertEqual(items[1].originMemoryId, "mem-tag-1")
+    XCTAssertEqual(items[1].originRunId, "run-tag-2")
+    XCTAssertTrue(items[1].hasOriginLineage)
+  }
+
+  func testUnifiedHubArchitectureSharesSingleBotControlStore() throws {
+    let sourceRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative")
+
+    let memoriesSection = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/RuntimeWorkflowMemoriesSection.swift"),
+      encoding: .utf8
+    )
+    XCTAssertFalse(
+      memoriesSection.contains("@StateObject private var store = RuntimeBotControlStore()"),
+      "RuntimeWorkflowMemoriesSection must observe the shared store rather than owning a private duplicate"
+    )
+    XCTAssertTrue(memoriesSection.contains("@ObservedObject var store: RuntimeBotControlStore"))
+
+    let workflowsView = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/WorkflowsWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(workflowsView.contains("model.runtimeBotControlStore"))
+    XCTAssertTrue(workflowsView.contains("RuntimeWorkflowMemoriesSection("))
+    XCTAssertTrue(workflowsView.contains("workflow.workspace.createFromMemory"))
+
+    let settingsBot = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/SettingsBotSection.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(settingsBot.contains("store: model.runtimeBotControlStore"))
+    XCTAssertTrue(settingsBot.contains("model.openLaunchedBotRun("))
+  }
+}
