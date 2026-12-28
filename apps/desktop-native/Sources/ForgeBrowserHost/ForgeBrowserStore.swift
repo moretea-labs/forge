@@ -3,6 +3,30 @@ import Foundation
 import SwiftUI
 import WebKit
 
+public enum ForgeBrowserHandoffResumeState: String, Equatable, Sendable {
+  case resuming
+  case handedBackAwaitingController
+}
+
+public struct ForgeBrowserHandoffResumeResult: Equatable, Sendable {
+  public let tab: ForgeBrowserTabSnapshot
+  public let remainingPendingCount: Int
+  public let nextPendingTab: ForgeBrowserTabSnapshot?
+  public let resumeState: ForgeBrowserHandoffResumeState
+
+  public init(
+    tab: ForgeBrowserTabSnapshot,
+    remainingPendingCount: Int,
+    nextPendingTab: ForgeBrowserTabSnapshot?,
+    resumeState: ForgeBrowserHandoffResumeState
+  ) {
+    self.tab = tab
+    self.remainingPendingCount = remainingPendingCount
+    self.nextPendingTab = nextPendingTab
+    self.resumeState = resumeState
+  }
+}
+
 @MainActor
 public final class ForgeBrowserStore: ObservableObject {
   public static let shared = ForgeBrowserStore()
@@ -36,8 +60,39 @@ public final class ForgeBrowserStore: ObservableObject {
     return tabs.first(where: { $0.id == id }) ?? tabs.first
   }
 
+  public var pendingHandoffTabs: [ForgeBrowserTabSnapshot] {
+    tabs.filter { $0.controlState == .awaitingHandoff }
+  }
+
   public var pendingHandoffCount: Int {
-    tabs.filter { $0.controlState == .awaitingHandoff }.count
+    pendingHandoffTabs.count
+  }
+
+  public func pendingHandoffPosition(for tabId: String) -> (index: Int, total: Int)? {
+    let queue = pendingHandoffTabs
+    guard let idx = queue.firstIndex(where: { $0.id == tabId }) else { return nil }
+    return (index: idx + 1, total: queue.count)
+  }
+
+  public func nextPendingHandoffTab(after currentTabId: String? = nil) -> ForgeBrowserTabSnapshot? {
+    let queue = pendingHandoffTabs
+    guard !queue.isEmpty else { return nil }
+    guard let currentTabId,
+      let currentIndex = tabs.firstIndex(where: { $0.id == currentTabId })
+    else {
+      return queue.first
+    }
+    if let next = tabs[(currentIndex + 1)...].first(where: { $0.controlState == .awaitingHandoff }) {
+      return next
+    }
+    return queue.first(where: { $0.id != currentTabId }) ?? queue.first
+  }
+
+  @discardableResult
+  public func selectNextPendingHandoffTab(after currentTabId: String? = nil) -> ForgeBrowserTabSnapshot? {
+    guard let next = nextPendingHandoffTab(after: currentTabId) else { return nil }
+    selectTab(next.id)
+    return next
   }
 
   public var agentRunningCount: Int {
@@ -352,6 +407,20 @@ public final class ForgeBrowserStore: ObservableObject {
     return session.snapshot
   }
 
+  public func resolveHandoffWithReceipt(tabId: String) throws -> ForgeBrowserHandoffResumeResult {
+    let resolved = try resolveHandoff(tabId: tabId)
+    let remaining = pendingHandoffTabs
+    let nextTab = nextPendingHandoffTab(after: tabId)
+    let resumeState: ForgeBrowserHandoffResumeState =
+      rpcPort != nil ? .resuming : .handedBackAwaitingController
+    return ForgeBrowserHandoffResumeResult(
+      tab: resolved,
+      remainingPendingCount: remaining.count,
+      nextPendingTab: nextTab,
+      resumeState: resumeState
+    )
+  }
+
   public func setAuthHints(tabId: String, authHints: ForgeBrowserAuthHints?) throws
     -> ForgeBrowserTabSnapshot
   {
@@ -359,6 +428,62 @@ public final class ForgeBrowserStore: ObservableObject {
     session.snapshot.authHints = authHints
     session.syncMetadata()
     return session.snapshot
+  }
+
+  /// Safely injects a non-secret account/username identifier into the first visible
+  /// login/email input on the active tab (dispatching React/Vue-compatible input/change events).
+  public func fillAccountInput(tabId: String, account: String) async throws -> Bool {
+    guard let encoded = try? JSONSerialization.data(withJSONObject: [account]),
+      let jsonArray = String(data: encoded, encoding: .utf8)
+    else {
+      return false
+    }
+    let script = """
+      const account = \(jsonArray)[0];
+      const selectors = [
+        'input[autocomplete="username"]',
+        'input[type="email"]',
+        'input[name*="email" i]',
+        'input[name*="user" i]',
+        'input[name*="login" i]',
+        'input[id*="email" i]',
+        'input[id*="user" i]',
+        'input[type="text"]'
+      ];
+      const isVisible = (el) => {
+        if (!el || el.disabled || el.readOnly) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+        if (window.innerWidth > 0 && window.innerHeight > 0) {
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        }
+        return true;
+      };
+      let target = null;
+      for (const sel of selectors) {
+        const candidates = document.querySelectorAll(sel);
+        for (const el of candidates) {
+          if (isVisible(el)) { target = el; break; }
+        }
+        if (target) break;
+      }
+      if (!target) return false;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      if (setter) { setter.call(target, account); } else { target.value = account; }
+      target.focus();
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+      """
+    let result = try await evaluateScript(tabId: tabId, script: script)
+    if let boolVal = result as? Bool {
+      return boolVal
+    }
+    if let numVal = result as? NSNumber {
+      return numVal.boolValue
+    }
+    return false
   }
 
   public func setControlState(tabId: String, state: ForgeBrowserControlState) throws

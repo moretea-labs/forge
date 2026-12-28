@@ -52,10 +52,14 @@ struct BrowserAuthHintsPresentation: Equatable {
 
   static func shouldDisplayStrip(
     for controlState: ForgeBrowserControlState,
-    authHints: ForgeBrowserAuthHints?
+    authHints: ForgeBrowserAuthHints?,
+    isDismissed: Bool = false
   ) -> Bool {
-    guard authHints != nil else { return false }
-    return controlState != .awaitingHandoff
+    guard authHints != nil, !isDismissed else { return false }
+    // Keep visible during awaitingHandoff so users can unlock the vault or
+    // authorize credentials inline while resolving a manual login wall.
+    _ = controlState
+    return true
   }
 
   init(hints: ForgeBrowserAuthHints) {
@@ -169,6 +173,7 @@ struct BrowserAuthHintsStrip: View {
   let hints: ForgeBrowserAuthHints
   let onDismiss: () -> Void
   var onOpenCredentials: (() -> Void)? = nil
+  var onCredentialsAction: ((BrowserAuthHintsCredentialsAction) -> Void)? = nil
   var onRequestHandoff: ((String) -> Void)? = nil
   @State private var isExpanded = false
 
@@ -228,8 +233,14 @@ struct BrowserAuthHintsStrip: View {
             isExpanded.toggle()
           }
         }
-        if let credentialsAction = model.credentialsAction, let onOpenCredentials {
-          Button(action: onOpenCredentials) {
+        if let credentialsAction = model.credentialsAction, (onCredentialsAction != nil || onOpenCredentials != nil) {
+          Button {
+            if let onCredentialsAction {
+              onCredentialsAction(credentialsAction)
+            } else {
+              onOpenCredentials?()
+            }
+          } label: {
             HStack(spacing: 4) {
               ForgeIcon(systemName: credentialsAction.iconSystemName, size: 9.5)
               Text(credentialsAction.label)

@@ -152,7 +152,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertFalse(model.showHandoffAction)
   }
 
-  func testStripHiddenWhileAwaitingHandoffToAvoidDoubleBanner() {
+  func testStripVisibleDuringAwaitingHandoffAndRespectsLocalDismissal() {
     let hints = ForgeBrowserAuthHints(
       detectedAuthPage: true,
       origin: "https://sso.example.com",
@@ -170,10 +170,69 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertTrue(
       BrowserAuthHintsPresentation.shouldDisplayStrip(for: .agentRunning, authHints: hints)
     )
-    XCTAssertFalse(
+    XCTAssertTrue(
       BrowserAuthHintsPresentation.shouldDisplayStrip(for: .awaitingHandoff, authHints: hints)
     )
+    XCTAssertFalse(
+      BrowserAuthHintsPresentation.shouldDisplayStrip(
+        for: .awaitingHandoff,
+        authHints: hints,
+        isDismissed: true
+      )
+    )
     XCTAssertFalse(BrowserAuthHintsPresentation.shouldDisplayStrip(for: .idle, authHints: nil))
+    XCTAssertEqual(
+      BrowserAuthHintsDismissalState.dismissKey(tabId: "tab_1", origin: "https://sso.example.com"),
+      "tab_1|https://sso.example.com"
+    )
+  }
+
+  func testHandoffResumeFormatterSurfacesControllerStateAndRemainingCount() {
+    let tab = ForgeBrowserTabSnapshot(
+      id: "tab_a",
+      profile: "default",
+      url: "https://example.com/login",
+      title: "Example Login",
+      isLoading: false,
+      canGoBack: false,
+      canGoForward: false,
+      background: false,
+      controlState: .agentRunning,
+      createdAt: "2026-12-28T00:00:00Z",
+      updatedAt: "2026-12-28T00:00:00Z"
+    )
+    let resumingSingle = ForgeBrowserHandoffResumeResult(
+      tab: tab,
+      remainingPendingCount: 0,
+      nextPendingTab: nil,
+      resumeState: .resuming
+    )
+    XCTAssertEqual(
+      BrowserHandoffResumeFormatter.notice(for: resumingSingle),
+      L10n.t("browser.handoff.resumingReceipt", "Example Login")
+    )
+
+    let resumingMulti = ForgeBrowserHandoffResumeResult(
+      tab: tab,
+      remainingPendingCount: 2,
+      nextPendingTab: nil,
+      resumeState: .resuming
+    )
+    XCTAssertEqual(
+      BrowserHandoffResumeFormatter.notice(for: resumingMulti),
+      L10n.t("browser.handoff.resumingWithRemaining", "Example Login", "2")
+    )
+
+    let offlineSingle = ForgeBrowserHandoffResumeResult(
+      tab: tab,
+      remainingPendingCount: 0,
+      nextPendingTab: nil,
+      resumeState: .handedBackAwaitingController
+    )
+    XCTAssertEqual(
+      BrowserHandoffResumeFormatter.notice(for: offlineSingle),
+      L10n.t("browser.handoff.awaitingControllerReceipt", "Example Login")
+    )
   }
 
   func testOriginStringNormalizesDefaultPortsAndRejectsNonHttpSchemes() {

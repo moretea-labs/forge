@@ -976,4 +976,65 @@ final class ForgeBrowserHostTests: XCTestCase {
     server.stop()
     XCTAssertNil(browserStore.rpcPort)
   }
+
+  @MainActor
+  func testMultiTabHandoffQueueOrderingNextWrapAndResumeReceipt() throws {
+    let store = ForgeBrowserStore(ephemeral: true)
+    let tab1 = try store.openTab(urlString: "about:blank", background: false)
+    let tab2 = try store.openTab(urlString: "about:blank", background: true)
+    let tab3 = try store.openTab(urlString: "about:blank", background: true)
+
+    _ = try store.requestHandoff(tabId: tab1.id, reason: "OAuth 1")
+    _ = try store.requestHandoff(tabId: tab3.id, reason: "2FA 3")
+
+    XCTAssertEqual(store.pendingHandoffTabs.map(\.id), [tab1.id, tab3.id])
+    XCTAssertEqual(store.pendingHandoffPosition(for: tab1.id)?.index, 1)
+    XCTAssertEqual(store.pendingHandoffPosition(for: tab1.id)?.total, 2)
+    XCTAssertEqual(store.pendingHandoffPosition(for: tab3.id)?.index, 2)
+    XCTAssertNil(store.pendingHandoffPosition(for: tab2.id))
+
+    XCTAssertEqual(store.nextPendingHandoffTab(after: tab1.id)?.id, tab3.id)
+    XCTAssertEqual(store.nextPendingHandoffTab(after: tab3.id)?.id, tab1.id)
+    XCTAssertEqual(store.selectNextPendingHandoffTab(after: tab1.id)?.id, tab3.id)
+    XCTAssertEqual(store.selectedTabId, tab3.id)
+
+    // Controller offline -> handedBackAwaitingController
+    let receiptOffline = try store.resolveHandoffWithReceipt(tabId: tab3.id)
+    XCTAssertEqual(receiptOffline.resumeState, .handedBackAwaitingController)
+    XCTAssertEqual(receiptOffline.remainingPendingCount, 1)
+    XCTAssertEqual(receiptOffline.nextPendingTab?.id, tab1.id)
+
+    // Controller attached -> resuming
+    store.rpcPort = 18765
+    let receiptOnline = try store.resolveHandoffWithReceipt(tabId: tab1.id)
+    XCTAssertEqual(receiptOnline.resumeState, .resuming)
+    XCTAssertEqual(receiptOnline.remainingPendingCount, 0)
+    XCTAssertNil(receiptOnline.nextPendingTab)
+
+    try store.closeTab(tab1.id)
+    try store.closeTab(tab2.id)
+    try store.closeTab(tab3.id)
+  }
+
+  @MainActor
+  func testFillAccountInputInjectsIntoVisibleEmailField() async throws {
+    let store = ForgeBrowserStore(ephemeral: true)
+    let tab = try store.openTab(urlString: "about:blank", background: false)
+    _ = try await store.waitForLoad(tabId: tab.id, timeoutMs: 5_000)
+    _ = try await store.evaluateScript(
+      tabId: tab.id,
+      script: """
+        document.body.innerHTML = '<form><input id="email" type="email" style="width:120px;height:24px" /></form>';
+        true;
+        """
+    )
+    let filled = try await store.fillAccountInput(tabId: tab.id, account: "alice@example.com")
+    XCTAssertTrue(filled)
+    let value = try await store.evaluateScript(
+      tabId: tab.id,
+      script: "return document.getElementById('email').value;"
+    ) as? String
+    XCTAssertEqual(value, "alice@example.com")
+    try store.closeTab(tab.id)
+  }
 }

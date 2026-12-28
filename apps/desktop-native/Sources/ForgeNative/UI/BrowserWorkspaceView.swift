@@ -111,6 +111,13 @@ struct BrowserWorkspaceView: View {
             .frame(height: 0.5)
         }
 
+        if store.pendingHandoffCount > 0 {
+          BrowserHandoffQueueBar(store: store, compact: false)
+          Rectangle()
+            .fill(theme.strokes.hairline.color.opacity(0.65))
+            .frame(height: 0.5)
+        }
+
         if let active = store.activeTab, active.controlState != .idle {
           controlBanner(for: active)
           Rectangle()
@@ -118,35 +125,15 @@ struct BrowserWorkspaceView: View {
             .frame(height: 0.5)
         }
 
-        if let active = store.activeTab,
-          BrowserAuthHintsPresentation.shouldDisplayStrip(
-            for: active.controlState,
-            authHints: active.authHints
-          ),
-          let hints = active.authHints
-        {
-          BrowserAuthHintsStrip(
-            hints: hints,
-            onDismiss: { errorNotice = nil; infoNotice = nil
-              do { _ = try store.setAuthHints(tabId: active.id, authHints: nil) }
-              catch { errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message } },
-            onOpenCredentials: {
-              ForgeWindowRouter.shared.openSettings(.credentials)
-            },
-            onRequestHandoff: { reason in
-              errorNotice = nil
-              infoNotice = nil
-              do {
-                _ = try store.requestHandoff(tabId: active.id, reason: reason)
-              } catch {
-                errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-              }
-            }
+        if let active = store.activeTab {
+          BrowserAuthHintsSection(
+            store: store,
+            tab: active,
+            dividerOpacity: 0.65,
+            onError: { errorNotice = $0 },
+            onInfo: { infoNotice = $0 },
+            onOpenSettings: { ForgeWindowRouter.shared.openSettings(.credentials) }
           )
-          .id("\(active.id)|\(hints.origin)")
-          Rectangle()
-            .fill(theme.strokes.hairline.color.opacity(0.65))
-            .frame(height: 0.5)
         }
 
         if findBarShown, store.activeTab != nil {
@@ -191,9 +178,8 @@ struct BrowserWorkspaceView: View {
                   errorNotice = nil
                   infoNotice = nil
                   do {
-                    _ = try store.resolveHandoff(tabId: active.id)
-                    let label = active.title.isEmpty ? active.url : active.title
-                    infoNotice = L10n.t("browser.handoff.resolvedReceipt", label)
+                    let result = try store.resolveHandoffWithReceipt(tabId: active.id)
+                    infoNotice = BrowserHandoffResumeFormatter.notice(for: result)
                   } catch {
                     errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
                   }
@@ -382,9 +368,8 @@ struct BrowserWorkspaceView: View {
           errorNotice = nil
           infoNotice = nil
           do {
-            _ = try store.resolveHandoff(tabId: tab.id)
-            let label = tab.title.isEmpty ? tab.url : tab.title
-            infoNotice = L10n.t("browser.handoff.resolvedReceipt", label)
+            let result = try store.resolveHandoffWithReceipt(tabId: tab.id)
+            infoNotice = BrowserHandoffResumeFormatter.notice(for: result)
           } catch {
             errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
           }
