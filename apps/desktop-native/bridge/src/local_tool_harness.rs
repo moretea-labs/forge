@@ -106,7 +106,22 @@ pub(crate) fn compact_local_api_history(messages: &mut Vec<Value>) -> bool {
     };
     let start = assistants.iter().rev().nth(1).copied().unwrap_or(last_assistant);
     if start < 2 { return false; }
-    let first = messages[0].clone();
+    let is_slash_only = |item: &Value| {
+        item.get("role").and_then(Value::as_str) == Some("user")
+            && item
+                .get("content")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|text| {
+                    matches!(text, "/model" | "/vault" | "/settings" | "/theme" | "/help")
+                        || (text.starts_with('/') && !text.contains(' ') && text.len() <= 24)
+                })
+    };
+    let first = messages
+        .iter()
+        .find(|item| !is_slash_only(item))
+        .cloned()
+        .unwrap_or_else(|| messages[0].clone());
     // Latest explicit user request (often a task change) is more authoritative
     // than the conversation's original prompt. Keep it when old tool rounds go.
     // Anthropic tool results also use role=user. Do not mistake these for
@@ -115,6 +130,7 @@ pub(crate) fn compact_local_api_history(messages: &mut Vec<Value>) -> bool {
     let latest_task = messages[..start].iter().rev()
         .find(|item| {
             if item.get("role").and_then(Value::as_str) != Some("user") { return false; }
+            if is_slash_only(item) { return false; }
             let content = item.get("content");
             content.and_then(Value::as_str).is_some()
                 || content.and_then(Value::as_array).is_some_and(|parts|

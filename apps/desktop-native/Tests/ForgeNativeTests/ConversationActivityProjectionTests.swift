@@ -80,8 +80,11 @@ final class ConversationActivityProjectionTests: XCTestCase {
 
   func testMarkdownReaderDetectsRichMarkdownAndExtractsHeadingTitle() {
     XCTAssertFalse(BotMarkdownReaderSheet.hasRichMarkdown("pong"))
-    XCTAssertTrue(BotMarkdownReaderSheet.hasRichMarkdown("## Release Notes\n\n- item 1"))
-    XCTAssertTrue(BotMarkdownReaderSheet.hasRichMarkdown("Col A | Col B\n| --- | --- |\n1 | 2"))
+    XCTAssertFalse(BotMarkdownReaderSheet.hasRichMarkdown("## Release Notes\n\n- item 1"))
+    XCTAssertFalse(BotMarkdownReaderSheet.hasRichMarkdown("Col A | Col B\n| --- | --- |\n1 | 2"))
+    XCTAssertTrue(BotMarkdownReaderSheet.hasRichMarkdown("```markdown\n## Release Notes\n\n- item 1\n```"))
+    XCTAssertTrue(BotMarkdownReaderSheet.hasRichMarkdown("```md\n# Spec\n\nBody\n```"))
+    XCTAssertTrue(BotMarkdownReaderSheet.hasRichMarkdown("```forge-doc\n# Report\n\nDetails\n```"))
     XCTAssertEqual(
       BotMarkdownReaderSheet.suggestedTitle(from: "# Forge Client 验收报告\n\n正文内容"),
       "Forge Client 验收报告"

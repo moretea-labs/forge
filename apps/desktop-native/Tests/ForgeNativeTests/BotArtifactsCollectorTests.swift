@@ -6,9 +6,11 @@ import XCTest
 final class BotArtifactsCollectorTests: XCTestCase {
   func testCollectsMarkdownHTMLMermaidAndComponentArtifacts() {
     let assistantText = """
+      ```markdown
       # Forge Design Spec
 
       Summary paragraph describing the interactive layout and artifact workflow.
+      ```
 
       ```html
       <!doctype html>

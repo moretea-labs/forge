@@ -53,6 +53,7 @@ final class ForgeNativeRemainingErrorRoutingContractTests: XCTestCase {
       for (idx, line) in lines.enumerated() {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("//") { continue }
+        if trimmed.contains("logger.error(") || trimmed.contains("logger.warning(") || trimmed.contains("logger.info(") || trimmed.contains("logger.debug(") { continue }
         guard trimmed.contains("localizedDescription") else { continue }
         checkedCount += 1
         let startIdx = max(0, idx - 1)

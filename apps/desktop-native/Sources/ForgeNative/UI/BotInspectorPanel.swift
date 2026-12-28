@@ -7,7 +7,7 @@ import SwiftUI
 struct BotInspectorPanel: View {
   let model: NativeWorkspace
   @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
-  @ObservedObject private var gitContextStore: GitContextStore
+  @ObservedObject var gitContextStore: GitContextStore
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Binding var inspectorVisible: Bool
@@ -16,19 +16,25 @@ struct BotInspectorPanel: View {
   let activeAutopilotItems: [DetaillessActivityItem]
   let onChooseImages: () -> Void
   let onChooseContextFiles: () -> Void
-  @State private var expandedDiffPaths: Set<String> = []
-  @State private var showStagedChanges = false
-  @State private var perFileDiffSections: [String: FileDiffSection] = [:]
-  @State private var loadingDiffPaths: Set<String> = []
+  @State var expandedDiffPaths: Set<String> = []
+  @State var showStagedChanges = false
+  @State var perFileDiffSections: [String: FileDiffSection] = [:]
+  @State var loadingDiffPaths: Set<String> = []
   @State private var perFileDiffErrors: [String: String] = [:]
   @State private var truncatedPerFilePaths: Set<String> = []
-  @State private var untrackedPreviews: [String: UntrackedFilePreview] = [:]
-  @State private var loadingUntrackedPaths: Set<String> = []
+  @State var untrackedPreviews: [String: UntrackedFilePreview] = [:]
+  @State var loadingUntrackedPaths: Set<String> = []
   @State private var diffScopeGeneration = 0
-  @State private var pendingRevertTarget: AgentGitDiff?
-  @State private var revertingPath: String?
+  @State var pendingRevertTarget: AgentGitDiff?
+  @State var revertingPath: String?
   @State private var showRevertAllAlert = false
   @State private var revertingAll = false
+  @State var showFullDiffSheet = false
+  @State var fullDiffInitialPath: String?
+  @State var diffFileFilter = ""
+  @State var showCommitBar = false
+  @State var commitMessageInput = ""
+  @State var isCommitting = false
   @State private var expandedEventOutputIds: Set<String> = []
   @State private var showAllKnowledgeItems = false
   @State private var showAllAutopilotItems = false
@@ -176,6 +182,7 @@ struct BotInspectorPanel: View {
     .onChange(of: model.agentChanges?.head) { _ in
       resetDiffCaches()
     }
+    .sheet(isPresented: $showFullDiffSheet) { fullDiffViewerSheet }
   }
 
   @ViewBuilder
@@ -459,7 +466,10 @@ struct BotInspectorPanel: View {
     let trackedPaths = snapshotMatchesMode ? (activeSnapshot?.nameOnly ?? []) : []
     let untrackedList = (snapshotMatchesMode && !showStagedChanges) ? (activeSnapshot?.untrackedFiles ?? []) : []
     let untrackedSet = Set(untrackedList)
-    let changedPaths = trackedPaths + untrackedList
+    let allChangedPaths = trackedPaths + untrackedList
+    let changedPaths = ForgeGitDiffParser.filterPaths(allChangedPaths, query: diffFileFilter)
+    let allScopeKeys = Set(allChangedPaths.map { Self.diffScopeKey(staged: showStagedChanges, path: $0) })
+    let allExpanded = !allScopeKeys.isEmpty && allScopeKeys.isSubset(of: expandedDiffPaths)
     let sectionsByPath = snapshotMatchesMode
       ? Self.parseFileDiffSections(from: activeSnapshot?.patch ?? "")
       : [:]
@@ -468,12 +478,27 @@ struct BotInspectorPanel: View {
     let isCombinedTruncated = snapshotMatchesMode && (activeSnapshot?.truncated ?? false)
 
     VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 8) {
+      HStack(spacing: 6) {
         diffModeSwitcher
-        Spacer()
+        Spacer(minLength: 4)
         if let branch = activeSnapshot?.branch, !branch.isEmpty {
           ForgeMetaBadge(text: L10n.t("botInspector.branchName", "\(branch)"), tone: .neutral)
         }
+        changesToolbarTrailingActions(
+          allChangedPaths: allChangedPaths,
+          changedPaths: changedPaths,
+          untrackedSet: untrackedSet,
+          sectionsByPath: sectionsByPath,
+          allExpanded: allExpanded
+        )
+      }
+
+      if showCommitBar && !allChangedPaths.isEmpty {
+        changesInlineCommitBar(activeSnapshot: activeSnapshot)
+      }
+
+      if allChangedPaths.count >= 4 {
+        changesFileFilterBar
       }
 
       if model.changesLoading || !snapshotMatchesMode {
@@ -788,10 +813,11 @@ struct BotInspectorPanel: View {
             .padding(.top, 4)
         }
         let lang = ForgeSyntaxHighlighter.detectLanguage(filePath: section.path)
+        let numberedLines = ForgeGitDiffParser.parseNumberedLines(from: section.lines)
         ForgeScrollView(.horizontal, showsIndicators: true) {
           LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
-              diffLineRow(line, language: lang, hPad: 8)
+            ForEach(numberedLines) { entry in
+              diffNumberedLineRow(entry, language: lang, hPad: 6)
             }
           }
         }
@@ -807,7 +833,7 @@ struct BotInspectorPanel: View {
     .background(theme.surfaces.canvasRecessed.color.opacity(0.6))
   }
 
-  private func resetDiffCaches() {
+  func resetDiffCaches() {
     diffScopeGeneration &+= 1
     expandedDiffPaths.removeAll()
     perFileDiffSections.removeAll()
@@ -839,7 +865,7 @@ struct BotInspectorPanel: View {
     }
   }
 
-  private func fetchPerFileDiff(path: String, scopeKey: String, staged: Bool) {
+  func fetchPerFileDiff(path: String, scopeKey: String, staged: Bool) {
     let generation = diffScopeGeneration
     let targetRepoId = model.repoId
     let targetCheckoutId = model.checkoutId
@@ -885,7 +911,7 @@ struct BotInspectorPanel: View {
     }
   }
 
-  private func fetchUntrackedPreview(path: String, scopeKey: String) {
+  func fetchUntrackedPreview(path: String, scopeKey: String) {
     let generation = diffScopeGeneration
     let checkoutRoot = gitContextStore.checkoutRoot?.path
     loadingUntrackedPaths.insert(scopeKey)
@@ -1034,37 +1060,6 @@ struct BotInspectorPanel: View {
     }
     flush()
     return sections
-  }
-
-  private func diffLineRow(_ line: String, language: ForgeSyntaxHighlighter.Language?, hPad: CGFloat) -> some View {
-    let kind = ForgeInlineDiffHelper.classifyLine(line)
-    let color = diffLineColor(line)
-    return Text(ForgeSyntaxHighlighter.diffAttributedLine(
-      line, kind: kind, language: language, isDark: theme.isDark,
-      baseColor: kind == .added || kind == .removed ? theme.ink.primary.color : color, prefixColor: color
-    ))
-    .font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
-    .padding(.horizontal, hPad).padding(.vertical, 1)
-    .frame(maxWidth: .infinity, alignment: .leading).background(diffLineBackground(line))
-  }
-
-  private func diffLineColor(_ line: String) -> Color {
-    switch ForgeInlineDiffHelper.classifyLine(line) {
-    case .added: return theme.semantic.delivered.color
-    case .removed: return theme.semantic.failed.color
-    case .hunkHeader: return theme.semantic.accent.color
-    case .metaHeader: return theme.ink.tertiary.color
-    case .context: return theme.ink.secondary.color
-    }
-  }
-
-  private func diffLineBackground(_ line: String) -> Color {
-    switch ForgeInlineDiffHelper.classifyLine(line) {
-    case .added: return theme.semantic.delivered.color.opacity(theme.isDark ? 0.14 : 0.08)
-    case .removed: return theme.semantic.failed.color.opacity(theme.isDark ? 0.14 : 0.08)
-    case .hunkHeader: return theme.semantic.accent.color.opacity(theme.isDark ? 0.12 : 0.06)
-    case .metaHeader, .context: return .clear
-    }
   }
 
   @ViewBuilder

@@ -33,11 +33,19 @@ struct BotMarkdownReaderSheet: View {
   static func hasRichMarkdown(_ text: String) -> Bool {
     let stripped = stripInlineWidgetFences(text).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !stripped.isEmpty else { return false }
-    if stripped.hasPrefix("# ") || stripped.hasPrefix("## ") || stripped.hasPrefix("### ") {
-      return true
+    // Only auto-spawn an MD document card when the model explicitly emits a
+    // standalone Markdown document block (e.g. ```markdown / ```md / ```forge-doc).
+    // Ordinary chat replies stay inline regardless of length, headings, or tables.
+    for rawLine in stripped.components(separatedBy: .newlines) {
+      let clean = rawLine.trimmingCharacters(in: .whitespaces).lowercased()
+      if clean.hasPrefix("```markdown") || clean.hasPrefix("~~~markdown")
+        || clean.hasPrefix("```md") || clean.hasPrefix("~~~md")
+        || clean.hasPrefix("```forge-doc") || clean.hasPrefix("~~~forge-doc")
+      {
+        return true
+      }
     }
-    let markers = ["```", "\n# ", "\n## ", "\n### ", "| ---", "|---", "\n- [ ] ", "\n- [x] ", "\n> "]
-    return markers.contains { stripped.contains($0) }
+    return false
   }
 
   static func stripInlineWidgetFences(_ text: String) -> String {
@@ -60,6 +68,123 @@ struct BotMarkdownReaderSheet: View {
       }
     }
     return output.joined(separator: "\n")
+  }
+
+  /// Determines whether an assistant message is genuinely a standalone Markdown document
+  /// rather than an ordinary conversational reply that happens to contain a heading, quote, or short code block.
+  static func shouldPromoteToDocumentCard(_ text: String) -> Bool {
+    let stripped = stripInlineWidgetFences(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard hasRichMarkdown(stripped) else { return false }
+    if stripped.count >= 1200 { return true }
+    let nonEmptyLines = stripped.components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .filter { !$0.isEmpty }
+    let longEnough = stripped.count >= 600 || nonEmptyLines.count >= 16
+    guard longEnough else { return false }
+    let hasMultipleHeadings = headingCount(in: stripped) >= 2
+    let hasTable = stripped.contains("| ---") || stripped.contains("|---")
+    let hasSubstantialCodeBlock = maxFencedCodeLines(in: stripped) >= 8
+    return hasMultipleHeadings || hasTable || hasSubstantialCodeBlock
+  }
+
+  private static func maxFencedCodeLines(in text: String) -> Int {
+    var maxLines = 0
+    var current = 0
+    var inFence = false
+    for rawLine in text.components(separatedBy: .newlines) {
+      let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+        if inFence {
+          maxLines = max(maxLines, current)
+          current = 0
+          inFence = false
+        } else {
+          inFence = true
+          current = 0
+        }
+        continue
+      }
+      if inFence { current += 1 }
+    }
+    return max(maxLines, current)
+  }
+
+  /// Splits a long Bot reply into concise conversational bubbles while keeping code fences,
+  /// tables, and inline widget blocks intact and avoiding orphan headings.
+  static func splitIntoBubbles(_ text: String, targetBubbleChars: Int = 260) -> [String] {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return [] }
+    guard trimmed.count > 360 || trimmed.contains("\n\n") else { return [trimmed] }
+
+    var atomicBlocks: [String] = []
+    var currentLines: [String] = []
+    var inFence = false
+
+    func flushCurrent() {
+      let joined = currentLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+      if !joined.isEmpty { atomicBlocks.append(joined) }
+      currentLines.removeAll(keepingCapacity: true)
+    }
+
+    for line in trimmed.components(separatedBy: .newlines) {
+      let clean = line.trimmingCharacters(in: .whitespaces)
+      if clean.hasPrefix("```") || clean.hasPrefix("~~~") {
+        inFence.toggle()
+        currentLines.append(line)
+        continue
+      }
+      if inFence {
+        currentLines.append(line)
+        continue
+      }
+      if clean.isEmpty {
+        flushCurrent()
+      } else if (clean.hasPrefix("# ") || clean.hasPrefix("## ") || clean.hasPrefix("### "))
+        && !currentLines.isEmpty
+      {
+        flushCurrent()
+        currentLines.append(line)
+      } else {
+        currentLines.append(line)
+      }
+    }
+    flushCurrent()
+
+    guard atomicBlocks.count > 1 else { return [trimmed] }
+
+    var bubbles: [String] = []
+    var buffer = ""
+    for block in atomicBlocks {
+      let isHeadingOnly =
+        (block.hasPrefix("# ") || block.hasPrefix("## ") || block.hasPrefix("### "))
+        && !block.contains("\n")
+      if buffer.isEmpty {
+        buffer = block
+        continue
+      }
+      let bufferIsHeadingOnly =
+        (buffer.hasPrefix("# ") || buffer.hasPrefix("## ") || buffer.hasPrefix("### "))
+        && !buffer.contains("\n")
+      let bufferIsTiny = buffer.count < 80
+      let startsNewSection =
+        block.hasPrefix("# ") || block.hasPrefix("## ") || block.hasPrefix("### ")
+      if bufferIsHeadingOnly || (bufferIsTiny && !startsNewSection) {
+        buffer += "\n\n" + block
+      } else if isHeadingOnly || startsNewSection || buffer.count >= targetBubbleChars {
+        bubbles.append(buffer)
+        buffer = block
+      } else {
+        buffer += "\n\n" + block
+      }
+    }
+    if !buffer.isEmpty {
+      if bubbles.count > 0 && buffer.count < 40 {
+        bubbles[bubbles.count - 1] += "\n\n" + buffer
+      } else {
+        bubbles.append(buffer)
+      }
+    }
+    return bubbles.isEmpty ? [trimmed] : bubbles
   }
 
   /// Counts Markdown ATX headings (`# `, `## `, `### `) outside fenced code blocks.

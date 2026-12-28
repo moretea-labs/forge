@@ -51,84 +51,90 @@ struct BotAssistantMessageRow: View {
             .foregroundStyle(theme.ink.tertiary.color)
         }
 
-        VStack(alignment: .leading, spacing: 10) {
-          ForgeContentRenderView(
-            text: message.text,
-            style: .from(theme),
-            componentResolver: { extensionHost.resolveActiveComponent(id: $0) },
-            onReplySelection: { model.draft = $0 },
-            onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
-            onComponentInvoke: {
-              try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
-            },
-            onComponentRepair: { componentId, payloadJSON in
-              model.draft =
-                L10n.t("botAssistantRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(500)))")
-              Task { await model.sendOrAppendInBot() }
-            }
-          )
+        let bubbles = BotMarkdownReaderSheet.splitIntoBubbles(message.text)
+        VStack(alignment: .leading, spacing: 6) {
+          ForEach(Array(bubbles.enumerated()), id: \.offset) { index, bubbleText in
+            let isLastBubble = index == bubbles.count - 1
+            VStack(alignment: .leading, spacing: 10) {
+              ForgeContentRenderView(
+                text: bubbleText,
+                style: .from(theme),
+                componentResolver: { extensionHost.resolveActiveComponent(id: $0) },
+                onReplySelection: { model.draft = $0 },
+                onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
+                onComponentInvoke: {
+                  try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
+                },
+                onComponentRepair: { componentId, payloadJSON in
+                  model.draft =
+                    L10n.t("botAssistantRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(500)))")
+                  Task { await model.sendOrAppendInBot() }
+                }
+              )
 
-          if message.incomplete != true {
-            let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text)
-            if let htmlDraft {
-              BotHTMLDesignCard(
-                title: htmlDraft.title,
-                charCount: htmlDraft.html.count,
-                onOpenPreview: {
-                  ForgeWindowRouter.shared.send(
-                    .openDocumentWorkspace(
-                      ForgeDocumentWorkspaceRequest(
-                        messageId: message.id,
-                        title: htmlDraft.title,
-                        markdown: htmlDraft.html,
-                        botName: botName,
-                        kind: .htmlDesign
+              if isLastBubble && message.incomplete != true {
+                let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text)
+                if let htmlDraft {
+                  BotHTMLDesignCard(
+                    title: htmlDraft.title,
+                    charCount: htmlDraft.html.count,
+                    onOpenPreview: {
+                      ForgeWindowRouter.shared.send(
+                        .openDocumentWorkspace(
+                          ForgeDocumentWorkspaceRequest(
+                            messageId: message.id,
+                            title: htmlDraft.title,
+                            markdown: htmlDraft.html,
+                            botName: botName,
+                            kind: .htmlDesign
+                          )
+                        )
                       )
-                    )
+                    }
                   )
                 }
-              )
-            }
-            let showMarkdownCard = BotMarkdownReaderSheet.hasRichMarkdown(message.text)
-              && (htmlDraft == nil || BotMarkdownReaderSheet.headingCount(in: message.text) >= 2)
-            if showMarkdownCard {
-              BotMarkdownDocumentCard(
-                title: BotMarkdownReaderSheet.suggestedTitle(from: message.text),
-                markdown: message.text,
-                onOpenWorkspace: openInDocumentWorkspace
-              )
-            }
-            BotComponentSuggestionSection(
-              model: model, threadID: threadID, message: message, extensionHost: extensionHost
-            )
-            BotUpdatedComponentsStrip(
-              entries: updatedComponentEntries,
-              onPreview: onPreviewComponent,
-              onRollback: { entry in
-                Task {
-                  _ = try? await ForgeBridge.request(
-                    "ext_mutate_def",
-                    [
-                      "action": "rollback_component", "id": entry.id,
-                      "targetVersion": entry.activeVersion - 1,
-                    ]
+                let showMarkdownCard = BotMarkdownReaderSheet.shouldPromoteToDocumentCard(message.text)
+                  && (htmlDraft == nil || BotMarkdownReaderSheet.headingCount(in: message.text) >= 2)
+                if showMarkdownCard {
+                  BotMarkdownDocumentCard(
+                    title: BotMarkdownReaderSheet.suggestedTitle(from: message.text),
+                    markdown: message.text,
+                    onOpenWorkspace: openInDocumentWorkspace
                   )
-                  _ = await model.refreshExtensionCatalog()
                 }
+                BotComponentSuggestionSection(
+                  model: model, threadID: threadID, message: message, extensionHost: extensionHost
+                )
+                BotUpdatedComponentsStrip(
+                  entries: updatedComponentEntries,
+                  onPreview: onPreviewComponent,
+                  onRollback: { entry in
+                    Task {
+                      _ = try? await ForgeBridge.request(
+                        "ext_mutate_def",
+                        [
+                          "action": "rollback_component", "id": entry.id,
+                          "targetVersion": entry.activeVersion - 1,
+                        ]
+                      )
+                      _ = await model.refreshExtensionCatalog()
+                    }
+                  }
+                )
               }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(
+              theme.surfaces.card.color,
+              in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(theme.strokes.hairline.color.opacity(0.85), lineWidth: 0.5)
             )
           }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(
-          theme.surfaces.card.color,
-          in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(theme.strokes.hairline.color.opacity(0.85), lineWidth: 0.5)
-        )
         .contextMenu {
           Button {
             quoteThisMessage()

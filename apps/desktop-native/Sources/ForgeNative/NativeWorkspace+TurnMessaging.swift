@@ -183,6 +183,12 @@ extension NativeWorkspace {
       // Incomplete assistant messages are UI/evidence, not authoritative model replies.
       guard message.role == "user" || (message.role == "assistant" && message.incomplete != true)
       else { return nil }
+      // Local client slash commands (e.g. /model, /vault) are UI actions, not LLM conversation turns.
+      if message.role == "user",
+        BotLocalIntentRouter.match(message.text)?.isExplicitSlashCommand == true
+      {
+        return nil
+      }
       return ["role": message.role, "content": message.text]
     }
     var content = providerPrompt(

@@ -184,13 +184,13 @@ struct SettingsRuntimeSection: View {
     ForgeOpenSection(
       "ForgeBridge Worker Stderr",
       subtitle: workerStderrLines.isEmpty
-        ? "暂无最近 stderr 日志（环形缓冲上限 200 行）"
-        : "最近 \(workerStderrLines.count) 行（上限 200 行）",
+        ? L10n.t("settings.runtime.workerStderrEmptySubtitle")
+        : L10n.t("settings.runtime.workerStderrCountSubtitle", "\(workerStderrLines.count)"),
       showTopDivider: true
     ) {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
-          Button(showWorkerStderr ? "收起日志" : "查看日志") {
+          Button(showWorkerStderr ? L10n.t("settings.runtime.workerStderrHide") : L10n.t("settings.runtime.workerStderrShow")) {
             showWorkerStderr.toggle()
             if showWorkerStderr {
               Task {
@@ -199,14 +199,14 @@ struct SettingsRuntimeSection: View {
             }
           }
           .buttonStyle(.forgeSecondary)
-          Button("刷新") {
+          Button(L10n.t("settings.runtime.workerStderrRefresh")) {
             Task {
               workerStderrLines = await ForgeBridgePersistentWorker.shared.recentStderrLines()
             }
           }
           .buttonStyle(.forgeSecondary)
           if !workerStderrLines.isEmpty {
-            Button(copiedStderr ? "已复制" : "复制") {
+            Button(copiedStderr ? L10n.t("settings.runtime.workerStderrCopied") : L10n.t("settings.runtime.workerStderrCopy")) {
               NSPasteboard.general.clearContents()
               NSPasteboard.general.setString(workerStderrLines.joined(separator: "\n"), forType: .string)
               copiedStderr = true
@@ -221,11 +221,11 @@ struct SettingsRuntimeSection: View {
         }
         if showWorkerStderr {
           if workerStderrLines.isEmpty {
-            Text("当前 Worker 未输出 stderr 诊断日志。")
+            Text(L10n.t("settings.runtime.workerStderrEmptyBody"))
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.secondary.color)
           } else {
-            ScrollView {
+            ForgeScrollView {
               Text(workerStderrLines.joined(separator: "\n"))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(theme.ink.primary.color)

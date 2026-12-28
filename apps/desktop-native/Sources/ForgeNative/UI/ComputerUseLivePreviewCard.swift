@@ -206,7 +206,7 @@ struct ComputerUseLivePreviewCard: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(theme.surfaces.card.color.opacity(0.92), in: Capsule())
         .overlay(
           Capsule().strokeBorder(theme.strokes.hairline.color.opacity(0.6), lineWidth: 0.5)
         )
