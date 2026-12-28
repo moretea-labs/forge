@@ -61,6 +61,7 @@ struct ForgeSidebarContextList: View {
   @AppStorage("forge.v4.showProjectsInSidebar") private var showProjectsInSidebar = false
   @State private var projectsExpanded = true
   @State private var showAllRecentThreads = false
+  @State private var archivedExpanded = false
   @State private var renamingThreadId: String?
   @State private var activeActionThreadId: String?
   @State private var renameDraft = ""
@@ -69,21 +70,24 @@ struct ForgeSidebarContextList: View {
   @State private var botSwitcherPresented = false
   @FocusState private var renameInputFocused: Bool
 
-  private func partitionThreads() -> (pinned: [ChatThread], recent: [ChatThread]) {
+  private func partitionThreads() -> (pinned: [ChatThread], recent: [ChatThread], archived: [ChatThread]) {
     var pinned: [ChatThread] = []
     var recent: [ChatThread] = []
+    var archived: [ChatThread] = []
     for thread in model.activeBotThreads {
-      if thread.isPinned == true {
+      if thread.isArchived == true {
+        archived.append(thread)
+      } else if thread.isPinned == true {
         pinned.append(thread)
       } else if thread.hasMessages || model.isThreadRunning(thread.id) {
         recent.append(thread)
       }
     }
-    return (pinned, recent)
+    return (pinned, recent, archived)
   }
 
   var body: some View {
-    let (pinned, recent) = partitionThreads()
+    let (pinned, recent, archived) = partitionThreads()
     ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 2) {
         botContextHeader
@@ -128,6 +132,9 @@ struct ForgeSidebarContextList: View {
           )
         }
         recentThreadsSection(recent, hasPinned: !pinned.isEmpty)
+        if !archived.isEmpty {
+          archivedThreadsSection(archived)
+        }
       }
       .padding(.horizontal, 8)
       .padding(.top, 4)
@@ -334,6 +341,37 @@ struct ForgeSidebarContextList: View {
     }
   }
 
+  // MARK: - Archived Threads
+
+  @ViewBuilder
+  private func archivedThreadsSection(_ archivedThreads: [ChatThread]) -> some View {
+    Button {
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+        archivedExpanded.toggle()
+      }
+    } label: {
+      HStack(spacing: 5) {
+        ForgeIcon(archivedExpanded ? .chevronDown : .chevronRight, size: 11)
+          .foregroundStyle(theme.ink.tertiary.color)
+        Text("\(L10n.t("sidebar.archivedChats")) (\(archivedThreads.count))")
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(theme.ink.tertiary.color)
+        Spacer(minLength: 4)
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 10)
+      .padding(.bottom, 2)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+
+    if archivedExpanded {
+      ForEach(archivedThreads) { item in
+        threadRow(item)
+      }
+    }
+  }
+
   private func sidebarSectionHeader(_ title: String) -> some View {
     Text(title)
       .font(.system(size: 11, weight: .semibold))
@@ -374,6 +412,7 @@ struct ForgeSidebarContextList: View {
         isBusy: isThreadBusy,
         hasUnsent: hasUnsent,
         isPinned: item.isPinned == true,
+        isArchived: item.isArchived == true,
         isActionOpen: Binding(
           get: { activeActionThreadId == item.id },
           set: {
@@ -386,6 +425,7 @@ struct ForgeSidebarContextList: View {
           model.selectThread(item.id)
         },
         onTogglePin: { model.togglePinThread(item.id) },
+        onToggleArchive: { model.toggleArchiveThread(item.id) },
         onRename: {
           renameDraft = item.title
           renamingThreadId = item.id
@@ -420,9 +460,11 @@ private struct ForgeSidebarThreadRow: View {
   let isBusy: Bool
   let hasUnsent: Bool
   let isPinned: Bool
+  let isArchived: Bool
   @Binding var isActionOpen: Bool
   let onSelect: () -> Void
   let onTogglePin: () -> Void
+  let onToggleArchive: () -> Void
   let onRename: () -> Void
   let onExportMarkdown: () -> Void
   let onDelete: () -> Void
@@ -473,7 +515,9 @@ private struct ForgeSidebarThreadRow: View {
         .popover(isPresented: $isActionOpen, arrowEdge: .trailing) {
           ForgeThreadActionPopover(
             isPinned: isPinned,
+            isArchived: isArchived,
             onTogglePin: onTogglePin,
+            onToggleArchive: onToggleArchive,
             onRename: onRename,
             onExportMarkdown: onExportMarkdown,
             onDelete: onDelete,

@@ -1507,6 +1507,9 @@
 "threadAction.exportMarkdown" = "Export Markdown…";
 "threadAction.confirmDeleteTitle" = "Delete Conversation?";
 "threadAction.pinThread" = "Pin Conversation";
+"threadAction.archiveThread" = "Archive Conversation";
+"threadAction.unarchiveThread" = "Unarchive Conversation";
+"sidebar.archivedChats" = "Archived";
 "threadAction.renameThread" = "Rename Conversation";
 "historyCleanup.range180Days" = "Older than 180 days";
 "historyCleanup.range30Days" = "Older than 30 days";

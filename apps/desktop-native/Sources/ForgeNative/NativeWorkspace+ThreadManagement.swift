@@ -418,6 +418,31 @@ extension NativeWorkspace {
     threads[index].isPinned = nextPinned ? true : nil
     persist()
   }
+
+  func toggleArchiveThread(_ id: String) {
+    guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
+    let nextArchived = !(threads[index].isArchived == true)
+    if nextArchived, executionRegistry.isRunning(threadId: id) {
+      self.error = L10n.t("workspace.composer.stopRunningSessionFirst")
+      return
+    }
+    threads[index].isArchived = nextArchived ? true : nil
+    if nextArchived {
+      threads[index].isPinned = nil
+    }
+    if nextArchived, selectedThreadId == id {
+      if let nextThreadId = activeBotThreads.first(where: {
+        $0.id != id && $0.isArchived != true
+      })?.id {
+        selectThread(nextThreadId)
+        persist()
+      } else {
+        newThread(botId: selectedBotId, switchToAgentPage: false)
+      }
+      return
+    }
+    persist()
+  }
   func deleteThread(_ id: String) {
     guard
       Self.zenRefinementAllowsThreadDeletion(

@@ -437,6 +437,32 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertNil(workspace.threads.first(where: { $0.id == initialId })?.isPinned)
   }
 
+  @MainActor
+  func testThreadArchivingRoundTripsThroughIndexEntryAndWorkspaceToggle() {
+    let workspace = NativeWorkspace()
+    let initialId =
+      workspace.threads.first?.id
+      ?? {
+        workspace.newThread()
+        return workspace.threads[0].id
+      }()
+    workspace.togglePinThread(initialId)
+    XCTAssertEqual(workspace.threads.first(where: { $0.id == initialId })?.isPinned, true)
+
+    workspace.toggleArchiveThread(initialId)
+    let archivedThread = workspace.threads.first(where: { $0.id == initialId })
+    XCTAssertEqual(archivedThread?.isArchived, true)
+    XCTAssertNil(archivedThread?.isPinned)
+    XCTAssertNotEqual(workspace.selectedThreadId, initialId)
+
+    let entry = ThreadIndexEntry(from: archivedThread!)
+    XCTAssertEqual(entry.isArchived, true)
+    XCTAssertEqual(entry.makeStubThread().isArchived, true)
+
+    workspace.toggleArchiveThread(initialId)
+    XCTAssertNil(workspace.threads.first(where: { $0.id == initialId })?.isArchived)
+  }
+
   func testBotHeaderModeToggleNewThreadAndSingleAnchorPopovers() throws {
     let uiRoot = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()

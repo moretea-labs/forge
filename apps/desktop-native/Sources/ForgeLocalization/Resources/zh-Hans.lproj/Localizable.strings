@@ -1507,6 +1507,9 @@
 "threadAction.exportMarkdown" = "导出 Markdown…";
 "threadAction.confirmDeleteTitle" = "确认删除对话？";
 "threadAction.pinThread" = "置顶对话";
+"threadAction.archiveThread" = "归档对话";
+"threadAction.unarchiveThread" = "取消归档";
+"sidebar.archivedChats" = "已归档";
 "threadAction.renameThread" = "重命名对话";
 "historyCleanup.range180Days" = "180 天前";
 "historyCleanup.range30Days" = "30 天前";

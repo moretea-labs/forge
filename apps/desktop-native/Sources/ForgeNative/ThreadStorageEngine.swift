@@ -27,6 +27,7 @@ struct ThreadIndexEntry: Codable, Identifiable, Sendable {
   var selectedSkillIds: [String]?
   var updatedAt: Date
   var isPinned: Bool?
+  var isArchived: Bool?
   var messageCount: Int
   var lastMessagePreview: String?
 
@@ -52,6 +53,7 @@ struct ThreadIndexEntry: Codable, Identifiable, Sendable {
     self.selectedSkillIds = thread.selectedSkillIds
     self.updatedAt = thread.updatedAt
     self.isPinned = thread.isPinned
+    self.isArchived = thread.isArchived
     if !thread.messages.isEmpty {
       self.messageCount = thread.messages.count
       let raw = thread.messages.last?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -86,6 +88,7 @@ struct ThreadIndexEntry: Codable, Identifiable, Sendable {
       selectedSkillIds: selectedSkillIds,
       updatedAt: updatedAt,
       isPinned: isPinned,
+      isArchived: isArchived,
       cachedMessageCount: messageCount,
       cachedLastMessagePreview: lastMessagePreview
     )

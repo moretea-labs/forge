@@ -2,7 +2,9 @@ import SwiftUI
 
 struct ForgeThreadActionPopover: View {
   let isPinned: Bool
+  var isArchived: Bool = false
   let onTogglePin: () -> Void
+  var onToggleArchive: () -> Void = {}
   let onRename: () -> Void
   let onExportMarkdown: () -> Void
   let onDelete: () -> Void
@@ -25,8 +27,19 @@ struct ForgeThreadActionPopover: View {
 
   @ViewBuilder
   private var menuBody: some View {
-    actionRow(icon: .sparkles, title: isPinned ? L10n.t("threadAction.unpin") : L10n.t("threadAction.pinThread")) {
-      onTogglePin()
+    if !isArchived {
+      actionRow(icon: .sparkles, title: isPinned ? L10n.t("threadAction.unpin") : L10n.t("threadAction.pinThread")) {
+        onTogglePin()
+        onDismiss()
+      }
+    }
+    actionRow(
+      icon: .inbox,
+      title: isArchived
+        ? L10n.t("threadAction.unarchiveThread")
+        : L10n.t("threadAction.archiveThread")
+    ) {
+      onToggleArchive()
       onDismiss()
     }
     actionRow(icon: .squarePen, title: L10n.t("threadAction.renameThread")) {

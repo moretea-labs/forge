@@ -84,6 +84,7 @@ struct ChatThread: Codable, Identifiable {
   }
   var updatedAt = Date()
   var isPinned: Bool? = nil
+  var isArchived: Bool? = nil
   var cachedMessageCount: Int? = nil
   var cachedLastMessagePreview: String? = nil
   var displayMessageCount: Int {
