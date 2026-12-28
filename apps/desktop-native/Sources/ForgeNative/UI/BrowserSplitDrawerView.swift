@@ -70,6 +70,9 @@ struct BrowserSplitDrawerView: View {
                 errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
               }
             },
+            onOpenCredentials: {
+              ForgeWindowRouter.shared.openSettings(.credentials)
+            },
             onRequestHandoff: { reason in
               errorNotice = nil
               infoNotice = nil

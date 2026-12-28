@@ -2741,6 +2741,12 @@
 "browser.authHints.a11y.expand" = "Expand auth hint details";
 "browser.authHints.a11y.collapse" = "Collapse auth hint details";
 "browser.authHints.a11y.dismiss" = "Dismiss auth hint";
+"browser.authHints.cta.unlockVault" = "Unlock vault";
+"browser.authHints.cta.authorizeCredential" = "Authorize";
+"browser.authHints.cta.manageCredentials" = "Credentials";
+"browser.authHints.a11y.unlockVault" = "Open Credentials settings to unlock the Forge local vault";
+"browser.authHints.a11y.authorizeCredential" = "Open Credentials settings to authorize a site credential";
+"browser.authHints.a11y.manageCredentials" = "Open Credentials settings to manage saved site grants";
 "userRequest.actionRequired.grantPermission" = "Grant Permission";
 "userRequest.actionRequired.login" = "Sign In Required";
 "userRequest.actionRequired.confirmDestructive" = "Confirm Destructive Action";

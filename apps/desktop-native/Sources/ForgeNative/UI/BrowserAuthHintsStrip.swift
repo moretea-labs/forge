@@ -5,10 +5,41 @@ import SwiftUI
 /// Strictly non-secret presentation model derived from `ForgeBrowserAuthHints`
 /// so compact strip badges, expandable grant/guidance metadata, and action cues
 /// stay consistent and unit-testable.
+enum BrowserAuthHintsCredentialsAction: Equatable {
+  case unlockVault
+  case authorizeCredential
+  case manageCredentials
+
+  var iconSystemName: String {
+    switch self {
+    case .unlockVault: return "lock.open.fill"
+    case .authorizeCredential: return "key.fill"
+    case .manageCredentials: return "key.horizontal.fill"
+    }
+  }
+
+  var label: String {
+    switch self {
+    case .unlockVault: return L10n.t("browser.authHints.cta.unlockVault")
+    case .authorizeCredential: return L10n.t("browser.authHints.cta.authorizeCredential")
+    case .manageCredentials: return L10n.t("browser.authHints.cta.manageCredentials")
+    }
+  }
+
+  var accessibilityLabel: String {
+    switch self {
+    case .unlockVault: return L10n.t("browser.authHints.a11y.unlockVault")
+    case .authorizeCredential: return L10n.t("browser.authHints.a11y.authorizeCredential")
+    case .manageCredentials: return L10n.t("browser.authHints.a11y.manageCredentials")
+    }
+  }
+}
+
 struct BrowserAuthHintsPresentation: Equatable {
   let iconSystemName: String
   let statusLabel: String
   let recommendedActionLabel: String
+  let credentialsAction: BrowserAuthHintsCredentialsAction?
   let shouldHighlightAction: Bool
   let showHandoffAction: Bool
   let handoffReason: String
@@ -57,9 +88,11 @@ struct BrowserAuthHintsPresentation: Equatable {
     }
 
     self.recommendedActionLabel = Self.label(forRecommendedAction: hints.recommendedAction)
+    self.credentialsAction = Self.credentialsAction(forRecommendedAction: hints.recommendedAction)
     self.shouldHighlightAction =
       hints.handoffRecommended
       || hints.recommendedAction == "unlock_local_vault_or_use_saved_password"
+      || hints.recommendedAction == "enroll_or_authorize_credential"
       || hints.recommendedAction == "request_human_handoff"
     self.showHandoffAction =
       hints.handoffRecommended
@@ -80,6 +113,19 @@ struct BrowserAuthHintsPresentation: Equatable {
 
   static func defaultHandoffReason(for hints: ForgeBrowserAuthHints) -> String {
     L10n.t("browser.authHints.defaultHandoffReason", hints.originHost)
+  }
+
+  static func credentialsAction(forRecommendedAction action: String) -> BrowserAuthHintsCredentialsAction? {
+    switch action {
+    case "unlock_local_vault_or_use_saved_password":
+      return .unlockVault
+    case "enroll_or_authorize_credential":
+      return .authorizeCredential
+    case "autofill_forge_vault_password", "autofill_saved_password":
+      return .manageCredentials
+    default:
+      return nil
+    }
   }
 
   static func label(forRecommendedAction action: String) -> String {
@@ -122,6 +168,7 @@ struct BrowserAuthHintsStrip: View {
   @Environment(\.forgeTheme) private var theme
   let hints: ForgeBrowserAuthHints
   let onDismiss: () -> Void
+  var onOpenCredentials: (() -> Void)? = nil
   var onRequestHandoff: ((String) -> Void)? = nil
   @State private var isExpanded = false
 
@@ -180,6 +227,35 @@ struct BrowserAuthHintsStrip: View {
           if model.hasDetails {
             isExpanded.toggle()
           }
+        }
+        if let credentialsAction = model.credentialsAction, let onOpenCredentials {
+          Button(action: onOpenCredentials) {
+            HStack(spacing: 4) {
+              ForgeIcon(systemName: credentialsAction.iconSystemName, size: 9.5)
+              Text(credentialsAction.label)
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+            }
+            .foregroundStyle(
+              model.shouldHighlightAction && !model.showHandoffAction
+                ? theme.semantic.decision.color
+                : theme.ink.secondary.color
+            )
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(
+              (model.shouldHighlightAction && !model.showHandoffAction
+                ? theme.semantic.decision.color
+                : theme.surfaces.controlSecondary.color)
+                .opacity(model.shouldHighlightAction && !model.showHandoffAction ? 0.14 : 0.9),
+              in: Capsule()
+            )
+            .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .fixedSize()
+          .layoutPriority(2)
+          .accessibilityLabel(credentialsAction.accessibilityLabel)
         }
         if model.showHandoffAction, let onRequestHandoff {
           Button {

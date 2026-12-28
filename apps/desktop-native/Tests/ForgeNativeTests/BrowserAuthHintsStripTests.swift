@@ -30,6 +30,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertEqual(model.iconSystemName, "lock.open.fill")
     XCTAssertEqual(model.statusLabel, L10n.t("browser.authHints.status.savedVaultUnlocked", "1"))
     XCTAssertEqual(model.recommendedActionLabel, L10n.t("browser.authHints.action.vaultAutofillReady"))
+    XCTAssertEqual(model.credentialsAction, .manageCredentials)
     XCTAssertFalse(model.shouldHighlightAction)
     XCTAssertFalse(model.showHandoffAction)
     XCTAssertEqual(model.grantSummaries, ["\(L10n.t("browser.authHints.provider.forgeVault")) · alice@example.com"])
@@ -62,6 +63,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertEqual(model.iconSystemName, "key.fill")
     XCTAssertEqual(model.statusLabel, L10n.t("browser.authHints.status.savedBrowserPassword", "1"))
     XCTAssertEqual(model.recommendedActionLabel, L10n.t("browser.authHints.action.savedPasswordAutofill"))
+    XCTAssertEqual(model.credentialsAction, .manageCredentials)
     XCTAssertEqual(model.grantSummaries, [L10n.t("browser.authHints.provider.browserPassword")])
     XCTAssertFalse(model.shouldHighlightAction)
     XCTAssertFalse(model.showHandoffAction)
@@ -92,6 +94,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertEqual(lockedModel.iconSystemName, "lock.shield")
     XCTAssertEqual(lockedModel.statusLabel, L10n.t("browser.authHints.status.savedVaultLocked", "1"))
     XCTAssertEqual(lockedModel.recommendedActionLabel, L10n.t("browser.authHints.action.unlockVaultOrUseSaved"))
+    XCTAssertEqual(lockedModel.credentialsAction, .unlockVault)
     XCTAssertTrue(lockedModel.shouldHighlightAction)
     XCTAssertTrue(lockedModel.showHandoffAction)
     XCTAssertEqual(
@@ -116,6 +119,7 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertEqual(handoffModel.iconSystemName, "person.badge.key.fill")
     XCTAssertEqual(handoffModel.statusLabel, L10n.t("browser.authHints.status.manualLogin"))
     XCTAssertEqual(handoffModel.recommendedActionLabel, L10n.t("browser.authHints.action.manualHandoff"))
+    XCTAssertNil(handoffModel.credentialsAction)
     XCTAssertTrue(handoffModel.shouldHighlightAction)
     XCTAssertTrue(handoffModel.showHandoffAction)
     XCTAssertEqual(
@@ -124,6 +128,28 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     )
     XCTAssertNil(handoffModel.guidanceText)
     XCTAssertFalse(handoffModel.hasDetails)
+  }
+
+  func testEnrollOrAuthorizeCredentialHighlightsActionAndOpensCredentials() {
+    let hints = ForgeBrowserAuthHints(
+      detectedAuthPage: true,
+      origin: "https://login.example.com",
+      browserProvider: "forge-client-webview",
+      localVaultAttached: true,
+      localVaultUnlocked: true,
+      matchingGrants: [],
+      recommendedAction: "enroll_or_authorize_credential",
+      requiresHumanSubmitConfirmation: true,
+      handoffRecommended: false,
+      guidance: "Authorize a credential for this origin."
+    )
+
+    let model = BrowserAuthHintsPresentation(hints: hints)
+    XCTAssertEqual(model.credentialsAction, .authorizeCredential)
+    XCTAssertEqual(model.credentialsAction?.label, L10n.t("browser.authHints.cta.authorizeCredential"))
+    XCTAssertEqual(model.credentialsAction?.iconSystemName, "key.fill")
+    XCTAssertTrue(model.shouldHighlightAction)
+    XCTAssertFalse(model.showHandoffAction)
   }
 
   func testStripHiddenWhileAwaitingHandoffToAvoidDoubleBanner() {
