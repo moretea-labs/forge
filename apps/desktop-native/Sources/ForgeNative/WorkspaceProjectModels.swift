@@ -66,6 +66,12 @@ struct ForgeProjectRequirementSummary: Decodable, Identifiable, Equatable {
   let title: String
   let status: String
   let priority: String?
+  var origin: String? = nil
+  var triageStage: String? = nil
+  var journeyTag: String? = nil
+  var verificationState: String? = nil
+  var deferredUntil: String? = nil
+  var deferReason: String? = nil
   let assignee: String?
   let progressSummary: String
   let remainingWorkCount: Int

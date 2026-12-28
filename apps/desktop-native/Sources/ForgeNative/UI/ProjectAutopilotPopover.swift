@@ -22,6 +22,8 @@ struct ProjectAutopilotPopover: View {
   @State private var showAdvanced = false
   @State private var dispatching = false
   @State private var feedbackText: String?
+  @State private var stagePolicySnapshot: BotStagePolicySnapshot?
+  @State private var loadingStagePolicy = false
   @Environment(\.forgeTheme) private var theme
 
   private enum BudgetPreset: String, CaseIterable {
@@ -158,6 +160,23 @@ struct ProjectAutopilotPopover: View {
           theme.semantic.decision.color.opacity(0.08),
           in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
+      }
+
+      if repoId != nil {
+        ProjectStageGovernanceSection(
+          snapshot: stagePolicySnapshot,
+          loading: loadingStagePolicy
+        )
+        .task(id: repoId) {
+          guard let repoId, !repoId.isEmpty else { return }
+          loadingStagePolicy = true
+          defer { loadingStagePolicy = false }
+          if let res = try? await RuntimeBotControlStore.defaultTransport(
+            "get_repo_policy", ["repo_id": repoId]
+          ) {
+            stagePolicySnapshot = BotStagePolicySnapshot.parse(res)
+          }
+        }
       }
 
       Text(L10n.t("projectAutopilot.description"))

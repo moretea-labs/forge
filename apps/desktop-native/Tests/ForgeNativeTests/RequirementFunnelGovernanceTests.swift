@@ -1,0 +1,125 @@
+import XCTest
+@testable import ForgeNative
+
+final class RequirementFunnelGovernanceTests: XCTestCase {
+  func testFunnelFilterMatchesTriageVerificationAndDeferral() {
+    let now = ISO8601DateFormatter().date(from: "2026-12-28T12:00:00Z")!
+    let inboxRec = ForgeRecord(
+      recordId: "r-inbox", title: "Inbox item", state: "open", kind: .requirement,
+      depth: 0, requirementId: "r-inbox", parentPlanId: nil,
+      origin: "bot_discovery", triageStage: "inbox", journeyTag: "browser"
+    )
+    let readyRec = ForgeRecord(
+      recordId: "r-ready", title: "Ready item", state: "open", kind: .requirement,
+      depth: 0, requirementId: "r-ready", parentPlanId: nil,
+      verificationState: "awaiting_verification", deferredUntil: "2027-01-05T00:00:00Z"
+    )
+    let expiredDeferRec = ForgeRecord(
+      recordId: "r-expired", title: "Expired defer", state: "open", kind: .requirement,
+      depth: 0, requirementId: "r-expired", parentPlanId: nil,
+      deferredUntil: "2026-12-01T00:00:00Z"
+    )
+
+    XCTAssertTrue(RequirementFunnelFilter.inbox.matches(inboxRec, now: now))
+    XCTAssertFalse(RequirementFunnelFilter.ready.matches(inboxRec, now: now))
+    XCTAssertTrue(RequirementFunnelFilter.ready.matches(readyRec, now: now))
+    XCTAssertTrue(RequirementFunnelFilter.awaitingVerification.matches(readyRec, now: now))
+    XCTAssertTrue(RequirementFunnelFilter.deferred.matches(readyRec, now: now))
+    XCTAssertFalse(RequirementFunnelFilter.deferred.matches(expiredDeferRec, now: now))
+  }
+
+  func testFilterSnapshotComputesFunnelCountsAndFiltersJourneyTag() {
+    let r1 = ForgeRecord(
+      recordId: "1", title: "One", state: "open", kind: .requirement, depth: 0,
+      requirementId: "1", parentPlanId: nil,
+      origin: "bot_discovery", triageStage: "inbox", journeyTag: "onboarding"
+    )
+    let r2 = ForgeRecord(
+      recordId: "2", title: "Two", state: "open", kind: .requirement, depth: 0,
+      requirementId: "2", parentPlanId: nil,
+      journeyTag: "tasks", verificationState: "awaiting_verification"
+    )
+    let items = [
+      RequirementDisplayItem(id: "1", record: r1, activity: nil, status: .idleRequirement, childCount: 0, planCount: 0),
+      RequirementDisplayItem(id: "2", record: r2, activity: nil, status: .idleRequirement, childCount: 0, planCount: 0),
+    ]
+
+    let snap = RequirementsWorkspaceView.filterSnapshot(
+      allItems: items,
+      statusFilter: .all,
+      funnelFilter: .inbox,
+      journeyTagFilter: "onboarding",
+      query: ""
+    )
+    XCTAssertEqual(snap.funnelCounts[.all], 2)
+    XCTAssertEqual(snap.funnelCounts[.inbox], 1)
+    XCTAssertEqual(snap.funnelCounts[.ready], 1)
+    XCTAssertEqual(snap.funnelCounts[.awaitingVerification], 1)
+    XCTAssertEqual(snap.availableJourneyTags, ["onboarding", "tasks"])
+    XCTAssertEqual(snap.currentItems.map(\.id), ["1"])
+  }
+
+  func testDecodesSixFunnelFieldsOnGlobalActivityAndDetail() {
+    let row: [String: Any] = [
+      "requirementId": "REQ-funnel-1",
+      "state": "open",
+      "status": "planned",
+      "title": "Funnel test",
+      "origin": "bot_discovery",
+      "triageStage": "inbox",
+      "journeyTag": "governance",
+      "verificationState": "awaiting_verification",
+      "deferredUntil": "2027-01-10T00:00:00Z",
+      "deferReason": "host busy",
+    ]
+    let rec = NativeWorkspace.globalActivityRecord(row)
+    XCTAssertEqual(rec?.origin, "bot_discovery")
+    XCTAssertEqual(rec?.triageStage, "inbox")
+    XCTAssertEqual(rec?.journeyTag, "governance")
+    XCTAssertEqual(rec?.verificationState, "awaiting_verification")
+    XCTAssertEqual(rec?.deferredUntil, "2027-01-10T00:00:00Z")
+    XCTAssertEqual(rec?.deferReason, "host busy")
+
+    let detail = NativeWorkspace.requirementDetail(["data": ["requirement": row]])
+    XCTAssertEqual(detail?.origin, "bot_discovery")
+    XCTAssertEqual(detail?.triageStage, "inbox")
+    XCTAssertEqual(detail?.journeyTag, "governance")
+    XCTAssertEqual(detail?.verificationState, "awaiting_verification")
+    XCTAssertEqual(detail?.deferredUntil, "2027-01-10T00:00:00Z")
+    XCTAssertEqual(detail?.deferReason, "host busy")
+  }
+
+  func testBotStagePolicySnapshotParsesPolicyAndJourneyCoverage() {
+    let payload: [String: Any] = [
+      "data": [
+        "policy": [
+          "stage": "build",
+          "wipCap": 4,
+          "discoveryBacklogCap": 6,
+          "focusScopes": ["client", "mcp"],
+          "journeyCoverage": [
+            ["journey": "tasks", "label": "Tasks Funnel", "lastAuditedAt": "2020-01-01T00:00:00Z", "lastDeliveredVersion": "0.1.107"],
+            ["journey": "browser", "lastAuditedAt": ISO8601DateFormatter().string(from: Date())],
+          ],
+        ],
+        "stagePolicy": [
+          "activeCount": 4,
+          "botDiscoveryOpenCount": 6,
+        ],
+      ]
+    ]
+    let snap = BotStagePolicySnapshot.parse(payload)
+    XCTAssertEqual(snap?.displayStage, "build")
+    XCTAssertEqual(snap?.activeCount, 4)
+    XCTAssertEqual(snap?.wipCap, 4)
+    XCTAssertEqual(snap?.isWipAtCap, true)
+    XCTAssertEqual(snap?.botDiscoveryOpenCount, 6)
+    XCTAssertEqual(snap?.discoveryBacklogCap, 6)
+    XCTAssertEqual(snap?.isDiscoveryBackpressured, true)
+    XCTAssertEqual(snap?.focusScopes, ["client", "mcp"])
+    XCTAssertEqual(snap?.journeyCoverage.count, 2)
+    XCTAssertEqual(snap?.journeyCoverage[0].displayName, "Tasks Funnel")
+    XCTAssertEqual(snap?.journeyCoverage[0].isStale, true)
+    XCTAssertEqual(snap?.journeyCoverage[1].isStale, false)
+  }
+}

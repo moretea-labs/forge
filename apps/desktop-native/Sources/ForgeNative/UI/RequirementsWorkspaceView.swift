@@ -41,6 +41,8 @@ struct RequirementsWorkspaceView: View {
   @State private var debouncedSearchQuery = ""
   @State private var statusFilter: TaskWorkspaceFilter = .all
   @State private var priorityFilter = "all"
+  @State private var funnelFilter: RequirementFunnelFilter = .all
+  @State private var journeyTagFilter = "all"
   @SceneStorage("forge.v4.requirementsViewMode") var viewModeRaw: String =
     RequirementViewMode.tree.rawValue
   @State private var selectedDetail: RequirementRecordDetail?
@@ -95,6 +97,8 @@ struct RequirementsWorkspaceView: View {
       scope: scope,
       statusFilter: statusFilter,
       priorityFilter: priorityFilter,
+      funnelFilter: funnelFilter,
+      journeyTagFilter: journeyTagFilter,
       query: debouncedSearchQuery
     )
     let firstLoad = isInitialLoading(allScopeItemsEmpty: snapshot.allScopeItems.isEmpty)
@@ -191,10 +195,14 @@ struct RequirementsWorkspaceView: View {
           VStack(alignment: .leading, spacing: 12) {
             filterRow(
               counts: snapshot.filterCounts,
+              funnelCounts: snapshot.funnelCounts,
+              availableJourneyTags: snapshot.availableJourneyTags,
               scope: scope,
               debouncedSearchQuery: debouncedSearchQuery,
               statusFilter: $statusFilter,
-              priorityFilter: $priorityFilter
+              priorityFilter: $priorityFilter,
+              funnelFilter: $funnelFilter,
+              journeyTagFilter: $journeyTagFilter
             )
             .padding(.horizontal, 24)
             .padding(.top, 14)

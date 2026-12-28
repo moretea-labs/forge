@@ -152,6 +152,24 @@ struct RequirementKanbanBoardView: View {
         }
       }
 
+      if item.record.triageStage == "inbox"
+        || item.record.origin == "bot_discovery"
+        || item.record.origin == "acceptance_blocker"
+        || (item.record.journeyTag?.isEmpty == false)
+        || item.record.verificationState == "awaiting_verification"
+        || item.record.verificationState == "verified"
+        || RequirementFunnelFilter.isDeferred(item.record.deferredUntil)
+      {
+        RequirementFunnelBadges(
+          origin: item.record.origin,
+          triageStage: item.record.triageStage,
+          journeyTag: item.record.journeyTag,
+          verificationState: item.record.verificationState,
+          deferredUntil: item.record.deferredUntil,
+          deferReason: item.record.deferReason
+        )
+      }
+
       if !item.summaryText.isEmpty {
         Text(item.summaryText)
           .font(.system(size: 11.5))

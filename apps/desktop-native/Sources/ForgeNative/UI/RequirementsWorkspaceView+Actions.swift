@@ -10,6 +10,8 @@ struct TaskWorkspaceSnapshot {
   let allScopeItems: [RequirementDisplayItem]
   let currentItems: [RequirementDisplayItem]
   let filterCounts: [TaskWorkspaceFilter: Int]
+  let funnelCounts: [RequirementFunnelFilter: Int]
+  let availableJourneyTags: [String]
   let selectedItem: RequirementDisplayItem?
 }
 
@@ -82,12 +84,16 @@ extension RequirementsWorkspaceView {
     scope: TaskScope,
     statusFilter: TaskWorkspaceFilter,
     priorityFilter: String = "all",
+    funnelFilter: RequirementFunnelFilter = .all,
+    journeyTagFilter: String = "all",
     query rawQuery: String
   ) -> TaskWorkspaceSnapshot {
     Self.filterSnapshot(
       allItems: computeScopeItems(scope: scope),
       statusFilter: statusFilter,
       priorityFilter: priorityFilter,
+      funnelFilter: funnelFilter,
+      journeyTagFilter: journeyTagFilter,
       query: rawQuery,
       selectedTaskId: selectedTaskId
     )
@@ -97,6 +103,8 @@ extension RequirementsWorkspaceView {
     allItems: [RequirementDisplayItem],
     statusFilter: TaskWorkspaceFilter,
     priorityFilter: String = "all",
+    funnelFilter: RequirementFunnelFilter = .all,
+    journeyTagFilter: String = "all",
     query rawQuery: String,
     selectedTaskId: String? = nil
   ) -> TaskWorkspaceSnapshot {
@@ -105,15 +113,35 @@ extension RequirementsWorkspaceView {
     priorityPolicy.minPriority = priorityFilter
     let filterByPriority = priorityFilter != "all"
     var counts: [TaskWorkspaceFilter: Int] = [.all: 0]
+    var funnelCounts: [RequirementFunnelFilter: Int] = [.all: 0]
+    var journeyTagSet = Set<String>()
     var filtered: [RequirementDisplayItem] = []
     filtered.reserveCapacity(allItems.count)
     var selectedInFiltered: RequirementDisplayItem?
     var selectedInAll: RequirementDisplayItem?
+    let now = Date()
 
     for item in allItems {
+      if let tag = item.record.journeyTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
+        journeyTagSet.insert(tag)
+      }
+      funnelCounts[.all, default: 0] += 1
+      if RequirementFunnelFilter.inbox.matches(item.record, now: now) {
+        funnelCounts[.inbox, default: 0] += 1
+      } else {
+        funnelCounts[.ready, default: 0] += 1
+      }
+      if RequirementFunnelFilter.awaitingVerification.matches(item.record, now: now) {
+        funnelCounts[.awaitingVerification, default: 0] += 1
+      }
+      if RequirementFunnelFilter.deferred.matches(item.record, now: now) {
+        funnelCounts[.deferred, default: 0] += 1
+      }
       if let selectedTaskId, item.id == selectedTaskId {
         selectedInAll = item
       }
+      if funnelFilter != .all && !funnelFilter.matches(item.record, now: now) { continue }
+      if journeyTagFilter != "all" && (item.record.journeyTag ?? "") != journeyTagFilter { continue }
       if filterByPriority {
         guard priorityPolicy.matchesPriority(item.record.priority)
         else { continue }
@@ -143,6 +171,8 @@ extension RequirementsWorkspaceView {
       allScopeItems: allItems,
       currentItems: filtered,
       filterCounts: counts,
+      funnelCounts: funnelCounts,
+      availableJourneyTags: journeyTagSet.sorted(),
       selectedItem: selectedInFiltered ?? selectedInAll
     )
   }
@@ -161,6 +191,12 @@ extension RequirementsWorkspaceView {
       depth: 0,
       requirementId: item.requirementId,
       parentPlanId: nil,
+      origin: item.origin,
+      triageStage: item.triageStage,
+      journeyTag: item.journeyTag,
+      verificationState: item.verificationState,
+      deferredUntil: item.deferredUntil,
+      deferReason: item.deferReason,
       projectId: item.projectId,
       progressSummary: item.stageSummary.isEmpty ? item.blocker : item.stageSummary,
       observedUpdatedAt: item.updatedAt,

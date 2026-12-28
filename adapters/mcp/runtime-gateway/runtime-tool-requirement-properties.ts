@@ -121,25 +121,30 @@ export const rhProjectRequirementProperties: Record<string, unknown> = {
     type: 'string',
     enum: [...REQUIREMENT_ORIGINS],
     description:
-      'Requirement source (user | bot_discovery | acceptance_blocker). User and acceptance_blocker items are never throttled by discovery backlog caps.',
+      'Requirement source (user | bot_discovery | acceptance_blocker) for requirement_create/requirement_revise or exact requirement_list filter.',
   },
   requirement_triage_stage: {
     type: 'string',
     enum: [...REQUIREMENT_TRIAGE_STAGES],
     description:
-      'Governance funnel stage (inbox | ready). Bot discoveries enter inbox for global synthesis/triage before advancing to ready for implementation.',
+      'Governance funnel stage (inbox | ready) for requirement_create/requirement_revise or exact requirement_list filter.',
   },
   requirement_journey_tag: {
     type: ['string', 'null'],
     maxLength: 128,
     description:
-      'Product journey or domain cluster tag used to prevent local bias and group related requirements during global triage.',
+      'Product journey or domain cluster tag for requirement_create/requirement_revise or exact requirement_list filter.',
   },
   requirement_verification_state: {
     type: 'string',
     enum: [...REQUIREMENT_VERIFICATION_STATES],
     description:
-      'Independent verification state (none | awaiting_verification | verified) decoupling implementation delivery from post-merge end-to-end acceptance.',
+      'Independent verification state (none | awaiting_verification | verified) for requirement_create/requirement_revise or exact requirement_list filter.',
+  },
+  requirement_deferred: {
+    type: 'string',
+    enum: ['deferred', 'active'],
+    description: 'Filter requirement_list by active task-level deferral (deferred | active).',
   },
   requirement_deferred_until: {
     type: ['string', 'null'],

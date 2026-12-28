@@ -83,10 +83,14 @@ extension RequirementsWorkspaceView {
 
   func filterRow(
     counts: [TaskWorkspaceFilter: Int],
+    funnelCounts: [RequirementFunnelFilter: Int] = [:],
+    availableJourneyTags: [String] = [],
     scope: TaskScope,
     debouncedSearchQuery: String,
     statusFilter: Binding<TaskWorkspaceFilter>,
-    priorityFilter: Binding<String> = .constant("all")
+    priorityFilter: Binding<String> = .constant("all"),
+    funnelFilter: Binding<RequirementFunnelFilter> = .constant(.all),
+    journeyTagFilter: Binding<String> = .constant("all")
   ) -> some View {
     let useGlobalCounts =
       scope == .allTasks && debouncedSearchQuery.isEmpty && priorityFilter.wrappedValue == "all"
@@ -108,6 +112,47 @@ extension RequirementsWorkspaceView {
         }
       )
       Spacer(minLength: 8)
+      ForgeFlatMenuTrigger(
+        systemName: "tray",
+        helpText: "Filter by governance funnel stage",
+        title: {
+          let active = funnelFilter.wrappedValue
+          if active == .all { return "Funnel" }
+          let c = funnelCounts[active] ?? 0
+          return c > 0 ? "\(active.title) \(c)" : active.title
+        }()
+      ) {
+        ForEach(RequirementFunnelFilter.allCases) { option in
+          Button {
+            funnelFilter.wrappedValue = option
+          } label: {
+            let c = funnelCounts[option] ?? 0
+            let label = option == .all ? option.title : "\(option.title) (\(c))"
+            Text(funnelFilter.wrappedValue == option ? "✓ \(label)" : label)
+          }
+        }
+      }
+      if !availableJourneyTags.isEmpty {
+        ForgeFlatMenuTrigger(
+          systemName: "tag",
+          helpText: "Filter by journey cluster",
+          title: journeyTagFilter.wrappedValue == "all" ? "Journey" : journeyTagFilter.wrappedValue
+        ) {
+          Button {
+            journeyTagFilter.wrappedValue = "all"
+          } label: {
+            Text(journeyTagFilter.wrappedValue == "all" ? "✓ All Journeys" : "All Journeys")
+          }
+          Divider()
+          ForEach(availableJourneyTags, id: \.self) { tag in
+            Button {
+              journeyTagFilter.wrappedValue = tag
+            } label: {
+              Text(journeyTagFilter.wrappedValue == tag ? "✓ \(tag)" : tag)
+            }
+          }
+        }
+      }
       ForgeFlatMenuTrigger(
         systemName: "flag",
         helpText: L10n.t("createRequirement.priorityLabel"),

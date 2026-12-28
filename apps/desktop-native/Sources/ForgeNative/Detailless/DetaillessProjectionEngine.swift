@@ -22,6 +22,12 @@ struct DetaillessActivityItem: Identifiable, Equatable, Sendable {
   let model: String?
   let turns: Int
   let evidenceCount: Int
+  let origin: String?
+  let triageStage: String?
+  let journeyTag: String?
+  let verificationState: String?
+  let deferredUntil: String?
+  let deferReason: String?
 
   init(
     id: String,
@@ -40,7 +46,13 @@ struct DetaillessActivityItem: Identifiable, Equatable, Sendable {
     runId: String?,
     model: String?,
     turns: Int,
-    evidenceCount: Int
+    evidenceCount: Int,
+    origin: String? = nil,
+    triageStage: String? = nil,
+    journeyTag: String? = nil,
+    verificationState: String? = nil,
+    deferredUntil: String? = nil,
+    deferReason: String? = nil
   ) {
     self.id = id
     self.taskRef = taskRef
@@ -59,6 +71,12 @@ struct DetaillessActivityItem: Identifiable, Equatable, Sendable {
     self.model = model
     self.turns = turns
     self.evidenceCount = evidenceCount
+    self.origin = origin
+    self.triageStage = triageStage
+    self.journeyTag = journeyTag
+    self.verificationState = verificationState
+    self.deferredUntil = deferredUntil
+    self.deferReason = deferReason
   }
 
   var isStandalone: Bool {
@@ -270,7 +288,13 @@ enum DetaillessActivityProjectionEngine {
         runId: autopilot?.runId,
         model: autopilot?.model,
         turns: autopilot?.turns ?? 0,
-        evidenceCount: autopilot?.evidenceRefs.count ?? 0
+        evidenceCount: autopilot?.evidenceRefs.count ?? 0,
+        origin: record.origin,
+        triageStage: record.triageStage,
+        journeyTag: record.journeyTag,
+        verificationState: record.verificationState,
+        deferredUntil: record.deferredUntil,
+        deferReason: record.deferReason
       )
     }
 

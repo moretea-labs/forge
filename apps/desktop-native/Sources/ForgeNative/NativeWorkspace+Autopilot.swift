@@ -45,6 +45,12 @@ extension NativeWorkspace {
       acceptedEvidenceRefs: value["acceptedEvidenceRefs"] as? [String] ?? [],
       taskStatus: value["status"] as? String,
       priority: value["priority"] as? String,
+      origin: value["origin"] as? String,
+      triageStage: value["triageStage"] as? String,
+      journeyTag: value["journeyTag"] as? String,
+      verificationState: value["verificationState"] as? String,
+      deferredUntil: value["deferredUntil"] as? String,
+      deferReason: value["deferReason"] as? String,
       assignee: value["assignee"] as? String,
       dependencyRequirementIds: value["dependsOnRequirementIds"] as? [String]
         ?? dependencies.map(\.requirementId),

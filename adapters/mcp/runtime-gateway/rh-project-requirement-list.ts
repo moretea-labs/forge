@@ -8,6 +8,11 @@ import {
   listRequirementsForRepository,
 } from '../../../src/runtime/control-plane/facade/requirement-authority';
 import {
+  REQUIREMENT_ORIGINS,
+  REQUIREMENT_TRIAGE_STAGES,
+  REQUIREMENT_VERIFICATION_STATES,
+} from '../../../packages/kernel/goal/api/index';
+import {
   listRequirements,
   requirementSemanticView,
   REQUIREMENT_PRIORITIES,
@@ -36,6 +41,11 @@ interface RequirementListFilters {
   assignmentFilter: string;
   searchQuery: string;
   dependencyFilter: string;
+  originFilter: string;
+  triageStageFilter: string;
+  journeyTagFilter: string;
+  verificationStateFilter: string;
+  deferredFilter: string;
   sortBy: string;
   sortOrder: string;
 }
@@ -84,6 +94,36 @@ function parseRequirementListFilters(
       response: blockedFacadeResult('REQUIREMENT_DEPENDENCY_FILTER_INVALID.', { dependencyFilter }),
     };
   }
+  const originFilter = typeof args.requirement_origin === 'string' ? args.requirement_origin.trim() : '';
+  if (originFilter && !(REQUIREMENT_ORIGINS as readonly string[]).includes(originFilter)) {
+    return { ok: false, response: blockedFacadeResult('REQUIREMENT_ORIGIN_FILTER_INVALID.', { originFilter }) };
+  }
+  const triageStageFilter =
+    typeof args.requirement_triage_stage === 'string' ? args.requirement_triage_stage.trim() : '';
+  if (triageStageFilter && !(REQUIREMENT_TRIAGE_STAGES as readonly string[]).includes(triageStageFilter)) {
+    return {
+      ok: false,
+      response: blockedFacadeResult('REQUIREMENT_TRIAGE_STAGE_FILTER_INVALID.', { triageStageFilter }),
+    };
+  }
+  const journeyTagFilter =
+    typeof args.requirement_journey_tag === 'string' ? args.requirement_journey_tag.trim() : '';
+  const verificationStateFilter =
+    typeof args.requirement_verification_state === 'string' ? args.requirement_verification_state.trim() : '';
+  if (
+    verificationStateFilter &&
+    !(REQUIREMENT_VERIFICATION_STATES as readonly string[]).includes(verificationStateFilter)
+  ) {
+    return {
+      ok: false,
+      response: blockedFacadeResult('REQUIREMENT_VERIFICATION_STATE_FILTER_INVALID.', { verificationStateFilter }),
+    };
+  }
+  const deferredFilter =
+    typeof args.requirement_deferred === 'string' ? args.requirement_deferred.trim() : '';
+  if (deferredFilter && deferredFilter !== 'deferred' && deferredFilter !== 'active') {
+    return { ok: false, response: blockedFacadeResult('REQUIREMENT_DEFERRED_FILTER_INVALID.', { deferredFilter }) };
+  }
   const sortBy = typeof args.sort_by === 'string' ? args.sort_by : 'updated_at';
   const sortOrder = typeof args.sort_order === 'string' ? args.sort_order : 'desc';
   if (!VALID_SORT_FIELDS.has(sortBy) || (sortOrder !== 'asc' && sortOrder !== 'desc')) {
@@ -101,6 +141,11 @@ function parseRequirementListFilters(
       assignmentFilter,
       searchQuery: typeof args.search_query === 'string' ? args.search_query.trim() : '',
       dependencyFilter,
+      originFilter,
+      triageStageFilter,
+      journeyTagFilter,
+      verificationStateFilter,
+      deferredFilter,
       sortBy,
       sortOrder,
     },
@@ -226,14 +271,41 @@ export function handleRequirementList(
 
   const normalizedSearchQuery = filters.searchQuery.toLowerCase();
   const direction = filters.sortOrder === 'asc' ? 1 : -1;
-  const filtered = records
-    .map((record) => requirementSemanticView(record.value))
+  const allSemantics = records.map((record) => requirementSemanticView(record.value));
+  const funnelCounts = { inbox: 0, ready: 0, awaitingVerification: 0, deferred: 0 };
+  const journeyTagSet = new Set<string>();
+  const nowIso = new Date().toISOString();
+  const isDeferredItem = (semantic: RequirementSemanticRecord) =>
+    Boolean(semantic.deferredUntil && semantic.deferredUntil > nowIso);
+  for (const semantic of allSemantics) {
+    if (semantic.state !== 'open') continue;
+    const effectiveTriage = semantic.triageStage ?? 'ready';
+    if (effectiveTriage === 'inbox') funnelCounts.inbox += 1;
+    else funnelCounts.ready += 1;
+    if (semantic.verificationState === 'awaiting_verification') funnelCounts.awaitingVerification += 1;
+    if (isDeferredItem(semantic)) funnelCounts.deferred += 1;
+    if (semantic.journeyTag) journeyTagSet.add(semantic.journeyTag);
+  }
+  const journeyTags = [...journeyTagSet].sort((a, b) => a.localeCompare(b));
+  const filtered = allSemantics
     .filter((semantic) => {
       if (filters.statusFilter && semantic.status !== filters.statusFilter) return false;
       if (filters.priorityFilter && semantic.priority !== filters.priorityFilter) return false;
       if (filters.assigneeFilter && semantic.assignee !== filters.assigneeFilter) return false;
       if (filters.assignmentFilter && Boolean(semantic.assignee) !== (filters.assignmentFilter === 'assigned'))
         return false;
+      if (filters.originFilter && (semantic.origin ?? 'user') !== filters.originFilter) return false;
+      if (filters.triageStageFilter && (semantic.triageStage ?? 'ready') !== filters.triageStageFilter) return false;
+      if (filters.journeyTagFilter && (semantic.journeyTag ?? '') !== filters.journeyTagFilter) return false;
+      if (
+        filters.verificationStateFilter &&
+        (semantic.verificationState ?? 'none') !== filters.verificationStateFilter
+      ) {
+        return false;
+      }
+      if (filters.deferredFilter && isDeferredItem(semantic) !== (filters.deferredFilter === 'deferred')) {
+        return false;
+      }
       if (
         filters.dependencyFilter &&
         blockers(semantic.dependsOnRequirementIds).length > 0 !== (filters.dependencyFilter === 'blocked')
@@ -281,6 +353,12 @@ export function handleRequirementList(
       state: semantic.state,
       status: semantic.status,
       ...(semantic.priority ? { priority: semantic.priority } : {}),
+      ...(semantic.origin ? { origin: semantic.origin } : {}),
+      ...(semantic.triageStage ? { triageStage: semantic.triageStage } : {}),
+      ...(semantic.journeyTag ? { journeyTag: semantic.journeyTag } : {}),
+      ...(semantic.verificationState ? { verificationState: semantic.verificationState } : {}),
+      ...(semantic.deferredUntil ? { deferredUntil: semantic.deferredUntil } : {}),
+      ...(semantic.deferReason ? { deferReason: semantic.deferReason } : {}),
       ...(semantic.assignee ? { assignee: semantic.assignee } : {}),
       progressSummary: semantic.progressSummary.slice(0, 500),
       remainingWorkCount: semantic.remainingWork.length,
@@ -318,8 +396,15 @@ export function handleRequirementList(
           ...(filters.assigneeFilter ? { assignee: filters.assigneeFilter } : {}),
           ...(filters.assignmentFilter ? { assignment: filters.assignmentFilter } : {}),
           ...(filters.dependencyFilter ? { dependency: filters.dependencyFilter } : {}),
+          ...(filters.originFilter ? { origin: filters.originFilter } : {}),
+          ...(filters.triageStageFilter ? { triageStage: filters.triageStageFilter } : {}),
+          ...(filters.journeyTagFilter ? { journeyTag: filters.journeyTagFilter } : {}),
+          ...(filters.verificationStateFilter ? { verificationState: filters.verificationStateFilter } : {}),
+          ...(filters.deferredFilter ? { deferred: filters.deferredFilter } : {}),
           ...(filters.searchQuery ? { searchQuery: filters.searchQuery } : {}),
         },
+        funnelCounts,
+        journeyTags,
         authority: 'forge_requirement',
         progressAuthority: 'forge_requirement',
         detailOperation: 'requirement_get',

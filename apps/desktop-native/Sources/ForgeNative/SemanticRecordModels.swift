@@ -14,6 +14,12 @@ struct ForgeRecord: Identifiable {
   let parentPlanId: String?
   var taskStatus: String? = nil
   var priority: String? = nil
+  var origin: String? = nil
+  var triageStage: String? = nil
+  var journeyTag: String? = nil
+  var verificationState: String? = nil
+  var deferredUntil: String? = nil
+  var deferReason: String? = nil
   var assignee: String? = nil
   var projectId: String? = nil
   var projectAssociation: String? = nil
@@ -65,6 +71,12 @@ struct RequirementRecordDetail {
   let acceptedEvidenceRefs: [String]
   let taskStatus: String?
   let priority: String?
+  var origin: String? = nil
+  var triageStage: String? = nil
+  var journeyTag: String? = nil
+  var verificationState: String? = nil
+  var deferredUntil: String? = nil
+  var deferReason: String? = nil
   let assignee: String?
   let dependencyRequirementIds: [String]
   let dependencyRequirements: [RequirementDependencyDetail]

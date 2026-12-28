@@ -116,6 +116,14 @@ struct RequirementDetailSheet: View {
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 6) {
           ForgeStatusPill(status: liveStatus)
+          RequirementFunnelBadges(
+            origin: detail?.origin ?? item.record.origin,
+            triageStage: detail?.triageStage ?? item.record.triageStage,
+            journeyTag: detail?.journeyTag ?? item.record.journeyTag,
+            verificationState: detail?.verificationState ?? item.record.verificationState,
+            deferredUntil: detail?.deferredUntil ?? item.record.deferredUntil,
+            deferReason: detail?.deferReason ?? item.record.deferReason
+          )
           if let priority = (detail?.priority ?? item.record.priority), !priority.isEmpty {
             ForgeMetaBadge(
               text: RequirementDisplayItem.localizedPriorityLabel(priority), tone: .neutral)
