@@ -158,4 +158,38 @@ enum ForgePaneLayoutState {
       return current
     }
   }
+
+  /// Invalidates a stored Bot return anchor when the active bot or thread diverges.
+  static func reconciledBotReturnAnchor(
+    _ anchor: BotReturnAnchor?,
+    selectedBotId: String,
+    selectedThreadId: String?
+  ) -> BotReturnAnchor? {
+    guard let anchor else { return nil }
+    guard anchor.botId == selectedBotId, anchor.threadId == selectedThreadId else { return nil }
+    return anchor
+  }
+
+  /// Computes the symmetric return anchor across Bot/Agent mode switches.
+  static func resolvedModeToggleAnchor(
+    currentMode: ForgeClientMode,
+    nextMode: ForgeClientMode,
+    existingAnchor: BotReturnAnchor?,
+    botId: String,
+    botName: String,
+    threadId: String?
+  ) -> BotReturnAnchor? {
+    if nextMode == .bot { return nil }
+    if currentMode == .bot && nextMode == .agent {
+      return existingAnchor
+        ?? BotReturnAnchor(
+          botId: botId,
+          botName: botName,
+          threadId: threadId,
+          messageId: nil,
+          sourceLabel: nil
+        )
+    }
+    return existingAnchor
+  }
 }

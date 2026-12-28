@@ -131,10 +131,21 @@ struct ForgeShellView: View {
     Binding(
       get: { clientMode },
       set: { nextMode in
-        if nextMode == .bot { navigationStore.botReturnAnchor = nil }
+        navigationStore.botReturnAnchor = ForgePaneLayoutState.resolvedModeToggleAnchor(
+          currentMode: clientMode,
+          nextMode: nextMode,
+          existingAnchor: navigationStore.botReturnAnchor,
+          botId: model.selectedBotId,
+          botName: model.activeBot.name,
+          threadId: model.selectedThreadId
+        )
         clientModeRaw = nextMode.rawValue
         if nextMode == .bot && rightRailPane == .inspector { rightRailPane = .none }
-        if rightRailPane == .activity { rightRailPane = .none }
+        if rightRailPane == .activity {
+          rightRailPane = .none
+          activityReturnMessageId = nil
+          activityReturnClientMode = nil
+        }
       }
     )
   }
@@ -237,13 +248,16 @@ struct ForgeShellView: View {
             onReturnToMessage: activityReturnMessageId.map { messageId in {
               let returnMode = activityReturnClientMode ?? .bot
               rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
-              if returnMode == .bot { clientModeRaw = ForgeClientMode.bot.rawValue }
+              if returnMode == .bot { clientModeBinding.wrappedValue = .bot }
               selectDestination(.bot, nav: navigationBindings); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
             }},
             onLocateMessage: { messageId in
               selectDestination(.bot, nav: navigationBindings); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
             },
-            onFollowUpActivity: { prompt in selectDestination(.bot, nav: navigationBindings); model.draft = prompt },
+            onFollowUpActivity: { prompt in
+              activityReturnMessageId = nil; activityReturnClientMode = nil
+              selectDestination(.bot, nav: navigationBindings); model.draft = prompt
+            },
             onContinueInBot: { itemId in
               rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
               summonBotRequest = ForgeBotSummonRequest(
@@ -265,7 +279,18 @@ struct ForgeShellView: View {
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: isSettingsSurface)
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: rightRailPane)
     .onChange(of: model.selectedThreadId) { nextThreadId in
-      if let anchor = navigationStore.botReturnAnchor, anchor.threadId != nextThreadId { navigationStore.botReturnAnchor = nil }
+      navigationStore.botReturnAnchor = ForgePaneLayoutState.reconciledBotReturnAnchor(
+        navigationStore.botReturnAnchor,
+        selectedBotId: model.selectedBotId,
+        selectedThreadId: nextThreadId
+      )
+    }
+    .onChange(of: model.selectedBotId) { nextBotId in
+      navigationStore.botReturnAnchor = ForgePaneLayoutState.reconciledBotReturnAnchor(
+        navigationStore.botReturnAnchor,
+        selectedBotId: nextBotId,
+        selectedThreadId: model.selectedThreadId
+      )
     }
     .overlay(alignment: .topLeading) {
       if !isSettingsSurface { fixedSidebarToggleButton.padding(.leading, 78).padding(.top, 8) }
@@ -324,7 +349,17 @@ struct ForgeShellView: View {
       if destination != .bot || activeSubsystemId != nil { selectDestination(.bot, nav: navigationBindings) }
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         if clientMode == .bot {
+          navigationStore.botReturnAnchor = ForgePaneLayoutState.resolvedModeToggleAnchor(
+            currentMode: .bot,
+            nextMode: .agent,
+            existingAnchor: navigationStore.botReturnAnchor,
+            botId: model.selectedBotId,
+            botName: model.activeBot.name,
+            threadId: model.selectedThreadId
+          )
           clientModeRaw = ForgeClientMode.agent.rawValue
+          activityReturnMessageId = nil
+          activityReturnClientMode = nil
           rightRailPane = .inspector
         } else {
           rightRailPane = (rightRailPane == .inspector ? .none : .inspector)
@@ -379,11 +414,17 @@ struct ForgeShellView: View {
             busy: model.hasAnyRunningExecution,
             liveActivityTitle: activeLiveActivity?.lastActivity ?? activeLiveActivity?.phase,
             onSelectItem: { item in
+              activityReturnClientMode = clientMode
+              activityReturnMessageId = nil
               activityPanelSelectedId = item.id
               activityPanelJumpToken &+= 1
               rightRailPane = .activity
             },
-            onOpenPanel: { rightRailPane = .activity }
+            onOpenPanel: {
+              activityReturnClientMode = clientMode
+              activityReturnMessageId = nil
+              rightRailPane = .activity
+            }
           )
         }
       }

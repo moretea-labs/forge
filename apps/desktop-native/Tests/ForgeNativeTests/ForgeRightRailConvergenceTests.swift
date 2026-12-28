@@ -76,4 +76,65 @@ final class ForgeRightRailConvergenceTests: XCTestCase {
       .activity
     )
   }
+
+  func testReconciledBotReturnAnchorInvalidatesOnBotOrThreadChange() {
+    let anchor = BotReturnAnchor(
+      botId: "bot-a",
+      botName: "Builder",
+      threadId: "thread-1",
+      messageId: "msg-9",
+      sourceLabel: "src"
+    )
+    XCTAssertEqual(
+      ForgePaneLayoutState.reconciledBotReturnAnchor(anchor, selectedBotId: "bot-a", selectedThreadId: "thread-1")?.messageId,
+      "msg-9"
+    )
+    XCTAssertNil(
+      ForgePaneLayoutState.reconciledBotReturnAnchor(anchor, selectedBotId: "bot-b", selectedThreadId: "thread-1")
+    )
+    XCTAssertNil(
+      ForgePaneLayoutState.reconciledBotReturnAnchor(anchor, selectedBotId: "bot-a", selectedThreadId: "thread-2")
+    )
+  }
+
+  func testResolvedModeToggleAnchorIsSymmetric() {
+    let captured = ForgePaneLayoutState.resolvedModeToggleAnchor(
+      currentMode: .bot,
+      nextMode: .agent,
+      existingAnchor: nil,
+      botId: "bot-a",
+      botName: "Builder",
+      threadId: "thread-1"
+    )
+    XCTAssertEqual(captured?.botId, "bot-a")
+    XCTAssertEqual(captured?.threadId, "thread-1")
+    XCTAssertNil(captured?.messageId)
+
+    let existing = BotReturnAnchor(
+      botId: "bot-a",
+      botName: "Builder",
+      threadId: "thread-1",
+      messageId: "msg-42",
+      sourceLabel: "card"
+    )
+    let preserved = ForgePaneLayoutState.resolvedModeToggleAnchor(
+      currentMode: .bot,
+      nextMode: .agent,
+      existingAnchor: existing,
+      botId: "bot-a",
+      botName: "Builder",
+      threadId: "thread-1"
+    )
+    XCTAssertEqual(preserved?.messageId, "msg-42")
+
+    let cleared = ForgePaneLayoutState.resolvedModeToggleAnchor(
+      currentMode: .agent,
+      nextMode: .bot,
+      existingAnchor: existing,
+      botId: "bot-a",
+      botName: "Builder",
+      threadId: "thread-1"
+    )
+    XCTAssertNil(cleared)
+  }
 }

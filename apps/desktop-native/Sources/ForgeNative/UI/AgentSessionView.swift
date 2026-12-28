@@ -101,7 +101,7 @@ struct AgentSessionView: View {
       showHeaderDivider: true,
       headerHeight: 44,
       leadingExtra: {
-        if let anchor = navigationStore.botReturnAnchor, anchor.messageId != nil {
+        if let anchor = navigationStore.botReturnAnchor {
           AgentReturnToBotPill(botName: anchor.botName) {
             navigationStore.botReturnAnchor = nil
             model.selectBot(anchor.botId)

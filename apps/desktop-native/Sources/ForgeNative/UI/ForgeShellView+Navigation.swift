@@ -43,6 +43,11 @@ extension ForgeShellView {
     if nav.activeSubsystemId.wrappedValue != id {
       pushHistoryIfNeeded(nav: nav)
     }
+    navigationStore.botReturnAnchor = nil
+    nav.rightRailPane.wrappedValue = ForgePaneLayoutState.normalizedRightRailPane(
+      current: nav.rightRailPane.wrappedValue,
+      nextDestination: .plugins
+    )
     nav.activeSubsystemId.wrappedValue = id
   }
 
@@ -102,6 +107,7 @@ extension ForgeShellView {
         nav.lastNonSettingsSubsystemId.wrappedValue = nav.activeSubsystemId.wrappedValue
         nav.sidebarCollapsedBeforeSettings.wrappedValue = sidebarCollapsed
       }
+      navigationStore.botReturnAnchor = nil
       nav.rightRailPane.wrappedValue = ForgePaneLayoutState.normalizedRightRailPane(current: nav.rightRailPane.wrappedValue, nextDestination: .settings)
     } else {
       if destination != next || nav.activeSubsystemId.wrappedValue != nil {
