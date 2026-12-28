@@ -1,5 +1,6 @@
 import ForgeExtensionHost
 import Foundation
+import OSLog
 
 /// Read-only advice for a finalized message already owned by the selected conversation.
 struct NativePrivateComponentSuggestion: Decodable, Equatable, Sendable {
@@ -27,6 +28,10 @@ struct NativePrivateComponentSuggestion: Decodable, Equatable, Sendable {
 
 @MainActor
 extension NativeWorkspace {
+  private nonisolated static let componentSuggestionLogger = Logger(
+    subsystem: "com.forge.desktop", category: "ComponentSuggestion"
+  )
+
   static func isExplicitDeclarativePayload(_ props: [String: Any]) -> Bool {
     let sduiKeys: Set<String> = ["blocks", "sections", "nodes", "children", "type", "kind"]
     return !sduiKeys.isDisjoint(with: props.keys)
@@ -65,9 +70,19 @@ extension NativeWorkspace {
     guard
       let result = try? await ForgeBridge.request(
         "ext_catalog", ["componentPreviewRequest": request]),
-      let raw = result["componentSuggestion"] as? [String: Any],
-      let data = try? JSONSerialization.data(withJSONObject: raw),
-      let proposal = try? JSONDecoder().decode(NativePrivateComponentSuggestion.self, from: data),
+      let raw = result["componentSuggestion"] as? [String: Any]
+    else { return nil }
+    let proposal: NativePrivateComponentSuggestion
+    do {
+      let data = try JSONSerialization.data(withJSONObject: raw)
+      proposal = try JSONDecoder().decode(NativePrivateComponentSuggestion.self, from: data)
+    } catch {
+      Self.componentSuggestionLogger.error(
+        "Failed to decode NativePrivateComponentSuggestion: \(error.localizedDescription, privacy: .public)"
+      )
+      return nil
+    }
+    guard
       thread?.id == threadID,
       thread?.messages.first(where: { $0.id == messageID })?.text == message.text,
       proposal.kind == "private-component-suggestion",

@@ -1,7 +1,11 @@
 import Combine
 import Foundation
+import OSLog
 
 struct NativeWorkspaceStore: Codable {
+  private static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "NativeWorkspaceStore"
+  )
   static let currentSchemaVersion = 1
 
   let schemaVersion: Int
@@ -24,18 +28,33 @@ struct NativeWorkspaceStore: Codable {
   }
 
   static func decode(_ data: Data) throws -> NativeWorkspaceStore {
-    if let snapshot = try? JSONDecoder().decode(Self.self, from: data) {
+    let primaryError: Error
+    do {
+      let snapshot = try JSONDecoder().decode(Self.self, from: data)
       guard snapshot.schemaVersion == currentSchemaVersion else {
+        logger.error("Unsupported NativeWorkspaceStore schemaVersion: \(snapshot.schemaVersion)")
         throw ForgeBridgeError.invalidResponse
       }
       return snapshot
+    } catch let bridgeError as ForgeBridgeError {
+      throw bridgeError
+    } catch {
+      primaryError = error
     }
-    let legacyThreads = try JSONDecoder().decode([ChatThread].self, from: data)
-    let first = legacyThreads.first
-    return NativeWorkspaceStore(
-      threads: legacyThreads, selectedThreadId: first?.id, selectedProjectId: first?.projectId,
-      repoId: first?.repoId, checkoutId: first?.checkoutId
-    )
+    do {
+      let legacyThreads = try JSONDecoder().decode([ChatThread].self, from: data)
+      logger.info("Decoded legacy NativeWorkspaceStore thread array format (\(legacyThreads.count) threads)")
+      let first = legacyThreads.first
+      return NativeWorkspaceStore(
+        threads: legacyThreads, selectedThreadId: first?.id, selectedProjectId: first?.projectId,
+        repoId: first?.repoId, checkoutId: first?.checkoutId
+      )
+    } catch {
+      logger.error(
+        "Failed to decode NativeWorkspaceStore (primary: \(primaryError.localizedDescription, privacy: .public), legacy: \(error.localizedDescription, privacy: .public))"
+      )
+      throw error
+    }
   }
 }
 struct AgentGitDiff: Codable {

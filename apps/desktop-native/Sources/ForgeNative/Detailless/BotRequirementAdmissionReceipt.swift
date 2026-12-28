@@ -1,9 +1,14 @@
 import Foundation
+import OSLog
 
 /// Validates data returned by a trusted canonical Requirement mutation, never raw model output.
 /// The origin message ID is captured by the caller before dispatch; it is not inferred
 /// from the active thread, and this receipt does not authorize or schedule execution.
 struct BotRequirementAdmissionReceipt: Equatable, Sendable {
+  private static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "BotRequirementAdmissionReceipt"
+  )
+
   enum Operation: Equatable, Sendable {
     case createOrReuse
     case revise(expectedRevision: Int)
@@ -41,8 +46,18 @@ struct BotRequirementAdmissionReceipt: Equatable, Sendable {
     operation: Operation
   ) -> Self? {
     guard !originMessageId.isEmpty, !expectedRequirementId.isEmpty, !expectedProjectId.isEmpty,
-      trustedBridgeData.count <= 256_000,
-      let data = try? JSONDecoder().decode(BridgeData.self, from: trustedBridgeData),
+      trustedBridgeData.count <= 256_000
+    else { return nil }
+    let data: BridgeData
+    do {
+      data = try JSONDecoder().decode(BridgeData.self, from: trustedBridgeData)
+    } catch {
+      logger.error(
+        "Failed to decode BotRequirementAdmissionReceipt payload: \(error.localizedDescription, privacy: .public)"
+      )
+      return nil
+    }
+    guard
       data.requirement.requirementId == expectedRequirementId,
       data.requirement.projectId == expectedProjectId,
       data.requirement.revision > 0

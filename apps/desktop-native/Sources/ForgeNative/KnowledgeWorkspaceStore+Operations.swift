@@ -1,12 +1,24 @@
 import Foundation
+import OSLog
 
 @MainActor
 extension KnowledgeWorkspaceStore {
+  private nonisolated static let logger = Logger(
+    subsystem: "com.forge.desktop", category: "KnowledgeWorkspaceStore"
+  )
+
   nonisolated static func knowledgeAuditDetail(_ result: [String: Any]) -> KnowledgeAuditDetail? {
-    guard JSONSerialization.isValidJSONObject(result),
-      let bytes = try? JSONSerialization.data(withJSONObject: result)
-    else { return nil }
-    return try? JSONDecoder().decode(KnowledgeAuditDetail.self, from: bytes)
+    guard JSONSerialization.isValidJSONObject(result) else {
+      logger.error("KnowledgeAuditDetail payload is not a valid JSON object")
+      return nil
+    }
+    do {
+      let bytes = try JSONSerialization.data(withJSONObject: result)
+      return try JSONDecoder().decode(KnowledgeAuditDetail.self, from: bytes)
+    } catch {
+      logger.error("Failed to decode KnowledgeAuditDetail: \(error.localizedDescription, privacy: .public)")
+      return nil
+    }
   }
 
   nonisolated static func shouldRecallContextOnTurn(
@@ -110,11 +122,22 @@ extension KnowledgeWorkspaceStore {
       if let checkoutId, !checkoutId.isEmpty { args["checkoutId"] = checkoutId }
     }
     let result = try await ForgeBridge.requestCancellableProjectKnowledge(args)
-    guard JSONSerialization.isValidJSONObject(result),
-      let bytes = try? JSONSerialization.data(withJSONObject: result),
-      let recall = try? JSONDecoder().decode(KnowledgeRecallDetail.self, from: bytes),
-      recall.advisoryOnly
-    else { throw ForgeBridgeError.invalidResponse }
+    guard JSONSerialization.isValidJSONObject(result) else {
+      Self.logger.error("KnowledgeRecallDetail payload is not a valid JSON object")
+      throw ForgeBridgeError.invalidResponse
+    }
+    let recall: KnowledgeRecallDetail
+    do {
+      let bytes = try JSONSerialization.data(withJSONObject: result)
+      recall = try JSONDecoder().decode(KnowledgeRecallDetail.self, from: bytes)
+    } catch {
+      Self.logger.error("Failed to decode KnowledgeRecallDetail: \(error.localizedDescription, privacy: .public)")
+      throw ForgeBridgeError.invalidResponse
+    }
+    guard recall.advisoryOnly else {
+      Self.logger.error("KnowledgeRecallDetail response missing advisoryOnly flag")
+      throw ForgeBridgeError.invalidResponse
+    }
     return recall
   }
 
@@ -281,13 +304,16 @@ extension KnowledgeWorkspaceStore {
     }
     do {
       let value = try await ForgeBridge.request("read_memory_overview", args)
-      guard JSONSerialization.isValidJSONObject(value),
-        let bytes = try? JSONSerialization.data(withJSONObject: value),
-        let parsed = try? JSONDecoder().decode(MemoryOverviewSnapshotDetail.self, from: bytes)
-      else { return }
+      guard JSONSerialization.isValidJSONObject(value) else {
+        Self.logger.error("MemoryOverviewSnapshotDetail payload is not a valid JSON object")
+        return
+      }
+      let bytes = try JSONSerialization.data(withJSONObject: value)
+      let parsed = try JSONDecoder().decode(MemoryOverviewSnapshotDetail.self, from: bytes)
       overview = parsed
     } catch {
-      // Overview is advisory; failures must not disrupt the primary memory canvas.
+      // Overview is advisory; log failures without disrupting the primary memory canvas.
+      Self.logger.warning("Failed to load or decode memory overview: \(error.localizedDescription, privacy: .public)")
     }
   }
 }
