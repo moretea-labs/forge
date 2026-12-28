@@ -21,6 +21,29 @@ enum CommandPaletteCategory: String, CaseIterable, Identifiable {
   }
 }
 
+enum ForgeCommandPaletteLogic {
+  static func activeFtsHits(
+    query: String,
+    debouncedQuery: String,
+    hits: [ThreadSearchHit]
+  ) -> [ThreadSearchHit] {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed == debouncedQuery else { return [] }
+    return hits
+  }
+
+  static func nextSelectionIndex(current: Int, delta: Int, count: Int) -> Int {
+    guard count > 0 else { return 0 }
+    let clamped = min(max(current, 0), count - 1)
+    return (clamped + delta + count) % count
+  }
+
+  static func clampedSelectionIndex(current: Int, count: Int) -> Int {
+    guard count > 0 else { return 0 }
+    return min(max(current, 0), count - 1)
+  }
+}
+
 struct CommandPaletteEntry: Identifiable {
   let id: String
   let section: String
@@ -78,7 +101,7 @@ struct ForgeCommandPaletteOverlay: View {
         || $0.keywords.localizedCaseInsensitiveContains(q)
     }
     let entries = buildEntries(query: q, matchedActions: matchedActions)
-    let clampedIndex = entries.isEmpty ? 0 : min(max(selectedIndex, 0), entries.count - 1)
+    let clampedIndex = ForgeCommandPaletteLogic.clampedSelectionIndex(current: selectedIndex, count: entries.count)
     let sections = groupedSections(entries)
 
     ZStack(alignment: .top) {
@@ -88,7 +111,7 @@ struct ForgeCommandPaletteOverlay: View {
 
       VStack(spacing: 0) {
         HStack(spacing: 8) {
-          ForgeIcon(systemName: "magnifyingglass", size: 13.5)
+          ForgeIcon(.search, size: 13.5)
             .foregroundStyle(theme.ink.tertiary.color)
           TextField(L10n.t("palette.searchPlaceholder"), text: $commandQuery)
             .textFieldStyle(.plain)
@@ -115,7 +138,7 @@ struct ForgeCommandPaletteOverlay: View {
           Button {
             isPresented = false
           } label: {
-            ForgeIcon(systemName: "xmark", size: 10.5)
+            ForgeIcon(.x, size: 10.5)
               .foregroundStyle(theme.ink.tertiary.color)
               .frame(width: 22, height: 22)
           }
@@ -129,8 +152,13 @@ struct ForgeCommandPaletteOverlay: View {
             commandInputFocused = true
           }
         }
-        .onChange(of: commandQuery) { _ in
+        .onChange(of: commandQuery) { nextValue in
           selectedIndex = 0
+          let trimmed = nextValue.trimmingCharacters(in: .whitespacesAndNewlines)
+          if trimmed != debouncedQuery {
+            debouncedQuery = ""
+            cachedFtsHits = []
+          }
         }
         .task(id: commandQuery) {
           let trimmed = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -244,20 +272,20 @@ struct ForgeCommandPaletteOverlay: View {
       .background {
         Group {
           Button("") {
-            guard !entries.isEmpty else { return }
-            selectedIndex = (clampedIndex - 1 + entries.count) % entries.count
+            selectedIndex = ForgeCommandPaletteLogic.nextSelectionIndex(current: clampedIndex, delta: -1, count: entries.count)
           }
           .keyboardShortcut(.upArrow, modifiers: [])
           Button("") {
-            guard !entries.isEmpty else { return }
-            selectedIndex = (clampedIndex + 1) % entries.count
+            selectedIndex = ForgeCommandPaletteLogic.nextSelectionIndex(current: clampedIndex, delta: 1, count: entries.count)
           }
           .keyboardShortcut(.downArrow, modifiers: [])
         }
+        .focusable(false)
         .frame(width: 0, height: 0)
         .opacity(0.001)
       }
     }
+    .onExitCommand { isPresented = false }
   }
 
   private func paletteSectionLabel(_ text: String) -> some View {
@@ -367,12 +395,13 @@ struct ForgeCommandPaletteOverlay: View {
         )
       }
 
-      if !q.isEmpty, debouncedQuery == q {
+      let activeHits = ForgeCommandPaletteLogic.activeFtsHits(query: q, debouncedQuery: debouncedQuery, hits: cachedFtsHits)
+      if !activeHits.isEmpty {
         let threadById = Dictionary(
           model.threads.map { ($0.id, $0) },
           uniquingKeysWith: { first, _ in first }
         )
-        for hit in cachedFtsHits where !seenThreadIds.contains(hit.threadId) {
+        for hit in activeHits where !seenThreadIds.contains(hit.threadId) {
           seenThreadIds.insert(hit.threadId)
           let snippet = hit.snippet
             .replacingOccurrences(of: "\n", with: " ")
@@ -478,6 +507,41 @@ struct ForgeCommandPaletteOverlay: View {
             run: { activeSubsystemId = sub.id }
           )
         )
+      }
+      if !q.isEmpty {
+        let wfMatches = model.workflowCatalog.filter {
+          ($0.title?.localizedCaseInsensitiveContains(q) ?? false)
+            || ($0.description?.localizedCaseInsensitiveContains(q) ?? false)
+            || $0.workflowId.localizedCaseInsensitiveContains(q)
+        }
+        for wf in wfMatches.prefix(4) {
+          let label = (wf.title?.isEmpty == false ? wf.title! : wf.workflowId)
+          items.append(
+            CommandPaletteEntry(
+              id: "wf.\(wf.workflowId)", section: L10n.t("palette.section.workflows"),
+              symbol: "point.3.connected.trianglepath.dotted", title: label,
+              trailingTag: wf.status, shortcut: nil, statusDot: wf.status == "active",
+              run: { ForgeWindowRouter.shared.send(.openWorkflowCanvas(wf.workflowId)) }
+            )
+          )
+        }
+        let memoryItems = model.knowledgeResult?.items.compactMap { $0 } ?? []
+        let memoryMatches = memoryItems.filter {
+          $0.memory.canonicalText.localizedCaseInsensitiveContains(q)
+            || $0.memory.concepts.contains(where: { $0.localizedCaseInsensitiveContains(q) })
+        }
+        for item in memoryMatches.prefix(4) {
+          let line = item.memory.canonicalText.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+          let title = line.count > 64 ? String(line.prefix(64)) + "…" : line
+          items.append(
+            CommandPaletteEntry(
+              id: "mem.\(item.memory.id)", section: L10n.t("palette.section.knowledge"),
+              symbol: "book.closed", title: title,
+              trailingTag: item.memory.tier, shortcut: nil, statusDot: false,
+              run: { ForgeWindowRouter.shared.send(.openKnowledgeMemory(item.memory.id)) }
+            )
+          )
+        }
       }
 
       let navMatches = DetaillessDestination.allCases.filter {

@@ -132,7 +132,7 @@
 "palette.searchPlaceholder" = "Search chats, quick actions, workspaces, or pages…";
 "palette.noMatches" = "No matches for \"%@\"";
 "palette.handOffToBot" = "Send to Bot ↩";
-"palette.keyboardHint" = "↑↓ Select · ⏎ Open";
+"palette.keyboardHint" = "↑↓ Select · ⏎ Open · Esc Close";
 "palette.section.quickActions" = "Quick Actions";
 "palette.section.recentChats" = "Recent Chats";
 "palette.section.matchedChats" = "Matching Chats";
@@ -2303,6 +2303,12 @@
 "settings.permissions.macos.resumedBadge" = "Resumed";
 "settings.permissions.macos.resumedNotice" = "Permissions granted — automatically resumed: %@";
 "palette.action.openKnowledge" = "Open Knowledge & Memory";
+"palette.action.toggleClientMode" = "Switch Bot / Agent Mode";
+"palette.action.toggleSidebar" = "Toggle Sidebar";
+"palette.action.openActivity" = "Open Live Activity";
+"palette.action.toggleInspector" = "Toggle Inspector";
+"palette.section.workflows" = "Workflows";
+"palette.section.knowledge" = "Knowledge & Memory";
 "projectWorkspace.isolationPolicy" = "Worktree Isolation";
 "projectWorkspace.isolationCurrent" = "Current";
 "projectWorkspace.isolationAdaptive" = "Adaptive";

@@ -18,7 +18,9 @@ extension ForgeShellView {
     ForgeShellHistoryEntry(
       destination: destination,
       threadId: destination == .bot ? model.selectedThreadId : nil,
-      subsystemId: nav.activeSubsystemId.wrappedValue
+      subsystemId: nav.activeSubsystemId.wrappedValue,
+      clientMode: ForgeClientMode(rawValue: clientModeRaw) ?? .bot,
+      rightRailPane: nav.rightRailPane.wrappedValue
     )
   }
 
@@ -76,7 +78,9 @@ extension ForgeShellView {
       nav.activeSubsystemId.wrappedValue = sub
       return
     }
+    clientModeRaw = entry.clientMode.rawValue
     selectDestination(entry.destination, nav: nav)
+    nav.rightRailPane.wrappedValue = entry.rightRailPane
     if entry.destination == .bot, let threadId = entry.threadId,
       model.threads.contains(where: { $0.id == threadId })
     {

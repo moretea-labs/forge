@@ -56,6 +56,7 @@ struct ForgeShellView: View {
   @State private var commandPaletteShown = false
   @State private var summonBotRequest: ForgeBotSummonRequest? = nil
   @State private var quickComposerTriggeredActivity = false
+  @State private var creatingBotFromRouter = false
 
   init(model: NativeWorkspace) {
     self.model = model
@@ -384,6 +385,8 @@ struct ForgeShellView: View {
       if !sidebarCollapsed { sidebarCollapsed = true }
     case .summonBot(let req):
       summonBotRequest = req
+    case .openCreateBotSheet:
+      creatingBotFromRouter = true
     case .toggleBrowserSplit, .openBrowserPane, .returnToMessage, .openBotSpotlight:
       break
     }
@@ -429,6 +432,19 @@ struct ForgeShellView: View {
       }
       .ignoresSafeArea(.container, edges: .top)
       .overlay { shellOverlays }
+      .sheet(isPresented: $creatingBotFromRouter) {
+        BotEditorSheet(
+          input: BotEditorInput(
+            bots: model.bots,
+            apiProfiles: model.localApiSettings?.profiles ?? [],
+            codexSignedIn: model.codexChatgptStatus?.signedIn == true,
+            projects: model.projects
+          ),
+          editingBot: nil,
+          onSave: { _ = model.createBot(from: $0) },
+          onDismiss: { creatingBotFromRouter = false }
+        )
+      }
       .onReceive(
         Publishers.MergeMany([
           model.$projects.dropFirst().map { _ in () }.eraseToAnyPublisher(),

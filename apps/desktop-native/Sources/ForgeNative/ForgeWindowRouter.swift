@@ -37,6 +37,7 @@ enum ForgeWindowRoute: Equatable, Sendable {
   case openWorkflowCanvas(String?)
   case openKnowledgeMemory(String)
   case summonBot(ForgeBotSummonRequest)
+  case openCreateBotSheet
 }
 
 /// Central `@MainActor` typed router for shell navigation, panels, and overlays.

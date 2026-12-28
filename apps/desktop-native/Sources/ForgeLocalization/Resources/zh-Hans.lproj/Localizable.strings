@@ -132,7 +132,7 @@
 "palette.searchPlaceholder" = "搜索对话、快捷操作、工作区或页面…";
 "palette.noMatches" = "未找到与「%@」匹配的入口";
 "palette.handOffToBot" = "交给 Bot 处理 ↩";
-"palette.keyboardHint" = "↑↓ 选择 · ⏎ 打开";
+"palette.keyboardHint" = "↑↓ 选择 · ⏎ 打开 · Esc 关闭";
 "palette.section.quickActions" = "快捷操作";
 "palette.section.recentChats" = "最近对话";
 "palette.section.matchedChats" = "匹配对话";
@@ -2303,6 +2303,12 @@
 "settings.permissions.macos.resumedBadge" = "已恢复";
 "settings.permissions.macos.resumedNotice" = "授权已生效，已自动继续执行：%@";
 "palette.action.openKnowledge" = "打开知识库与记忆";
+"palette.action.toggleClientMode" = "切换 Bot / Agent 模式";
+"palette.action.toggleSidebar" = "显示 / 隐藏侧栏";
+"palette.action.openActivity" = "打开实时活动";
+"palette.action.toggleInspector" = "显示 / 隐藏检查器";
+"palette.section.workflows" = "工作流";
+"palette.section.knowledge" = "知识与记忆";
 "projectWorkspace.isolationPolicy" = "工作区隔离策略";
 "projectWorkspace.isolationCurrent" = "当前目录";
 "projectWorkspace.isolationAdaptive" = "自适应隔离";

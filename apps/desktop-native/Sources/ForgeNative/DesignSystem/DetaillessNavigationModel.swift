@@ -136,6 +136,8 @@ struct ForgeShellHistoryEntry: Equatable {
   let destination: DetaillessDestination
   let threadId: String?
   let subsystemId: String?
+  var clientMode: ForgeClientMode = .bot
+  var rightRailPane: ForgeRightRailPane = .none
 }
 
 struct ForgeActivityOpenRequest: Equatable, Sendable {

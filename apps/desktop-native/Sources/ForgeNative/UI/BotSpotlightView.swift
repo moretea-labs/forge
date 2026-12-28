@@ -6,8 +6,8 @@ struct BotSpotlightView: View {
   let workspace: NativeWorkspace
   let focusTrigger: PassthroughSubject<Void, Never>
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
-  @ObservedObject private var composerState: ForgeComposerState
   @ObservedObject private var botStreamStore = BotStreamStore.shared
+  @State private var spotlightDraft = ""
   @State private var scopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22,6 +22,7 @@ struct BotSpotlightView: View {
   let onNewPinnedThread: () -> Void
   let onFocusChange: (Bool) -> Void
   let onClose: () -> Void
+  let onDraftChange: (String) -> Void
   let onExpandToMain: () -> Void
   let onLayoutHeightChange: (Bool) -> Void
 
@@ -36,13 +37,14 @@ struct BotSpotlightView: View {
     onNewPinnedThread: @escaping () -> Void = {},
     onFocusChange: @escaping (Bool) -> Void = { _ in },
     onClose: @escaping () -> Void,
+    onDraftChange: @escaping (String) -> Void = { _ in },
     onExpandToMain: @escaping () -> Void,
     onLayoutHeightChange: @escaping (Bool) -> Void = { _ in }
   ) {
     self.workspace = workspace
     self.focusTrigger = focusTrigger
     self._executionRegistry = ObservedObject(wrappedValue: workspace.executionRegistry)
-    self._composerState = ObservedObject(wrappedValue: workspace.composerState)
+    self.onDraftChange = onDraftChange
     self.isPinned = isPinned
     self.pinnedBotId = pinnedBotId
     self.pinnedThreadId = pinnedThreadId
@@ -77,11 +79,17 @@ struct BotSpotlightView: View {
   }
 
   private var activeDraftText: String {
-    composerState.text
+    spotlightDraft
   }
 
   private var activeDraftBinding: Binding<String> {
-    $composerState.text
+    Binding(
+      get: { spotlightDraft },
+      set: {
+        spotlightDraft = $0
+        onDraftChange($0)
+      }
+    )
   }
 
   private var messages: [ChatMessage] {
@@ -410,22 +418,20 @@ struct BotSpotlightView: View {
 
   private func submitDraft() {
     guard canSend else { return }
-    let text = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = spotlightDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
-    if isPinned, effectiveThreadId != workspace.selectedThreadId {
-      composerState.text = ""
-      Task {
-        await workspace.sendPromptInBot(
-          text,
-          botId: effectiveBotId,
-          threadId: effectiveThreadId,
-          switchSelection: false
-        )
-      }
-      return
-    }
+    spotlightDraft = ""
+    onDraftChange("")
+    let targetBotId = effectiveBotId
+    let targetThreadId = effectiveThreadId
+    let switchSel = !(isPinned && targetThreadId != workspace.selectedThreadId)
     Task {
-      await workspace.sendOrAppendInBot()
+      await workspace.sendPromptInBot(
+        text,
+        botId: targetBotId,
+        threadId: targetThreadId,
+        switchSelection: switchSel
+      )
     }
   }
 }

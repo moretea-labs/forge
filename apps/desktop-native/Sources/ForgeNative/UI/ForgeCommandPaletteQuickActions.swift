@@ -14,6 +14,22 @@ extension ForgeCommandPaletteOverlay {
         }
       ),
       (
+        "mode switch bot agent toggle", "rectangle.2.swap", L10n.t("palette.action.toggleClientMode"), "⌘⇧M",
+        { ForgeWindowRouter.shared.send(.toggleClientMode) }
+      ),
+      (
+        "sidebar collapse expand panel", "sidebar.left", L10n.t("palette.action.toggleSidebar"), "⌘\\",
+        { ForgeWindowRouter.shared.send(.toggleSidebar) }
+      ),
+      (
+        "activity live running progress panel", "waveform.path.ecg", L10n.t("palette.action.openActivity"), "⌘⇧A",
+        { ForgeWindowRouter.shared.openActivityPanel() }
+      ),
+      (
+        "inspector right rail details panel", "sidebar.right", L10n.t("palette.action.toggleInspector"), "⌘⌥I",
+        { ForgeWindowRouter.shared.send(.toggleInspector) }
+      ),
+      (
         "browser web split pane /browser", "globe", L10n.t("palette.action.toggleBrowserSplit"), "⌘⇧B",
         {
           ForgeWindowRouter.shared.send(.toggleBrowserSplit)
@@ -82,10 +98,9 @@ extension ForgeCommandPaletteOverlay {
         }
       ),
       (
-        "create new bot", "plus", L10n.t("palette.action.createBot"), nil,
+        "create new bot add assistant", "plus", L10n.t("palette.action.createBot"), nil,
         {
-          settingsTab = .bot
-          onSelectDestination(.settings)
+          ForgeWindowRouter.shared.send(.openCreateBotSheet)
         }
       ),
       (

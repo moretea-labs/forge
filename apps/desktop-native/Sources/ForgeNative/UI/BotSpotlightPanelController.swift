@@ -75,6 +75,17 @@ enum BotSpotlightPanelPolicy {
       }
     return (botToRestore, threadToRestore)
   }
+
+  /// Safely hands off an unsent Spotlight draft to the main window composer
+  /// without silently overwriting an existing non-empty main-window draft.
+  static func handoffDraft(spotlightDraft: String, mainDraft: String) -> (nextMainDraft: String, transferred: Bool) {
+    let incoming = spotlightDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !incoming.isEmpty else { return (mainDraft, false) }
+    if mainDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return (spotlightDraft, true)
+    }
+    return (mainDraft, false)
+  }
 }
 
 @MainActor
@@ -90,6 +101,7 @@ final class BotSpotlightPanelController: NSObject {
   private var spotlightCancellable: AnyCancellable?
   private let focusTrigger = PassthroughSubject<Void, Never>()
   private let pinnedState = BotSpotlightPinState()
+  private var latestSpotlightDraft = ""
   private var pinnedOriginsByBot: [String: NSPoint] = [:]
   private let pinnedDefaultsKeyPrefix = "forge.botSpotlight.pinnedOrigin."
 
@@ -253,6 +265,13 @@ final class BotSpotlightPanelController: NSObject {
     {
       workspace.selectThread(restoreThreadId)
     }
+    let draftHandoff = BotSpotlightPanelPolicy.handoffDraft(
+      spotlightDraft: latestSpotlightDraft,
+      mainDraft: workspace.composerState.text
+    )
+    if draftHandoff.transferred {
+      workspace.composerState.text = draftHandoff.nextMainDraft
+    }
     hide()
     ForgeWindowRouter.shared.navigate(to: DetaillessDestination.bot)
     NSApp.activate(ignoringOtherApps: true)
@@ -308,6 +327,7 @@ final class BotSpotlightPanelController: NSObject {
       onSelectPinnedBot: { [weak self] botId in self?.selectPinnedBot(botId) },
       onNewPinnedThread: { [weak self] in self?.newPinnedThread() },
       onClose: { [weak self] in self?.hide() },
+      onDraftChange: { [weak self] in self?.latestSpotlightDraft = $0 },
       onExpandToMain: { [weak self] in self?.expandToMainWindow() },
       onLayoutHeightChange: { [weak self] hasExpandedContent in
         self?.updatePanelHeight(expanded: hasExpandedContent)
@@ -462,6 +482,7 @@ private struct BotSpotlightHostView: View {
   let onSelectPinnedBot: (String) -> Void
   let onNewPinnedThread: () -> Void
   let onClose: () -> Void
+  let onDraftChange: (String) -> Void
   let onExpandToMain: () -> Void
   let onLayoutHeightChange: (Bool) -> Void
 
@@ -481,6 +502,7 @@ private struct BotSpotlightHostView: View {
       onNewPinnedThread: onNewPinnedThread,
       onFocusChange: { isInputFocused = $0 },
       onClose: onClose,
+      onDraftChange: onDraftChange,
       onExpandToMain: onExpandToMain,
       onLayoutHeightChange: onLayoutHeightChange
     )
