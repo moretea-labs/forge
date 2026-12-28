@@ -25,6 +25,9 @@ struct SettingsRuntimeSection: View {
   @State private var diagnosing = false
   @State private var historyCleanupShown = false
   @State private var copiedEndpoint = false
+  @State private var workerStderrLines: [String] = []
+  @State private var showWorkerStderr = false
+  @State private var copiedStderr = false
 
   static func localizedConnectionTitle(_ raw: String) -> String {
     let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -153,6 +156,8 @@ struct SettingsRuntimeSection: View {
         }
       }
 
+      workerStderrDiagnosticsSection
+
       SettingsBuiltInBrowserSection()
 
       runtimeCleanupSection
@@ -160,6 +165,7 @@ struct SettingsRuntimeSection: View {
     .task {
       await model.loadLocalDatabaseHealth()
       await model.loadMcpServiceStatus()
+      workerStderrLines = await ForgeBridgePersistentWorker.shared.recentStderrLines()
       if model.runtimeStatus == nil && !model.runtimeLoading {
         await model.loadRuntimePage()
       }
@@ -169,6 +175,70 @@ struct SettingsRuntimeSection: View {
         Task {
           await model.loadLocalDatabaseHealth()
           await model.loadGlobalActivity()
+        }
+      }
+    }
+  }
+
+  private var workerStderrDiagnosticsSection: some View {
+    ForgeOpenSection(
+      "ForgeBridge Worker Stderr",
+      subtitle: workerStderrLines.isEmpty
+        ? "暂无最近 stderr 日志（环形缓冲上限 200 行）"
+        : "最近 \(workerStderrLines.count) 行（上限 200 行）",
+      showTopDivider: true
+    ) {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 8) {
+          Button(showWorkerStderr ? "收起日志" : "查看日志") {
+            showWorkerStderr.toggle()
+            if showWorkerStderr {
+              Task {
+                workerStderrLines = await ForgeBridgePersistentWorker.shared.recentStderrLines()
+              }
+            }
+          }
+          .buttonStyle(.forgeSecondary)
+          Button("刷新") {
+            Task {
+              workerStderrLines = await ForgeBridgePersistentWorker.shared.recentStderrLines()
+            }
+          }
+          .buttonStyle(.forgeSecondary)
+          if !workerStderrLines.isEmpty {
+            Button(copiedStderr ? "已复制" : "复制") {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(workerStderrLines.joined(separator: "\n"), forType: .string)
+              copiedStderr = true
+              Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                copiedStderr = false
+              }
+            }
+            .buttonStyle(.forgeSecondary)
+          }
+          Spacer()
+        }
+        if showWorkerStderr {
+          if workerStderrLines.isEmpty {
+            Text("当前 Worker 未输出 stderr 诊断日志。")
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.secondary.color)
+          } else {
+            ScrollView {
+              Text(workerStderrLines.joined(separator: "\n"))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(theme.ink.primary.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .padding(8)
+            }
+            .frame(maxHeight: 180)
+            .background(
+              RoundedRectangle(cornerRadius: 6)
+                .fill(theme.ink.primary.color.opacity(0.05))
+            )
+          }
         }
       }
     }

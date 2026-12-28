@@ -7,6 +7,45 @@ use tokio::sync::{mpsc, Mutex, Semaphore};
 const WORKER_MAX_LINE_BYTES: usize = 1_048_576;
 const WORKER_MAX_CONCURRENCY: usize = 24;
 
+pub(crate) fn is_supported_push_event(event: &str) -> bool {
+    matches!(
+        event,
+        "task.updated" | "decision.created" | "autopilot.changed"
+    )
+}
+
+pub(crate) fn format_push_event_frame(event: &str, payload: &Value) -> Option<String> {
+    if !is_supported_push_event(event) {
+        return None;
+    }
+    Some(json!({ "event": event, "payload": payload }).to_string())
+}
+
+fn push_event_for_operation(operation: &str, args: &Value) -> Option<&'static str> {
+    match operation {
+        "control_user_request" => Some("decision.created"),
+        "autopilot_control" => {
+            let action = args
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if action == "status" {
+                None
+            } else {
+                Some("autopilot.changed")
+            }
+        }
+        "create_requirement"
+        | "revise_requirement"
+        | "archive_requirement"
+        | "unarchive_requirement"
+        | "delete_requirement"
+        | "control_project_schedule" => Some("task.updated"),
+        _ => None,
+    }
+}
+
 fn is_cancellable_operation(op: &str) -> bool {
     op.starts_with("read_")
         || matches!(
@@ -138,6 +177,7 @@ pub fn run_worker() -> i32 {
                 .is_some_and(is_cancellable_operation);
 
             let tx_clone = out_tx.clone();
+            let event_tx = out_tx.clone();
             let sem_clone = semaphore.clone();
             let cancel_map = cancellable_tasks.clone();
             let req_id_outer = req_id.clone();
@@ -149,8 +189,9 @@ pub fn run_worker() -> i32 {
                 };
                 let operation = required(&value, "operation")?;
                 let args = value.get("arguments").unwrap_or(&Value::Null);
+                let event_to_emit = push_event_for_operation(&operation, args);
                 let fut = dispatch(&operation, args);
-                if let Some(ms) = timeout_ms {
+                let res = if let Some(ms) = timeout_ms {
                     if op_cancellable {
                         match tokio::time::timeout(std::time::Duration::from_millis(ms), fut).await
                         {
@@ -162,7 +203,17 @@ pub fn run_worker() -> i32 {
                     }
                 } else {
                     fut.await
+                };
+                if res.is_ok() {
+                    if let Some(event_name) = event_to_emit {
+                        if let Some(frame) =
+                            format_push_event_frame(event_name, &json!({ "operation": operation }))
+                        {
+                            let _ = event_tx.try_send(frame);
+                        }
+                    }
                 }
+                res
             });
 
             if op_cancellable && !req_id_outer.is_empty() {

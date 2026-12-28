@@ -1375,3 +1375,15 @@ fn parse_checkpoint_plan_ids_fails_closed_on_oversized_or_invalid_entries() {
         "FORGE_NATIVE_BRIDGE_checkpointPlanIds_INVALID"
     );
 }
+
+#[test]
+fn push_event_frame_formats_only_supported_events() {
+    let payload = json!({ "operation": "create_requirement" });
+    let frame = worker::format_push_event_frame("task.updated", &payload).unwrap();
+    let parsed: Value = serde_json::from_str(&frame).unwrap();
+    assert_eq!(parsed["event"], "task.updated");
+    assert!(parsed.get("id").is_none());
+    assert!(worker::format_push_event_frame("decision.created", &payload).is_some());
+    assert!(worker::format_push_event_frame("autopilot.changed", &payload).is_some());
+    assert!(worker::format_push_event_frame("unknown.event", &payload).is_none());
+}

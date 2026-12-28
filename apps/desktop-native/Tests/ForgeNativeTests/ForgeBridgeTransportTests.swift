@@ -176,6 +176,51 @@ final class ForgeBridgeTransportTests: XCTestCase {
     XCTAssertEqual(data["pong"] as? Bool, true)
     await worker.shutdown()
   }
+
+  func testStderrBufferRetainsLast200LinesAcrossChunks() {
+    let buffer = ForgeBridgeStderrBuffer(maxBytes: 65_536, maxLines: 200)
+    let all = (1...250).map { "line-\($0)" }.joined(separator: "\n") + "\n"
+    buffer.append(Data(all.utf8))
+    let lines = buffer.snapshotLines()
+    XCTAssertEqual(lines.count, 200)
+    XCTAssertEqual(lines.first, "line-51")
+    XCTAssertEqual(lines.last, "line-250")
+  }
+
+  func testPersistentWorkerBroadcastsPushEventFramesAndIgnoresUnknownEvents() async throws {
+    let script = #"""
+      while IFS= read -r line; do
+        id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+        if [ -n "$id" ]; then
+          printf '{"event":"unknown.ignored","payload":{}}\n'
+          printf '{"event":"task.updated","payload":{"operation":"create_requirement"}}\n'
+          printf '{"event":"decision.created","payload":{"operation":"control_user_request"}}\n'
+          printf '{"event":"autopilot.changed","payload":{"operation":"autopilot_control"}}\n'
+          printf '{"id":"%s","ok":true,"data":{"done":true}}\n' "$id"
+        fi
+      done
+      """#
+    let worker = ForgeBridgePersistentWorker(arguments: ["-c", script])
+    let stream = await worker.serverEvents()
+    let collector = Task { () -> [String] in
+      var names: [String] = []
+      for await event in stream {
+        names.append(event.name)
+        if names.count == 3 { break }
+      }
+      return names
+    }
+    let shell = URL(fileURLWithPath: "/bin/sh")
+    _ = try await worker.send(
+      executable: shell,
+      operation: "read_projects",
+      argumentsJSON: Data("{}".utf8),
+      timeoutSeconds: 3.0
+    )
+    let received = await collector.value
+    XCTAssertEqual(received, ["task.updated", "decision.created", "autopilot.changed"])
+    await worker.shutdown()
+  }
 }
 
 private final class LockedCounter: @unchecked Sendable {

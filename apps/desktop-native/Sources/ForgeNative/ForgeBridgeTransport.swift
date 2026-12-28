@@ -180,11 +180,25 @@ actor ForgeBridgeReadCoalescer {
   }
 }
 
+extension Notification.Name {
+  static let forgeBridgeServerEvent = Notification.Name("forgeBridgeServerEvent")
+}
+
+struct ForgeBridgeServerEvent: Sendable {
+  let name: String
+  let payloadJSON: Data
+}
+
 actor ForgeBridgePersistentWorker {
   static let shared = ForgeBridgePersistentWorker()
   static let defaultTimeoutSeconds: TimeInterval = 95
   static let maxStdoutLineBufferBytes = 4 * 1024 * 1024
   static let consecutiveTimeoutCircuitBreakerThreshold = 2
+  static let supportedEventTypes: Set<String> = [
+    "task.updated",
+    "decision.created",
+    "autopilot.changed",
+  ]
 
   private enum StreamEvent: Sendable {
     case line(Data)
@@ -198,6 +212,8 @@ actor ForgeBridgePersistentWorker {
   private var writeQueue: DispatchQueue?
   private var consumerTask: Task<Void, Never>?
   private var stderrBuffer: ForgeBridgeStderrBuffer?
+  private var lastTerminatedStderrLines: [String] = []
+  private var eventContinuations: [UUID: AsyncStream<ForgeBridgeServerEvent>.Continuation] = [:]
   private var pending: [String: CheckedContinuation<Data, Error>] = [:]
   private var timeoutTasks: [String: Task<Void, Never>] = [:]
   private var nextId: UInt64 = 1
@@ -275,6 +291,29 @@ actor ForgeBridgePersistentWorker {
           reqId: reqId, error: CancellationError(), sendCancelFrame: cancellable)
       }
     }
+  }
+
+  func recentStderrLines() -> [String] {
+    if let lines = stderrBuffer?.snapshotLines(), !lines.isEmpty {
+      return lines
+    }
+    return lastTerminatedStderrLines
+  }
+
+  func serverEvents() -> AsyncStream<ForgeBridgeServerEvent> {
+    let id = UUID()
+    return AsyncStream { continuation in
+      eventContinuations[id] = continuation
+      continuation.onTermination = { [weak self] _ in
+        Task { [weak self] in
+          await self?.removeEventContinuation(id: id)
+        }
+      }
+    }
+  }
+
+  private func removeEventContinuation(id: UUID) {
+    eventContinuations.removeValue(forKey: id)
   }
 
   func shutdown() {
@@ -445,9 +484,30 @@ actor ForgeBridgePersistentWorker {
 
   private func deliverLine(_ line: Data, generation expectedGen: UInt64) {
     guard expectedGen == generation, !line.isEmpty,
-      let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-      let reqId = obj["id"] as? String
+      let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
     else { return }
+    if let eventName = obj["event"] as? String,
+      Self.supportedEventTypes.contains(eventName)
+    {
+      let payloadObject = obj["payload"] ?? [:]
+      let payloadJSON =
+        (JSONSerialization.isValidJSONObject(payloadObject)
+          ? (try? JSONSerialization.data(withJSONObject: payloadObject))
+          : nil) ?? Data("{}".utf8)
+      let event = ForgeBridgeServerEvent(name: eventName, payloadJSON: payloadJSON)
+      for continuation in eventContinuations.values {
+        continuation.yield(event)
+      }
+      DispatchQueue.main.async {
+        NotificationCenter.default.post(
+          name: .forgeBridgeServerEvent,
+          object: nil,
+          userInfo: ["event": eventName]
+        )
+      }
+      return
+    }
+    guard let reqId = obj["id"] as? String else { return }
     consecutiveTimeouts = 0
     consecutiveRestarts = 0
     nextRestartAllowedAt = nil
@@ -480,6 +540,9 @@ actor ForgeBridgePersistentWorker {
       } else {
         try? oldStdin.close()
       }
+    }
+    if let lines = stderrBuffer?.snapshotLines(), !lines.isEmpty {
+      lastTerminatedStderrLines = lines
     }
     let stderrTail = stderrBuffer?.snapshotText()
     stderrBuffer?.detach()

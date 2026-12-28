@@ -39,13 +39,18 @@ enum ForgeBridgeError: LocalizedError {
 
 /// Bounded thread-safe ring buffer capturing child `stderr` without pipe-buffer deadlocks (P1-1).
 final class ForgeBridgeStderrBuffer: @unchecked Sendable {
+  static let defaultMaxLines = 200
   private let lock = NSLock()
   private let maxBytes: Int
+  private let maxLines: Int
   private var storage = Data()
+  private var lineStorage: [String] = []
+  private var partialLine: String = ""
   private var handle: FileHandle?
 
-  init(maxBytes: Int = 16_384) {
+  init(maxBytes: Int = 16_384, maxLines: Int = ForgeBridgeStderrBuffer.defaultMaxLines) {
     self.maxBytes = maxBytes
+    self.maxLines = max(1, maxLines)
   }
 
   func attach(to pipe: Pipe) {
@@ -65,10 +70,25 @@ final class ForgeBridgeStderrBuffer: @unchecked Sendable {
 
   func append(_ data: Data) {
     guard !data.isEmpty else { return }
+    let decoded = String(decoding: data, as: UTF8.self)
     lock.lock()
     storage.append(data)
     if storage.count > maxBytes {
       storage.removeFirst(storage.count - maxBytes)
+    }
+    let combined = partialLine + decoded
+    let parts = combined.split(separator: "\n", omittingEmptySubsequences: false)
+    if let last = parts.last {
+      for segment in parts.dropLast() {
+        let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+          lineStorage.append(trimmed)
+        }
+      }
+      partialLine = String(last)
+      if lineStorage.count > maxLines {
+        lineStorage.removeFirst(lineStorage.count - maxLines)
+      }
     }
     lock.unlock()
   }
@@ -81,6 +101,20 @@ final class ForgeBridgeStderrBuffer: @unchecked Sendable {
     let text = String(decoding: data, as: UTF8.self)
       .trimmingCharacters(in: .whitespacesAndNewlines)
     return text.isEmpty ? nil : text
+  }
+
+  func snapshotLines() -> [String] {
+    lock.lock()
+    var lines = lineStorage
+    let tail = partialLine.trimmingCharacters(in: .whitespacesAndNewlines)
+    lock.unlock()
+    if !tail.isEmpty {
+      lines.append(tail)
+    }
+    if lines.count > maxLines {
+      return Array(lines.suffix(maxLines))
+    }
+    return lines
   }
 
   func detach() {

@@ -91,6 +91,21 @@ private final class ForgeDesktopServices: ObservableObject {
           hasExistingError: { workspace?.error != nil }
         )
       }
+      Task { @MainActor [weak workspace] in
+        for await event in await ForgeBridgePersistentWorker.shared.serverEvents() {
+          guard let workspace else { break }
+          switch event.name {
+          case "task.updated":
+            await workspace.loadGlobalActivityIfNeeded(maxAge: 0)
+          case "decision.created":
+            await workspace.loadUserRequests(includeAllProjects: true)
+          case "autopilot.changed":
+            await workspace.refreshPlanningAutopilotStatuses()
+          default:
+            break
+          }
+        }
+      }
       NotificationCenter.default.addObserver(
         forName: NSApplication.willTerminateNotification,
         object: nil,
