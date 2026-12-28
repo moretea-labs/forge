@@ -2240,6 +2240,7 @@
 "artifacts.prompt.iterateExternal" = "参考设计稿「%@」（%@），请帮我：";
 "docWorkspace.resizeHint" = "拖动调整工作区宽度（双击重置）";
 "activity.resizeHint" = "拖动调整活动栏宽度（双击重置）";
+"inspector.resizeHint" = "拖动调整检查器宽度（双击重置）";
 
 /* MARK: - Client UX & Capability Closed-Loop Enhancements */
 "artifacts.supportedTypesLabel" = "支持右侧打开";

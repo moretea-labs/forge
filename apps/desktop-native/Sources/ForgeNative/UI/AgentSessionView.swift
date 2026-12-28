@@ -45,6 +45,7 @@ struct AgentSessionView: View {
 
   @State private var scopeRevision: UInt64 = 0
 
+  @SceneStorage("forge.v4.inspectorRailWidth") private var inspectorRailWidth: Double = ForgePaneWidthSpec.inspector.defaultWidth
   @State private var inspectorTab: BotInspectorTab = .progress
   @State private var inlineActivityExpanded = false
   @State private var copiedMessageId: String?
@@ -135,34 +136,54 @@ struct AgentSessionView: View {
         }
       },
       content: {
-        HStack(spacing: 0) {
-          conversationColumn(
-            threadId: activeThreadId, isThreadRunning: threadRunning, streamState: streamState,
-            messages: currentMessages, pendingDecisionCards: currentPendingDecisionCards,
-            inlineSystemItems: currentInlineSystemItems,
-            activityItems: currentActivityItems, activeAutopilotItems: currentActiveAutopilotItems
-          ).frame(maxWidth: .infinity, maxHeight: .infinity)
-
-          if inspectorVisible {
-            Rectangle()
-              .fill(theme.strokes.hairline.color)
-              .frame(width: 0.5)
-            BotInspectorPanel(
-              model: model,
-              extensionHost: extensionHost,
-              inspectorVisible: $inspectorVisible,
-              inspectorTab: $inspectorTab,
-              messages: currentMessages,
-              activeAutopilotItems: currentActiveAutopilotItems,
-              onChooseImages: onChooseImages,
-              onChooseContextFiles: onChooseContextFiles
+        GeometryReader { proxy in
+          let containerWidth = Double(max(proxy.size.width, 360))
+          let maxInspectorWidth = ForgePaneLayoutState.dynamicMaxWidth(
+            for: .inspector,
+            containerWidth: containerWidth,
+            reservedOtherWidth: 0
+          )
+          let activeInspectorWidth = ForgePaneLayoutState.clampedWidth(
+            raw: inspectorRailWidth,
+            spec: .inspector,
+            containerWidth: containerWidth,
+            reservedOtherWidth: 0
+          )
+          HStack(spacing: 0) {
+            conversationColumn(
+              threadId: activeThreadId, isThreadRunning: threadRunning, streamState: streamState,
+              messages: currentMessages, pendingDecisionCards: currentPendingDecisionCards,
+              inlineSystemItems: currentInlineSystemItems,
+              activityItems: currentActivityItems, activeAutopilotItems: currentActiveAutopilotItems
             )
-            .frame(width: 360)
-            .frame(maxHeight: .infinity)
-            .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+            .frame(minWidth: min(CGFloat(ForgePaneLayoutState.centerMinWidth), proxy.size.width), maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(1)
+
+            if inspectorVisible {
+              ForgeSplitHandle(
+                width: $inspectorRailWidth,
+                edge: .leading,
+                spec: .inspector,
+                dynamicMaxWidth: maxInspectorWidth,
+                tooltipKey: "inspector.resizeHint"
+              )
+              BotInspectorPanel(
+                model: model,
+                extensionHost: extensionHost,
+                inspectorVisible: $inspectorVisible,
+                inspectorTab: $inspectorTab,
+                messages: currentMessages,
+                activeAutopilotItems: currentActiveAutopilotItems,
+                onChooseImages: onChooseImages,
+                onChooseContextFiles: onChooseContextFiles
+              )
+              .frame(width: activeInspectorWidth)
+              .frame(maxHeight: .infinity)
+              .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+            }
           }
+          .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: inspectorVisible)
         }
-        .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: inspectorVisible)
       }
     )
     .onReceive(

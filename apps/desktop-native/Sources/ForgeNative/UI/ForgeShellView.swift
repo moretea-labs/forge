@@ -43,6 +43,7 @@ struct ForgeShellView: View {
   @SceneStorage("forge.v3.browserSplitWidth") private var browserSplitWidth: Double = ForgePaneWidthSpec.browser.defaultWidth
   @SceneStorage("forge.v4.documentSplitWidth") private var documentSplitWidth: Double = ForgePaneWidthSpec.document.defaultWidth
   @SceneStorage("forge.v4.activityRailWidth") private var activityRailWidth: Double = ForgePaneWidthSpec.activity.defaultWidth
+  @SceneStorage("forge.v4.inspectorRailWidth") private var inspectorRailWidth: Double = ForgePaneWidthSpec.inspector.defaultWidth
   @SceneStorage("forge.v4.sidebarCollapsed") var sidebarCollapsed = true
   @State private var shellContainerWidth: Double = 1080
   @State private var rightRailPane: ForgeRightRailPane = .none
@@ -360,7 +361,7 @@ struct ForgeShellView: View {
       pane: rightRailPane, isSettingsSurface: isSettingsSurface, destination: destination,
       containerWidth: shellContainerWidth, sidebarWidth: sb, browserWidth: browserSplitWidth,
       documentWidth: documentSplitWidth, documentExpanded: documentExpanded,
-      activityWidth: activityRailWidth, inspectorWidth: ForgePaneWidthSpec.inspector.defaultWidth
+      activityWidth: activityRailWidth, inspectorWidth: inspectorRailWidth
     )
   }
 

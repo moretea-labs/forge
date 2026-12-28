@@ -137,4 +137,25 @@ enum ForgePaneLayoutState {
       return 0
     }
   }
+
+  /// Normalizes active right-rail state when navigating between destinations so
+  /// destination-scoped panes never leak into unrelated surfaces.
+  static func normalizedRightRailPane(
+    current: ForgeRightRailPane,
+    nextDestination: DetaillessDestination
+  ) -> ForgeRightRailPane {
+    switch nextDestination {
+    case .settings:
+      if current == .activity || current == .inspector { return .none }
+      return current
+    case .browser:
+      if current == .browser || current == .inspector { return .none }
+      return current
+    case .bot:
+      return current
+    case .requirements, .project, .workflows, .knowledge, .plugins:
+      if current == .inspector { return .none }
+      return current
+    }
+  }
 }

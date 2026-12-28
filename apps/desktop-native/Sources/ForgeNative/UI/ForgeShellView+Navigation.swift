@@ -102,7 +102,7 @@ extension ForgeShellView {
         nav.lastNonSettingsSubsystemId.wrappedValue = nav.activeSubsystemId.wrappedValue
         nav.sidebarCollapsedBeforeSettings.wrappedValue = sidebarCollapsed
       }
-      if nav.rightRailPane.wrappedValue == .activity { nav.rightRailPane.wrappedValue = .none }
+      nav.rightRailPane.wrappedValue = ForgePaneLayoutState.normalizedRightRailPane(current: nav.rightRailPane.wrappedValue, nextDestination: .settings)
     } else {
       if destination != next || nav.activeSubsystemId.wrappedValue != nil {
         pushHistoryIfNeeded(nav: nav)
@@ -115,6 +115,7 @@ extension ForgeShellView {
       if next != .bot {
         navigationStore.botReturnAnchor = nil
       }
+      nav.rightRailPane.wrappedValue = ForgePaneLayoutState.normalizedRightRailPane(current: nav.rightRailPane.wrappedValue, nextDestination: next)
     }
     nav.activeSubsystemId.wrappedValue = nil
     destinationRaw = next.rawValue
@@ -134,7 +135,7 @@ extension ForgeShellView {
         await model.refreshPlanningAutopilotStatuses()
       }
     case .browser:
-      if nav.rightRailPane.wrappedValue == .browser { nav.rightRailPane.wrappedValue = .none }
+      nav.rightRailPane.wrappedValue = ForgePaneLayoutState.normalizedRightRailPane(current: nav.rightRailPane.wrappedValue, nextDestination: .browser)
     case .workflows:
       break
     case .knowledge:

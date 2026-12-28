@@ -2240,6 +2240,7 @@
 "artifacts.prompt.iterateExternal" = "Referring to \"%@\" (%@), please help me: ";
 "docWorkspace.resizeHint" = "Drag to resize workspace drawer (double-click to reset)";
 "activity.resizeHint" = "Drag to resize activity panel (double-click to reset)";
+"inspector.resizeHint" = "Drag to resize inspector panel (double-click to reset)";
 
 /* MARK: - Client UX & Capability Closed-Loop Enhancements */
 "artifacts.supportedTypesLabel" = "Supported in Workspace";
