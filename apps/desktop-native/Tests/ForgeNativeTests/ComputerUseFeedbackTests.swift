@@ -87,4 +87,84 @@ final class ComputerUseFeedbackTests: XCTestCase {
     XCTAssertFalse(snap.isActive)
     XCTAssertNil(ComputerUseFeedbackProjection.compactLiveLabel(from: events))
   }
+
+  func testLockStateAndTakeoverTransitions() {
+    let runningDesktop = [
+      makeEvent(
+        label: "desktop_press",
+        status: "running",
+        detail: "Click Save",
+        output: #"{"appName":"TextEdit"}"#,
+        eventSeq: 1
+      )
+    ]
+    let controlling = ComputerUseFeedbackProjection.snapshot(from: runningDesktop)
+    XCTAssertEqual(controlling.lockState, .controlling)
+    XCTAssertTrue(controlling.isExternalDesktop)
+    XCTAssertEqual(controlling.activeAppName, "TextEdit")
+    XCTAssertTrue(controlling.actionSummary?.contains("TextEdit") == true)
+    XCTAssertTrue(ComputerUseScreenLockHUDPolicy.shouldShowHUD(snapshot: controlling))
+
+    let takingOver = ComputerUseFeedbackProjection.snapshot(
+      from: runningDesktop,
+      takeoverRequested: true
+    )
+    XCTAssertEqual(takingOver.lockState, .takingOver)
+    XCTAssertTrue(ComputerUseScreenLockHUDPolicy.shouldShowHUD(snapshot: takingOver))
+
+    let stoppedDesktop = [
+      makeEvent(
+        label: "desktop_press",
+        status: "completed",
+        output: #"{"appName":"TextEdit"}"#,
+        eventSeq: 1
+      )
+    ]
+    let handedOff = ComputerUseFeedbackProjection.snapshot(
+      from: stoppedDesktop,
+      takeoverRequested: true
+    )
+    XCTAssertEqual(handedOff.lockState, .handedOff)
+    XCTAssertTrue(ComputerUseScreenLockHUDPolicy.shouldShowHUD(snapshot: handedOff))
+
+    let completed = ComputerUseFeedbackProjection.snapshot(from: stoppedDesktop)
+    XCTAssertEqual(completed.lockState, .completed)
+    XCTAssertFalse(ComputerUseScreenLockHUDPolicy.shouldShowHUD(snapshot: completed))
+
+    let failed = ComputerUseFeedbackProjection.snapshot(from: [
+      makeEvent(label: "desktop_type_text", status: "failed", eventSeq: 1)
+    ])
+    XCTAssertEqual(failed.lockState, .failed)
+    XCTAssertFalse(ComputerUseScreenLockHUDPolicy.shouldShowHUD(snapshot: failed))
+  }
+
+  func testPureBrowserEventsDoNotTriggerExternalDesktopHUD() {
+    let browserEvents = [
+      makeEvent(label: "browser_click", status: "running", detail: "https://example.com", eventSeq: 1)
+    ]
+    let snap = ComputerUseFeedbackProjection.snapshot(from: browserEvents)
+    XCTAssertTrue(snap.hasSteps)
+    XCTAssertTrue(snap.isActive)
+    XCTAssertFalse(snap.isExternalDesktop)
+    XCTAssertFalse(ComputerUseScreenLockHUDPolicy.shouldShowHUD(snapshot: snap))
+  }
+
+  func testHUDTopCenterFrameClamping() {
+    let visible = NSRect(x: 0, y: 0, width: 1440, height: 875)
+    let frame = ComputerUseScreenLockHUDPolicy.topCenterFrame(
+      size: NSSize(width: 460, height: 42),
+      within: visible,
+      topMargin: 14
+    )
+    XCTAssertEqual(frame.width, 460, accuracy: 0.1)
+    XCTAssertEqual(frame.midX, visible.midX, accuracy: 0.1)
+    XCTAssertEqual(frame.maxY, visible.maxY - 14, accuracy: 0.1)
+
+    let narrow = NSRect(x: 0, y: 0, width: 360, height: 600)
+    let clamped = ComputerUseScreenLockHUDPolicy.topCenterFrame(
+      size: NSSize(width: 460, height: 42),
+      within: narrow
+    )
+    XCTAssertLessThanOrEqual(clamped.width, narrow.width - 32 + 0.1)
+  }
 }

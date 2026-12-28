@@ -2846,6 +2846,14 @@
 "computerUse.action.scroll" = "Scroll view";
 "computerUse.action.navigate" = "Open URL";
 "computerUse.action.generic" = "Desktop action";
+"computerUse.control.stopTakeOver" = "Stop & Take Over";
+"computerUse.control.stopping" = "Stopping…";
+"computerUse.control.handedOff" = "Control returned to you";
+"computerUse.hud.controllingTitle" = "Bot controlling desktop";
+"computerUse.hud.takingOverTitle" = "Returning control…";
+"computerUse.hud.handedOffTitle" = "You're back in control";
+"computerUse.hud.openForge" = "Show Forge";
+"computerUse.live.waitingFrameWithTarget" = "Waiting for capture · %@";
 "settings.runtime.workerStderrEmptySubtitle" = "No recent stderr logs (200-line ring buffer)";
 "settings.runtime.workerStderrCountSubtitle" = "Recent %@ lines (200-line cap)";
 "settings.runtime.workerStderrHide" = "Hide Logs";

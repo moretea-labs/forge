@@ -3,23 +3,37 @@ import SwiftUI
 
 /// Live preview & action-step feedback card for Computer Use sessions.
 /// Designed around ForgeDesignPrinciples: hairline surfaces, rounded Lucide icons,
-/// floating active-state pill, optional coordinate reticle, and zero raw tool IDs.
+/// floating active-state pill, optional coordinate reticle, one-click Stop & Take Over,
+/// and zero raw tool IDs.
 struct ComputerUseLivePreviewCard: View {
   let events: [AgentLiveActivityEvent]?
   var compact: Bool = false
+  var isTakeoverRequested: Bool = false
+  var onStopAndTakeOver: (() -> Void)? = nil
 
   @State private var isExpanded: Bool = true
   @State private var showFullPreview: Bool = false
   @State private var pulsePhase: Bool = false
+  @State private var localTakeoverRequested: Bool = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  private var effectiveTakeoverRequested: Bool {
+    isTakeoverRequested || localTakeoverRequested
+  }
+
   var body: some View {
-    let snapshot = ComputerUseFeedbackProjection.snapshot(from: events)
-    if snapshot.hasSteps {
+    let snapshot = ComputerUseFeedbackProjection.snapshot(
+      from: events,
+      takeoverRequested: effectiveTakeoverRequested
+    )
+    if snapshot.hasSteps || snapshot.lockState == .handedOff {
       VStack(alignment: .leading, spacing: 8) {
         headerRow(snapshot: snapshot)
-        if isExpanded {
+        if snapshot.lockState == .handedOff {
+          takeoverReceiptRow
+        }
+        if isExpanded && snapshot.hasSteps {
           previewStage(snapshot: snapshot)
           stepTimeline(snapshot: snapshot)
         }
@@ -32,30 +46,118 @@ struct ComputerUseLivePreviewCard: View {
       .overlay(
         RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
           .strokeBorder(
-            snapshot.isActive
-              ? theme.semantic.accent.color.opacity(0.45)
-              : theme.strokes.hairline.color,
-            lineWidth: snapshot.isActive ? 1.0 : 0.5
+            borderColor(snapshot: snapshot),
+            lineWidth: snapshot.lockState.isLockedOrStopping ? 1.0 : 0.5
           )
       )
       .onAppear {
-        guard snapshot.isActive, !reduceMotion else { return }
-        withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
-          pulsePhase = true
-        }
+        syncPulse(active: snapshot.isActive)
       }
       .onChange(of: snapshot.isActive) { active in
-        if active && !reduceMotion {
-          withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
-            pulsePhase = true
+        syncPulse(active: active)
+        if !active && localTakeoverRequested && !isTakeoverRequested {
+          // Keep handedOff receipt briefly visible, then reset local flag if new steps arrive later.
+          Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            localTakeoverRequested = false
           }
-        } else {
-          pulsePhase = false
         }
       }
       .sheet(isPresented: $showFullPreview) {
         fullPreviewSheet(snapshot: snapshot)
       }
+    }
+  }
+
+  private func syncPulse(active: Bool) {
+    if active && !reduceMotion {
+      withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
+        pulsePhase = true
+      }
+    } else {
+      pulsePhase = false
+    }
+  }
+
+  private func borderColor(snapshot: ComputerUseFeedbackProjection.Snapshot) -> Color {
+    switch snapshot.lockState {
+    case .takingOver:
+      return theme.semantic.decision.color.opacity(0.55)
+    case .controlling:
+      return theme.semantic.accent.color.opacity(0.45)
+    case .handedOff:
+      return theme.semantic.delivered.color.opacity(0.45)
+    default:
+      return theme.strokes.hairline.color
+    }
+  }
+
+  private func triggerTakeOver() {
+    guard !effectiveTakeoverRequested, let onStopAndTakeOver else { return }
+    localTakeoverRequested = true
+    onStopAndTakeOver()
+  }
+
+  @ViewBuilder
+  private var takeoverReceiptRow: some View {
+    HStack(spacing: 6) {
+      ForgeIcon(systemName: "checkmark.circle", size: 11.5)
+        .foregroundStyle(theme.semantic.delivered.color)
+      Text(L10n.t("computerUse.control.handedOff"))
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(theme.ink.primary.color)
+      Spacer(minLength: 4)
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 5)
+    .background(
+      theme.semantic.delivered.color.opacity(0.10),
+      in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+    )
+    .accessibilityIdentifier("computerUse.live.takeoverReceipt")
+  }
+
+  @ViewBuilder
+  private func stopTakeOverButton(snapshot: ComputerUseFeedbackProjection.Snapshot, compactLabel: Bool = false) -> some View {
+    if onStopAndTakeOver != nil && (snapshot.isActive || snapshot.lockState == .takingOver) {
+      let stopping = snapshot.lockState == .takingOver
+      Button {
+        triggerTakeOver()
+      } label: {
+        HStack(spacing: 4) {
+          if stopping {
+            ProgressView()
+              .controlSize(.mini)
+          } else {
+            ForgeIcon(systemName: "stop.fill", size: 10)
+          }
+          Text(
+            stopping
+              ? L10n.t("computerUse.control.stopping")
+              : L10n.t("computerUse.control.stopTakeOver")
+          )
+          .font(.system(size: compactLabel ? 10 : 10.5, weight: .semibold))
+          .lineLimit(1)
+        }
+        .foregroundStyle(stopping ? theme.semantic.decision.color : theme.ink.primary.color)
+        .padding(.horizontal, compactLabel ? 7 : 8)
+        .padding(.vertical, compactLabel ? 2.5 : 3)
+        .background(
+          stopping
+            ? theme.semantic.decision.color.opacity(0.14)
+            : theme.surfaces.controlSecondary.color,
+          in: Capsule()
+        )
+        .overlay(
+          Capsule().strokeBorder(
+            stopping ? theme.semantic.decision.color.opacity(0.4) : theme.strokes.hairline.color.opacity(0.8),
+            lineWidth: 0.6
+          )
+        )
+      }
+      .buttonStyle(.plain)
+      .disabled(stopping)
+      .accessibilityIdentifier("computerUse.live.stopTakeOverButton")
     }
   }
 
@@ -65,7 +167,7 @@ struct ComputerUseLivePreviewCard: View {
       ZStack {
         if snapshot.isActive && !reduceMotion {
           Circle()
-            .fill(theme.semantic.accent.color.opacity(pulsePhase ? 0.35 : 0.12))
+            .fill(statusDotColor(snapshot: snapshot).opacity(pulsePhase ? 0.35 : 0.12))
             .frame(width: 12, height: 12)
         }
         Circle()
@@ -76,7 +178,9 @@ struct ComputerUseLivePreviewCard: View {
 
       ForgeIcon(systemName: snapshot.isActive ? "lock" : "cpu", size: 12)
         .foregroundStyle(
-          snapshot.isActive ? theme.semantic.accent.color : theme.ink.secondary.color
+          snapshot.lockState == .takingOver
+            ? theme.semantic.decision.color
+            : (snapshot.isActive ? theme.semantic.accent.color : theme.ink.secondary.color)
         )
 
       Text(L10n.t("computerUse.live.title"))
@@ -84,12 +188,14 @@ struct ComputerUseLivePreviewCard: View {
         .foregroundStyle(theme.ink.primary.color)
         .lineLimit(1)
 
-      ForgeMetaBadge(
-        text: L10n.t("computerUse.live.stepCount", "\(snapshot.totalCount)"),
-        tone: snapshot.failedCount > 0 ? .caution : (snapshot.isActive ? .accent : .positive)
-      )
+      if snapshot.totalCount > 0 {
+        ForgeMetaBadge(
+          text: L10n.t("computerUse.live.stepCount", "\(snapshot.totalCount)"),
+          tone: snapshot.failedCount > 0 ? .caution : (snapshot.isActive ? .accent : .positive)
+        )
+      }
 
-      if let target = snapshot.activeTarget, !target.isEmpty {
+      if let target = snapshot.activeAppName ?? snapshot.activeTarget, !target.isEmpty {
         Text(target)
           .font(.system(size: 10.5))
           .foregroundStyle(theme.ink.tertiary.color)
@@ -98,6 +204,8 @@ struct ComputerUseLivePreviewCard: View {
       }
 
       Spacer(minLength: 4)
+
+      stopTakeOverButton(snapshot: snapshot, compactLabel: true)
 
       if snapshot.latestPreviewSource != nil {
         Button {
@@ -176,43 +284,61 @@ struct ComputerUseLivePreviewCard: View {
           }
 
           VStack(alignment: .leading, spacing: 2) {
-            Text(snapshot.activeStep?.title ?? L10n.t("computerUse.action.generic"))
+            Text(snapshot.actionSummary ?? snapshot.activeStep?.title ?? L10n.t("computerUse.action.generic"))
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.primary.color)
-            Text(
-              snapshot.isActive
-                ? L10n.t("computerUse.live.waitingFrame")
-                : L10n.t("computerUse.live.noFrameCaptured")
-            )
-            .font(.system(size: 10.5))
-            .foregroundStyle(theme.ink.tertiary.color)
-            .lineLimit(1)
+              .lineLimit(1)
+            Text(waitingSubtitle(snapshot: snapshot))
+              .font(.system(size: 10.5))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
           }
-          Spacer()
+          Spacer(minLength: 6)
+          stopTakeOverButton(snapshot: snapshot, compactLabel: true)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
       }
 
       if image != nil, let activeStep = snapshot.activeStep {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
           Circle()
-            .fill(activeStep.isRunning ? theme.semantic.accent.color : (activeStep.isFailed ? theme.semantic.decision.color : theme.semantic.delivered.color))
+            .fill(
+              activeStep.isRunning
+                ? (snapshot.lockState == .takingOver ? theme.semantic.decision.color : theme.semantic.accent.color)
+                : (activeStep.isFailed ? theme.semantic.decision.color : theme.semantic.delivered.color)
+            )
             .frame(width: 5.5, height: 5.5)
-          Text(activeStep.title)
+          Text(snapshot.actionSummary ?? activeStep.title)
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(theme.ink.primary.color)
             .lineLimit(1)
+          if snapshot.isActive {
+            stopTakeOverButton(snapshot: snapshot, compactLabel: true)
+          }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(theme.surfaces.card.color.opacity(0.92), in: Capsule())
+        .background(theme.surfaces.card.color.opacity(0.94), in: Capsule())
         .overlay(
-          Capsule().strokeBorder(theme.strokes.hairline.color.opacity(0.6), lineWidth: 0.5)
+          Capsule().strokeBorder(theme.strokes.hairline.color.opacity(0.65), lineWidth: 0.5)
         )
         .padding(8)
       }
     }
+  }
+
+  private func waitingSubtitle(snapshot: ComputerUseFeedbackProjection.Snapshot) -> String {
+    if snapshot.lockState == .takingOver {
+      return L10n.t("computerUse.control.stopping")
+    }
+    if snapshot.isActive {
+      if let target = snapshot.activeAppName ?? snapshot.activeTarget, !target.isEmpty {
+        return L10n.t("computerUse.live.waitingFrameWithTarget", target)
+      }
+      return L10n.t("computerUse.live.waitingFrame")
+    }
+    return L10n.t("computerUse.live.noFrameCaptured")
   }
 
   @ViewBuilder
@@ -283,13 +409,14 @@ struct ComputerUseLivePreviewCard: View {
         Text(L10n.t("computerUse.live.title"))
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
-        if let target = snapshot.activeTarget {
+        if let target = snapshot.activeAppName ?? snapshot.activeTarget {
           Text("· \(target)")
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(1)
         }
         Spacer()
+        stopTakeOverButton(snapshot: snapshot)
         Button {
           showFullPreview = false
         } label: {
@@ -312,8 +439,15 @@ struct ComputerUseLivePreviewCard: View {
   }
 
   private func statusDotColor(snapshot: ComputerUseFeedbackProjection.Snapshot) -> Color {
-    if snapshot.failedCount > 0 { return theme.semantic.decision.color }
-    if snapshot.isActive { return theme.semantic.accent.color }
-    return theme.semantic.delivered.color
+    switch snapshot.lockState {
+    case .takingOver, .failed:
+      return theme.semantic.decision.color
+    case .controlling:
+      return theme.semantic.accent.color
+    case .handedOff, .completed:
+      return theme.semantic.delivered.color
+    case .idle:
+      return theme.ink.tertiary.color
+    }
   }
 }

@@ -55,6 +55,7 @@ enum ForgeDesktopLifecycleHelper {
 @MainActor
 private final class ForgeDesktopServices: ObservableObject {
   private var spotlightController: BotSpotlightPanelController?
+  private var computerUseHUDController: ComputerUseScreenLockHUDController?
   private var menuBarController: ForgeMenuBarController?
   private var browserRpcServer: ForgeBrowserRpcServer?
   private var settingsRpcController: ForgeClientSettingsRpcController?
@@ -62,6 +63,12 @@ private final class ForgeDesktopServices: ObservableObject {
   func attachIfNeeded(workspace: NativeWorkspace, appearanceStore: ForgeAppearanceStore) {
     if spotlightController == nil {
       spotlightController = BotSpotlightPanelController(
+        workspace: workspace,
+        appearanceStore: appearanceStore
+      )
+    }
+    if computerUseHUDController == nil {
+      computerUseHUDController = ComputerUseScreenLockHUDController(
         workspace: workspace,
         appearanceStore: appearanceStore
       )

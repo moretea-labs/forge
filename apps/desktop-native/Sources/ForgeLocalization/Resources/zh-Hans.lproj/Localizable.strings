@@ -2846,6 +2846,14 @@
 "computerUse.action.scroll" = "滚动页面";
 "computerUse.action.navigate" = "打开网址";
 "computerUse.action.generic" = "桌面操作";
+"computerUse.control.stopTakeOver" = "停止并接管";
+"computerUse.control.stopping" = "正在停止…";
+"computerUse.control.handedOff" = "已停止，控制权已交回给你";
+"computerUse.hud.controllingTitle" = "Bot 正在操控桌面";
+"computerUse.hud.takingOverTitle" = "正在停止并交回控制…";
+"computerUse.hud.handedOffTitle" = "控制权已交回给你";
+"computerUse.hud.openForge" = "回到 Forge";
+"computerUse.live.waitingFrameWithTarget" = "等待画面 · %@";
 "settings.runtime.workerStderrEmptySubtitle" = "暂无最近 stderr 日志（环形缓冲上限 200 行）";
 "settings.runtime.workerStderrCountSubtitle" = "最近 %@ 行（上限 200 行）";
 "settings.runtime.workerStderrHide" = "收起日志";

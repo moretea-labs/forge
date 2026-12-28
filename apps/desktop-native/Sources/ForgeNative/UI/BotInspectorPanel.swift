@@ -322,7 +322,10 @@ struct BotInspectorPanel: View {
   @ViewBuilder
   private var inspectorProgressTimelineView: some View {
     let turnEvents = model.liveActivity == nil ? latestTurnActivityEvents : []
-    ComputerUseLivePreviewCard(events: model.liveActivity?.events ?? turnEvents)
+    ComputerUseLivePreviewCard(
+      events: model.liveActivity?.events ?? turnEvents,
+      onStopAndTakeOver: model.isActiveThreadBusy ? { Task { await model.cancel() } } : nil
+    )
     if let live = model.liveActivity {
       ForgeSectionHeader(L10n.t("activityCorner.currentChatExecution"), count: live.events?.count ?? live.toolActivityCount)
       VStack(alignment: .leading, spacing: 8) {

@@ -127,6 +127,7 @@ struct AgentSessionStreamingRow: View {
   let onComponentAction: (String, Any?) -> Void
   let onComponentInvoke: (String, Any?) async throws -> Any?
   let onComponentRepair: (String, String) -> Void
+  var onStopComputerUse: (() -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -143,7 +144,11 @@ struct AgentSessionStreamingRow: View {
         .buttonStyle(.forgeGhost)
       }
 
-      ComputerUseLivePreviewCard(events: streamState.liveActivity?.events, compact: true)
+      ComputerUseLivePreviewCard(
+        events: streamState.liveActivity?.events,
+        compact: true,
+        onStopAndTakeOver: onStopComputerUse
+      )
 
       if let summaryLine = BotLiveFeedbackProjection.naturalLanguageSummaryLine(
         from: streamState.liveActivity?.events,

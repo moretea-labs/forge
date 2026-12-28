@@ -509,6 +509,9 @@ struct AgentSessionView: View {
         model.draft =
           L10n.t("agentMessageRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(600)))")
         Task { await model.send() }
+      },
+      onStopComputerUse: {
+        Task { await model.cancel() }
       }
     )
   }

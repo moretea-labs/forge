@@ -80,6 +80,19 @@ enum ComputerUseFeedbackProjection {
     }
   }
 
+  enum LockState: Equatable {
+    case idle
+    case controlling
+    case takingOver
+    case handedOff
+    case completed
+    case failed
+
+    var isLockedOrStopping: Bool {
+      self == .controlling || self == .takingOver
+    }
+  }
+
   struct Snapshot: Equatable {
     let steps: [Step]
     let totalCount: Int
@@ -89,6 +102,11 @@ enum ComputerUseFeedbackProjection {
     let activeStep: Step?
     let latestPreviewSource: PreviewSource?
     let activeTarget: String?
+    let activeAppName: String?
+    let isExternalDesktop: Bool
+    let lockState: LockState
+    let actionSummary: String?
+    let takeoverRequested: Bool
 
     var hasSteps: Bool { !steps.isEmpty }
   }
@@ -129,32 +147,81 @@ enum ComputerUseFeedbackProjection {
     return false
   }
 
-  static func snapshot(from events: [AgentLiveActivityEvent]?) -> Snapshot {
+  static func isExternalDesktopEvent(_ event: AgentLiveActivityEvent) -> Bool {
+    guard isComputerUseEvent(event) else { return false }
+    let label = event.label.lowercased()
+    let detail = event.detail?.lowercased() ?? ""
+    let output = event.output?.lowercased() ?? ""
+    if label.hasPrefix("desktop_") || label.hasPrefix("desktop.") { return true }
+    if detail.contains("desktop_") || detail.contains("desktop.") { return true }
+    if output.contains("desktop_screenshot")
+      || output.contains("desktop_observe")
+      || output.contains("desktop_press")
+      || output.contains("desktop_type_text")
+      || output.contains("\"appname\"")
+      || output.contains("\"app_name\"")
+    {
+      return true
+    }
+    if (label.hasPrefix("browser_") || label.hasPrefix("browser."))
+      && !detail.contains("desktop_")
+    {
+      return false
+    }
+    return label == "computer" || label.hasPrefix("computer.") || label.hasPrefix("plugin.computer.")
+  }
+
+  static func resolveLockState(
+    hasSteps: Bool,
+    isActive: Bool,
+    failedCount: Int,
+    activeStepFailed: Bool,
+    takeoverRequested: Bool
+  ) -> LockState {
+    if !hasSteps {
+      return takeoverRequested ? .handedOff : .idle
+    }
+    if takeoverRequested {
+      return isActive ? .takingOver : .handedOff
+    }
+    if isActive {
+      return .controlling
+    }
+    if failedCount > 0 && activeStepFailed {
+      return .failed
+    }
+    return .completed
+  }
+
+  static func emptySnapshot(takeoverRequested: Bool = false) -> Snapshot {
+    Snapshot(
+      steps: [],
+      totalCount: 0,
+      completedCount: 0,
+      failedCount: 0,
+      isActive: false,
+      activeStep: nil,
+      latestPreviewSource: nil,
+      activeTarget: nil,
+      activeAppName: nil,
+      isExternalDesktop: false,
+      lockState: takeoverRequested ? .handedOff : .idle,
+      actionSummary: nil,
+      takeoverRequested: takeoverRequested
+    )
+  }
+
+  static func snapshot(
+    from events: [AgentLiveActivityEvent]?,
+    takeoverRequested: Bool = false
+  ) -> Snapshot {
     guard let events, !events.isEmpty else {
-      return Snapshot(
-        steps: [],
-        totalCount: 0,
-        completedCount: 0,
-        failedCount: 0,
-        isActive: false,
-        activeStep: nil,
-        latestPreviewSource: nil,
-        activeTarget: nil
-      )
+      return emptySnapshot(takeoverRequested: takeoverRequested)
     }
 
     let matching = events.filter(isComputerUseEvent)
     guard !matching.isEmpty else {
-      return Snapshot(
-        steps: [],
-        totalCount: 0,
-        completedCount: 0,
-        failedCount: 0,
-        isActive: false,
-        activeStep: nil,
-        latestPreviewSource: nil,
-        activeTarget: nil
-      )
+      return emptySnapshot(takeoverRequested: takeoverRequested)
     }
 
     let allSteps = matching.map(step(from:))
@@ -165,6 +232,31 @@ enum ComputerUseFeedbackProjection {
     let latestPreview = allSteps.last(where: { $0.previewSource != nil })?.previewSource
     let activeTarget = activeStep?.targetSummary ?? allSteps.last(where: { $0.targetSummary != nil })?.targetSummary
 
+    let activeEvent = matching.last(where: { $0.status == "running" || $0.status == "output" }) ?? matching.last
+    let activeAppName = activeEvent.flatMap { extractAppName(payload: parseJSONObject(from: $0.output)) }
+      ?? matching.reversed().compactMap { extractAppName(payload: parseJSONObject(from: $0.output)) }.first
+    let isExternalDesktop = matching.contains(where: isExternalDesktopEvent)
+
+    let lockState = resolveLockState(
+      hasSteps: true,
+      isActive: isActive,
+      failedCount: failedCount,
+      activeStepFailed: activeStep?.isFailed == true,
+      takeoverRequested: takeoverRequested
+    )
+
+    let summaryTarget = activeAppName ?? activeTarget
+    let actionSummary: String?
+    if let stepTitle = activeStep?.title {
+      if let summaryTarget, !summaryTarget.isEmpty {
+        actionSummary = "\(summaryTarget) · \(stepTitle)"
+      } else {
+        actionSummary = stepTitle
+      }
+    } else {
+      actionSummary = summaryTarget
+    }
+
     return Snapshot(
       steps: Array(allSteps.suffix(maxDisplayedSteps)),
       totalCount: allSteps.count,
@@ -173,7 +265,12 @@ enum ComputerUseFeedbackProjection {
       isActive: isActive,
       activeStep: activeStep,
       latestPreviewSource: latestPreview,
-      activeTarget: activeTarget
+      activeTarget: activeTarget,
+      activeAppName: activeAppName,
+      isExternalDesktop: isExternalDesktop,
+      lockState: lockState,
+      actionSummary: actionSummary,
+      takeoverRequested: takeoverRequested
     )
   }
 
@@ -295,6 +392,19 @@ enum ComputerUseFeedbackProjection {
       return .navigate
     }
     return .generic
+  }
+
+  private static func extractAppName(payload: [String: Any]?) -> String? {
+    let candidates: [String?] = [
+      payload?["appName"] as? String,
+      payload?["app_name"] as? String,
+      payload?["windowTitle"] as? String,
+      payload?["window_title"] as? String,
+    ]
+    for candidate in candidates {
+      if let cleaned = sanitizeTarget(candidate) { return cleaned }
+    }
+    return nil
   }
 
   private static func extractTargetSummary(
