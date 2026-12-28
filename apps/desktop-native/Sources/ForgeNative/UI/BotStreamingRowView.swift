@@ -15,7 +15,12 @@ struct BotStreamingRowView: View {
   @Environment(\.forgeTheme) private var theme
 
   private var humanizedLiveStatus: String {
-    BotLiveFeedbackProjection.liveStatusLine(
+    if let computerUseLabel = ComputerUseFeedbackProjection.compactLiveLabel(
+      from: streamState.liveActivity?.events
+    ) {
+      return computerUseLabel
+    }
+    return BotLiveFeedbackProjection.liveStatusLine(
       busy: true,
       liveActivity: streamState.liveActivity,
       admissionReceipt: nil,

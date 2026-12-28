@@ -2817,3 +2817,16 @@
 "botInspector.untrackedPreviewBinary" = "二进制文件，无法提供文本预览。";
 "botInspector.untrackedPreviewUnavailable" = "无法预览（未找到检出目录或文件不可读）。";
 "botInspector.retry" = "重试";
+"computerUse.live.title" = "桌面操作实时预览";
+"computerUse.live.stepCount" = "%@ 步";
+"computerUse.live.waitingFrame" = "正在等待下一帧画面…";
+"computerUse.live.noFrameCaptured" = "当前步骤未附带截图预览。";
+"computerUse.live.openFullPreview" = "查看大图";
+"computerUse.action.screenshot" = "截取画面";
+"computerUse.action.observe" = "观察界面";
+"computerUse.action.press" = "点击元素";
+"computerUse.action.type" = "输入文本";
+"computerUse.action.key" = "触发快捷键";
+"computerUse.action.scroll" = "滚动页面";
+"computerUse.action.navigate" = "打开网址";
+"computerUse.action.generic" = "桌面操作";

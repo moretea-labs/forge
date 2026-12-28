@@ -2817,3 +2817,16 @@
 "botInspector.untrackedPreviewBinary" = "Binary file — text preview unavailable.";
 "botInspector.untrackedPreviewUnavailable" = "Preview unavailable (checkout root not found or file unreadable).";
 "botInspector.retry" = "Retry";
+"computerUse.live.title" = "Computer Use";
+"computerUse.live.stepCount" = "%@ steps";
+"computerUse.live.waitingFrame" = "Waiting for next screen capture…";
+"computerUse.live.noFrameCaptured" = "No screenshot attached to these steps.";
+"computerUse.live.openFullPreview" = "Open full preview";
+"computerUse.action.screenshot" = "Capture screen";
+"computerUse.action.observe" = "Observe UI";
+"computerUse.action.press" = "Click element";
+"computerUse.action.type" = "Type text";
+"computerUse.action.key" = "Press shortcut";
+"computerUse.action.scroll" = "Scroll view";
+"computerUse.action.navigate" = "Open URL";
+"computerUse.action.generic" = "Desktop action";

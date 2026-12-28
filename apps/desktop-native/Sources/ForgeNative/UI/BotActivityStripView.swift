@@ -143,6 +143,8 @@ struct AgentSessionStreamingRow: View {
         .buttonStyle(.forgeGhost)
       }
 
+      ComputerUseLivePreviewCard(events: streamState.liveActivity?.events, compact: true)
+
       if let summaryLine = BotLiveFeedbackProjection.naturalLanguageSummaryLine(
         from: streamState.liveActivity?.events,
         isRunning: true
