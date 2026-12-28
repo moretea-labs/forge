@@ -128,6 +128,7 @@ function toPublicAuthHintsPayload(authHints: BrowserAuthHints): Record<string, u
     requiresHumanSubmitConfirmation: authHints.requiresHumanSubmitConfirmation,
     handoffRecommended: authHints.handoffRecommended,
     guidance: authHints.guidance,
+    ...(authHints.grantLookupError ? { grantLookupError: authHints.grantLookupError } : {}),
   };
 }
 

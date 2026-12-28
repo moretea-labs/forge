@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createCipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -312,6 +312,48 @@ describe('Browser auth discovery & same-site auth redirects (#288)', () => {
     expect(lockedWithSaved?.guidance).toContain('autofill_saved_password');
     expect(lockedWithSaved?.guidance).toContain('browser_password_manager');
     expect(lockedWithSaved?.guidance).toContain('Playwright fallback');
+  });
+
+  test('logs and surfaces grantLookupError when credential grant store cannot be read', () => {
+    const controllerHome = tempDir('forge-auth-hints-corrupt-');
+    const grantsDir = join(controllerHome, 'system', 'authorization-grants');
+    mkdirSync(grantsDir, { recursive: true });
+    writeFileSync(join(grantsDir, 'grants.json'), '{not-valid-json', 'utf8');
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map((a) => String(a)).join(' '));
+    };
+    try {
+      const authPage = buildBrowserAuthHints({
+        controllerHome,
+        url: 'https://id.example.test/signin',
+        browserProvider: 'forge-client-webview',
+      });
+      expect(authPage?.detectedAuthPage).toBe(true);
+      expect(authPage?.matchingGrants).toEqual([]);
+      expect(authPage?.recommendedAction).toBe('request_human_handoff');
+      expect(authPage?.grantLookupError).toBeTruthy();
+      expect(authPage?.guidance).toContain('checking active Forge credential grants failed');
+
+      const nonAuthPage = buildBrowserAuthHints({
+        controllerHome,
+        url: 'https://app.example.test/dashboard',
+        browserProvider: 'playwright',
+      });
+      expect(nonAuthPage?.detectedAuthPage).toBe(false);
+      expect(nonAuthPage?.matchingGrants).toEqual([]);
+      expect(nonAuthPage?.grantLookupError).toBeTruthy();
+      expect(nonAuthPage?.guidance).toContain('Could not check active Forge credential grants');
+      expect(nonAuthPage?.guidance).not.toContain('Login page detected');
+    } finally {
+      console.warn = origWarn;
+    }
+
+    expect(warnings.length).toBe(2);
+    expect(warnings[0]).toContain('[browser-auth-discovery] Failed to list credential grants');
+    expect(warnings[1]).toContain('https://app.example.test');
   });
 });
 

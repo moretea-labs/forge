@@ -49,6 +49,7 @@ export interface BrowserAuthHints {
   requiresHumanSubmitConfirmation: boolean;
   handoffRecommended: boolean;
   guidance: string;
+  grantLookupError?: string;
   credentialMaterialReturned: false;
 }
 
@@ -201,16 +202,20 @@ export function buildBrowserAuthHints(input: {
   const detectedAuthPage = isDetectedAuthPageUrl(input.url);
 
   let activeGrants: ManagedCredentialAuthorizationSummary[] = [];
+  let grantLookupError: string | undefined;
   try {
     activeGrants = listManagedCredentialAuthorizations({
       controllerHome: input.controllerHome,
       endpoint: origin,
     }).filter((grant) => grant.provider === 'forge_local_vault' || grant.provider === 'browser_password_manager');
-  } catch {
+  } catch (error) {
     activeGrants = [];
+    const message = error instanceof Error ? error.message : String(error);
+    grantLookupError = message.trim() || 'Unknown grant lookup error';
+    console.warn(`[browser-auth-discovery] Failed to list credential grants for ${origin}: ${grantLookupError}`);
   }
 
-  if (!detectedAuthPage && activeGrants.length === 0) return undefined;
+  if (!detectedAuthPage && activeGrants.length === 0 && !grantLookupError) return undefined;
 
   const vaultStatus = inspectForgeLocalVaultOwnerStatus(input.controllerHome);
   const hasVaultGrant = activeGrants.some((grant) => grant.provider === 'forge_local_vault');
@@ -248,15 +253,20 @@ export function buildBrowserAuthHints(input: {
     guidance = isClientWebView
       ? 'An active browser_password_manager grant exists for this origin. Call autofill_saved_password (routes via Playwright fallback) with the exact origin, selector, and paired username_selector + credential_ref. Keep sensitive login submission gated by human confirmation.'
       : 'An active browser_password_manager grant exists for this origin. Call autofill_saved_password with the exact origin, selector, and paired username_selector + credential_ref (or frame_url/frame_name if inside an iframe).';
+  } else if (!detectedAuthPage && grantLookupError) {
+    recommendedAction = 'enroll_or_authorize_credential';
+    guidance = `Could not check active Forge credential grants for this origin (${grantLookupError}). Inspect the controller credential grant store before attempting autofill.`;
   } else if (isClientWebView && detectedAuthPage) {
     recommendedAction = 'request_human_handoff';
     handoffRecommended = true;
-    guidance =
-      'Login page detected in Forge Client browser with no active Forge credential grant for this origin. Call request_human_handoff to open the native handoff drawer so the user can sign in, then call resolve_handoff to resume.';
+    guidance = grantLookupError
+      ? `Login page detected in Forge Client browser, but checking active Forge credential grants failed (${grantLookupError}). Call request_human_handoff to open the native handoff drawer so the user can sign in, then call resolve_handoff to resume.`
+      : 'Login page detected in Forge Client browser with no active Forge credential grant for this origin. Call request_human_handoff to open the native handoff drawer so the user can sign in, then call resolve_handoff to resume.';
   } else {
     recommendedAction = 'enroll_or_authorize_credential';
-    guidance =
-      'Login page detected with no active Forge credential grant for this origin. You may call autofill_saved_password to trigger browser/OS saved-password autofill, or check rh_access(operation="credential_list") / enroll via controller.credentials.';
+    guidance = grantLookupError
+      ? `Login page detected, but checking active Forge credential grants failed (${grantLookupError}). You may call autofill_saved_password to trigger browser/OS saved-password autofill, or inspect the controller credential grant store.`
+      : 'Login page detected with no active Forge credential grant for this origin. You may call autofill_saved_password to trigger browser/OS saved-password autofill, or check rh_access(operation="credential_list") / enroll via controller.credentials.';
   }
 
   return {
@@ -278,6 +288,7 @@ export function buildBrowserAuthHints(input: {
     requiresHumanSubmitConfirmation,
     handoffRecommended,
     guidance,
+    ...(grantLookupError ? { grantLookupError } : {}),
     credentialMaterialReturned: false,
   };
 }
