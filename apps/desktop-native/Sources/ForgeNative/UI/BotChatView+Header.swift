@@ -24,7 +24,7 @@ extension BotChatView {
       .help(L10n.t("agentSession.toggleBotAgentMode"))
       .accessibilityIdentifier("bot.header.modeToggle")
 
-      if clientMode == .agent && canStartNewThread {
+      if canStartNewThread {
         ForgeFlatIconButton(
           systemName: "square.and.pencil",
           helpText: L10n.t("nav.newChatShortcut")
@@ -34,7 +34,7 @@ extension BotChatView {
         .accessibilityIdentifier("bot.header.newThread")
       }
 
-      if sidebarCollapsed && !historyThreads.isEmpty {
+      if !historyThreads.isEmpty {
         ForgeFlatIconButton(
           systemName: "clock",
           helpText: L10n.t("shell.threadHistory")
@@ -60,17 +60,16 @@ extension BotChatView {
               showThreadHistory.wrappedValue = false
               model.selectThread(id)
             },
-            onNewThread: clientMode == .agent ? {
+            onNewThread: {
               showThreadHistory.wrappedValue = false
               model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
-            } : nil
+            }
           )
         }
       }
 
       BrowserPaneHeaderToggleButton()
 
-      if sidebarCollapsed {
       Button {
         showBotSwitcher.wrappedValue.toggle()
       } label: {
@@ -146,7 +145,6 @@ extension BotChatView {
           creatingBotSheet: creatingBotSheet,
           editingBotSheet: editingBotSheet
         )
-      }
       }
     }
   }

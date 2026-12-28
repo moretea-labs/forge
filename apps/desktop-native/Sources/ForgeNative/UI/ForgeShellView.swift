@@ -140,12 +140,10 @@ struct ForgeShellView: View {
           threadId: model.selectedThreadId
         )
         clientModeRaw = nextMode.rawValue
-        if nextMode == .bot && rightRailPane == .inspector { rightRailPane = .none }
-        if rightRailPane == .activity {
-          rightRailPane = .none
-          activityReturnMessageId = nil
-          activityReturnClientMode = nil
-        }
+        rightRailPane = ForgePaneLayoutState.rightRailPaneAfterModeSwitch(
+          current: rightRailPane,
+          nextMode: nextMode
+        )
       }
     )
   }
@@ -160,14 +158,6 @@ struct ForgeShellView: View {
 
   private var enabledSubsystems: [ForgeExtensionRegistryEntry] {
     extensionHost.entries.filter { $0.kind == .subsystem && $0.enabled }
-  }
-
-  var currentHistoryEntry: ForgeShellHistoryEntry {
-    ForgeShellHistoryEntry(
-      destination: destination,
-      threadId: destination == .bot ? model.selectedThreadId : nil,
-      subsystemId: activeSubsystemId
-    )
   }
 
   private var shellLayout: some View {
@@ -352,23 +342,27 @@ struct ForgeShellView: View {
       }
     case .toggleInspector:
       if destination != .bot || activeSubsystemId != nil { selectDestination(.bot, nav: navigationBindings) }
+      let transition = ForgePaneLayoutState.resolvedInspectorToggle(
+        currentMode: clientMode,
+        currentPane: rightRailPane
+      )
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-        if clientMode == .bot {
+        if transition.switchedFromBot {
           navigationStore.botReturnAnchor = ForgePaneLayoutState.resolvedModeToggleAnchor(
-            currentMode: .bot,
-            nextMode: .agent,
+            currentMode: clientMode,
+            nextMode: transition.nextMode,
             existingAnchor: navigationStore.botReturnAnchor,
             botId: model.selectedBotId,
             botName: model.activeBot.name,
             threadId: model.selectedThreadId
           )
-          clientModeRaw = ForgeClientMode.agent.rawValue
+          clientModeRaw = transition.nextMode.rawValue
+        }
+        if rightRailPane == .activity && transition.nextPane != .activity {
           activityReturnMessageId = nil
           activityReturnClientMode = nil
-          rightRailPane = .inspector
-        } else {
-          rightRailPane = (rightRailPane == .inspector ? .none : .inspector)
         }
+        rightRailPane = transition.nextPane
       }
     case .toggleCommandPalette:
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
