@@ -455,6 +455,18 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertNil(archivedThread?.isPinned)
     XCTAssertNotEqual(workspace.selectedThreadId, initialId)
 
+    // Pinning an archived thread must be a no-op
+    workspace.togglePinThread(initialId)
+    XCTAssertNil(workspace.threads.first(where: { $0.id == initialId })?.isPinned)
+
+    // Deleting the active thread must skip archived threads
+    if let activeToDelete = workspace.selectedThreadId {
+      workspace.deleteThread(activeToDelete)
+      XCTAssertNotEqual(workspace.selectedThreadId, initialId)
+    } else {
+      XCTFail("Expected an active thread to be selected after archiving")
+    }
+
     let entry = ThreadIndexEntry(from: archivedThread!)
     XCTAssertEqual(entry.isArchived, true)
     XCTAssertEqual(entry.makeStubThread().isArchived, true)

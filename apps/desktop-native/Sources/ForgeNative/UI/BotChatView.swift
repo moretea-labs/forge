@@ -112,7 +112,8 @@ struct BotChatView: View {
         VStack(spacing: 0) {
           if emptyHero {
             let recentThread = model.activeBotThreads.first(where: {
-              $0.hasMessages
+              $0.isArchived != true
+                && $0.hasMessages
                 && !$0.sidebarDisplayTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             })
             VStack(spacing: 22) {

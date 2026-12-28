@@ -414,6 +414,7 @@ extension NativeWorkspace {
 
   func togglePinThread(_ id: String) {
     guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
+    guard threads[index].isArchived != true else { return }
     let nextPinned = !(threads[index].isPinned == true)
     threads[index].isPinned = nextPinned ? true : nil
     persist()
@@ -467,7 +468,7 @@ extension NativeWorkspace {
     if threads.isEmpty {
       newThread(botId: selectedBotId, switchToAgentPage: false)
     } else if removedSelectedThread {
-      if let nextBotThreadId = activeBotThreads.first?.id {
+      if let nextBotThreadId = activeBotThreads.first(where: { $0.isArchived != true })?.id {
         selectThread(nextBotThreadId)
         persist()
       } else {

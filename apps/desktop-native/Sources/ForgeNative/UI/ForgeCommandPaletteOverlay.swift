@@ -327,7 +327,9 @@ struct ForgeCommandPaletteOverlay: View {
         uniquingKeysWith: { first, _ in first }
       )
       let matchingThreads = model.threads.filter { thread in
-        let visible = thread.hasMessages || thread.isPinned == true || model.isThreadRunning(thread.id)
+        let visible =
+          (thread.hasMessages || thread.isPinned == true || model.isThreadRunning(thread.id))
+          && (thread.isArchived != true || !q.isEmpty)
         if !visible { return false }
         if q.isEmpty { return true }
         let botName = botNameById[thread.botId ?? ForgeBotProfile.defaultId] ?? ""

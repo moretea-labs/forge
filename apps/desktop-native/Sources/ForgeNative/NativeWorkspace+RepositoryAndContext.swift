@@ -13,7 +13,7 @@ extension NativeWorkspace {
     }
     if let recent =
       activeBotThreads
-      .filter({ $0.repoId == id })
+      .filter({ $0.repoId == id && $0.isArchived != true })
       .sorted(by: { $0.updatedAt > $1.updatedAt })
       .first
     {

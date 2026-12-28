@@ -13,7 +13,7 @@ extension BotChatView {
     editingBotSheet: Binding<ForgeBotProfile?>,
     botSwitcherHovering: Binding<Bool>
   ) -> some View {
-    let historyThreads = model.activeBotThreads.filter { $0.hasMessages }
+    let historyThreads = model.activeBotThreads.filter { $0.hasMessages && $0.isArchived != true }
     let canStartNewThread = hasMessages || !model.draft.isEmpty
     return HStack(spacing: 6) {
       ForgeSegmentedControl(
