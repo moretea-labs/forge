@@ -7,6 +7,8 @@ final class MacOSPermissionMonitorTests: XCTestCase {
     let monitor = MacOSPermissionMonitor(
       checkAccessibility: { true },
       checkScreenRecording: { false },
+      checkMicrophone: { true },
+      checkSpeechRecognition: { true },
       openURL: { _ in }
     )
     XCTAssertTrue(monitor.snapshot.accessibilityGranted)
@@ -21,6 +23,8 @@ final class MacOSPermissionMonitorTests: XCTestCase {
     let monitor = MacOSPermissionMonitor(
       checkAccessibility: { ax.value },
       checkScreenRecording: { sr.value },
+      checkMicrophone: { true },
+      checkSpeechRecognition: { true },
       openURL: { _ in }
     )
 
@@ -46,6 +50,8 @@ final class MacOSPermissionMonitorTests: XCTestCase {
     let monitor = MacOSPermissionMonitor(
       checkAccessibility: { ax.value },
       checkScreenRecording: { sr.value },
+      checkMicrophone: { true },
+      checkSpeechRecognition: { true },
       openURL: { _ in },
       pollIntervalNanoseconds: 60_000_000_000
     )
@@ -81,6 +87,8 @@ final class MacOSPermissionMonitorTests: XCTestCase {
     let monitor = MacOSPermissionMonitor(
       checkAccessibility: { true },
       checkScreenRecording: { true },
+      checkMicrophone: { true },
+      checkSpeechRecognition: { true },
       openURL: { _ in }
     )
     var resumed = false
@@ -98,6 +106,8 @@ final class MacOSPermissionMonitorTests: XCTestCase {
     let monitor = MacOSPermissionMonitor(
       checkAccessibility: { false },
       checkScreenRecording: { true },
+      checkMicrophone: { true },
+      checkSpeechRecognition: { true },
       openURL: { opened.append($0) },
       pollIntervalNanoseconds: 60_000_000_000
     )
@@ -109,6 +119,69 @@ final class MacOSPermissionMonitorTests: XCTestCase {
       ["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]
     )
     XCTAssertTrue(monitor.isPolling)
+  }
+
+  func testVoicePermissionPanesAndSubsetHelpers() {
+    XCTAssertEqual(
+      MacOSPermissionKind.microphone.settingsURL?.absoluteString,
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+    )
+    XCTAssertEqual(
+      MacOSPermissionKind.speechRecognition.settingsURL?.absoluteString,
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
+    )
+    XCTAssertTrue(MacOSPermissionKind.accessibility.supportsDragToSettings)
+    XCTAssertTrue(MacOSPermissionKind.screenRecording.supportsDragToSettings)
+    XCTAssertFalse(MacOSPermissionKind.microphone.supportsDragToSettings)
+    XCTAssertFalse(MacOSPermissionKind.speechRecognition.supportsDragToSettings)
+
+    let snap = MacOSPermissionSnapshot(
+      accessibilityGranted: true,
+      screenRecordingGranted: true,
+      microphoneGranted: false,
+      speechRecognitionGranted: true
+    )
+    XCTAssertTrue(snap.computerUseGranted)
+    XCTAssertFalse(snap.voiceGranted)
+    XCTAssertFalse(snap.allGranted)
+    XCTAssertEqual(snap.missingPermissions, [.microphone])
+    XCTAssertTrue(snap.missingComputerUsePermissions.isEmpty)
+  }
+
+  func testScreenRecordingRelaunchHintAndClearPendingResume() {
+    let sr = LockedFlag(false)
+    let monitor = MacOSPermissionMonitor(
+      checkAccessibility: { true },
+      checkScreenRecording: { sr.value },
+      checkMicrophone: { true },
+      checkSpeechRecognition: { true },
+      openURL: { _ in },
+      pollIntervalNanoseconds: 60_000_000_000
+    )
+    defer { monitor.stopPolling() }
+
+    XCTAssertFalse(monitor.needsScreenRecordingRelaunchHint)
+    monitor.openSystemSettings(for: .screenRecording)
+    XCTAssertTrue(monitor.needsScreenRecordingRelaunchHint)
+
+    var fired = false
+    monitor.registerPendingTaskResume(for: [.screenRecording], label: "Capture Screen") {
+      fired = true
+    }
+    XCTAssertEqual(monitor.pendingTaskLabel, "Capture Screen")
+    monitor.clearPendingTaskResume()
+    XCTAssertNil(monitor.pendingTaskLabel)
+
+    sr.value = true
+    monitor.refresh()
+    XCTAssertFalse(monitor.needsScreenRecordingRelaunchHint)
+    XCTAssertFalse(fired)
+  }
+
+  func testIsAppBundleURLGuard() {
+    XCTAssertTrue(MacOSPermissionMonitor.isAppBundleURL(URL(fileURLWithPath: "/Applications/Forge.app")))
+    XCTAssertFalse(MacOSPermissionMonitor.isAppBundleURL(URL(fileURLWithPath: "/tmp/ForgeNativeTests")))
+    XCTAssertFalse(MacOSPermissionMonitor.isAppBundleURL(URL(fileURLWithPath: "/usr/bin/swift")))
   }
 }
 

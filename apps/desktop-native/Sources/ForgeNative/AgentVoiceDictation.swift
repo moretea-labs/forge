@@ -26,6 +26,7 @@ final class AgentVoiceDictation: ObservableObject {
   @Published private(set) var isStarting = false
   @Published private(set) var transcript = ""
   @Published private(set) var error: String?
+  @Published private(set) var missingPermission: MacOSPermissionKind?
 
   var blocksSend: Bool {
     Self.sendIsBlocked(isStarting: isStarting, isRecording: isRecording)
@@ -67,6 +68,7 @@ final class AgentVoiceDictation: ObservableObject {
     sessionID = attemptID
     isStarting = true
     error = nil
+    missingPermission = nil
     transcript = ""
     return attemptID
   }
@@ -85,6 +87,7 @@ final class AgentVoiceDictation: ObservableObject {
     stop()
     transcript = ""
     error = nil
+    missingPermission = nil
   }
 
   func start() async {
@@ -105,11 +108,14 @@ final class AgentVoiceDictation: ObservableObject {
       SFSpeechRecognizer.requestAuthorization(completion)
     }
     guard sessionID == attemptID else { return }
+    _ = MacOSPermissionMonitor.shared.refresh()
     guard let speechPermission else {
+      missingPermission = .speechRecognition
       error = L10n.t("voice.dictation.speechPermissionTimeout")
       return
     }
     guard speechPermission == .authorized else {
+      missingPermission = .speechRecognition
       error = L10n.t("voice.dictation.speechPermissionRequired")
       return
     }
@@ -118,11 +124,14 @@ final class AgentVoiceDictation: ObservableObject {
       AVCaptureDevice.requestAccess(for: .audio, completionHandler: completion)
     }
     guard sessionID == attemptID else { return }
+    _ = MacOSPermissionMonitor.shared.refresh()
     guard let microphoneAllowed else {
+      missingPermission = .microphone
       error = L10n.t("voice.dictation.microphonePermissionTimeout")
       return
     }
     guard microphoneAllowed else {
+      missingPermission = .microphone
       error = L10n.t("voice.dictation.microphonePermissionRequired")
       return
     }

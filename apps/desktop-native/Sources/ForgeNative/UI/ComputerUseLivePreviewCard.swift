@@ -33,6 +33,7 @@ struct ComputerUseLivePreviewCard: View {
         if snapshot.lockState == .handedOff {
           takeoverReceiptRow
         }
+        ComputerUsePermissionBanner()
         if isExpanded && snapshot.hasSteps {
           previewStage(snapshot: snapshot)
           stepTimeline(snapshot: snapshot)

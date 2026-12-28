@@ -27,22 +27,39 @@ struct SettingsPermissionsSection: View {
         subtitle: L10n.t("settings.permissions.macos.subtitle")
       ) {
         ForgeListContainer {
-          macOSPermissionRow(
-            kind: .accessibility,
-            title: L10n.t("settings.permissions.macos.accessibilityTitle"),
-            subtitle: L10n.t("settings.permissions.macos.accessibilityDesc"),
-            granted: permissionMonitor.snapshot.accessibilityGranted,
-            showDivider: true
-          )
-          macOSPermissionRow(
-            kind: .screenRecording,
-            title: L10n.t("settings.permissions.macos.screenRecordingTitle"),
-            subtitle: L10n.t("settings.permissions.macos.screenRecordingDesc"),
-            granted: permissionMonitor.snapshot.screenRecordingGranted,
-            showDivider: false
-          )
+          ForEach(Array(MacOSPermissionKind.allCases.enumerated()), id: \.element) { idx, kind in
+            macOSPermissionRow(
+              kind: kind,
+              title: L10n.t(kind.titleKey),
+              subtitle: L10n.t(kind.descriptionKey),
+              granted: permissionMonitor.snapshot.isGranted(kind),
+              showDivider: idx < MacOSPermissionKind.allCases.count - 1
+            )
+          }
         }
-        if let resumed = permissionMonitor.lastResumedTaskLabel, !resumed.isEmpty {
+        if permissionMonitor.needsScreenRecordingRelaunchHint {
+          ScreenRecordingRelaunchRow(permissionMonitor: permissionMonitor)
+        }
+        if let pending = permissionMonitor.pendingTaskLabel, !pending.isEmpty {
+          HStack(spacing: 6) {
+            ForgeMetaBadge(
+              text: L10n.t("settings.permissions.macos.waitingBadge"),
+              tone: .caution,
+              showDot: true
+            )
+            Text(L10n.t("settings.permissions.macos.waitingNotice", pending))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(1)
+            Spacer(minLength: 4)
+            Button(L10n.t("settings.permissions.macos.cancelWaiting")) {
+              permissionMonitor.clearPendingTaskResume()
+            }
+            .buttonStyle(.forgeGhost)
+            .accessibilityIdentifier("settings.permissions.macos.cancelWaiting")
+          }
+          .padding(.top, 2)
+        } else if let resumed = permissionMonitor.lastResumedTaskLabel, !resumed.isEmpty {
           HStack(spacing: 6) {
             ForgeMetaBadge(
               text: L10n.t("settings.permissions.macos.resumedBadge"),
@@ -279,29 +296,20 @@ struct SettingsPermissionsSection: View {
         Spacer(minLength: 8)
 
         if !granted {
-          HStack(spacing: 5) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-              .resizable()
-              .frame(width: 16, height: 16)
-            Text(L10n.t("settings.permissions.macos.dragToSettings"))
-              .font(.system(size: 11, weight: .medium))
-              .foregroundStyle(theme.ink.secondary.color)
+          if kind.supportsDragToSettings {
+            if permissionMonitor.isRunningFromAppBundle {
+              ForgeAppDragPill(
+                permissionMonitor: permissionMonitor,
+                accessibilityId: "settings.permissions.macos.drag.\(settingsPane)"
+              )
+            } else {
+              Button(L10n.t("settings.permissions.macos.revealInFinder")) {
+                permissionMonitor.revealAppInFinder()
+              }
+              .buttonStyle(.forgeGhost)
+              .accessibilityIdentifier("settings.permissions.macos.reveal.\(settingsPane)")
+            }
           }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 5)
-          .background(
-            theme.surfaces.controlSecondary.color,
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-              .strokeBorder(theme.strokes.hairline.color, style: StrokeStyle(lineWidth: 0.75, dash: [3, 2]))
-          )
-          .help(L10n.t("settings.permissions.macos.dragHelp"))
-          .onDrag {
-            NSItemProvider(object: Bundle.main.bundleURL as NSURL)
-          }
-          .accessibilityIdentifier("settings.permissions.macos.drag.\(settingsPane)")
 
           Button(L10n.t("settings.permissions.macos.openSettings")) {
             permissionMonitor.openSystemSettings(for: kind)

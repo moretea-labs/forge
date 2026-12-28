@@ -77,9 +77,13 @@ extension BotComposerPanel {
     case clearPendingLock
     case openModelSettings
     case switchModel
+    case openPermissionSettings(MacOSPermissionKind)
   }
 
   private func composerErrorAction(for message: String) -> ComposerErrorAction? {
+    if let missingPermission = voiceDictation.missingPermission {
+      return .openPermissionSettings(missingPermission)
+    }
     if let kind = model.errorKind {
       switch kind {
       case .pendingLockUnconfirmed:
@@ -125,6 +129,18 @@ extension BotComposerPanel {
           showRoutingPopover = true
         }
         .buttonStyle(.forgeGhost)
+      case .openPermissionSettings(let permissionKind):
+        Button(L10n.t("settings.permissions.macos.openSettings")) { [weak voiceDictation] in
+          MacOSPermissionMonitor.shared.registerPendingTaskResume(
+            for: [permissionKind],
+            label: L10n.t(permissionKind.titleKey)
+          ) {
+            voiceDictation?.cancel()
+          }
+          MacOSPermissionMonitor.shared.openSystemSettings(for: permissionKind)
+        }
+        .buttonStyle(.forgeGhost)
+        .accessibilityIdentifier("botComposer.permissions.open.\(permissionKind.settingsPane)")
       case nil:
         EmptyView()
       }
