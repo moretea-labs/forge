@@ -365,3 +365,42 @@ describe('adaptive budget finite guards', () => {
     expect(boundedRun.adaptivePenaltyTurns).toBe(1);
   });
 });
+
+describe('sustained refactor and envBlocked decoupling', () => {
+  it('pauses turn penalties when envBlocked is true', () => {
+    const phase = makePhase({ maxTurns: 8, maxMinutes: 30, adaptiveBudget: { penaltyTurnsOnSpin: 2 } });
+    const run = makeRun({ adaptivePenaltyTurns: 0, adaptiveBonusTurns: 0 });
+    const res = applyTurnAdaptiveBudget({
+      phase,
+      run,
+      madeVerifiedProgress: false,
+      envBlocked: true,
+      hasHardViolation: false,
+      isSpinning: true,
+    });
+    expect(res).toEqual({ deltaTurns: 0, deltaMinutes: 0, reason: 'env_blocked:paused' });
+    expect(run.adaptivePenaltyTurns).toBe(0);
+    expect(run.adaptiveReason).toBe('env_blocked:paused');
+  });
+
+  it('rewards structural refactor progress without triggering spin penalty', () => {
+    const phase = makePhase({
+      maxTurns: 8,
+      maxMinutes: 30,
+      adaptiveBudget: { hardMaxTurns: 12, extendTurnsOnProgress: 1, extendMinutesOnProgress: 10, penaltyTurnsOnSpin: 2 },
+    });
+    const run = makeRun({ adaptivePenaltyTurns: 0, adaptiveBonusTurns: 0, adaptiveBonusMinutes: 0 });
+    const res = applyTurnAdaptiveBudget({
+      phase,
+      run,
+      madeVerifiedProgress: false,
+      hasStructuralProgress: true,
+      hasHardViolation: false,
+      isSpinning: true,
+    });
+    expect(res.deltaTurns).toBe(1);
+    expect(res.deltaMinutes).toBe(10);
+    expect(res.reason).toBe('structural_refactor_progress:+1t/+10m');
+    expect(run.adaptivePenaltyTurns).toBe(0);
+  });
+});

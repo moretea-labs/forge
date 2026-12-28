@@ -12,6 +12,9 @@ export const DEEP_PRODUCT_EXCAVATION_DIRECTIVE =
 export const BUILD_LOOP_EXCAVATION_DIRECTIVE =
   '【产品建设闭环】先深挖目标模块的产品定位、商业化边界、信息架构重叠与需求缺口并全部去重登记到 Forge Requirements（planned 池，标 P0/P1/P2），再在同一上下文内严格锁定 1 个最高优切片直接实现并自测关单（多挖单做）。【反微切片硬规】严禁 10~30 行碎提交或把同类改动拆成连续多个 Slice，单次切片必须交付完整用户可见能力或一次性清扫整类同类根因。';
 
+export const BUILD_LOOP_CONSUME_BACKLOG_DIRECTIVE =
+  '【产品建设闭环·存量消费与持续大重构】当前 planned 池已积压，暂停批量新挖需求；优先认领存量最高优 P0/P1 或整块架构重构，允许跨多轮连续改造同一核心模块并记录结构性里程碑（refactorMilestone/architectureDiff/beforeAfter），一次性清扫同类根因并自测关单。';
+
 export const HARDEN_LOOP_EXCAVATION_DIRECTIVE =
   '【质量打磨闭环】不再新增大功能；全端深挖 Bug、交互死点、边界态、商业化死点、i18n 与测试稳定性并登记 Forge，P0/P1 就地修复并补测验收关单，P2 或大改留入 planned 池。【反微切片硬规】发现同类根因必须在同一轮全仓扫描并一次性打包修复验证，严禁拆成多个 10~30 行微提交。';
 
@@ -36,8 +39,9 @@ export function resolveDispatchHint(input: {
   run: BotSessionRun;
   phaseArtifacts: Record<string, string>;
   projectStage?: BotProjectStage;
+  plannedBacklogHigh?: boolean;
 }): NonNullable<BotSessionDirective['dispatchHint']> {
-  const { policy, phase, run, phaseArtifacts, projectStage } = input;
+  const { policy, phase, run, phaseArtifacts, projectStage, plannedBacklogHigh } = input;
   const latestTurn = run.turns.length > 0 ? run.turns[run.turns.length - 1] : null;
   const latestClosedReqIds = (latestTurn?.closedRequirementIds ?? [])
     .map((id) => id.trim())
@@ -105,7 +109,9 @@ export function resolveDispatchHint(input: {
   const stageFrozen = projectStage === 'release_converge' || projectStage === 'maintenance';
   if (!stageFrozen && !reverifyLoopDetected && readonlyStreak < 3) {
     if (projectStage === 'build') {
-      directives.push(BUILD_LOOP_EXCAVATION_DIRECTIVE);
+      directives.push(
+        plannedBacklogHigh ? BUILD_LOOP_CONSUME_BACKLOG_DIRECTIVE : BUILD_LOOP_EXCAVATION_DIRECTIVE,
+      );
     } else if (projectStage === 'harden') {
       directives.push(HARDEN_LOOP_EXCAVATION_DIRECTIVE);
     } else if (mode === 'audit' || mode === 'review' || (isPlanner && phase.id.includes('audit'))) {

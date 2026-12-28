@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import {
-  BUILD_LOOP_EXCAVATION_DIRECTIVE, DEEP_PRODUCT_EXCAVATION_DIRECTIVE, HARDEN_LOOP_EXCAVATION_DIRECTIVE,
+  BUILD_LOOP_CONSUME_BACKLOG_DIRECTIVE, BUILD_LOOP_EXCAVATION_DIRECTIVE, DEEP_PRODUCT_EXCAVATION_DIRECTIVE, HARDEN_LOOP_EXCAVATION_DIRECTIVE,
   evaluateBotSessionDirective,
   openBotSession,
   checkpointBotSessionTurn,
@@ -284,5 +284,41 @@ describe('BotSessionDirective.dispatchHint', () => {
     const dir = evaluateBotSessionDirective(home, 'blank-closed-run').directive;
     expect(dir?.dispatchHint?.summary).toBe('Working on next slice');
     expect(dir?.dispatchHint?.directives.join(' ')).not.toContain('上轮已完成关单');
+  });
+
+  it('switches build directive to consume-backlog + sustained refactor when plannedBacklogHigh is true', async () => {
+    const { resolveDispatchHint } = await import('../../src/runtime/bots/index.js');
+    const hint = resolveDispatchHint({
+      policy: {
+        schemaVersion: 2,
+        phases: [{ id: 'implement_slice', title: 'Implement', objective: 'build', writePolicy: 'open', maxTurns: 10 }],
+      },
+      phase: { id: 'implement_slice', title: 'Implement', objective: 'build', writePolicy: 'open', maxTurns: 10 },
+      run: {
+        schemaVersion: 2,
+        runId: 'run-backlog',
+        botId: 'product-builder',
+        status: 'active',
+        activePhaseIndex: 0,
+        activePhaseId: 'implement_slice',
+        phaseStartedAt: '2026-12-28T00:00:00.000Z',
+        lastShiftAt: '2026-12-28T00:00:00.000Z',
+        phaseTurns: 0,
+        totalTurns: 0,
+        consecutiveSameTargetTurns: 0,
+        consecutiveSameFocusTurns: 0,
+        consecutiveNoProgressTurns: 0,
+        lastTargets: [],
+        turns: [],
+        shifts: [],
+        createdAt: '2026-12-28T00:00:00.000Z',
+        updatedAt: '2026-12-28T00:00:00.000Z',
+      },
+      phaseArtifacts: {},
+      projectStage: 'build',
+      plannedBacklogHigh: true,
+    });
+    expect(hint.directives).toContain(BUILD_LOOP_CONSUME_BACKLOG_DIRECTIVE);
+    expect(hint.directives).not.toContain(BUILD_LOOP_EXCAVATION_DIRECTIVE);
   });
 });

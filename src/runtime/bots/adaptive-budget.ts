@@ -107,9 +107,17 @@ export function applyTurnAdaptiveBudget(input: {
   phase: BotCadencePhase;
   run: BotSessionRun;
   madeVerifiedProgress: boolean;
+  hasStructuralProgress?: boolean;
+  envBlocked?: boolean;
   hasHardViolation: boolean;
   isSpinning: boolean;
 }): { deltaTurns: number; deltaMinutes: number; reason: string | null } {
+  if (input.envBlocked) {
+    const reason = 'env_blocked:paused';
+    input.run.adaptiveReason = reason;
+    return { deltaTurns: 0, deltaMinutes: 0, reason };
+  }
+
   const adaptive = input.phase.adaptiveBudget;
   if (!adaptive) return { deltaTurns: 0, deltaMinutes: 0, reason: null };
 
@@ -117,7 +125,7 @@ export function applyTurnAdaptiveBudget(input: {
   const currentBonusMin = finiteOr(input.run.adaptiveBonusMinutes, 0);
   const currentPenaltyTurns = finiteOr(input.run.adaptivePenaltyTurns, 0);
 
-  if (input.hasHardViolation || (input.isSpinning && !input.madeVerifiedProgress)) {
+  if (input.hasHardViolation || (input.isSpinning && !input.madeVerifiedProgress && !input.hasStructuralProgress)) {
     const penalty = Math.max(0, finiteOr(adaptive.penaltyTurnsOnSpin, 1));
     input.run.adaptivePenaltyTurns = currentPenaltyTurns + penalty;
     const reason = input.hasHardViolation
@@ -127,7 +135,7 @@ export function applyTurnAdaptiveBudget(input: {
     return { deltaTurns: -penalty, deltaMinutes: 0, reason };
   }
 
-  if (input.madeVerifiedProgress) {
+  if (input.madeVerifiedProgress || input.hasStructuralProgress) {
     const extTurns = Math.max(0, finiteOr(adaptive.extendTurnsOnProgress, 1));
     const extMin = Math.max(0, finiteOr(adaptive.extendMinutesOnProgress, 15));
     const baseMaxTurns = finiteOr(input.phase.maxTurns, 0);
@@ -144,10 +152,11 @@ export function applyTurnAdaptiveBudget(input: {
 
     input.run.adaptiveBonusTurns = nextBonusTurns;
     input.run.adaptiveBonusMinutes = nextBonusMin;
+    const label = input.madeVerifiedProgress ? 'verified_progress' : 'structural_refactor_progress';
     const reason =
       actualDeltaTurns > 0 || actualDeltaMin > 0
-        ? `verified_progress:+${actualDeltaTurns}t/+${actualDeltaMin}m`
-        : 'verified_progress:at_hard_cap';
+        ? `${label}:+${actualDeltaTurns}t/+${actualDeltaMin}m`
+        : `${label}:at_hard_cap`;
     input.run.adaptiveReason = reason;
     return { deltaTurns: actualDeltaTurns, deltaMinutes: actualDeltaMin, reason };
   }

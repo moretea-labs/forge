@@ -114,6 +114,8 @@ export interface ProjectStagePolicyView {
   nextPlannedRequirementId?: string;
   wipCap?: number;
   activeRequirementCount: number;
+  plannedRequirementCount?: number;
+  plannedBacklogHigh?: boolean;
   doneRequirementCount: number;
   wipCapReached: boolean;
   stageDirective?: string;
@@ -291,6 +293,8 @@ export function projectStagePolicy(home: string, repoId?: string): ProjectStageP
     ...(nextPlannedRequirement ? { nextPlannedRequirementId: nextPlannedRequirement.requirementId } : {}),
     ...(wipCap !== undefined ? { wipCap } : {}),
     activeRequirementCount,
+    plannedRequirementCount,
+    plannedBacklogHigh,
     doneRequirementCount,
     wipCapReached,
     ...(stageDirective && !directiveStale ? { stageDirective } : {}),

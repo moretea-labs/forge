@@ -133,7 +133,7 @@ export function projectDirective(home: string, bot: BotExecutionProfile, run: Bo
       ? 'maintenance'
       : 'release_converge'
     : stagePolicy?.stage;
-  const directive = computeDirectiveForRun(bot, run, now, effectiveStage);
+  const directive = computeDirectiveForRun(bot, run, now, effectiveStage, stagePolicy?.plannedBacklogHigh);
   if (!directive) return directive;
   if (!scope && !stagePolicy) return directive;
   const stageFields = stageDirectiveFields(stagePolicy);
@@ -156,6 +156,7 @@ export function computeDirectiveForRun(
   run: BotSessionRun,
   now: Date = new Date(),
   projectStage?: BotProjectStage,
+  plannedBacklogHigh?: boolean,
 ): BotSessionDirective | null {
   const policy = bot.cadencePolicy;
   if (!policy || policy.phases.length === 0) return null;
@@ -243,7 +244,7 @@ export function computeDirectiveForRun(
     nextPhaseId: policy.phases.length > 1 ? next.phase.id : phase.id,
     nextPhaseTitle: policy.phases.length > 1 ? next.phase.title : phase.title,
     ...(run.lastReview ? { lastReview: run.lastReview } : {}),
-    dispatchHint: resolveDispatchHint({ policy, phase, run, phaseArtifacts, projectStage }),
+    dispatchHint: resolveDispatchHint({ policy, phase, run, phaseArtifacts, projectStage, plannedBacklogHigh }),
   };
 }
 
@@ -777,29 +778,42 @@ export function checkpointBotSessionTurn(
   run.phaseTurns += 1;
 
   const requireProgress = bot.cadencePolicy?.antiSpin?.requireRequirementProgress ?? true;
+  const envBlocked =
+    Boolean(newArtifacts.envBlocked?.trim() || newArtifacts.env_blocked?.trim()) ||
+    /\b(HOST_RESOURCE_PRESSURE|cpu_overloaded)\b/i.test(summary);
+  const STRUCTURAL_REFACTOR_KEYS = ['refactorMilestone', 'architectureDiff', 'beforeAfter', 'excavationNotes'];
+  const hasStructuralMilestoneArtifact = STRUCTURAL_REFACTOR_KEYS.some((k) => Boolean(newArtifacts[k]?.trim()));
+  const hasStructuralRefactorProgress =
+    currentPhase?.writePolicy !== 'readonly' &&
+    !envBlocked &&
+    (hasStructuralMilestoneArtifact || effectiveTargets.length >= 2);
   const madeRequirementProgress =
     verifiedEvidenceRefs.length > 0 ||
     hasNewReadonlyAuditArtifact(currentPhase?.writePolicy, newArtifacts, run.turns[run.turns.length - 1]);
-  run.consecutiveNoProgressTurns = madeRequirementProgress ? 0 : (run.consecutiveNoProgressTurns ?? 0) + 1;
+  const effectiveProgress = madeRequirementProgress || hasStructuralRefactorProgress;
 
-  if (effectiveTargets.length > 0 && hasTargetOverlap(run.lastTargets, effectiveTargets)) {
-    run.consecutiveSameTargetTurns =
-      !requireProgress || !madeRequirementProgress ? run.consecutiveSameTargetTurns + 1 : 0;
-  } else {
-    run.consecutiveSameTargetTurns = effectiveTargets.length > 0 ? 1 : 0;
-  }
-  if (effectiveTargets.length > 0) run.lastTargets = effectiveTargets;
+  if (!envBlocked) {
+    run.consecutiveNoProgressTurns = effectiveProgress ? 0 : (run.consecutiveNoProgressTurns ?? 0) + 1;
 
-  if (effectiveFocusTag) {
-    if (run.lastFocusTag && run.lastFocusTag === effectiveFocusTag) {
-      run.consecutiveSameFocusTurns =
-        !requireProgress || !madeRequirementProgress ? (run.consecutiveSameFocusTurns ?? 0) + 1 : 0;
+    if (effectiveTargets.length > 0 && hasTargetOverlap(run.lastTargets, effectiveTargets)) {
+      run.consecutiveSameTargetTurns =
+        !requireProgress || !effectiveProgress ? run.consecutiveSameTargetTurns + 1 : 0;
     } else {
-      run.consecutiveSameFocusTurns = 1;
+      run.consecutiveSameTargetTurns = effectiveTargets.length > 0 ? 1 : 0;
     }
-    run.lastFocusTag = effectiveFocusTag;
-  } else if (madeRequirementProgress) {
-    run.consecutiveSameFocusTurns = 0;
+    if (effectiveTargets.length > 0) run.lastTargets = effectiveTargets;
+
+    if (effectiveFocusTag) {
+      if (run.lastFocusTag && run.lastFocusTag === effectiveFocusTag) {
+        run.consecutiveSameFocusTurns =
+          !requireProgress || !effectiveProgress ? (run.consecutiveSameFocusTurns ?? 0) + 1 : 0;
+      } else {
+        run.consecutiveSameFocusTurns = 1;
+      }
+      run.lastFocusTag = effectiveFocusTag;
+    } else if (effectiveProgress) {
+      run.consecutiveSameFocusTurns = 0;
+    }
   }
   if (activeRequirementClosed) {
     run.lastTargets = [];
@@ -814,14 +828,17 @@ export function checkpointBotSessionTurn(
       (r) => r.startsWith('READONLY_PHASE_MUTATION') || r.startsWith('DENIED_PATH_MUTATION'),
     );
     const isSpinning =
-      (bot.cadencePolicy?.antiSpin?.maxConsecutiveSameTargetTurns !== undefined &&
+      !envBlocked &&
+      ((bot.cadencePolicy?.antiSpin?.maxConsecutiveSameTargetTurns !== undefined &&
         run.consecutiveSameTargetTurns >= bot.cadencePolicy.antiSpin.maxConsecutiveSameTargetTurns) ||
-      (bot.cadencePolicy?.antiSpin?.maxConsecutiveSameFocusTurns !== undefined &&
-        (run.consecutiveSameFocusTurns ?? 0) >= bot.cadencePolicy.antiSpin.maxConsecutiveSameFocusTurns);
+        (bot.cadencePolicy?.antiSpin?.maxConsecutiveSameFocusTurns !== undefined &&
+          (run.consecutiveSameFocusTurns ?? 0) >= bot.cadencePolicy.antiSpin.maxConsecutiveSameFocusTurns));
     applyTurnAdaptiveBudget({
       phase: currentPhase,
       run,
       madeVerifiedProgress: madeRequirementProgress,
+      hasStructuralProgress: hasStructuralRefactorProgress,
+      envBlocked,
       hasHardViolation,
       isSpinning,
     });
