@@ -325,6 +325,120 @@ function resolveCredentialRefForProfile(
   }
 }
 
+function trustedDesktopHelperCandidates(homeDir: string): string[] {
+  return [
+    join(homeDir, 'Applications', 'Forge.app', 'Contents', 'MacOS', 'forge-desktop'),
+    '/Applications/Forge.app/Contents/MacOS/forge-desktop',
+  ].filter((candidate) => existsSync(candidate));
+}
+
+type TrustedHelperLookupResult =
+  | { handled: true; result: KeychainLookupResult }
+  | { handled: false };
+
+function parseTrustedHelperOutput(stdout: string): TrustedHelperLookupResult {
+  const line = stdout
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .pop();
+  if (!line || !line.startsWith('{')) return { handled: false };
+  try {
+    const parsed = JSON.parse(line) as { ok?: unknown; secret?: unknown; code?: unknown };
+    if (parsed.ok === true && typeof parsed.secret === 'string' && parsed.secret.trim()) {
+      return { handled: true, result: { value: parsed.secret.trim(), blocked: false } };
+    }
+    if (parsed.ok === false && typeof parsed.code === 'string') {
+      if (parsed.code === 'FORGE_DESKTOP_CREDENTIAL_NOT_FOUND') {
+        return { handled: true, result: { value: undefined, blocked: false } };
+      }
+      if (parsed.code === 'FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_ACCESS_NOT_TRUSTED') {
+        return { handled: true, result: { value: undefined, blocked: true } };
+      }
+    }
+    return { handled: false };
+  } catch {
+    return { handled: false };
+  }
+}
+
+function readTrustedHelperCredentialSync(
+  homeDir: string,
+  credentialRef: string,
+  normalizedEndpoint: string,
+): TrustedHelperLookupResult {
+  const cacheKey = `trusted-helper::${credentialRef}::${normalizedEndpoint}`;
+  const cached = keychainApiKeyCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { handled: true, result: cached.result };
+  }
+  const payload = JSON.stringify({ credentialRef, endpoint: normalizedEndpoint });
+  for (const helper of trustedDesktopHelperCandidates(homeDir)) {
+    try {
+      const stdout = execFileSync(helper, ['--resolve-managed-credential'], {
+        input: payload,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'ignore'],
+        timeout: 2_000,
+      });
+      const parsed = parseTrustedHelperOutput(stdout);
+      if (parsed.handled) {
+        keychainApiKeyCache.set(cacheKey, { result: parsed.result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+        return parsed;
+      }
+    } catch (error) {
+      const stdout = typeof (error as { stdout?: unknown })?.stdout === 'string'
+        ? ((error as { stdout: string }).stdout)
+        : '';
+      const parsed = stdout ? parseTrustedHelperOutput(stdout) : { handled: false as const };
+      if (parsed.handled) {
+        keychainApiKeyCache.set(cacheKey, { result: parsed.result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+        return parsed;
+      }
+      // Older helper binary without --resolve-managed-credential or unavailable; try next/fallback.
+    }
+  }
+  return { handled: false };
+}
+
+async function readTrustedHelperCredentialAsync(
+  homeDir: string,
+  credentialRef: string,
+  normalizedEndpoint: string,
+): Promise<TrustedHelperLookupResult> {
+  const cacheKey = `trusted-helper::${credentialRef}::${normalizedEndpoint}`;
+  const cached = keychainApiKeyCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { handled: true, result: cached.result };
+  }
+  const payload = JSON.stringify({ credentialRef, endpoint: normalizedEndpoint });
+  for (const helper of trustedDesktopHelperCandidates(homeDir)) {
+    try {
+      const stdout = await new Promise<string>((resolve, reject) => {
+        const child = execFile(
+          helper,
+          ['--resolve-managed-credential'],
+          { encoding: 'utf8', timeout: 2_000 },
+          (error, out) => {
+            if (out && parseTrustedHelperOutput(out).handled) resolve(out);
+            else if (error) reject(error);
+            else resolve(out);
+          },
+        );
+        child.stdin?.end(payload);
+      });
+      const parsed = parseTrustedHelperOutput(stdout);
+      if (parsed.handled) {
+        keychainApiKeyCache.set(cacheKey, { result: parsed.result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+        return parsed;
+      }
+    } catch {
+      // Older helper binary without --resolve-managed-credential or unavailable; try next/fallback.
+    }
+  }
+  return { handled: false };
+}
+
 type CredentialLookupResolution = {
   key?: string;
   source: 'managed-credential' | 'endpoint-scoped' | 'missing';
@@ -347,9 +461,17 @@ function resolveAutopilotProviderApiKeySync(
   if (process.platform === 'darwin') {
     const resolvedRef = resolveCredentialRefForProfile(normalized, homeDir, credentialRef);
     if (resolvedRef) {
-      const managed = readKeychainSecretSync(MANAGED_KEYCHAIN_SERVICE, resolvedRef);
-      if (managed.value) return { key: managed.value, source: 'managed-credential', accessBlocked: false };
-      accessBlocked = accessBlocked || managed.blocked;
+      const helperLookup = readTrustedHelperCredentialSync(homeDir, resolvedRef, normalized);
+      if (helperLookup.handled) {
+        if (helperLookup.result.value) {
+          return { key: helperLookup.result.value, source: 'managed-credential', accessBlocked: false };
+        }
+        accessBlocked = accessBlocked || helperLookup.result.blocked;
+      } else {
+        const managed = readKeychainSecretSync(MANAGED_KEYCHAIN_SERVICE, resolvedRef);
+        if (managed.value) return { key: managed.value, source: 'managed-credential', accessBlocked: false };
+        accessBlocked = accessBlocked || managed.blocked;
+      }
     }
     const endpointLookup = readKeychainSecretSync(ENDPOINT_KEYCHAIN_SERVICE, normalized);
     if (endpointLookup.value) return { key: endpointLookup.value, source: 'endpoint-scoped', accessBlocked: false };
@@ -374,9 +496,17 @@ async function resolveAutopilotProviderApiKeyAsync(
   if (process.platform === 'darwin') {
     const resolvedRef = resolveCredentialRefForProfile(normalized, homeDir, credentialRef);
     if (resolvedRef) {
-      const managed = await readKeychainSecretAsync(MANAGED_KEYCHAIN_SERVICE, resolvedRef);
-      if (managed.value) return { key: managed.value, source: 'managed-credential', accessBlocked: false };
-      accessBlocked = accessBlocked || managed.blocked;
+      const helperLookup = await readTrustedHelperCredentialAsync(homeDir, resolvedRef, normalized);
+      if (helperLookup.handled) {
+        if (helperLookup.result.value) {
+          return { key: helperLookup.result.value, source: 'managed-credential', accessBlocked: false };
+        }
+        accessBlocked = accessBlocked || helperLookup.result.blocked;
+      } else {
+        const managed = await readKeychainSecretAsync(MANAGED_KEYCHAIN_SERVICE, resolvedRef);
+        if (managed.value) return { key: managed.value, source: 'managed-credential', accessBlocked: false };
+        accessBlocked = accessBlocked || managed.blocked;
+      }
     }
     const endpointLookup = await readKeychainSecretAsync(ENDPOINT_KEYCHAIN_SERVICE, normalized);
     if (endpointLookup.value) return { key: endpointLookup.value, source: 'endpoint-scoped', accessBlocked: false };

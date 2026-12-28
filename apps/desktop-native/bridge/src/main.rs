@@ -339,6 +339,11 @@ fn main() -> std::process::ExitCode {
     if mode.as_deref() == Some("--native-bridge-worker") {
         return std::process::ExitCode::from(native_bridge::run_worker().clamp(0, 255) as u8);
     }
+    if mode.as_deref() == Some("--resolve-managed-credential") {
+        return std::process::ExitCode::from(
+            local_api_config::run_resolve_managed_credential().clamp(0, 255) as u8,
+        );
+    }
     tauri::Builder::default()
         .manage(LocalApiTurnRegistry::default())
         .invoke_handler(tauri::generate_handler![

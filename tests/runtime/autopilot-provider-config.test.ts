@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -8,6 +8,8 @@ import {
   readAutopilotProviderProfile,
   resolveAutopilotProviderSelection,
   autopilotProviderReadiness,
+  autopilotProviderReadinessAsync,
+  clearAutopilotProviderKeyCache,
 } from '../../src/runtime/autopilot/provider-config';
 
 function fixtureHome(): string {
@@ -273,4 +275,94 @@ test('isLocalOrPrivateHost enforces strict IPv4 octet and .local host boundaries
   expect(isLocalOrPrivateHost('10. .0.1')).toBe(false);
   expect(isLocalOrPrivateHost('10.0.0.256')).toBe(false);
   expect(isLocalOrPrivateHost('api.example.com')).toBe(false);
+});
+
+test('resolves managed credential through trusted forge-desktop helper when present', async () => {
+  if (process.platform !== 'darwin') return;
+  const home = fixtureHome();
+  try {
+    clearAutopilotProviderKeyCache();
+    const profileDir = join(home, 'Library', 'Application Support', 'com.moretea.forge.desktop');
+    const helperDir = join(home, 'Applications', 'Forge.app', 'Contents', 'MacOS');
+    mkdirSync(profileDir, { recursive: true });
+    mkdirSync(helperDir, { recursive: true });
+    const helperPath = join(helperDir, 'forge-desktop');
+    writeFileSync(
+      helperPath,
+      '#!/bin/sh\nif [ "$1" = "--resolve-managed-credential" ]; then\n  echo \'{"ok":true,"secret":"sk-trusted-helper"}\'\n  exit 0\nfi\nexit 1\n',
+    );
+    chmodSync(helperPath, 0o755);
+    writeFileSync(
+      join(profileDir, 'local-api.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        defaultProvider: 'api:wokey',
+        apiProfiles: [
+          {
+            id: 'wokey',
+            endpoint: 'https://wokey.example.invalid/v1',
+            model: 'deepseek-v4.1-flash',
+            apiProtocol: 'openai',
+            credentialRef: 'cred_wokeyfixture',
+          },
+        ],
+      }),
+    );
+    const syncResult = autopilotProviderReadiness(undefined, home, {});
+    expect(syncResult.ready).toBe(true);
+    expect(syncResult.credentialSource).toBe('managed-credential');
+
+    clearAutopilotProviderKeyCache();
+    const asyncResult = await autopilotProviderReadinessAsync(undefined, home, {});
+    expect(asyncResult.ready).toBe(true);
+    expect(asyncResult.credentialSource).toBe('managed-credential');
+  } finally {
+    clearAutopilotProviderKeyCache();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('preserves structured keychain-blocked JSON from forge-desktop helper on non-zero exit', async () => {
+  if (process.platform !== 'darwin') return;
+  const home = fixtureHome();
+  try {
+    clearAutopilotProviderKeyCache();
+    const profileDir = join(home, 'Library', 'Application Support', 'com.moretea.forge.desktop');
+    const helperDir = join(home, 'Applications', 'Forge.app', 'Contents', 'MacOS');
+    mkdirSync(profileDir, { recursive: true });
+    mkdirSync(helperDir, { recursive: true });
+    const helperPath = join(helperDir, 'forge-desktop');
+    writeFileSync(
+      helperPath,
+      '#!/bin/sh\nif [ "$1" = "--resolve-managed-credential" ]; then\n  echo "helper diagnostic line"\n  echo \'{"ok":false,"code":"FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_ACCESS_NOT_TRUSTED"}\'\n  exit 1\nfi\nexit 1\n',
+    );
+    chmodSync(helperPath, 0o755);
+    writeFileSync(
+      join(profileDir, 'local-api.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        defaultProvider: 'api:wokey',
+        apiProfiles: [
+          {
+            id: 'wokey',
+            endpoint: 'https://wokey.example.invalid/v1',
+            model: 'deepseek-v4.1-flash',
+            apiProtocol: 'openai',
+            credentialRef: 'cred_trustedblocked1',
+          },
+        ],
+      }),
+    );
+    const syncResult = autopilotProviderReadiness(undefined, home, {});
+    expect(syncResult.ready).toBe(false);
+    expect(syncResult.blocker).toBe('endpoint_credential_access_blocked');
+
+    clearAutopilotProviderKeyCache();
+    const asyncResult = await autopilotProviderReadinessAsync(undefined, home, {});
+    expect(asyncResult.ready).toBe(false);
+    expect(asyncResult.blocker).toBe('endpoint_credential_access_blocked');
+  } finally {
+    clearAutopilotProviderKeyCache();
+    rmSync(home, { recursive: true, force: true });
+  }
 });

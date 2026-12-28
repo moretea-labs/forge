@@ -894,3 +894,58 @@ pub(crate) async fn list_provider_models(
     models.sort();
     Ok(json!({ "models": models, "endpoint": models_url, "count": models.len() }))
 }
+
+pub(crate) fn run_resolve_managed_credential() -> i32 {
+    use std::io::Read;
+    let mut raw = Vec::new();
+    if std::io::stdin().take(4097).read_to_end(&mut raw).is_err() || raw.len() > 4096 {
+        println!("{}", json!({ "ok": false, "code": "FORGE_DESKTOP_CREDENTIAL_INPUT_INVALID" }));
+        return 1;
+    }
+    let payload: Value = match serde_json::from_slice(&raw) {
+        Ok(value) => value,
+        Err(_) => {
+            println!("{}", json!({ "ok": false, "code": "FORGE_DESKTOP_CREDENTIAL_INPUT_INVALID" }));
+            return 1;
+        }
+    };
+    let credential_ref = payload
+        .get("credentialRef")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let endpoint = payload
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if !valid_managed_credential_ref(credential_ref) || endpoint.is_empty() {
+        println!("{}", json!({ "ok": false, "code": "FORGE_DESKTOP_CREDENTIAL_REF_INVALID" }));
+        return 1;
+    }
+    let normalized_endpoint = match validated_local_api_endpoint(endpoint) {
+        Ok(value) => value,
+        Err(code) => {
+            println!("{}", json!({ "ok": false, "code": code }));
+            return 1;
+        }
+    };
+    if let Err(code) = managed_credential_matches_endpoint(credential_ref, &normalized_endpoint) {
+        println!("{}", json!({ "ok": false, "code": code }));
+        return 1;
+    }
+    match read_managed_api_credential_secret(credential_ref) {
+        Ok(Some(secret)) if !secret.is_empty() => {
+            println!("{}", json!({ "ok": true, "secret": secret }));
+            0
+        }
+        Ok(_) => {
+            println!("{}", json!({ "ok": false, "code": "FORGE_DESKTOP_CREDENTIAL_NOT_FOUND" }));
+            0
+        }
+        Err(code) => {
+            println!("{}", json!({ "ok": false, "code": code }));
+            1
+        }
+    }
+}
