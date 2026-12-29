@@ -2937,6 +2937,11 @@
 "workflow.promotion.confirmUpdateExisting" = "更新已有工作流";
 "workflow.promotion.duplicateIdWarning" = "工作流 ID 已存在（「%@」），提交后将更新该工作流而非新建。";
 "knowledgeWorkspace.promotedWorkflows" = "已沉淀工作流";
+"knowledgeWorkspace.filterPromoted" = "已沉淀工作流";
+"knowledgeWorkspace.filterPromotedCount" = "已沉淀 %@";
+"knowledgeWorkspace.promotedBadge" = "工作流";
+"knowledgeWorkspace.promotedBadgeCount" = "%@ 个工作流";
+"knowledgeWorkspace.runWorkflow" = "运行工作流";
 "workflow.promotion.botPromptHeader" = "请将以下已验证的记忆/流程沉淀为可复用的 Forge 工作流包「%@」（`%@`），注册到工作流目录并保留来源溯源标签：";
 "workflow.runSheet.presets" = "预设";
 "workflow.runSheet.presetsHelp" = "加载或保存此工作流的可复用输入预设";

@@ -2937,6 +2937,11 @@
 "workflow.promotion.confirmUpdateExisting" = "Update Existing Workflow";
 "workflow.promotion.duplicateIdWarning" = "Workflow ID already exists (“%@”). Submitting will update that workflow instead of creating a new one.";
 "knowledgeWorkspace.promotedWorkflows" = "Promoted Workflows";
+"knowledgeWorkspace.filterPromoted" = "Workflows";
+"knowledgeWorkspace.filterPromotedCount" = "Workflows %@";
+"knowledgeWorkspace.promotedBadge" = "Workflow";
+"knowledgeWorkspace.promotedBadgeCount" = "%@ Workflows";
+"knowledgeWorkspace.runWorkflow" = "Run Workflow";
 "workflow.promotion.botPromptHeader" = "Promote the following verified memory/procedure into a reusable Forge workflow package \"%@\" (`%@`) and register it in the Workflow Catalog with its origin lineage:";
 "workflow.runSheet.presets" = "Presets";
 "workflow.runSheet.presetsHelp" = "Load or save reusable input presets for this workflow";

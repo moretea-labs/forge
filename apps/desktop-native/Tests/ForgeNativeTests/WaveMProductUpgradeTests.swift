@@ -483,6 +483,33 @@ final class WaveMProductUpgradeTests: XCTestCase {
     XCTAssertEqual(shortSingle.preview, "")
   }
 
+  func testPromotedWorkflowsByMemoryIdMappingAndDeduplication() {
+    func makeWorkflow(_ id: String, originMemoryId: String?) -> WorkflowCatalogItem {
+      WorkflowCatalogItem(
+        workflowId: id, version: "1.0.0", engine: "declarative",
+        title: id, description: nil, scopeKind: "controller", scopeProjectId: nil,
+        status: "active", packageStatus: nil, tags: [], publisherKind: nil,
+        riskLevel: nil, requiresApproval: false, capabilityDependencies: [],
+        childWorkflowDependencies: [], missingCapabilityBindings: [],
+        missingChildWorkflows: [], revision: 1, inputContract: [],
+        configSchema: [], configUiJSON: nil, bindingsContract: [],
+        permissions: [], config: nil, graph: nil,
+        originMemoryId: originMemoryId, originRunId: nil
+      )
+    }
+
+    let catalog = [
+      makeWorkflow("wf-release", originMemoryId: "MEM-Release-01"),
+      makeWorkflow("wf-release-dup", originMemoryId: "mem-release-01"),
+      makeWorkflow("wf-release", originMemoryId: "mem-release-01"),
+      makeWorkflow("wf-orphan", originMemoryId: "   "),
+      makeWorkflow("wf-no-origin", originMemoryId: nil),
+    ]
+    let map = KnowledgeWorkspaceDetailPane.promotedWorkflowsByMemoryId(from: catalog)
+    XCTAssertEqual(map.keys.count, 1)
+    XCTAssertEqual(map["mem-release-01"]?.map(\.workflowId), ["wf-release", "wf-release-dup"])
+  }
+
   func testTaskEvidenceHumanization() {
     let obs = TaskAcceptanceSectionView.humanizedEvidenceLabel(
       for: "PLG-OBS-9672494d7838070206a4bacf"

@@ -16,6 +16,8 @@ struct KnowledgeWorkspaceDetailPane: View {
   @Binding var markedStaleId: String?
   let onUseInBot: (KnowledgeMemoryDetail) -> Void
   let onReviseInBot: ((String) -> Void)?
+  var promotedWorkflows: [WorkflowCatalogItem] = []
+  var onRunWorkflow: ((WorkflowCatalogItem) -> Void)? = nil
   var onPromoteToWorkflow: ((KnowledgeMemoryDetail) -> Void)? = nil
   let onMarkStale: (KnowledgeItemDetail) -> Void
 
@@ -27,11 +29,45 @@ struct KnowledgeWorkspaceDetailPane: View {
   private static let collapsedConceptLimit = 8
   private static let collapsedRelationLimit = 5
 
-  private var promotedWorkflows: [WorkflowCatalogItem] {
-    model.workflowCatalog.filter { item in
-      guard let originId = item.originMemoryId, !originId.isEmpty else { return false }
-      return originId.caseInsensitiveCompare(detail.memory.id) == .orderedSame
+  static func promotedWorkflowBadge(count: Int, theme: ForgeTheme) -> some View {
+    HStack(spacing: 3) {
+      ForgeIcon(.sparkles, size: 9)
+      Text(
+        count > 1
+          ? L10n.t("knowledgeWorkspace.promotedBadgeCount", "\(count)")
+          : L10n.t("knowledgeWorkspace.promotedBadge")
+      )
     }
+    .font(.system(size: 10, weight: .medium))
+    .foregroundStyle(theme.semantic.accent.color)
+    .padding(.horizontal, 5.5)
+    .padding(.vertical, 1.5)
+    .background(theme.semantic.accent.color.opacity(0.11), in: Capsule())
+    .lineLimit(1)
+  }
+
+  /// Indexes catalog workflows by lowercased `originMemoryId`, deduplicating by `workflowId`.
+  static func promotedWorkflowsByMemoryId(
+    from catalog: [WorkflowCatalogItem]
+  ) -> [String: [WorkflowCatalogItem]] {
+    var result: [String: [WorkflowCatalogItem]] = [:]
+    var seen: [String: Set<String>] = [:]
+    for item in catalog {
+      guard let rawOrigin = item.originMemoryId?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !rawOrigin.isEmpty
+      else { continue }
+      let key = rawOrigin.lowercased()
+      if seen[key, default: []].insert(item.workflowId).inserted {
+        result[key, default: []].append(item)
+      }
+    }
+    return result
+  }
+
+  private var resolvedPromotedWorkflows: [WorkflowCatalogItem] {
+    if !promotedWorkflows.isEmpty { return promotedWorkflows }
+    let map = Self.promotedWorkflowsByMemoryId(from: model.workflowCatalog)
+    return map[detail.memory.id.lowercased()] ?? []
   }
 
   var body: some View {
@@ -178,40 +214,60 @@ struct KnowledgeWorkspaceDetailPane: View {
           }
         }
 
-        if !promotedWorkflows.isEmpty {
+        if !resolvedPromotedWorkflows.isEmpty {
           VStack(alignment: .leading, spacing: 6) {
             Text(L10n.t("knowledgeWorkspace.promotedWorkflows"))
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             ForgeFlowLayout(alignment: .leading, spacing: 6) {
-              ForEach(promotedWorkflows) { workflow in
-                Button {
-                  ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: workflow.workflowId)
-                } label: {
-                  HStack(spacing: 5) {
-                    ForgeIcon(.sparkles, size: 10.5)
-                      .foregroundStyle(theme.semantic.accent.color)
-                    Text(workflow.title ?? workflow.workflowId)
-                      .font(.system(size: 11.5, weight: .medium))
-                      .foregroundStyle(theme.ink.primary.color)
-                    Text(workflow.workflowId)
-                      .font(.system(size: 10.5, design: .monospaced))
-                      .foregroundStyle(theme.ink.tertiary.color)
+              ForEach(resolvedPromotedWorkflows) { workflow in
+                HStack(spacing: 0) {
+                  Button {
+                    ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: workflow.workflowId)
+                  } label: {
+                    HStack(spacing: 5) {
+                      ForgeIcon(.sparkles, size: 10.5)
+                        .foregroundStyle(theme.semantic.accent.color)
+                      Text(workflow.title ?? workflow.workflowId)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.ink.primary.color)
+                      Text(workflow.workflowId)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                    .padding(.leading, 9)
+                    .padding(.trailing, onRunWorkflow == nil ? 9 : 6)
+                    .padding(.vertical, 5)
                   }
-                  .padding(.horizontal, 9)
-                  .padding(.vertical, 5)
-                  .background(
-                    theme.surfaces.canvasRecessed.color,
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                  )
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                      .strokeBorder(theme.semantic.accent.color.opacity(0.28), lineWidth: 0.6)
-                  )
+                  .buttonStyle(.plain)
+                  .help(L10n.t("workflow.promotion.openExistingCanvas"))
+                  .accessibilityIdentifier("knowledge.detail.promotedWorkflow.\(workflow.workflowId)")
+
+                  if let onRunWorkflow {
+                    Rectangle()
+                      .fill(theme.semantic.accent.color.opacity(0.22))
+                      .frame(width: 0.6, height: 14)
+                    Button {
+                      onRunWorkflow(workflow)
+                    } label: {
+                      ForgeIcon(.play, size: 10)
+                        .foregroundStyle(theme.semantic.accent.color)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("knowledgeWorkspace.runWorkflow"))
+                    .accessibilityIdentifier("knowledge.detail.runPromotedWorkflow.\(workflow.workflowId)")
+                  }
                 }
-                .buttonStyle(.plain)
-                .help(L10n.t("workflow.promotion.openExistingCanvas"))
-                .accessibilityIdentifier("knowledge.detail.promotedWorkflow.\(workflow.workflowId)")
+                .background(
+                  theme.surfaces.canvasRecessed.color,
+                  in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(theme.semantic.accent.color.opacity(0.28), lineWidth: 0.6)
+                )
               }
             }
           }

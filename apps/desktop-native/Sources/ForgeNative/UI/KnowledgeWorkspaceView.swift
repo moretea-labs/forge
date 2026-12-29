@@ -17,6 +17,7 @@ struct KnowledgeWorkspaceView: View {
   let model: NativeWorkspace
   @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
   @ObservedObject private var navigationStore: NavigationAndSearchStore
+  @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @Binding var sidebarCollapsed: Bool
   let onUseInBot: (KnowledgeMemoryDetail) -> Void
   var onReviseInBot: ((String) -> Void)?
@@ -30,6 +31,7 @@ struct KnowledgeWorkspaceView: View {
     self.model = model
     self._knowledgeStore = ObservedObject(wrappedValue: model.knowledgeStore)
     self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
+    self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self._sidebarCollapsed = sidebarCollapsed
     self.onUseInBot = onUseInBot
     self.onReviseInBot = onReviseInBot
@@ -37,6 +39,7 @@ struct KnowledgeWorkspaceView: View {
 
   @State private var selectedMemoryId: String?
   @State private var selectedTag: String?
+  @State private var promotedOnly = false
   @State private var copiedMemoryId: String?
   @State private var markingStaleId: String?
   @State private var markedStaleId: String?
@@ -44,6 +47,7 @@ struct KnowledgeWorkspaceView: View {
   @State private var workspaceScopeRevision: UInt64 = 0
   @State private var addSheetShown = false
   @State private var promotingDraft: WorkflowPromotionDraft?
+  @State private var runningWorkflow: WorkflowCatalogItem?
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -238,7 +242,7 @@ struct KnowledgeWorkspaceView: View {
   }
 
   @ViewBuilder
-  private func knowledgeListCard(_ item: KnowledgeItemDetail, isSelected: Bool) -> some View {
+  private func knowledgeListCard(_ item: KnowledgeItemDetail, isSelected: Bool, promotedCount: Int) -> some View {
     let split = Self.splitHeadlineAndBody(item.memory.canonicalText)
     let isKnowledgeLayer = item.layer?.lowercased() == "knowledge"
     Button {
@@ -289,7 +293,9 @@ struct KnowledgeWorkspaceView: View {
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
             .lineLimit(1)
-          if let derivedCount = item.derivedCount, derivedCount > 0 {
+          if promotedCount > 0 {
+            KnowledgeWorkspaceDetailPane.promotedWorkflowBadge(count: promotedCount, theme: theme)
+          } else if let derivedCount = item.derivedCount, derivedCount > 0 {
             Text("· \(L10n.t("knowledgeWorkspace.distilledFromCount", "\(derivedCount)"))")
               .font(.system(size: 10.5))
               .foregroundStyle(theme.ink.tertiary.color)
@@ -323,11 +329,14 @@ struct KnowledgeWorkspaceView: View {
   var body: some View {
     let allItems = knowledgeStore.result?.items ?? []
     let tags = topTags(from: allItems)
-    let visibleItems = selectedTag.map { tag in
-      allItems.filter {
-        $0.memory.concepts.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
-      }
+    let promotedMap = KnowledgeWorkspaceDetailPane.promotedWorkflowsByMemoryId(from: governanceStore.workflowCatalog)
+    let promotedMatchCount = allItems.filter { !(promotedMap[$0.memory.id.lowercased()] ?? []).isEmpty }.count
+    let tagFiltered = selectedTag.map { tag in
+      allItems.filter { $0.memory.concepts.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
     } ?? allItems
+    let visibleItems = promotedOnly
+      ? tagFiltered.filter { !(promotedMap[$0.memory.id.lowercased()] ?? []).isEmpty }
+      : tagFiltered
     let selectedItem = resolveSelectedItem(in: visibleItems)
     let selectedId = selectedItem?.memory.id
     let badgeText = countBadgeText(items: allItems, visibleCount: visibleItems.count)
@@ -362,6 +371,15 @@ struct KnowledgeWorkspaceView: View {
             layerFilterChip(title: L10n.t("knowledgeWorkspace.filterAll"), value: nil)
             layerFilterChip(title: L10n.t("knowledgeWorkspace.filterKnowledge"), value: "knowledge")
             layerFilterChip(title: L10n.t("knowledgeWorkspace.filterMemory"), value: "memory")
+            if promotedMatchCount > 0 || promotedOnly {
+              Button(
+                promotedMatchCount > 0
+                  ? L10n.t("knowledgeWorkspace.filterPromotedCount", "\(promotedMatchCount)")
+                  : L10n.t("knowledgeWorkspace.filterPromoted")
+              ) { promotedOnly.toggle() }
+              .buttonStyle(promotedOnly ? .forgeSecondary(size: .sm) : .forgeGhost)
+              .accessibilityIdentifier("knowledge.filter.promotedOnly")
+            }
             if model.repoId != nil {
               Button(L10n.t("knowledgeWorkspace.currentProjectOnly")) {
                 knowledgeStore.currentProjectOnly.toggle()
@@ -424,7 +442,8 @@ struct KnowledgeWorkspaceView: View {
               ForgeScrollView {
                 LazyVStack(spacing: 6) {
                   ForEach(visibleItems, id: \.memory.id) { item in
-                    knowledgeListCard(item, isSelected: selectedId == item.memory.id)
+                    let pCount = (promotedMap[item.memory.id.lowercased()] ?? []).count
+                    knowledgeListCard(item, isSelected: selectedId == item.memory.id, promotedCount: pCount)
                   }
                   if knowledgeStore.result?.hasMore == true && selectedTag == nil {
                     Button(
@@ -465,6 +484,8 @@ struct KnowledgeWorkspaceView: View {
                   markedStaleId: $markedStaleId,
                   onUseInBot: onUseInBot,
                   onReviseInBot: onReviseInBot,
+                  promotedWorkflows: promotedMap[detail.memory.id.lowercased()] ?? [],
+                  onRunWorkflow: { workflow in runningWorkflow = workflow },
                   onPromoteToWorkflow: { memory in
                     promotingDraft = .fromKnowledgeMemory(memory)
                   },
@@ -484,6 +505,7 @@ struct KnowledgeWorkspaceView: View {
     ) { _ in
       selectedMemoryId = nil
       selectedTag = nil
+      promotedOnly = false
       knowledgeError = nil
       if model.repoId == nil { knowledgeStore.currentProjectOnly = false }
       workspaceScopeRevision &+= 1
@@ -517,15 +539,25 @@ struct KnowledgeWorkspaceView: View {
         draft: draft,
         onPromoteInBot: { prompt in
           promotingDraft = nil
-          if let onReviseInBot {
-            onReviseInBot(prompt)
-          } else {
-            ForgeWindowRouter.shared.summonBot(
-              ForgeBotSummonRequest(prompt: prompt, contextTitle: L10n.t("nav.workflows"))
-            )
-          }
+          routeToBot(prompt)
         }
       )
+    }
+    .sheet(item: $runningWorkflow) { wf in
+      WorkflowRunSheet(
+        workflow: wf,
+        onExecute: { inputs in await model.executeWorkflow(wf, inputs: inputs) },
+        onContinueInBot: { prompt in runningWorkflow = nil; routeToBot(prompt) },
+        onOpenRun: { runId in runningWorkflow = nil; model.openLaunchedBotRun(botId: nil, runId: runId) },
+        onSaveOutcomeToMemory: { summary, runId, inputsSummary in
+          await model.recordWorkflowOutcomeToMemory(workflow: wf, runId: runId, summary: summary, inputsSummary: inputsSummary)
+        }
+      )
+    }
+    .task(id: model.selectedProjectId) {
+      if governanceStore.workflowCatalog.isEmpty && !governanceStore.loading {
+        await governanceStore.loadWorkflowGovernance(projectId: model.selectedProjectId)
+      }
     }
     .onAppear { applyPendingKnowledgeDeepLink() }
     .onChange(of: navigationStore.pendingKnowledgeMemoryId) { _ in applyPendingKnowledgeDeepLink() }
@@ -535,7 +567,7 @@ struct KnowledgeWorkspaceView: View {
     let trimmedQuery = knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasActiveFilter =
       !trimmedQuery.isEmpty || knowledgeStore.layerFilter != nil
-      || knowledgeStore.currentProjectOnly || selectedTag != nil
+      || knowledgeStore.currentProjectOnly || selectedTag != nil || promotedOnly
     return VStack(spacing: 12) {
       if let err = knowledgeError, !err.isEmpty {
         ForgeIcon(systemName: "exclamationmark.triangle", size: 22).foregroundStyle(theme.semantic.decision.color)
@@ -553,11 +585,12 @@ struct KnowledgeWorkspaceView: View {
               Task { await runKnowledgeSearch() }
             }.buttonStyle(.forgeSecondary)
           }
-          if knowledgeStore.layerFilter != nil || knowledgeStore.currentProjectOnly || selectedTag != nil {
+          if knowledgeStore.layerFilter != nil || knowledgeStore.currentProjectOnly || selectedTag != nil || promotedOnly {
             Button(L10n.t("knowledgeWorkspace.clearFilters")) {
               knowledgeStore.layerFilter = nil
               knowledgeStore.currentProjectOnly = false
               selectedTag = nil
+              promotedOnly = false
             }.buttonStyle(.forgeSecondary)
           }
         }
@@ -574,24 +607,18 @@ struct KnowledgeWorkspaceView: View {
   }
 
   private func applyPendingKnowledgeDeepLink() {
-    guard let pendingId = navigationStore.pendingKnowledgeMemoryId, !pendingId.isEmpty else {
-      return
-    }
-    selectedTag = nil
-    selectedMemoryId = pendingId
-    navigationStore.pendingKnowledgeMemoryId = nil
+    guard let pendingId = navigationStore.pendingKnowledgeMemoryId, !pendingId.isEmpty else { return }
+    selectedTag = nil; selectedMemoryId = pendingId; navigationStore.pendingKnowledgeMemoryId = nil
   }
 
-  private func refreshKnowledge() {
-    Task { await runKnowledgeSearch() }
+  private func routeToBot(_ prompt: String) {
+    if let onReviseInBot { onReviseInBot(prompt) }
+    else { ForgeWindowRouter.shared.summonBot(ForgeBotSummonRequest(prompt: prompt, contextTitle: L10n.t("nav.workflows"))) }
   }
 
+  private func refreshKnowledge() { Task { await runKnowledgeSearch() } }
   private func refreshMemoryOverview() {
-    Task {
-      await knowledgeStore.loadMemoryOverview(
-        repoId: model.repoId, checkoutId: model.checkoutId, forceRefresh: true
-      )
-    }
+    Task { await knowledgeStore.loadMemoryOverview(repoId: model.repoId, checkoutId: model.checkoutId, forceRefresh: true) }
   }
 
   private func markMemoryStale(_ target: KnowledgeItemDetail) {
