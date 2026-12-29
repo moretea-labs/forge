@@ -15,6 +15,9 @@ export const BUILD_LOOP_EXCAVATION_DIRECTIVE =
 export const BUILD_LOOP_CONSUME_BACKLOG_DIRECTIVE =
   '【产品建设闭环·存量消费与持续大重构】当前 planned 池已积压，暂停批量新挖需求；优先认领存量最高优 P0/P1 或整块架构重构，允许跨多轮连续改造同一核心模块并记录结构性里程碑（refactorMilestone/architectureDiff/beforeAfter），一次性清扫同类根因并自测关单。';
 
+export const RELEASE_BUG_HUNT_DIRECTIVE =
+  '【发版挖 Bug 收敛】冻结新功能与大重构，仅基于现有功能挖掘并修复 P0/P1 真实缺陷（轻微问题可忽略）；自行通过模拟器截图/单测/构建验收，严禁自动上传/提审商店或要求用户逐项手检；每轮在 checkpoint.artifacts 记录 releaseAuditVerdict="clean" | "trivial_only" | "bug_fixed"。';
+
 export const HARDEN_LOOP_EXCAVATION_DIRECTIVE =
   '【质量打磨闭环】不再新增大功能；全端深挖 Bug、交互死点、边界态、商业化死点、i18n 与测试稳定性并登记 Forge，P0/P1 就地修复并补测验收关单，P2 或大改留入 planned 池。【反微切片硬规】发现同类根因必须在同一轮全仓扫描并一次性打包修复验证，严禁拆成多个 10~30 行微提交。';
 
@@ -107,12 +110,14 @@ export function resolveDispatchHint(input: {
   }
 
   const stageFrozen = projectStage === 'release_converge' || projectStage === 'maintenance';
-  if (!stageFrozen && !reverifyLoopDetected && readonlyStreak < 3) {
+  if (projectStage === 'release_converge' && !reverifyLoopDetected) {
+    directives.push(RELEASE_BUG_HUNT_DIRECTIVE);
+  } else if (!stageFrozen && !reverifyLoopDetected && readonlyStreak < 3) {
     if (projectStage === 'build') {
       directives.push(
         plannedBacklogHigh ? BUILD_LOOP_CONSUME_BACKLOG_DIRECTIVE : BUILD_LOOP_EXCAVATION_DIRECTIVE,
       );
-    } else if (projectStage === 'harden') {
+    } else if (projectStage === 'harden' || projectStage === 'beta_hardening') {
       directives.push(HARDEN_LOOP_EXCAVATION_DIRECTIVE);
     } else if (mode === 'audit' || mode === 'review' || (isPlanner && phase.id.includes('audit'))) {
       directives.push(DEEP_PRODUCT_EXCAVATION_DIRECTIVE);

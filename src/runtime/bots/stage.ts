@@ -11,6 +11,49 @@ import type {
 } from './types';
 
 export const DEFAULT_DISCOVERY_BACKLOG_CAP = 6;
+export const DEFAULT_RELEASE_CLEAN_ROUNDS = 3;
+
+export interface ReleaseAuditConvergence {
+  cleanAuditStreak: number;
+  targetRounds: number;
+  readyToPackage: boolean;
+}
+
+export function computeReleaseAuditStreak(
+  runs: Array<{ turns?: Array<{ recordedAt?: string; turnNumber?: number; artifacts?: Record<string, string> }> }>,
+  targetRounds = DEFAULT_RELEASE_CLEAN_ROUNDS,
+): ReleaseAuditConvergence {
+  const verdictEvents: Array<{ recordedAt: string; turnNumber: number; verdict: string }> = [];
+  for (const run of runs) {
+    for (const turn of run.turns ?? []) {
+      const raw = turn.artifacts?.releaseAuditVerdict?.trim().toLowerCase();
+      if (!raw) continue;
+      verdictEvents.push({
+        recordedAt: turn.recordedAt || '',
+        turnNumber: turn.turnNumber ?? 0,
+        verdict: raw,
+      });
+    }
+  }
+  verdictEvents.sort((a, b) => {
+    const timeDiff = a.recordedAt.localeCompare(b.recordedAt);
+    return timeDiff !== 0 ? timeDiff : a.turnNumber - b.turnNumber;
+  });
+  let cleanAuditStreak = 0;
+  for (const event of verdictEvents) {
+    if (event.verdict === 'clean' || event.verdict === 'trivial_only') {
+      cleanAuditStreak += 1;
+    } else {
+      cleanAuditStreak = 0;
+    }
+  }
+  const safeTarget = Math.max(1, targetRounds);
+  return {
+    cleanAuditStreak,
+    targetRounds: safeTarget,
+    readyToPackage: cleanAuditStreak >= safeTarget,
+  };
+}
 
 export function isRequirementDeferred(req: Pick<Requirement, 'deferredUntil'>, nowMs = Date.now()): boolean {
   if (!req.deferredUntil) return false;
@@ -204,6 +247,9 @@ export interface ProjectStagePolicyView {
   plannedBacklogHigh?: boolean;
   doneRequirementCount: number;
   wipCapReached: boolean;
+  releaseCleanAuditStreak?: number;
+  releaseCleanRoundsTarget?: number;
+  releaseReadyToPackage?: boolean;
   stageDirective?: string;
   guidance: string;
   transitionSuggestion: BotStageTransitionSuggestion | null;
@@ -278,6 +324,13 @@ export function projectStagePolicy(
     : nextAuditJourneyEntry?.journey;
   const doneRequirementCount = repoRequirements.filter((rec) => rec.value.state === 'done').length;
   const plannedBacklogHigh = discoveryBackpressureActive || readyCount >= 10 || plannedRequirementCount >= 10;
+  const releaseAuditConvergence =
+    effectiveStage === 'release_converge'
+      ? computeReleaseAuditStreak(
+          listBotSessionRuns(home, { repoId: cleanRepoId, unbounded: true }),
+          DEFAULT_RELEASE_CLEAN_ROUNDS,
+        )
+      : undefined;
   const wipCapReached = wipCap !== undefined && activeRequirementCount >= wipCap;
   const scopeText = focusScopes.length > 0 ? `焦点模块（${focusScopes.join(', ')}）` : '当前核心模块';
 
@@ -337,6 +390,16 @@ export function projectStagePolicy(
       release?.guidance ??
         '阶段[release_converge]：冻结范围，只推进本版验收与已登记缺陷修复，禁止扩项与跨模块大重构；允许触达范围内的局部整洁化重构（不扩大回归面、须有验证兜底）。',
     );
+    const convergence = releaseAuditConvergence!;
+    if (convergence.readyToPackage) {
+      parts.push(
+        `发版挖 Bug 收敛门禁已达标（连续无阻塞 ${convergence.cleanAuditStreak}/${convergence.targetRounds} 轮）：代码冻结，请切入打包、发布验收与新版 UI 商店宣传图批量重渲染（清理旧脚本/旧图后用最新界面重渲染）。`,
+      );
+    } else {
+      parts.push(
+        `发版挖 Bug 收敛门禁：当前连续无阻塞 ${convergence.cleanAuditStreak}/${convergence.targetRounds} 轮。仅基于现有功能挖掘并修复 P0/P1 真实缺陷（轻微问题可忽略）；每轮在 checkpoint.artifacts 记录 releaseAuditVerdict="clean" | "trivial_only" | "bug_fixed"，连续达标 ${convergence.targetRounds} 轮后才进入打包发布。`,
+      );
+    }
   } else if (effectiveStage === 'maintenance') {
     parts.push(release?.guidance ?? '阶段[maintenance]：停止主动开发与拆代码，仅响应明确缺陷或用户新指令。');
   }
@@ -428,6 +491,13 @@ export function projectStagePolicy(
     plannedBacklogHigh,
     doneRequirementCount,
     wipCapReached,
+    ...(releaseAuditConvergence
+      ? {
+          releaseCleanAuditStreak: releaseAuditConvergence.cleanAuditStreak,
+          releaseCleanRoundsTarget: releaseAuditConvergence.targetRounds,
+          releaseReadyToPackage: releaseAuditConvergence.readyToPackage,
+        }
+      : {}),
     ...(stageDirective && !directiveStale ? { stageDirective } : {}),
     guidance: parts.join(' '),
     transitionSuggestion,
@@ -578,6 +648,15 @@ export function stageDirectiveFields(stagePolicy: ProjectStagePolicyView | undef
     discoveryBacklogCap: stagePolicy.discoveryBacklogCap,
     discoveryBackpressureActive: stagePolicy.discoveryBackpressureActive,
     ...(stagePolicy.nextAuditJourney ? { nextAuditJourney: stagePolicy.nextAuditJourney } : {}),
+    ...(stagePolicy.releaseCleanAuditStreak !== undefined
+      ? { releaseCleanAuditStreak: stagePolicy.releaseCleanAuditStreak }
+      : {}),
+    ...(stagePolicy.releaseCleanRoundsTarget !== undefined
+      ? { releaseCleanRoundsTarget: stagePolicy.releaseCleanRoundsTarget }
+      : {}),
+    ...(stagePolicy.releaseReadyToPackage !== undefined
+      ? { releaseReadyToPackage: stagePolicy.releaseReadyToPackage }
+      : {}),
     ...(stagePolicy.stageDirective ? { stageDirective: stagePolicy.stageDirective } : {}),
     ...(stagePolicy.nextPlannedRequirementId ? { nextPlannedRequirementId: stagePolicy.nextPlannedRequirementId } : {}),
     stageTransitionSuggestion: stagePolicy.transitionSuggestion,

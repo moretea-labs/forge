@@ -71,6 +71,9 @@ export interface BotLaneDispatchDecision {
     discoveryBacklogCap: number;
     discoveryBackpressureActive: boolean;
     nextAuditJourney?: string;
+    releaseCleanAuditStreak?: number;
+    releaseCleanRoundsTarget?: number;
+    releaseReadyToPackage?: boolean;
   };
   hostPressure: HostResourceSnapshot;
 }
@@ -209,7 +212,13 @@ function buildLanePrompt(input: {
 
   let body = '';
   if (candidate.lane === 'release') {
-    body = `发布收口模式：只推进本版验收、发布准备与已登记阻塞修复，记录真实证据，严禁扩项或自动送审。`;
+    const streak = funnel.releaseCleanAuditStreak ?? 0;
+    const target = funnel.releaseCleanRoundsTarget ?? 3;
+    if (funnel.releaseReadyToPackage) {
+      body = `发布打包模式（挖 Bug 已达标 ${streak}/${target}）：代码冻结，执行打包与发布验收；若本版界面已改版，清理旧宣传图脚本与历史图后按最新 UI 批量重渲染商店宣传图，严禁继续扩项。`;
+    } else {
+      body = `发版挖 Bug 收敛模式（第 ${streak + 1}/${target} 轮，当前连续无阻塞 ${streak}/${target}）：严禁新功能扩展与大重构，仅基于现有功能深挖真实 Bug（P0/P1 就地修复并验证记 releaseAuditVerdict="bug_fixed" 归零重计；无缺陷或仅轻微问题记 "clean" / "trivial_only"），连续 ${target} 轮达标后再打包发布。`;
+    }
   } else if (candidate.lane === 'triage') {
     body = `${peerNote}全程只读全局治理（inbox=${funnel.inboxCount}，用户需求=${funnel.userInboxCount}，ready=${funnel.readyCount}）：通盘审视 1.0 全貌与现有需求，优先处理用户新需求，把关联线索聚类合并成完整产品切片、淘汰碎微修、补齐验收标准与依赖后晋升 triageStage=ready。`;
   } else if (candidate.lane === 'discover') {
@@ -341,6 +350,15 @@ export function resolveNextBotLaneDispatch(
     discoveryBacklogCap,
     discoveryBackpressureActive,
     ...(stageView?.nextAuditJourney ? { nextAuditJourney: stageView.nextAuditJourney } : {}),
+    ...(stageView?.releaseCleanAuditStreak !== undefined
+      ? { releaseCleanAuditStreak: stageView.releaseCleanAuditStreak }
+      : {}),
+    ...(stageView?.releaseCleanRoundsTarget !== undefined
+      ? { releaseCleanRoundsTarget: stageView.releaseCleanRoundsTarget }
+      : {}),
+    ...(stageView?.releaseReadyToPackage !== undefined
+      ? { releaseReadyToPackage: stageView.releaseReadyToPackage }
+      : {}),
   };
 
   // Release lock takes precedence over ordinary lane work-stealing.

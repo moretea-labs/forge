@@ -732,3 +732,40 @@ test('applyAutoStageTransition does not assign an archived release-manager when 
     transition: { closedRunIds: [] },
   });
 });
+
+
+test('release_converge tracks consecutive clean bug-hunt rounds and resets on bug_fixed', () => {
+  const { computeReleaseAuditStreak } = require('../../src/runtime/bots/stage');
+  const mk = (ts: string, turn: number, verdict: string) => ({
+    turns: [{ recordedAt: ts, turnNumber: turn, artifacts: { releaseAuditVerdict: verdict } }],
+  });
+
+  expect(computeReleaseAuditStreak([])).toEqual({
+    cleanAuditStreak: 0,
+    targetRounds: 3,
+    readyToPackage: false,
+  });
+
+  const mixed = [
+    mk('2026-12-29T10:00:00Z', 1, 'clean'),
+    mk('2026-12-29T10:05:00Z', 2, 'trivial_only'),
+    mk('2026-12-29T10:10:00Z', 3, 'bug_fixed'),
+    mk('2026-12-29T10:15:00Z', 4, 'clean'),
+  ];
+  expect(computeReleaseAuditStreak(mixed)).toEqual({
+    cleanAuditStreak: 1,
+    targetRounds: 3,
+    readyToPackage: false,
+  });
+
+  const ready = [
+    ...mixed,
+    mk('2026-12-29T10:20:00Z', 5, 'trivial_only'),
+    mk('2026-12-29T10:25:00Z', 6, 'clean'),
+  ];
+  expect(computeReleaseAuditStreak(ready)).toEqual({
+    cleanAuditStreak: 3,
+    targetRounds: 3,
+    readyToPackage: true,
+  });
+});
