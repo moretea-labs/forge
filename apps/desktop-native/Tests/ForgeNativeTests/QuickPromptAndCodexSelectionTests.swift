@@ -108,6 +108,6 @@ final class QuickPromptAndCodexSelectionTests: XCTestCase {
       profiles: []
     )
     XCTAssertTrue(workspace.hasConfiguredModelProvider)
-    XCTAssertTrue(workspace.selectedProviderReady)
+    XCTAssertFalse(workspace.selectedProviderReady)
   }
 }

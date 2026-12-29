@@ -120,3 +120,77 @@ struct ConnectionSetupGuidance: Equatable {
     )
   }
 }
+
+enum ColdStartProviderState: Equatable, Sendable {
+  case ready
+  case codexChecking
+  case codexSignedOut
+  case apiNotConfigured
+}
+
+struct UnifiedColdStartReadinessSnapshot: Equatable, Sendable {
+  let providerState: ColdStartProviderState
+  let providerReady: Bool
+  let workspaceReady: Bool
+  let workspaceName: String?
+  let hasRegisteredProjects: Bool
+  let accessibilityGranted: Bool
+  let screenRecordingGranted: Bool
+
+  var permissionsReady: Bool {
+    accessibilityGranted && screenRecordingGranted
+  }
+
+  var missingPermissionCount: Int {
+    (accessibilityGranted ? 0 : 1) + (screenRecordingGranted ? 0 : 1)
+  }
+
+  /// Counts the 3 unified cold-start pillars (Model/Credentials, Optional Workspace, System Permissions).
+  var completedPillarCount: Int {
+    (providerReady ? 1 : 0) + (workspaceReady ? 1 : 0) + (permissionsReady ? 1 : 0)
+  }
+
+  static let totalPillarCount: Int = 3
+
+  /// Auto-collapses to silent state once required model/credential readiness is met.
+  var shouldShowCard: Bool {
+    !providerReady
+  }
+
+  nonisolated static func resolve(
+    selectedProvider: String,
+    codexSignedIn: Bool?,
+    codexChecking: Bool,
+    providerReady: Bool,
+    workspaceName: String?,
+    hasBoundWorkspace: Bool,
+    hasRegisteredProjects: Bool,
+    accessibilityGranted: Bool,
+    screenRecordingGranted: Bool
+  ) -> UnifiedColdStartReadinessSnapshot {
+    let providerState: ColdStartProviderState
+    if providerReady {
+      providerState = .ready
+    } else if selectedProvider == "codex_chatgpt" {
+      if codexChecking {
+        providerState = .codexChecking
+      } else if codexSignedIn == false || codexSignedIn == nil {
+        providerState = .codexSignedOut
+      } else {
+        providerState = .ready
+      }
+    } else {
+      providerState = .apiNotConfigured
+    }
+
+    return UnifiedColdStartReadinessSnapshot(
+      providerState: providerState,
+      providerReady: providerReady,
+      workspaceReady: hasBoundWorkspace || hasRegisteredProjects,
+      workspaceName: workspaceName,
+      hasRegisteredProjects: hasRegisteredProjects,
+      accessibilityGranted: accessibilityGranted,
+      screenRecordingGranted: screenRecordingGranted
+    )
+  }
+}

@@ -24,7 +24,9 @@ extension NativeWorkspace {
       && !profile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
   var selectedProviderReady: Bool {
-    if selectedProvider == "codex_chatgpt" { return true }
+    if selectedProvider == "codex_chatgpt" {
+      return codexChatgptStatus?.signedIn == true
+    }
     if selectedProvider.hasPrefix("api:") || selectedProvider == "api" {
       return selectedApiProfile?.endpointReady == true && !selectedApiModel.isEmpty
     }

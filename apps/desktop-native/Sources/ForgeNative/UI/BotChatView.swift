@@ -41,7 +41,7 @@ struct BotChatView: View {
   @State private var scopeRevision: UInt64 = 0
 
   @State private var showRoutingPopover = false
-  @State private var showProjectPopover = false
+  @State var showProjectPopover = false
   @State private var showBotSwitcher = false
   @State private var showThreadHistory = false
   @State private var creatingBotSheet = false
@@ -125,7 +125,7 @@ struct BotChatView: View {
                 recentThreadId: recentThread?.id,
                 isTyping: !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 mascotStyle: model.activeBotMascotStyle,
-                hasConfiguredProvider: model.hasConfiguredModelProvider,
+                hasConfiguredProvider: true,
                 namespace: botStageNamespace,
                 pendingDecisionCards: currentPendingDecisionCards,
                 waitingDecisionTasks: currentWaitingDecisionTasks,
@@ -165,6 +165,10 @@ struct BotChatView: View {
               )
               .frame(maxWidth: contentMaxWidth)
               .padding(.horizontal, 24)
+
+              coldStartReadinessCard
+                .frame(maxWidth: contentMaxWidth)
+                .padding(.horizontal, 24)
 
               composerDock
                 .matchedGeometryEffect(id: "bot.composer.dock", in: botStageNamespace)
@@ -463,6 +467,12 @@ struct BotChatView: View {
           }
 
           if !emptyHero {
+            if !model.selectedProviderReady {
+              coldStartReadinessCard
+                .frame(maxWidth: contentMaxWidth)
+                .padding(.horizontal, 24)
+                .padding(.top, 4)
+            }
             composerDock
               .matchedGeometryEffect(id: "bot.composer.dock", in: botStageNamespace)
               .frame(maxWidth: contentMaxWidth)

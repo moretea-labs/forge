@@ -3004,3 +3004,19 @@
 "stageGovernance.stageUpdateFailed" = "Failed to update stage for %@.";
 "stageGovernance.reconciled" = "Reconciled stage policy for %@.";
 "stageGovernance.reconcileFailed" = "Failed to reconcile stage policy for %@.";
+
+"coldStart.headerTitle" = "Setup Checklist";
+"coldStart.modelTitle" = "Model";
+"coldStart.modelReady" = "Ready";
+"coldStart.codexChecking" = "Checking ChatGPT sign-in…";
+"coldStart.codexSignedOut" = "ChatGPT not signed in";
+"coldStart.apiMissing" = "Configure API key or sign in";
+"coldStart.workspaceTitle" = "Workspace";
+"coldStart.workspaceOptional" = "Optional · chat works without a folder";
+"coldStart.permissionsTitle" = "Permissions";
+"coldStart.permissionsReady" = "Accessibility & Screen ready";
+"coldStart.permissionsMissing" = "Optional · %@ missing for Computer Use";
+"coldStart.actionSignIn" = "Sign in";
+"coldStart.actionConfigure" = "Configure";
+"coldStart.actionBind" = "Bind folder";
+"coldStart.actionGrant" = "Grant";
