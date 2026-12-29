@@ -1355,7 +1355,9 @@ describe('bot.control opt-in capability', () => {
           bot_id: 'steer-bot',
           name: 'Steer Bot',
           cadence_policy: {
-            phases: [{ id: 'implement', title: 'Implement', objective: 'Ship UI slice', writePolicy: 'open', maxTurns: 5 }],
+            phases: [
+              { id: 'implement', title: 'Implement', objective: 'Ship UI slice', writePolicy: 'open', maxTurns: 5 },
+            ],
           },
         },
       }),
@@ -1383,12 +1385,18 @@ describe('bot.control opt-in capability', () => {
         },
       }),
     );
-    const note = steered.steeringNote as { noteId: string; text: string; source: string; acknowledgedAt: string | null };
+    const note = steered.steeringNote as {
+      noteId: string;
+      text: string;
+      source: string;
+      acknowledgedAt: string | null;
+    };
     expect(note.noteId.startsWith('steer_')).toBe(true);
     expect(note.text).toBe('Prioritize keyboard navigation in the diff pane');
     expect(note.source).toBe('user');
     expect(note.acknowledgedAt).toBeNull();
-    const directivePending = ((steered.directive as { pendingSteeringNotes?: Array<{ noteId: string }> }).pendingSteeringNotes) ?? [];
+    const directivePending =
+      (steered.directive as { pendingSteeringNotes?: Array<{ noteId: string }> }).pendingSteeringNotes ?? [];
     expect(directivePending.map((n) => n.noteId)).toEqual([note.noteId]);
 
     const cp = parseResult(
@@ -1415,7 +1423,9 @@ describe('bot.control opt-in capability', () => {
       }),
     );
     expect((refreshed.directive as { pendingSteeringNotes?: unknown[] }).pendingSteeringNotes).toBeUndefined();
-    const storedNotes = ((refreshed.run as { steeringNotes?: Array<{ noteId: string; acknowledgedAt?: string | null }> }).steeringNotes) ?? [];
+    const storedNotes =
+      (refreshed.run as { steeringNotes?: Array<{ noteId: string; acknowledgedAt?: string | null }> }).steeringNotes ??
+      [];
     expect(storedNotes[0]?.noteId).toBe(note.noteId);
     expect(storedNotes[0]?.acknowledgedAt).toBe('2026-12-29T01:02:00.000Z');
   });

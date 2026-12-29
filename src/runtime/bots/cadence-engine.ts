@@ -1,6 +1,11 @@
 import { RELEASE_MANAGER, releaseAllows, releaseEvidence, releaseScope } from './release';
 import { readRequirement } from '../control-plane/persistence/requirement-store';
-import { applyAutoStageTransition, projectStagePolicy, stageDirectiveFields, type AutoStageTransitionResult } from './stage';
+import {
+  applyAutoStageTransition,
+  projectStagePolicy,
+  stageDirectiveFields,
+  type AutoStageTransitionResult,
+} from './stage';
 import { randomUUID } from 'node:crypto';
 import { resolveBoundWorkflowSummary, type BoundWorkflowSummary } from './bound-workflow';
 export { resolveBoundWorkflowSummary, type BoundWorkflowSummary };
@@ -32,7 +37,12 @@ import {
 import { assertRequirementExclusive } from './write-guard';
 import { hasNewReadonlyAuditArtifact, shouldPreservePhaseArtifactsOnReset } from './readonly-progress';
 import { resolveDispatchHint } from './dispatch-hint';
-import { captureWorkflowMemoryOnCleanCompletion, recallWorkflowMemoriesForRun, type BotWorkflowMemoryMatch, type BotWorkflowMemoryRecord } from './workflow-memory';
+import {
+  captureWorkflowMemoryOnCleanCompletion,
+  recallWorkflowMemoriesForRun,
+  type BotWorkflowMemoryMatch,
+  type BotWorkflowMemoryRecord,
+} from './workflow-memory';
 import type {
   BotCadencePhase,
   BotCadencePolicy,
@@ -142,13 +152,11 @@ export function projectDirective(home: string, bot: BotExecutionProfile, run: Bo
     const objective =
       bot.botId === RELEASE_MANAGER && scope.mode === 'release'
         ? scope.guidance + directive.objective
-        : stagePolicy?.guidance ?? scope.guidance;
+        : (stagePolicy?.guidance ?? scope.guidance);
     return { ...directive, objective, release: scope, ...stageFields };
   }
   const objective =
-    stagePolicy!.stage === 'maintenance'
-      ? stagePolicy!.guidance
-      : `${stagePolicy!.guidance} ${directive.objective}`;
+    stagePolicy!.stage === 'maintenance' ? stagePolicy!.guidance : `${stagePolicy!.guidance} ${directive.objective}`;
   return { ...directive, objective, ...stageFields };
 }
 
@@ -275,7 +283,8 @@ export function openBotSession(
   autoShifted: boolean;
   shiftReason: BotShiftReason | null;
   previousPhaseId: string | null;
-  directive: BotSessionDirective | null; recalledWorkflowMemories: BotWorkflowMemoryMatch[];
+  directive: BotSessionDirective | null;
+  recalledWorkflowMemories: BotWorkflowMemoryMatch[];
 } {
   let botId = assertValidBotId(input.botId);
   let bot = getBotProfile(controllerHome, botId);
@@ -469,14 +478,30 @@ export function openBotSession(
     }
   }
 
-  return { bot, boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId), run, resumed, autoShifted, shiftReason, previousPhaseId, directive: projectDirective(controllerHome, bot, run, now), recalledWorkflowMemories: recallWorkflowMemoriesForRun(controllerHome, bot, run) };
+  return {
+    bot,
+    boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
+    run,
+    resumed,
+    autoShifted,
+    shiftReason,
+    previousPhaseId,
+    directive: projectDirective(controllerHome, bot, run, now),
+    recalledWorkflowMemories: recallWorkflowMemoriesForRun(controllerHome, bot, run),
+  };
 }
 
 export function evaluateBotSessionDirective(
   controllerHome: string,
   runId: string,
   now: Date = new Date(),
-): { bot: BotExecutionProfile; boundWorkflow: BoundWorkflowSummary | null; run: BotSessionRun; directive: BotSessionDirective | null; recalledWorkflowMemories: BotWorkflowMemoryMatch[] } {
+): {
+  bot: BotExecutionProfile;
+  boundWorkflow: BoundWorkflowSummary | null;
+  run: BotSessionRun;
+  directive: BotSessionDirective | null;
+  recalledWorkflowMemories: BotWorkflowMemoryMatch[];
+} {
   const run = readBotSessionRun(controllerHome, runId);
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${runId}`);
   const bot = getBotProfile(controllerHome, run.botId);
@@ -484,7 +509,13 @@ export function evaluateBotSessionDirective(
   if (unbindClosedActiveRequirement(controllerHome, run, now.toISOString())) {
     writeBotSessionRun(controllerHome, run);
   }
-  return { bot, boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId), run, directive: projectDirective(controllerHome, bot, run, now), recalledWorkflowMemories: recallWorkflowMemoriesForRun(controllerHome, bot, run) };
+  return {
+    bot,
+    boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
+    run,
+    directive: projectDirective(controllerHome, bot, run, now),
+    recalledWorkflowMemories: recallWorkflowMemoriesForRun(controllerHome, bot, run),
+  };
 }
 
 function applyPhaseTransition(
@@ -518,14 +549,21 @@ function applyPhaseTransition(
   const nextWritePolicy = nextPhase.writePolicy ?? 'open';
   const prevWritePolicy = prevPhase.writePolicy ?? 'open';
   const prevPhaseArtifacts = run.phaseArtifacts?.[previousPhaseId] ?? {};
-  const carriedDiscoveredIssues = prevPhaseArtifacts.discoveredIssues?.trim() || "";
-  const carriedVerdict = prevPhaseArtifacts.reviewVerdict?.trim() || "";
+  const carriedDiscoveredIssues = prevPhaseArtifacts.discoveredIssues?.trim() || '';
+  const carriedVerdict = prevPhaseArtifacts.reviewVerdict?.trim() || '';
   const scopeReqId = releaseScope(controllerHome, run.repoId)?.id ?? null;
-  const nextReqId = nextIndex === 0
-    ? (scopeReqId ?? (carriedDiscoveredIssues ? (run.activeRequirementId ?? null) : null))
-    : run.activeRequirementId;
+  const nextReqId =
+    nextIndex === 0
+      ? (scopeReqId ?? (carriedDiscoveredIssues ? (run.activeRequirementId ?? null) : null))
+      : run.activeRequirementId;
   if (nextWritePolicy !== 'readonly' && nextReqId && (nextIndex === 0 || prevWritePolicy === 'readonly')) {
-    assertRequirementExclusive(controllerHome, { repoId: run.repoId, requirementId: nextReqId, excludeRunIds: [run.runId], incomingWritePolicy: nextWritePolicy, now });
+    assertRequirementExclusive(controllerHome, {
+      repoId: run.repoId,
+      requirementId: nextReqId,
+      excludeRunIds: [run.runId],
+      incomingWritePolicy: nextWritePolicy,
+      now,
+    });
   }
   const nowIso = now.toISOString();
 
@@ -757,7 +795,11 @@ export function checkpointBotSessionTurn(
   if (activeRequirementClosed) {
     run.activeRequirementId = null;
   }
-  if (closedRequirementIds.length > 0 && run.lastReview?.requirementId && closedRequirementIds.includes(run.lastReview.requirementId)) {
+  if (
+    closedRequirementIds.length > 0 &&
+    run.lastReview?.requirementId &&
+    closedRequirementIds.includes(run.lastReview.requirementId)
+  ) {
     run.lastReview = null;
   }
   if (activeRequirementClosed) {
@@ -800,8 +842,7 @@ export function checkpointBotSessionTurn(
     run.consecutiveNoProgressTurns = effectiveProgress ? 0 : (run.consecutiveNoProgressTurns ?? 0) + 1;
 
     if (effectiveTargets.length > 0 && hasTargetOverlap(run.lastTargets, effectiveTargets)) {
-      run.consecutiveSameTargetTurns =
-        !requireProgress || !effectiveProgress ? run.consecutiveSameTargetTurns + 1 : 0;
+      run.consecutiveSameTargetTurns = !requireProgress || !effectiveProgress ? run.consecutiveSameTargetTurns + 1 : 0;
     } else {
       run.consecutiveSameTargetTurns = effectiveTargets.length > 0 ? 1 : 0;
     }
@@ -991,7 +1032,14 @@ export function shiftBotSessionPhase(
 export function completeBotSessionRun(
   controllerHome: string,
   input: { runId: string; summary?: string; outcome?: 'clean' | 'failed' | 'cancelled'; now?: Date },
-): { run: BotSessionRun; completed: boolean; autoRolledBackFromRevision: number | null; stageTransition?: AutoStageTransitionResult; stageTransitionError?: string; recordedWorkflowMemory?: BotWorkflowMemoryRecord } {
+): {
+  run: BotSessionRun;
+  completed: boolean;
+  autoRolledBackFromRevision: number | null;
+  stageTransition?: AutoStageTransitionResult;
+  stageTransitionError?: string;
+  recordedWorkflowMemory?: BotWorkflowMemoryRecord;
+} {
   const run = readBotSessionRun(controllerHome, input.runId);
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
   const now = input.now ?? new Date();
@@ -1019,9 +1067,26 @@ export function completeBotSessionRun(
       now,
     }).autoRolledBackFromRevision;
   }
-  const recordedWorkflowMemory: BotWorkflowMemoryRecord | undefined = !alreadyCompleted && outcome === 'clean' ? captureWorkflowMemoryOnCleanCompletion(controllerHome, getBotProfile(controllerHome, run.botId) ?? undefined, run, input.summary, now) : undefined;
-  const { stageTransition, stageTransitionError } = !alreadyCompleted && outcome === 'clean' ? tryAutoStageTransition(controllerHome, run.repoId, now) : {};
-  return { run, completed: !alreadyCompleted, autoRolledBackFromRevision, ...(stageTransition ? { stageTransition } : {}), ...(stageTransitionError ? { stageTransitionError } : {}), ...(recordedWorkflowMemory ? { recordedWorkflowMemory } : {}) };
+  const recordedWorkflowMemory: BotWorkflowMemoryRecord | undefined =
+    !alreadyCompleted && outcome === 'clean'
+      ? captureWorkflowMemoryOnCleanCompletion(
+          controllerHome,
+          getBotProfile(controllerHome, run.botId) ?? undefined,
+          run,
+          input.summary,
+          now,
+        )
+      : undefined;
+  const { stageTransition, stageTransitionError } =
+    !alreadyCompleted && outcome === 'clean' ? tryAutoStageTransition(controllerHome, run.repoId, now) : {};
+  return {
+    run,
+    completed: !alreadyCompleted,
+    autoRolledBackFromRevision,
+    ...(stageTransition ? { stageTransition } : {}),
+    ...(stageTransitionError ? { stageTransitionError } : {}),
+    ...(recordedWorkflowMemory ? { recordedWorkflowMemory } : {}),
+  };
 }
 
 const MAX_BOT_STEERING_NOTES = 50;
@@ -1061,9 +1126,7 @@ export function recordBotSessionSteeringNote(
   };
   const nextNotes = [...(run.steeringNotes ?? []), steeringNote];
   run.steeringNotes =
-    nextNotes.length > MAX_BOT_STEERING_NOTES
-      ? nextNotes.slice(nextNotes.length - MAX_BOT_STEERING_NOTES)
-      : nextNotes;
+    nextNotes.length > MAX_BOT_STEERING_NOTES ? nextNotes.slice(nextNotes.length - MAX_BOT_STEERING_NOTES) : nextNotes;
   run.updatedAt = nowIso;
   writeBotSessionRun(controllerHome, run);
   return {

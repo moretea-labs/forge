@@ -369,7 +369,11 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
               touched_targets: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 512 } },
               allowed_paths: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 512 } },
               closed_requirement_ids: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 128 } },
-              acknowledged_steering_note_ids: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 128 } },
+              acknowledged_steering_note_ids: {
+                type: 'array',
+                maxItems: 64,
+                items: { type: 'string', maxLength: 128 },
+              },
               evidence_refs: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 512 } },
               artifacts: { type: 'object', additionalProperties: { type: 'string', maxLength: 2000 } },
               force_shift: { type: 'boolean' },
