@@ -220,7 +220,10 @@ function buildLanePrompt(input: {
   } else if (candidate.lane === 'verify') {
     body = `${peerNote}独立视角验收（待验=${funnel.awaitingVerificationCount}）：对已交付切片按验收标准做端到端/UI/真实流程批量验收；全部通过则关单(verificationState=verified)，发现真缺陷记为 acceptance_blocker 高优回流，严禁扩项。`;
   } else if (candidate.lane === 'backfill') {
-    body = `${peerNote}当前本机重构建/写轨受限(${hostPressure.reason || 'blocked'})，自动切入零构建只读补位：先做 inbox 全局治理、未覆盖旅程走查或阻塞根因分析并沉淀结构化发现，避免空转。`;
+    const releaseLocked = stage === 'release_converge' || stage === 'maintenance';
+    body = releaseLocked
+      ? `${peerNote}当前本机重构建/写轨受限(${hostPressure.reason || 'blocked'})，发版冻结期自动切入零构建只读补位：仅做本版验收核对、已登记阻塞根因分析与回归证据整理，严禁扩项或启动新需求挖掘，避免空转。`
+      : `${peerNote}当前本机重构建/写轨受限(${hostPressure.reason || 'blocked'})，自动切入零构建只读补位：先做 inbox 全局治理、未覆盖旅程走查或阻塞根因分析并沉淀结构化发现，避免空转。`;
   } else {
     const stageTag = stage ? `[${stage}]` : '';
     body = `${peerNote}${stageTag}仅消费 ready 池与阻塞缺陷(ready=${funnel.readyCount},active=${funnel.activeCount})：整块交付用户可见闭环，同类根因一次全仓打包修完，严禁 10~30 行微切片；跑过快检后合入 main，需独立验收集齐证据设 verificationPending=true 或完成关单。`;
@@ -310,8 +313,7 @@ export function resolveNextBotLaneDispatch(
   );
   const botDiscoveryOpenCount = openReqs.filter((r) => effectiveRequirementOrigin(r) === 'bot_discovery').length;
   const discoveryBacklogCap = policy?.discoveryBacklogCap ?? DEFAULT_DISCOVERY_BACKLOG_CAP;
-  const discoveryBackpressureActive =
-    botDiscoveryOpenCount >= discoveryBacklogCap || readyReqs.length >= 10;
+  const discoveryBackpressureActive = botDiscoveryOpenCount >= discoveryBacklogCap || readyReqs.length >= 10;
 
   const PLANNER_TRIAGE_COOLDOWN_MS = 30 * 60 * 1000;
   const completedRuns = listBotSessionRuns(controllerHome, { repoId: cleanRepoId, status: 'completed', limit: 30 });
@@ -488,14 +490,8 @@ export function resolveNextBotLaneDispatch(
   }
 
   // 5. P2: Coverage-guided clustered global discovery (zero_build_readonly)
-  const stageBlocksDiscovery =
-    stageView?.stage === 'release_converge' || stageView?.stage === 'maintenance';
-  if (
-    discovererBotId &&
-    !discoveryBackpressureActive &&
-    !stageBlocksDiscovery &&
-    !peerLanes.has('discover')
-  ) {
+  const stageBlocksDiscovery = stageView?.stage === 'release_converge' || stageView?.stage === 'maintenance';
+  if (discovererBotId && !discoveryBackpressureActive && !stageBlocksDiscovery && !peerLanes.has('discover')) {
     const emptyPipeline =
       readyReqs.length === 0 &&
       activeWritableReqs.length === 0 &&
@@ -533,7 +529,7 @@ export function resolveNextBotLaneDispatch(
     const plannerHasFreshWork = Boolean(plannerBotId && eligibleInboxReqs.length > 0);
     let backfillBotId = plannerHasFreshWork
       ? plannerBotId!
-      : safeDiscovererId ?? (plannerBotId && inboxReqs.length === 0 ? plannerBotId : undefined) ?? builderBotId!;
+      : (safeDiscovererId ?? (plannerBotId && inboxReqs.length === 0 ? plannerBotId : undefined) ?? builderBotId!);
     if (blockedPlan.candidates.length > 0) {
       try {
         const spawned = ensureReadonlyBackfillForBlockedRuns(controllerHome, {
@@ -555,7 +551,7 @@ export function resolveNextBotLaneDispatch(
         resourceProfile: 'zero_build_readonly',
         botId: backfillBotId,
         targetRequirementId: backfillTargetReqId,
-        journeyTag: stageView?.nextAuditJourney,
+        journeyTag: !stageBlocksDiscovery && !discoveryBackpressureActive ? stageView?.nextAuditJourney : undefined,
         score: candidates.length === 0 ? 64 : 60,
         reason:
           hostPressure.heavyLocalBusy || hostPressure.writePressureHigh

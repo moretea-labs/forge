@@ -535,4 +535,29 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     });
     expect(decision?.targetRequirementId).not.toBe('REQ-STUCK-INBOX');
   });
+
+  it('strips journeyTag and discovery prompt phrasing from backfill during release_converge', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_release_backfill';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'release_converge',
+      defaultBotId: 'product-builder',
+      wipCap: 2,
+      discoveryBacklogCap: 6,
+      journeyCoverage: [{ journey: 'onboarding_flow', label: 'Onboarding' }],
+    });
+
+    const decision = resolveNextBotLaneDispatch(home, repoId, 'ReleaseBackfillApp', {
+      hostPressure: { heavyLocalBusy: true, writePressureHigh: true, reason: 'xcodebuild_active' },
+    });
+    expect(decision?.lane).toBe('backfill');
+    expect(decision?.botId).not.toBe('product-discoverer');
+    expect(decision?.journeyTag).toBeUndefined();
+    expect(decision?.prompt).not.toContain('Journey:');
+    expect(decision?.prompt).not.toContain('未覆盖旅程走查');
+    expect(decision?.prompt).toContain('严禁扩项或启动新需求挖掘');
+  });
 });
