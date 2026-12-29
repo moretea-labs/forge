@@ -4,7 +4,47 @@ import {
   type BotResourceProfile,
   type HostResourceSnapshot,
 } from '../bots/lane-scheduler';
-import type { DispatchLease, DispatchProject } from './executor-dispatch';
+export type DispatchExecutorType = 'chrome_gemini' | 'cli' | 'api' | string;
+
+export interface DispatchProject {
+  id: string;
+  name: string;
+  aliases?: string[];
+  connectorName?: string;
+  status: 'ready' | 'running' | 'queued' | 'completed';
+  priority: number;
+  repositoryId?: string;
+  releaseMode?: string;
+  rootPath?: string;
+  lastSummary?: string;
+  lastUpdatedAt?: number;
+}
+
+export interface DispatchLease {
+  leaseId: string;
+  projectId: string;
+  projectName: string;
+  executorId: string;
+  executorType: DispatchExecutorType;
+  workerId: string;
+  accountId: string;
+  authUserIndex: number;
+  status: 'active';
+  /** Exact work holds its existing reservation until a trusted effect authority reconciles it. */
+  exactWorkPendingReceipt?: true;
+  acquiredAt: number;
+  renewedAt: number;
+  expiresAt: number;
+  conversationUrl?: string;
+  requireForge: boolean;
+  forgeConnectorName?: string;
+  lane?: BotDispatchLane;
+  resourceProfile?: BotResourceProfile;
+  botId?: string;
+  botRunId?: string;
+  targetRequirementId?: string | null;
+  journeyTag?: string;
+}
 
 export interface DispatchFollowUpRequest {
   protocolVersion?: string;

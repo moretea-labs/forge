@@ -12,7 +12,18 @@ import {
   type DispatchFollowUpRequest,
   type DispatchFollowUpResponse,
 } from './executor-dispatch-lanes';
-export type { DispatchFollowUpRequest, DispatchFollowUpResponse } from './executor-dispatch-lanes';
+export type {
+  DispatchExecutorType,
+  DispatchFollowUpRequest,
+  DispatchFollowUpResponse,
+  DispatchLease,
+  DispatchProject,
+} from './executor-dispatch-lanes';
+import type {
+  DispatchExecutorType,
+  DispatchLease,
+  DispatchProject,
+} from './executor-dispatch-lanes';
 import { releaseAllows, releaseScope } from '../bots/release';
 import { listRepositories } from '../repositories/registry';
 import {
@@ -30,22 +41,6 @@ export const DEFAULT_MAX_ACCOUNTS_PER_PROJECT = 1;
 export const DEFAULT_FAIRNESS_FRESHNESS_MS = 90_000;
 
 export type DispatchWorkerStatus = 'idle' | 'busy' | 'quota_cooldown' | 'security_paused' | 'paused';
-export type DispatchExecutorType = 'chrome_gemini' | 'cli' | 'api' | string;
-
-export interface DispatchProject {
-  id: string;
-  name: string;
-  aliases?: string[];
-  connectorName?: string;
-  status: 'ready' | 'running' | 'queued' | 'completed';
-  priority: number;
-  repositoryId?: string;
-  releaseMode?: string;
-  rootPath?: string;
-  lastSummary?: string;
-  lastUpdatedAt?: number;
-}
-
 export interface DispatchSharedConfig {
   selectedProjects: string[];
   excludedAccountIds: string[];
@@ -69,32 +64,6 @@ export interface RegisteredWorkerRecord extends DispatchWorkerSnapshot {
   executorId: string;
   executorType: DispatchExecutorType;
   lastSeenAt: number;
-}
-
-export interface DispatchLease {
-  leaseId: string;
-  projectId: string;
-  projectName: string;
-  executorId: string;
-  executorType: DispatchExecutorType;
-  workerId: string;
-  accountId: string;
-  authUserIndex: number;
-  status: 'active';
-  /** Exact work holds its existing reservation until a trusted effect authority reconciles it. */
-  exactWorkPendingReceipt?: true;
-  acquiredAt: number;
-  renewedAt: number;
-  expiresAt: number;
-  conversationUrl?: string;
-  requireForge: boolean;
-  forgeConnectorName?: string;
-  lane?: BotDispatchLane;
-  resourceProfile?: BotResourceProfile;
-  botId?: string;
-  botRunId?: string;
-  targetRequirementId?: string | null;
-  journeyTag?: string;
 }
 
 export type DispatchPromptCode = 'continue_project_handoff' | 'start_project';
