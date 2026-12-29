@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import ForgeNative
 
 final class RequirementFunnelGovernanceTests: XCTestCase {
@@ -40,8 +41,10 @@ final class RequirementFunnelGovernanceTests: XCTestCase {
       journeyTag: "tasks", verificationState: "awaiting_verification"
     )
     let items = [
-      RequirementDisplayItem(id: "1", record: r1, activity: nil, status: .idleRequirement, childCount: 0, planCount: 0),
-      RequirementDisplayItem(id: "2", record: r2, activity: nil, status: .idleRequirement, childCount: 0, planCount: 0),
+      RequirementDisplayItem(
+        id: "1", record: r1, activity: nil, status: .idleRequirement, childCount: 0, planCount: 0),
+      RequirementDisplayItem(
+        id: "2", record: r2, activity: nil, status: .idleRequirement, childCount: 0, planCount: 0),
     ]
 
     let snap = RequirementsWorkspaceView.filterSnapshot(
@@ -99,7 +102,10 @@ final class RequirementFunnelGovernanceTests: XCTestCase {
         "focusScopes": ["client", "mcp"],
         "stageDirective": "Prioritize large UX closures.",
         "journeyCoverage": [
-          ["journey": "tasks", "label": "Tasks Funnel", "lastAuditedAt": "2020-01-01T00:00:00Z", "lastDeliveredVersion": "0.1.107"],
+          [
+            "journey": "tasks", "label": "Tasks Funnel", "lastAuditedAt": "2020-01-01T00:00:00Z",
+            "lastDeliveredVersion": "0.1.107",
+          ],
           ["journey": "browser", "lastAuditedAt": ISO8601DateFormatter().string(from: Date())],
         ],
       ],

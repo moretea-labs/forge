@@ -67,10 +67,14 @@ final class BotComponentSuggestionTests: XCTestCase {
     XCTAssertEqual(document.nodes.count, 2)
     XCTAssertEqual(
       document.nodes[0],
-      .text(L10n.t("botComponentSuggestion.fieldLine", "Example field", "Example value"), style: "body", tone: .neutral))
+      .text(
+        L10n.t("botComponentSuggestion.fieldLine", "Example field", "Example value"), style: "body",
+        tone: .neutral))
     XCTAssertEqual(
       document.nodes[1],
-      .text(L10n.t("botComponentSuggestion.fieldLine", "Example count", "3"), style: "body", tone: .neutral))
+      .text(
+        L10n.t("botComponentSuggestion.fieldLine", "Example count", "3"), style: "body",
+        tone: .neutral))
   }
 
   @MainActor

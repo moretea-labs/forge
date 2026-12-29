@@ -111,7 +111,8 @@ struct SettingsProjectGovernanceSection: View {
                       .lineLimit(1)
                     if let snap, snap.staleJourneyCount > 0 {
                       ForgeMetaBadge(
-                        text: L10n.t("stageGovernance.staleJourneysCount", "\(snap.staleJourneyCount)"),
+                        text: L10n.t(
+                          "stageGovernance.staleJourneysCount", "\(snap.staleJourneyCount)"),
                         tone: .caution
                       )
                     }

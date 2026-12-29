@@ -95,7 +95,9 @@ extension SettingsModelsSection {
               Button(L10n.t("expertise.mode.auto")) {
                 routingStore.policy.fallbackModelId = nil
               }
-              let fallbackCandidates = availableModelIds.filter { $0 != routingStore.policy.preferredModelId }
+              let fallbackCandidates = availableModelIds.filter {
+                $0 != routingStore.policy.preferredModelId
+              }
               if !fallbackCandidates.isEmpty {
                 Divider()
                 ForEach(fallbackCandidates, id: \.self) { modelId in
