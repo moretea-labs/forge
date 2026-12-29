@@ -62,36 +62,49 @@ struct BotStreamingRowView: View {
           }
         }
 
-        Group {
-          if !streamState.streamedAnswer.isEmpty {
-            ForgeContentRenderView(
-              text: streamState.streamedAnswer,
-              style: .from(theme),
-              componentResolver: { componentId in
-                extensionHost.resolveActiveComponent(id: componentId)
-              },
-              onReplySelection: selectReply, onComponentAction: handleAction,
-              onComponentInvoke: invoke
-            )
-          } else {
-            HStack(spacing: 8) {
-              ProgressView().controlSize(.small)
-              Text(humanizedLiveStatus)
-                .font(.system(size: 13))
-                .foregroundStyle(theme.ink.secondary.color)
+        if !streamState.streamedAnswer.isEmpty {
+          let bubbles = BotMarkdownReaderSheet.splitIntoBubbles(streamState.streamedAnswer)
+          VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(bubbles.enumerated()), id: \.offset) { _, bubbleText in
+              ForgeContentRenderView(
+                text: bubbleText,
+                style: .from(theme),
+                componentResolver: { componentId in
+                  extensionHost.resolveActiveComponent(id: componentId)
+                },
+                onReplySelection: selectReply, onComponentAction: handleAction,
+                onComponentInvoke: invoke
+              )
+              .padding(.horizontal, 16)
+              .padding(.vertical, 12)
+              .background(
+                theme.surfaces.card.color,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                  .strokeBorder(theme.strokes.hairline.color.opacity(0.85), lineWidth: 0.5)
+              )
             }
           }
+        } else {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(humanizedLiveStatus)
+              .font(.system(size: 13))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 12)
+          .background(
+            theme.surfaces.card.color,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+              .strokeBorder(theme.strokes.hairline.color.opacity(0.85), lineWidth: 0.5)
+          )
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(
-          theme.surfaces.card.color,
-          in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(theme.strokes.hairline.color.opacity(0.85), lineWidth: 0.5)
-        )
       }
       Spacer(minLength: 0)
     }

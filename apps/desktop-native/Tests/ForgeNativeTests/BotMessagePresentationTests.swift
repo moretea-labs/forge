@@ -118,4 +118,16 @@ final class BotMessagePresentationTests: XCTestCase {
     XCTAssertTrue(bubbles[1].contains("After nested fence."))
     XCTAssertTrue(bubbles[1].contains("nested tilde inside backtick fence"))
   }
+
+  func testInlineDocumentActionOnlyShowsForSubstantiveDocumentsOrHTMLDesigns() {
+    let shortReply = "已帮你处理好，按钮对齐和图标都已经更新。"
+    XCTAssertFalse(BotAssistantMessageRow.shouldShowInlineDocumentAction(for: shortReply))
+
+    let section = String(repeating: "这是一段结构化的方案说明与验收细节。", count: 16)
+    let explicitDoc = "```markdown\n# 方案说明\n\n## 背景\n\n\(section)\n\n## 方案\n\n\(section)\n```"
+    XCTAssertTrue(BotAssistantMessageRow.shouldShowInlineDocumentAction(for: explicitDoc))
+
+    let htmlDraft = "```html\n<!DOCTYPE html><html><head><title>Demo</title></head><body><h1>Hi</h1></body></html>\n```"
+    XCTAssertTrue(BotAssistantMessageRow.shouldShowInlineDocumentAction(for: htmlDraft))
+  }
 }

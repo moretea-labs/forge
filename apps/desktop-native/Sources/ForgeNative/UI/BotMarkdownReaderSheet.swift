@@ -298,7 +298,7 @@ struct BotMarkdownReaderSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 10) {
-        ForgeIcon(systemName: "doc.richtext", size: 13)
+        ForgeIcon(.fileText, size: 13)
           .foregroundStyle(theme.semantic.accent.color)
         VStack(alignment: .leading, spacing: 1) {
           Text(Self.suggestedTitle(from: markdown))

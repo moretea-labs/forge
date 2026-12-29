@@ -21,6 +21,13 @@ struct BotAssistantMessageRow: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  static func shouldShowInlineDocumentAction(for text: String) -> Bool {
+    if BotArtifactsCollector.extractFirstHTMLDesign(from: text) != nil {
+      return true
+    }
+    return BotMarkdownReaderSheet.shouldPromoteToDocumentCard(text)
+  }
+
   private var mascotState: ForgeBotMascotState {
     if hasPendingDecision { return .waitingDecision }
     if isLatestAssistant && message.incomplete != true { return .completed }
@@ -240,7 +247,7 @@ struct BotAssistantMessageRow: View {
               quoteThisMessage()
             } label: {
               HStack(alignment: .center, spacing: 4) {
-                ForgeIcon(systemName: "arrowshape.turn.up.left", size: 11.5)
+                ForgeIcon(.cornerUpLeft, size: 11.5)
                 Text(L10n.t("bot.decision.quoteReply"))
                   .font(.system(size: 11.5, weight: .medium))
                   .lineLimit(1)
@@ -277,20 +284,22 @@ struct BotAssistantMessageRow: View {
             }
             .buttonStyle(.plain)
 
-            Button(action: openInDocumentWorkspace) {
-              HStack(alignment: .center, spacing: 4) {
-                ForgeIcon(systemName: "doc.richtext", size: 11.5)
-                Text(L10n.t("docWorkspace.openInWorkspace"))
-                  .font(.system(size: 11.5, weight: .medium))
-                  .lineLimit(1)
+            if Self.shouldShowInlineDocumentAction(for: message.text) {
+              Button(action: openInDocumentWorkspace) {
+                HStack(alignment: .center, spacing: 4) {
+                  ForgeIcon(.fileText, size: 11.5)
+                  Text(L10n.t("docWorkspace.openInWorkspace"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(theme.ink.tertiary.color)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .forgeHoverFill(cornerRadius: 6)
               }
-              .fixedSize(horizontal: true, vertical: false)
-              .foregroundStyle(theme.ink.tertiary.color)
-              .padding(.horizontal, 7)
-              .padding(.vertical, 3)
-              .forgeHoverFill(cornerRadius: 6)
+              .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             Button {
               ForgeWindowRouter.shared.send(
@@ -298,7 +307,7 @@ struct BotAssistantMessageRow: View {
                   ForgeActivityOpenRequest(itemId: messageActivityId, sourceMessageId: message.id)))
             } label: {
               HStack(alignment: .center, spacing: 4) {
-                ForgeIcon(systemName: "clock.arrow.circlepath", size: 11.5)
+                ForgeIcon(.clock, size: 11.5)
                 Text(L10n.t("activityCorner.viewInActivity"))
                   .font(.system(size: 11.5, weight: .medium))
                   .lineLimit(1)
@@ -311,7 +320,7 @@ struct BotAssistantMessageRow: View {
             }
             .buttonStyle(.plain)
           }
-          .opacity(hovering || copied || isLatestAssistant ? 1 : 0.45)
+          .opacity(hovering || copied || isLatestAssistant ? 1 : 0.18)
 
           Spacer()
         }
