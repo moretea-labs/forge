@@ -179,6 +179,8 @@
 "menubar.activeTasks" = "Active Tasks (%d)";
 "menubar.pendingDecisions" = "Needs Confirmation (%d)";
 "menubar.empty" = "No running or pending tasks";
+"menubar.showLess" = "Show less";
+"menubar.showAll" = "Show all (%d)";
 
 /* Activity Corner & Panel */
 "activity.executingTitle" = "Running Tasks";
@@ -2324,6 +2326,8 @@
 "settings.permissions.macos.waitingNotice" = "Waiting for permission to resume: %@";
 "settings.permissions.macos.cancelWaiting" = "Cancel";
 "palette.action.openKnowledge" = "Open Knowledge & Memory";
+"palette.action.openWorkflows" = "Open Workflows";
+"palette.action.openExtensions" = "Open Extensions";
 "palette.action.toggleClientMode" = "Switch Bot / Agent Mode";
 "palette.action.toggleSidebar" = "Toggle Sidebar";
 "palette.action.openActivity" = "Open Live Activity";

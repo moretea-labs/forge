@@ -179,6 +179,8 @@
 "menubar.activeTasks" = "活跃任务 (%d)";
 "menubar.pendingDecisions" = "待我确认 (%d)";
 "menubar.empty" = "当前没有运行中或待确认任务";
+"menubar.showLess" = "收起";
+"menubar.showAll" = "显示全部 (%d)";
 
 /* Activity Corner & Panel */
 "activity.executingTitle" = "执行中任务";
@@ -2324,6 +2326,8 @@
 "settings.permissions.macos.waitingNotice" = "正在等待权限以自动恢复：%@";
 "settings.permissions.macos.cancelWaiting" = "取消等待";
 "palette.action.openKnowledge" = "打开知识库与记忆";
+"palette.action.openWorkflows" = "打开工作流";
+"palette.action.openExtensions" = "打开扩展";
 "palette.action.toggleClientMode" = "切换 Bot / Agent 模式";
 "palette.action.toggleSidebar" = "显示 / 隐藏侧栏";
 "palette.action.openActivity" = "打开实时活动";

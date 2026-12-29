@@ -49,7 +49,7 @@ struct ForgeMenuBarPopoverView: View {
       $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
     }
     let pendingDecisions = workspace.cachedPendingDecisionCards
-    let totalPendingCount = workspace.bots.reduce(0) { $0 + workspace.totalPendingDecisionCount(forBot: $1.id) }
+    let totalPendingCount = pendingDecisions.count
     let hasRunningExecution = executionRegistry.hasAnyRunning
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
@@ -70,7 +70,7 @@ struct ForgeMenuBarPopoverView: View {
         Button {
           onOpenSpotlight()
         } label: {
-          ForgeIcon(systemName: "magnifyingglass", size: 11.5)
+          ForgeIcon(.search, size: 11.5)
             .foregroundStyle(theme.ink.secondary.color)
             .frame(width: 24, height: 24)
             .forgeHoverFill(cornerRadius: 6)
@@ -265,11 +265,11 @@ struct ForgeMenuBarPopoverView: View {
       HStack(spacing: 4) {
         Text(
           isExpanded
-            ? L10n.t("botInspectorCapabilities.showLess")
-            : L10n.t("botInspectorCapabilities.showAll", "\(totalCount)")
+            ? L10n.t("menubar.showLess")
+            : L10n.t("menubar.showAll", totalCount)
         )
         .font(.system(size: 11, weight: .medium))
-        ForgeIcon(systemName: isExpanded ? "chevron.up" : "chevron.down", size: 9.5)
+        ForgeIcon(isExpanded ? .chevronUp : .chevronDown, size: 9.5)
         Spacer(minLength: 4)
       }
       .foregroundStyle(theme.semantic.accent.color)

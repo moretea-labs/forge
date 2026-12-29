@@ -91,11 +91,7 @@ struct ForgeBotQuickComposerOverlay: View {
         theme.ink.primary.color.opacity(sendPhase == .flyingToActivity ? 0.0 : 0.04)
           .ignoresSafeArea()
           .onTapGesture {
-            if sendPhase == .composing {
-              onDismiss()
-            } else {
-              onDismiss()
-            }
+            onDismiss()
           }
 
         clusterView

@@ -208,12 +208,8 @@ struct WorkflowPromotionSheet: View {
             : L10n.t("workflow.promotion.confirmPromote")
         ) {
           let prompt = draft.buildBotPromotionPrompt()
-          let targetWfId = draft.workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
           dismiss()
           onPromoteInBot(prompt)
-          if !targetWfId.isEmpty, matchingCatalogItem != nil {
-            ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: targetWfId)
-          }
         }
         .buttonStyle(.forgePrimary)
         .keyboardShortcut(.return, modifiers: .command)

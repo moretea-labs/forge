@@ -7,7 +7,7 @@ struct BotSpotlightView: View {
   let focusTrigger: PassthroughSubject<Void, Never>
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject private var botStreamStore = BotStreamStore.shared
-  @State private var spotlightDraft = ""
+  @State private var draftsByBotId: [String: String] = [:]
   @State private var scopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -79,14 +79,14 @@ struct BotSpotlightView: View {
   }
 
   private var activeDraftText: String {
-    spotlightDraft
+    draftsByBotId[effectiveBotId] ?? ""
   }
 
   private var activeDraftBinding: Binding<String> {
     Binding(
-      get: { spotlightDraft },
+      get: { draftsByBotId[effectiveBotId] ?? "" },
       set: {
-        spotlightDraft = $0
+        draftsByBotId[effectiveBotId] = $0
         onDraftChange($0)
       }
     )
@@ -136,7 +136,7 @@ struct BotSpotlightView: View {
           Button {
             Task { await workspace.cancel(threadId: effectiveThreadId) }
           } label: {
-            ForgeIcon(systemName: "stop.fill", size: 10)
+            ForgeIcon(.square, size: 9, filled: true)
               .foregroundStyle(theme.semantic.failed.color)
               .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
               .background(theme.semantic.failed.color.opacity(0.14), in: Circle())
@@ -418,9 +418,9 @@ struct BotSpotlightView: View {
 
   private func submitDraft() {
     guard canSend else { return }
-    let text = spotlightDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = activeDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
-    spotlightDraft = ""
+    draftsByBotId[effectiveBotId] = ""
     onDraftChange("")
     let targetBotId = effectiveBotId
     let targetThreadId = effectiveThreadId

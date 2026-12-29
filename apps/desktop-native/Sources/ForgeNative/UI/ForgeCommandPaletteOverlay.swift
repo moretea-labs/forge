@@ -44,6 +44,14 @@ enum ForgeCommandPaletteLogic {
   }
 }
 
+enum CommandPaletteStatusTone: Equatable {
+  case none
+  case running
+  case pinned
+  case current
+  case active
+}
+
 struct CommandPaletteEntry: Identifiable {
   let id: String
   let section: String
@@ -51,7 +59,7 @@ struct CommandPaletteEntry: Identifiable {
   let title: String
   let trailingTag: String?
   let shortcut: String?
-  let statusDot: Bool
+  let statusDot: CommandPaletteStatusTone
   let run: () -> Void
 }
 
@@ -337,7 +345,7 @@ struct ForgeCommandPaletteOverlay: View {
             title: action.title,
             trailingTag: nil,
             shortcut: action.shortcut,
-            statusDot: false,
+            statusDot: .none,
             run: action.run
           )
         )
@@ -386,7 +394,7 @@ struct ForgeCommandPaletteOverlay: View {
             title: thread.sidebarDisplayTitle,
             trailingTag: combinedTag.isEmpty ? nil : combinedTag,
             shortcut: nil,
-            statusDot: thread.isPinned == true || model.isThreadRunning(thread.id),
+            statusDot: model.isThreadRunning(thread.id) ? .running : (thread.isPinned == true ? .pinned : .none),
             run: {
               onSelectDestination(.bot)
               model.selectThread(thread.id)
@@ -425,7 +433,7 @@ struct ForgeCommandPaletteOverlay: View {
               title: hit.title.isEmpty ? L10n.t("palette.historyChat") : hit.title,
               trailingTag: combinedTag.isEmpty ? nil : combinedTag,
               shortcut: nil,
-              statusDot: model.isThreadRunning(hit.threadId),
+              statusDot: model.isThreadRunning(hit.threadId) ? .running : .none,
               run: {
                 onSelectDestination(.bot)
                 model.selectThread(hit.threadId)
@@ -456,7 +464,7 @@ struct ForgeCommandPaletteOverlay: View {
             title: project.displayName,
             trailingTag: project.defaultBranch,
             shortcut: nil,
-            statusDot: project.repoId == model.repoId,
+            statusDot: project.repoId == model.repoId ? .current : .none,
             run: {
               model.openProject(project.repoId)
               onSelectDestination(.project)
@@ -480,7 +488,7 @@ struct ForgeCommandPaletteOverlay: View {
               title: req.title,
               trailingTag: req.projectName ?? req.dimensions.primaryStatusLabel,
               shortcut: nil,
-              statusDot: req.actuallyRunning,
+              statusDot: req.actuallyRunning ? .running : .none,
               run: { ForgeWindowRouter.shared.openTaskItem(req.requirementId) }
             )
           )
@@ -503,7 +511,7 @@ struct ForgeCommandPaletteOverlay: View {
             title: L10n.t("palette.openSubsystem", sub.title),
             trailingTag: nil,
             shortcut: nil,
-            statusDot: false,
+            statusDot: .none,
             run: { activeSubsystemId = sub.id }
           )
         )
@@ -520,7 +528,7 @@ struct ForgeCommandPaletteOverlay: View {
             CommandPaletteEntry(
               id: "wf.\(wf.workflowId)", section: L10n.t("palette.section.workflows"),
               symbol: "point.3.connected.trianglepath.dotted", title: label,
-              trailingTag: wf.status, shortcut: nil, statusDot: wf.status == "active",
+              trailingTag: wf.status, shortcut: nil, statusDot: wf.status == "active" ? .active : .none,
               run: { ForgeWindowRouter.shared.send(.openWorkflowCanvas(wf.workflowId)) }
             )
           )
@@ -537,7 +545,7 @@ struct ForgeCommandPaletteOverlay: View {
             CommandPaletteEntry(
               id: "mem.\(item.memory.id)", section: L10n.t("palette.section.knowledge"),
               symbol: "book.closed", title: title,
-              trailingTag: item.memory.tier, shortcut: nil, statusDot: false,
+              trailingTag: item.memory.tier, shortcut: nil, statusDot: .none,
               run: { ForgeWindowRouter.shared.send(.openKnowledgeMemory(item.memory.id)) }
             )
           )
@@ -566,17 +574,13 @@ struct ForgeCommandPaletteOverlay: View {
                 case .project: return "⌘4"
                 case .knowledge: return "⌘5"
                 case .plugins: return "⌘6"
-                case .browser: return "⌘⇧B"
+                case .browser: return "⌘⌥B"
                 case .settings: return "⌘,"
                 }
               }(),
-              statusDot: false,
+              statusDot: .none,
               run: {
-                if dest == .browser {
-                  ForgeWindowRouter.shared.send(.toggleBrowserSplit)
-                } else {
-                  onSelectDestination(dest)
-                }
+                onSelectDestination(dest)
               }
             )
           )
@@ -600,7 +604,7 @@ struct ForgeCommandPaletteOverlay: View {
             title: bot.name,
             trailingTag: bot.id == model.selectedBotId ? L10n.t("common.current") : bot.roleSummary,
             shortcut: nil,
-            statusDot: bot.id == model.selectedBotId || model.isBotRunning(bot.id),
+            statusDot: model.isBotRunning(bot.id) ? .running : (bot.id == model.selectedBotId ? .current : .none),
             run: {
               model.selectBot(bot.id)
               onSelectDestination(.bot)

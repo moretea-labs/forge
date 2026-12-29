@@ -57,8 +57,16 @@ extension ForgeCommandPaletteOverlay {
         { onSelectDestination(.requirements) }
       ),
       (
+        "workflows canvas automation pipeline", "point.3.connected.trianglepath.dotted", L10n.t("palette.action.openWorkflows"), "⌘3",
+        { onSelectDestination(.workflows) }
+      ),
+      (
         "knowledge memory notes record recall", "book.closed", L10n.t("palette.action.openKnowledge"), "⌘5",
         { onSelectDestination(.knowledge) }
+      ),
+      (
+        "extensions plugins components subsystems", "puzzlepiece.extension", L10n.t("palette.action.openExtensions"), "⌘6",
+        { onSelectDestination(.plugins) }
       ),
       (
         "workspace project directory", "folder", L10n.t("palette.action.manageWorkspaces"), "⌘4",

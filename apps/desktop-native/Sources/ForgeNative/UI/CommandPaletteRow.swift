@@ -8,9 +8,9 @@ struct CommandPaletteRow: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 9) {
-        if entry.statusDot {
+        if entry.statusDot != .none {
           Circle()
-            .fill(theme.semantic.accent.color)
+            .fill(statusDotColor(for: entry.statusDot))
             .frame(width: 6, height: 6)
             .frame(width: 18)
         } else {
@@ -52,5 +52,15 @@ struct CommandPaletteRow: View {
     }
     .buttonStyle(.plain)
     .forgeHoverFill(cornerRadius: 8)
+  }
+
+  private func statusDotColor(for tone: CommandPaletteStatusTone) -> Color {
+    switch tone {
+    case .running: return theme.semantic.running.color
+    case .pinned: return theme.ink.tertiary.color
+    case .current: return theme.semantic.accent.color
+    case .active: return theme.semantic.delivered.color
+    case .none: return .clear
+    }
   }
 }
