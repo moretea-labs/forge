@@ -96,32 +96,6 @@ struct BrowserAuthHintsSection: View {
   }
 }
 
-enum BrowserHandoffResumeFormatter {
-  static func notice(for result: ForgeBrowserHandoffResumeResult) -> String {
-    let label = result.tab.title.isEmpty ? result.tab.url : result.tab.title
-    switch result.resumeState {
-    case .resuming:
-      if result.remainingPendingCount > 0 {
-        return L10n.t(
-          "browser.handoff.resumingWithRemaining",
-          label,
-          String(result.remainingPendingCount)
-        )
-      }
-      return L10n.t("browser.handoff.resumingReceipt", label)
-    case .handedBackAwaitingController:
-      if result.remainingPendingCount > 0 {
-        return L10n.t(
-          "browser.handoff.awaitingControllerWithRemaining",
-          label,
-          String(result.remainingPendingCount)
-        )
-      }
-      return L10n.t("browser.handoff.awaitingControllerReceipt", label)
-    }
-  }
-}
-
 struct BrowserHandoffQueueBar: View {
   @ObservedObject var store: ForgeBrowserStore
   var compact: Bool = false

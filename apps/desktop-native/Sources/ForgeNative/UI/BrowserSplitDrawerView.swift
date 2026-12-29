@@ -18,6 +18,7 @@ struct BrowserSplitDrawerView: View {
   @State private var sendingToBot = false
   @State private var errorNotice: String?
   @State private var infoNotice: String?
+  @State private var noticeHasNextHandoff = false
   @FocusState private var addressFocused: Bool
 
   private var dynamicUpper: Double {
@@ -89,14 +90,22 @@ struct BrowserSplitDrawerView: View {
         }
 
         if let notice = errorNotice ?? infoNotice {
+          let showNextHandoff = errorNotice == nil && noticeHasNextHandoff && store.pendingHandoffCount > 0
           BrowserNoticeBanner(
             rawNotice: notice,
             isError: errorNotice != nil,
             activePageLabel: store.activeTab.map { $0.title.isEmpty ? $0.url : "\($0.title) (\($0.url))" },
             onAskBot: onContinueInBot,
+            actionLabel: showNextHandoff ? L10n.t("browser.handoff.nextPending") : nil,
+            onAction: showNextHandoff ? {
+              _ = store.selectNextPendingHandoffTab(after: store.activeTab?.id)
+              self.infoNotice = nil
+              self.noticeHasNextHandoff = false
+            } : nil,
             onDismiss: {
               self.errorNotice = nil
               self.infoNotice = nil
+              self.noticeHasNextHandoff = false
             }
           )
         }
@@ -111,23 +120,22 @@ struct BrowserSplitDrawerView: View {
                 handoffReason: active.handoffReason,
                 highlight: active.lastActionHighlight,
                 onTakeOver: {
-                  errorNotice = nil
-                  infoNotice = nil
-                  do {
-                    _ = try store.setControlState(tabId: active.id, state: .idle)
-                  } catch {
-                    errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-                  }
+                  BrowserHandoffActionHelper.takeOver(
+                    store: store,
+                    tabId: active.id,
+                    onError: { errorNotice = $0 },
+                    onInfo: { infoNotice = $0 },
+                    onHandoffNoticeState: { noticeHasNextHandoff = $0 }
+                  )
                 },
                 onHandBack: {
-                  errorNotice = nil
-                  infoNotice = nil
-                  do {
-                    let result = try store.resolveHandoffWithReceipt(tabId: active.id)
-                    infoNotice = BrowserHandoffResumeFormatter.notice(for: result)
-                  } catch {
-                    errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-                  }
+                  BrowserHandoffActionHelper.handBack(
+                    store: store,
+                    tabId: active.id,
+                    onError: { errorNotice = $0 },
+                    onInfo: { infoNotice = $0 },
+                    onHandoffNoticeState: { noticeHasNextHandoff = $0 }
+                  )
                 }
               )
             }
@@ -340,14 +348,13 @@ struct BrowserSplitDrawerView: View {
       Spacer(minLength: 4)
       if tab.controlState == .awaitingHandoff {
         Button(L10n.t("browser.splitDrawer.handBack")) {
-          errorNotice = nil
-          infoNotice = nil
-          do {
-            let result = try store.resolveHandoffWithReceipt(tabId: tab.id)
-            infoNotice = BrowserHandoffResumeFormatter.notice(for: result)
-          } catch {
-            errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-          }
+          BrowserHandoffActionHelper.handBack(
+            store: store,
+            tabId: tab.id,
+            onError: { errorNotice = $0 },
+            onInfo: { infoNotice = $0 },
+            onHandoffNoticeState: { noticeHasNextHandoff = $0 }
+          )
         }
         .buttonStyle(.plain)
         .font(.system(size: 11, weight: .medium))
@@ -357,13 +364,13 @@ struct BrowserSplitDrawerView: View {
         .background(theme.surfaces.controlSecondary.color, in: Capsule())
       } else {
         Button(L10n.t("browser.splitDrawer.takeOver")) {
-          errorNotice = nil
-          infoNotice = nil
-          do {
-            _ = try store.setControlState(tabId: tab.id, state: .idle)
-          } catch {
-            errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-          }
+          BrowserHandoffActionHelper.takeOver(
+            store: store,
+            tabId: tab.id,
+            onError: { errorNotice = $0 },
+            onInfo: { infoNotice = $0 },
+            onHandoffNoticeState: { noticeHasNextHandoff = $0 }
+          )
         }
         .buttonStyle(.plain)
         .font(.system(size: 11, weight: .medium))

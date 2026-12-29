@@ -11,6 +11,7 @@ struct BrowserWorkspaceView: View {
   @Environment(\.forgeTheme) private var theme
   @State private var errorNotice: String?
   @State private var infoNotice: String?
+  @State private var noticeHasNextHandoff = false
   @State private var sendingToBot = false
   @State private var findBarShown = false
   @FocusState private var addressFocused: Bool
@@ -144,14 +145,22 @@ struct BrowserWorkspaceView: View {
         }
 
         if let notice = errorNotice ?? infoNotice {
+          let showNextHandoff = errorNotice == nil && noticeHasNextHandoff && store.pendingHandoffCount > 0
           BrowserNoticeBanner(
             rawNotice: notice,
             isError: errorNotice != nil,
             activePageLabel: store.activeTab.map { $0.title.isEmpty ? $0.url : "\($0.title) (\($0.url))" },
             onAskBot: onContinueInBot,
+            actionLabel: showNextHandoff ? L10n.t("browser.handoff.nextPending") : nil,
+            onAction: showNextHandoff ? {
+              _ = store.selectNextPendingHandoffTab(after: store.activeTab?.id)
+              self.infoNotice = nil
+              self.noticeHasNextHandoff = false
+            } : nil,
             onDismiss: {
               self.errorNotice = nil
               self.infoNotice = nil
+              self.noticeHasNextHandoff = false
             }
           )
         }
@@ -166,23 +175,22 @@ struct BrowserWorkspaceView: View {
                 handoffReason: active.handoffReason,
                 highlight: active.lastActionHighlight,
                 onTakeOver: {
-                  errorNotice = nil
-                  infoNotice = nil
-                  do {
-                    _ = try store.setControlState(tabId: active.id, state: .idle)
-                  } catch {
-                    errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-                  }
+                  BrowserHandoffActionHelper.takeOver(
+                    store: store,
+                    tabId: active.id,
+                    onError: { errorNotice = $0 },
+                    onInfo: { infoNotice = $0 },
+                    onHandoffNoticeState: { noticeHasNextHandoff = $0 }
+                  )
                 },
                 onHandBack: {
-                  errorNotice = nil
-                  infoNotice = nil
-                  do {
-                    let result = try store.resolveHandoffWithReceipt(tabId: active.id)
-                    infoNotice = BrowserHandoffResumeFormatter.notice(for: result)
-                  } catch {
-                    errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-                  }
+                  BrowserHandoffActionHelper.handBack(
+                    store: store,
+                    tabId: active.id,
+                    onError: { errorNotice = $0 },
+                    onInfo: { infoNotice = $0 },
+                    onHandoffNoticeState: { noticeHasNextHandoff = $0 }
+                  )
                 }
               )
             }
@@ -365,14 +373,13 @@ struct BrowserWorkspaceView: View {
       Spacer()
       if tab.controlState == .awaitingHandoff {
         Button(L10n.t("browser.workspace.handBackToForge")) {
-          errorNotice = nil
-          infoNotice = nil
-          do {
-            let result = try store.resolveHandoffWithReceipt(tabId: tab.id)
-            infoNotice = BrowserHandoffResumeFormatter.notice(for: result)
-          } catch {
-            errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-          }
+          BrowserHandoffActionHelper.handBack(
+            store: store,
+            tabId: tab.id,
+            onError: { errorNotice = $0 },
+            onInfo: { infoNotice = $0 },
+            onHandoffNoticeState: { noticeHasNextHandoff = $0 }
+          )
         }
         .buttonStyle(.plain)
         .font(.system(size: 12, weight: .medium))
@@ -382,13 +389,13 @@ struct BrowserWorkspaceView: View {
         .background(theme.surfaces.controlSecondary.color, in: Capsule())
       } else {
         Button(L10n.t("browser.splitDrawer.takeOver")) {
-          errorNotice = nil
-          infoNotice = nil
-          do {
-            _ = try store.setControlState(tabId: tab.id, state: .idle)
-          } catch {
-            errorNotice = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
-          }
+          BrowserHandoffActionHelper.takeOver(
+            store: store,
+            tabId: tab.id,
+            onError: { errorNotice = $0 },
+            onInfo: { infoNotice = $0 },
+            onHandoffNoticeState: { noticeHasNextHandoff = $0 }
+          )
         }
         .buttonStyle(.plain)
         .font(.system(size: 12, weight: .medium))
@@ -513,57 +520,6 @@ struct BrowserWorkspaceView: View {
 
 }
 
-
-struct BrowserNoticeBanner: View {
-  let rawNotice: String
-  let isError: Bool
-  var activePageLabel: String? = nil
-  var onAskBot: ((String) -> Void)? = nil
-  let onDismiss: () -> Void
-  @State private var copied = false
-  @Environment(\.forgeTheme) private var theme
-
-  var body: some View {
-    let localized = ForgeBridgeErrorLocalizer.presentableNotice(rawNotice)
-    HStack(spacing: 8) {
-      Text(localized.message)
-        .font(.system(size: 11.5))
-        .foregroundStyle(isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
-        .lineLimit(2)
-        .textSelection(.enabled)
-      Spacer(minLength: 6)
-      if isError {
-        if let onAskBot {
-          Button(L10n.t("browser.notice.askBot")) {
-            let page = activePageLabel ?? "about:blank"
-            onAskBot(L10n.t("browser.notice.askBotPrompt", page, localized.diagnosticDetail ?? rawNotice))
-          }
-          .buttonStyle(.plain)
-          .font(.system(size: 11, weight: .medium))
-          .foregroundStyle(theme.semantic.accent.color)
-        }
-        Button(L10n.t(copied ? "notice.copied" : "notice.copyDiagnostics")) {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(localized.diagnosticDetail ?? rawNotice, forType: .string)
-          copied = true
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(theme.ink.secondary.color)
-      }
-      Button(L10n.t("botComposerRouting.close")) {
-        copied = false
-        onDismiss()
-      }
-      .buttonStyle(.plain)
-      .font(.system(size: 11, weight: .medium))
-      .foregroundStyle(theme.ink.secondary.color)
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 6)
-    .background(theme.surfaces.controlSecondary.color)
-  }
-}
 
 /// Cursor/Gemini-inspired non-blocking visual indicator rendered over an active browser surface
 /// when the assistant is controlling the page or waiting for human takeover.

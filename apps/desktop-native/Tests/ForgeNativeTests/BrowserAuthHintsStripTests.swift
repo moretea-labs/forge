@@ -285,4 +285,51 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     }
     XCTAssertEqual(ForgeLucideIcon.fromSystemName("lock.open.fill"), .lockOpen)
   }
+
+  @MainActor
+  func testHandoffActionHelperAndFormatterOfferNextJumpWhenRemaining() throws {
+    let store = ForgeBrowserStore()
+    let tab1 = try store.openTab(urlString: "https://one.example.com", background: false)
+    let tab2 = try store.openTab(urlString: "https://two.example.com", background: true)
+    _ = try store.requestHandoff(tabId: tab1.id, reason: "OAuth 1")
+    _ = try store.requestHandoff(tabId: tab2.id, reason: "2FA 2")
+
+    var err: String?
+    var info: String?
+    var hasNext = false
+
+    BrowserHandoffActionHelper.handBack(
+      store: store,
+      tabId: tab1.id,
+      onError: { err = $0 },
+      onInfo: { info = $0 },
+      onHandoffNoticeState: { hasNext = $0 }
+    )
+    XCTAssertNil(err)
+    XCTAssertNotNil(info)
+    XCTAssertTrue(hasNext)
+
+    BrowserHandoffActionHelper.handBack(
+      store: store,
+      tabId: tab2.id,
+      onError: { err = $0 },
+      onInfo: { info = $0 },
+      onHandoffNoticeState: { hasNext = $0 }
+    )
+    XCTAssertNil(err)
+    XCTAssertNotNil(info)
+    XCTAssertFalse(hasNext)
+
+    BrowserHandoffActionHelper.takeOver(
+      store: store,
+      tabId: tab1.id,
+      onError: { err = $0 },
+      onInfo: { info = $0 },
+      onHandoffNoticeState: { hasNext = $0 }
+    )
+    XCTAssertNil(err)
+    XCTAssertNil(info)
+    XCTAssertFalse(hasNext)
+    XCTAssertEqual(store.tabs.first(where: { $0.id == tab1.id })?.controlState, ForgeBrowserControlState.idle)
+  }
 }
