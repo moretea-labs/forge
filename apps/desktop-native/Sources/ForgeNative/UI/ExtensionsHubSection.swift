@@ -35,6 +35,8 @@ struct ForgeExtensionsGalleryView: View {
   @State private var mutatingKeys: Set<String> = []
   @State private var confirmingUninstallKey: String?
   @State private var statusBanner: (text: String, isError: Bool)?
+  @State private var exportedBundlePath: String?
+  @State private var copiedExportPath = false
   @Environment(\.forgeTheme) private var theme
 
   init(model: NativeWorkspace, filterKind: ForgeExtensionKind) {
@@ -98,48 +100,46 @@ struct ForgeExtensionsGalleryView: View {
             )
             .foregroundStyle(
               banner.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
-            Text(
-              banner.isError
-                ? ForgeBridgeErrorLocalizer.presentableNotice(banner.text).message
-                : banner.text
-            )
+            Text(banner.text)
               .font(.system(size: 11.5))
               .foregroundStyle(theme.ink.secondary.color)
-            Spacer()
+              .lineLimit(2)
+              .textSelection(.enabled)
+            Spacer(minLength: 4)
+            if let path = exportedBundlePath, !banner.isError {
+              Button(L10n.t("projectAction.revealInFinder")) {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+              }
+              .buttonStyle(.forgeGhost)
+              Button(copiedExportPath ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("projectAction.copyPath")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(path, forType: .string)
+                copiedExportPath = true
+              }
+              .buttonStyle(.forgeGhost)
+            }
             if let undo = undoToggle {
               Button(L10n.t("botInlineCard.revoke")) {
-                undoToggle = nil
-                statusBanner = nil
+                undoToggle = nil; statusBanner = nil; exportedBundlePath = nil
                 Task {
                   await setEnabled(
-                    undo.entry,
-                    enabled: undo.previousEnabled,
-                    recordUndo: false,
-                    filter: filter,
-                    graceVisibleIDs: $graceVisibleIDs,
-                    graceTasks: $graceTasks,
-                    mutatingKeys: $mutatingKeys,
-                    loading: $loading,
-                    catalogReadFailed: $catalogReadFailed,
-                    undoToggle: $undoToggle,
-                    statusBanner: $statusBanner
-                  )
+                    undo.entry, enabled: undo.previousEnabled, recordUndo: false, filter: filter,
+                    graceVisibleIDs: $graceVisibleIDs, graceTasks: $graceTasks,
+                    mutatingKeys: $mutatingKeys, loading: $loading,
+                    catalogReadFailed: $catalogReadFailed, undoToggle: $undoToggle,
+                    statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath)
                 }
               }
               .buttonStyle(.forgeGhost)
             }
             Button(L10n.t("botComposerRouting.close")) {
-              undoToggle = nil
-              statusBanner = nil
+              undoToggle = nil; statusBanner = nil; exportedBundlePath = nil; copiedExportPath = false
             }
             .buttonStyle(.forgeGhost)
           }
           .padding(.horizontal, 12)
           .padding(.vertical, 8)
-          .background(
-            theme.surfaces.canvasRecessed.color,
-            in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-          )
+          .background(theme.surfaces.canvasRecessed.color, in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous))
         }
 
         if catalogReadFailed {
@@ -167,14 +167,10 @@ struct ForgeExtensionsGalleryView: View {
           openInBotDraft(prompt, contextTitle: liveEntry.title)
         },
         onRollback: { version in
-          await rollbackExtension(
-            liveEntry,
-            targetVersion: version,
-            mutatingKeys: $mutatingKeys,
-            loading: $loading,
-            catalogReadFailed: $catalogReadFailed,
-            statusBanner: $statusBanner
-          )
+          _ = await rollbackExtension(
+            liveEntry, targetVersion: version, mutatingKeys: $mutatingKeys, loading: $loading,
+            catalogReadFailed: $catalogReadFailed, statusBanner: $statusBanner,
+            exportedBundlePath: $exportedBundlePath)
         }
       )
     }
@@ -201,27 +197,17 @@ struct ForgeExtensionsGalleryView: View {
           }
           : nil,
         onRevokeCapability: { cap in
-          Task {
-            await revokeSubsystemCapability(
-              id: liveEntry.id,
-              capability: cap,
-              mutatingKeys: $mutatingKeys,
-              loading: $loading,
-              catalogReadFailed: $catalogReadFailed,
-              statusBanner: $statusBanner
-            )
-          }
+          await revokeSubsystemCapability(
+            id: liveEntry.id, capability: cap, mutatingKeys: $mutatingKeys, loading: $loading,
+            catalogReadFailed: $catalogReadFailed, statusBanner: $statusBanner,
+            exportedBundlePath: $exportedBundlePath)
         },
         onRollback: liveEntry.activeVersion > 1
           ? { targetVersion in
             await rollbackExtension(
-              liveEntry,
-              targetVersion: targetVersion,
-              mutatingKeys: $mutatingKeys,
-              loading: $loading,
-              catalogReadFailed: $catalogReadFailed,
-              statusBanner: $statusBanner
-            )
+              liveEntry, targetVersion: targetVersion, mutatingKeys: $mutatingKeys,
+              loading: $loading, catalogReadFailed: $catalogReadFailed,
+              statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath)
           }
           : nil
       )
@@ -386,18 +372,11 @@ struct ForgeExtensionsGalleryView: View {
             set: { nextValue in
               Task {
                 await setEnabled(
-                  entry,
-                  enabled: nextValue,
-                  recordUndo: true,
-                  filter: filter,
-                  graceVisibleIDs: $graceVisibleIDs,
-                  graceTasks: $graceTasks,
-                  mutatingKeys: $mutatingKeys,
-                  loading: $loading,
-                  catalogReadFailed: $catalogReadFailed,
-                  undoToggle: $undoToggle,
-                  statusBanner: $statusBanner
-                )
+                  entry, enabled: nextValue, recordUndo: true, filter: filter,
+                  graceVisibleIDs: $graceVisibleIDs, graceTasks: $graceTasks,
+                  mutatingKeys: $mutatingKeys, loading: $loading,
+                  catalogReadFailed: $catalogReadFailed, undoToggle: $undoToggle,
+                  statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath)
               }
             }
           )
@@ -460,15 +439,10 @@ struct ForgeExtensionsGalleryView: View {
             confirmingUninstallKey = nil
             Task {
               await uninstallExtension(
-                entry,
-                mutatingKeys: $mutatingKeys,
-                loading: $loading,
-                catalogReadFailed: $catalogReadFailed,
-                confirmingUninstallKey: $confirmingUninstallKey,
-                detailEntry: $detailEntry,
-                previewComponent: $previewComponent,
-                statusBanner: $statusBanner
-              )
+                entry, mutatingKeys: $mutatingKeys, loading: $loading,
+                catalogReadFailed: $catalogReadFailed, confirmingUninstallKey: $confirmingUninstallKey,
+                detailEntry: $detailEntry, previewComponent: $previewComponent,
+                statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath)
             }
           }
           .buttonStyle(.forgeDestructive)
@@ -493,24 +467,18 @@ struct ForgeExtensionsGalleryView: View {
             Button(L10n.t("extensionsHub.exportBlueprint")) {
               Task {
                 await exportBlueprint(
-                  kind: entry.kind,
-                  id: entry.id,
-                  mutatingKeys: $mutatingKeys,
-                  statusBanner: $statusBanner
-                )
+                  kind: entry.kind, id: entry.id, mutatingKeys: $mutatingKeys,
+                  statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath,
+                  copiedExportPath: $copiedExportPath)
               }
             }
             if entry.activeVersion > 1 {
               Button(L10n.t("botStream.rollbackVersion", "\(entry.activeVersion - 1)")) {
                 Task {
-                  await rollbackExtension(
-                    entry,
-                    targetVersion: entry.activeVersion - 1,
-                    mutatingKeys: $mutatingKeys,
-                    loading: $loading,
-                    catalogReadFailed: $catalogReadFailed,
-                    statusBanner: $statusBanner
-                  )
+                  _ = await rollbackExtension(
+                    entry, targetVersion: entry.activeVersion - 1, mutatingKeys: $mutatingKeys,
+                    loading: $loading, catalogReadFailed: $catalogReadFailed,
+                    statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath)
                 }
               }
             }

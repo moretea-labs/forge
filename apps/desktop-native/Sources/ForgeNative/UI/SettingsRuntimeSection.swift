@@ -283,7 +283,7 @@ struct SettingsRuntimeSection: View {
 
       if let cleanupError, !cleanupError.isEmpty {
         HStack(spacing: 8) {
-          Text(ForgeBridgeErrorLocalizer.presentableNotice(cleanupError).message)
+          Text(cleanupError)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
           Spacer()
@@ -515,6 +515,7 @@ private struct SettingsBuiltInBrowserSection: View {
             Spacer()
             Toggle("", isOn: $preferClientWebView)
               .labelsHidden()
+              .accessibilityLabel(L10n.t("settings.runtime.preferBuiltInBrowser"))
               .toggleStyle(.switch)
               .onChange(of: preferClientWebView) { enabled in
                 persistPreferenceAsync(enabled)

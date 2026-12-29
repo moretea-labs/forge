@@ -1481,6 +1481,8 @@
 "extensionDetail.versionHistory" = "版本变更节点";
 "extensionDetail.triggers" = "触发词";
 "extensionDetail.refineWithBot" = "让 Bot 调整";
+"extensionDetail.revokePermissionHelp" = "点击撤销此已授予权限（需二次确认）";
+"extensionDetail.confirmRevoke" = "确认撤销";
 "componentPreview.sampleDateChecked" = "12/09 – 12/15 · 已核对 4 项";
 "componentPreview.aiIterate" = "AI 迭代优化";
 "componentPreview.versionSyntheticPreview" = "v%@ · 合成预览";

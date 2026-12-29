@@ -1481,6 +1481,8 @@
 "extensionDetail.versionHistory" = "Version History";
 "extensionDetail.triggers" = "Triggers";
 "extensionDetail.refineWithBot" = "Refine with Bot";
+"extensionDetail.revokePermissionHelp" = "Click to revoke this granted permission (requires confirmation)";
+"extensionDetail.confirmRevoke" = "Confirm Revoke";
 "componentPreview.sampleDateChecked" = "12/09 – 12/15 · 4 items checked";
 "componentPreview.aiIterate" = "Iterate with AI";
 "componentPreview.versionSyntheticPreview" = "v%@ · Synthetic Preview";

@@ -8,10 +8,13 @@ struct ForgeExtensionDetailSheet: View {
   let loading: Bool
   let onAskBot: () -> Void
   let onPreview: (() -> Void)?
-  let onRevokeCapability: (String) -> Void
-  var onRollback: ((Int) async -> Void)? = nil
+  let onRevokeCapability: (String) async -> String?
+  var onRollback: ((Int) async -> String?)? = nil
 
   @State private var rollingBack = false
+  @State private var confirmingRevokeCap: String?
+  @State private var revokingCap: String?
+  @State private var actionError: String?
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
 
@@ -26,10 +29,24 @@ struct ForgeExtensionDetailSheet: View {
     return current > 1 ? [current, current - 1] : [current]
   }
 
+  static func formatUpdatedAt(_ raw: String, fallback: String? = nil) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return fallback ?? L10n.t("extensionDetail.lastUpdated") }
+    let isoWithFraction = ISO8601DateFormatter()
+    isoWithFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let isoPlain = ISO8601DateFormatter()
+    isoPlain.formatOptions = [.withInternetDateTime]
+    if let date = isoWithFraction.date(from: trimmed) ?? isoPlain.date(from: trimmed) {
+      let formatter = DateFormatter()
+      formatter.dateFormat = "yyyy-MM-dd HH:mm"
+      formatter.timeZone = .current
+      return formatter.string(from: date)
+    }
+    return trimmed.replacingOccurrences(of: "T", with: " ").prefix(16).description
+  }
+
   private var formattedUpdatedAt: String {
-    let raw = entry.updatedAt.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !raw.isEmpty else { return L10n.t("extensionDetail.lastUpdated") }
-    return raw.replacingOccurrences(of: "T", with: " ").prefix(16).description
+    Self.formatUpdatedAt(entry.updatedAt)
   }
 
   var body: some View {
@@ -54,6 +71,28 @@ struct ForgeExtensionDetailSheet: View {
         .font(.system(size: 11, design: .monospaced))
         .foregroundStyle(theme.ink.tertiary.color)
         .textSelection(.enabled)
+
+      if let actionError, !actionError.isEmpty {
+        HStack(spacing: 6) {
+          ForgeIcon(.alertTriangle, size: 11.5)
+            .foregroundStyle(theme.semantic.decision.color)
+          Text(actionError)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.semantic.decision.color)
+            .textSelection(.enabled)
+          Spacer(minLength: 4)
+          Button(L10n.t("botComposerRouting.close")) {
+            self.actionError = nil
+          }
+          .buttonStyle(.forgeGhost)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+          theme.semantic.decision.color.opacity(0.08),
+          in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+        )
+      }
 
       Text(descriptionText)
         .font(.system(size: 12.5))
@@ -81,13 +120,47 @@ struct ForgeExtensionDetailSheet: View {
             .foregroundStyle(theme.ink.tertiary.color)
           ForgeFlowLayout(alignment: .leading, spacing: 6) {
             ForEach(caps, id: \.self) { cap in
-              Button {
-                onRevokeCapability(cap)
-              } label: {
-                ForgeMetaBadge(text: "\(cap) ×", tone: .caution)
+              if confirmingRevokeCap == cap {
+                HStack(spacing: 4) {
+                  Button(L10n.t("extensionDetail.confirmRevoke")) {
+                    revokingCap = cap
+                    actionError = nil
+                    Task {
+                      let error = await onRevokeCapability(cap)
+                      revokingCap = nil
+                      confirmingRevokeCap = nil
+                      if let error, !error.isEmpty {
+                        actionError = error
+                      }
+                    }
+                  }
+                  .buttonStyle(.forgeDestructive)
+                  .disabled(loading || revokingCap != nil)
+                  Button(L10n.t("browser.tab.cancel")) {
+                    confirmingRevokeCap = nil
+                  }
+                  .buttonStyle(.forgeGhost)
+                  .disabled(revokingCap != nil)
+                }
+              } else {
+                Button {
+                  actionError = nil
+                  confirmingRevokeCap = cap
+                } label: {
+                  HStack(spacing: 4) {
+                    Text(cap)
+                    ForgeIcon(.x, size: 9)
+                  }
+                  .font(.system(size: 10.5, weight: .medium))
+                  .foregroundStyle(theme.semantic.decision.color)
+                  .padding(.horizontal, 7)
+                  .padding(.vertical, 3)
+                  .background(theme.semantic.decision.color.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("extensionDetail.revokePermissionHelp"))
+                .disabled(loading || revokingCap != nil)
               }
-              .buttonStyle(.forgeGhost)
-              .disabled(loading)
             }
           }
         }
@@ -160,14 +233,19 @@ struct ForgeExtensionDetailSheet: View {
               if isPrevious, let onRollback {
                 Button(rollingBack ? L10n.t("extensionDetail.rollingBack") : L10n.t("extensionDetail.rollbackToVersion")) {
                   rollingBack = true
+                  actionError = nil
                   Task {
-                    await onRollback(ver)
+                    let error = await onRollback(ver)
                     rollingBack = false
-                    dismiss()
+                    if let error, !error.isEmpty {
+                      actionError = error
+                    } else {
+                      dismiss()
+                    }
                   }
                 }
                 .buttonStyle(.forgeGhost)
-                .disabled(loading || rollingBack)
+                .disabled(loading || rollingBack || revokingCap != nil)
               }
             }
             .padding(.bottom, isLast ? 0 : 10)

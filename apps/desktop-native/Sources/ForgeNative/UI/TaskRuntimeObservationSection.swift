@@ -121,7 +121,7 @@ struct TaskRuntimeObservationSection: View {
               .font(.system(size: 10.5, design: .monospaced))
               .foregroundStyle(theme.ink.tertiary.color)
           } else if let observationError {
-            Text(L10n.t("task.runtime.unconfirmedStatusFormat", "\(ForgeBridgeErrorLocalizer.presentableNotice(observationError).message)"))
+            Text(L10n.t("task.runtime.unconfirmedStatusFormat", observationError))
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.secondary.color)
           } else {
