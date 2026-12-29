@@ -560,4 +560,73 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     expect(decision?.prompt).not.toContain('未覆盖旅程走查');
     expect(decision?.prompt).toContain('严禁扩项或启动新需求挖掘');
   });
+
+  it('enforces generic polish-only and autonomous verification guardrails during harden and beta_hardening stages', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_polish_generic';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'harden',
+      defaultBotId: 'product-builder',
+      discoveryBacklogCap: 6,
+    });
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-POLISH-IMPL-1',
+        repoId,
+        title: 'Fix chart clipping and overlap',
+        outcomeStatement: 'Existing screen rendering defect',
+        state: 'planned',
+        priority: 'high',
+        origin: 'user',
+        triageStage: 'ready',
+      },
+    );
+
+    const implDecision = resolveNextBotLaneDispatch(home, repoId, 'GenericApp', { hostPressure: { heavyLocalBusy: false, writePressureHigh: false } });
+    expect(implDecision?.lane).toBe('implement');
+    expect(implDecision?.prompt).toContain('只优化现有功能与修复阻塞');
+    expect(implDecision?.prompt).toContain('严禁扩项或自动提交商店审核');
+    expect(implDecision?.prompt).toContain('勿要求用户逐项手检');
+
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-POLISH-USER-INBOX-1',
+        repoId,
+        title: 'User polish feedback',
+        outcomeStatement: 'Inbox item during hardening',
+        state: 'planned',
+        priority: 'high',
+        origin: 'user',
+        triageStage: 'inbox',
+      },
+    );
+    const triageDecision = resolveNextBotLaneDispatch(home, repoId, 'GenericApp', { hostPressure: { heavyLocalBusy: false, writePressureHigh: false } });
+    expect(triageDecision?.lane).toBe('triage');
+    expect(triageDecision?.prompt).toContain('当前版本全貌');
+    expect(triageDecision?.prompt).not.toContain('1.0 全貌');
+    expect(triageDecision?.prompt).toContain('大型新功能延后至下一版');
+  });
+
+  it('constrains discover lane to existing-feature defect audits in beta_hardening when pipeline is empty', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_beta_hardening_empty';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'beta_hardening',
+      defaultBotId: 'product-builder',
+      discoveryBacklogCap: 6,
+    });
+
+    const decision = resolveNextBotLaneDispatch(home, repoId, 'GenericBetaApp', { hostPressure: { heavyLocalBusy: false, writePressureHigh: false } });
+    expect(decision?.lane).toBe('discover');
+    expect(decision?.prompt).toContain('仅审计现有功能');
+    expect(decision?.prompt).toContain('严禁提出大型新功能');
+  });
 });

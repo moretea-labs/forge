@@ -210,6 +210,11 @@ function buildLanePrompt(input: {
   const peerNote =
     peerAccountCount > 0 ? `并发分工：另有${peerAccountCount}个账号在其他轨道推进，专注本轨道勿冲突。` : '';
 
+  const isPolishOnlyStage =
+    stage === 'harden' ||
+    stage === 'beta_hardening' ||
+    stage === 'release_converge' ||
+    stage === 'maintenance';
   let body = '';
   if (candidate.lane === 'release') {
     const streak = funnel.releaseCleanAuditStreak ?? 0;
@@ -220,12 +225,18 @@ function buildLanePrompt(input: {
       body = `发版挖 Bug 收敛模式（第 ${streak + 1}/${target} 轮，当前连续无阻塞 ${streak}/${target}）：严禁新功能扩展与大重构，仅基于现有功能深挖真实 Bug（P0/P1 就地修复并验证记 releaseAuditVerdict="bug_fixed" 归零重计；无缺陷或仅轻微问题记 "clean" / "trivial_only"），连续 ${target} 轮达标后再打包发布。`;
     }
   } else if (candidate.lane === 'triage') {
-    body = `${peerNote}全程只读全局治理（inbox=${funnel.inboxCount}，用户需求=${funnel.userInboxCount}，ready=${funnel.readyCount}）：通盘审视 1.0 全貌与现有需求，优先处理用户新需求，把关联线索聚类合并成完整产品切片、淘汰碎微修、补齐验收标准与依赖后晋升 triageStage=ready。`;
+    const scopeRule = isPolishOnlyStage
+      ? '当前处于收口/打磨阶段，仅将现有功能优化、缺陷修复与体验打磨切片晋升 ready，大型新功能延后至下一版；'
+      : '把关联线索聚类合并成完整产品切片、淘汰碎微修、补齐验收标准与依赖后晋升 triageStage=ready；';
+    body = `${peerNote}全程只读全局治理（inbox=${funnel.inboxCount}，用户需求=${funnel.userInboxCount}，ready=${funnel.readyCount}）：通盘审视当前版本全貌与现有需求，优先处理用户新需求，${scopeRule}`;
   } else if (candidate.lane === 'discover') {
     const journeyHint = candidate.journeyTag
       ? `本轮强制覆盖未充分审计旅程「${candidate.journeyTag}」`
       : '围绕核心端到端用户旅程做关联簇挖掘';
-    body = `${peerNote}全程只读全局需求挖掘（AI未消化=${funnel.botDiscoveryOpenCount}/${funnel.discoveryBacklogCap}）：${journeyHint}，从用户旅程/竞品心智/信息架构一次挖透上下游关联缺口，带 journeyTag 登记到 inbox 等全局治理；严禁挑局部单文件微修或补日志凑数，checkpoint 时记录 auditedJourney。`;
+    const discoveryScope = isPolishOnlyStage
+      ? '当前处于打磨期，仅审计现有功能的视觉溢出、排版冲突、计算错误、多模式边界与交互摩擦，严禁提出大型新功能；'
+      : '从用户旅程/竞品心智/信息架构一次挖透上下游关联缺口，';
+    body = `${peerNote}全程只读全局需求挖掘（AI未消化=${funnel.botDiscoveryOpenCount}/${funnel.discoveryBacklogCap}）：${journeyHint}，${discoveryScope}带 journeyTag 登记到 inbox 等全局治理；严禁挑局部单文件微修或补日志凑数，checkpoint 时记录 auditedJourney。`;
   } else if (candidate.lane === 'verify') {
     body = `${peerNote}独立视角验收（待验=${funnel.awaitingVerificationCount}）：对已交付切片按验收标准做端到端/UI/真实流程批量验收；全部通过则关单(verificationState=verified)，发现真缺陷记为 acceptance_blocker 高优回流，严禁扩项。`;
   } else if (candidate.lane === 'backfill') {
@@ -235,7 +246,10 @@ function buildLanePrompt(input: {
       : `${peerNote}当前本机重构建/写轨受限(${hostPressure.reason || 'blocked'})，自动切入零构建只读补位：先做 inbox 全局治理、未覆盖旅程走查或阻塞根因分析并沉淀结构化发现，避免空转。`;
   } else {
     const stageTag = stage ? `[${stage}]` : '';
-    body = `${peerNote}${stageTag}仅消费 ready 池与阻塞缺陷(ready=${funnel.readyCount},active=${funnel.activeCount})：整块交付用户可见闭环，同类根因一次全仓打包修完，严禁 10~30 行微切片；跑过快检后合入 main，需独立验收集齐证据设 verificationPending=true 或完成关单。`;
+    const polishRule = isPolishOnlyStage
+      ? '当前处于打磨/发版前冻结期：只优化现有功能与修复阻塞，严禁扩项或自动提交商店审核；自行通过模拟器截图/单测/构建完成验证后及时提交，勿要求用户逐项手检。'
+      : '整块交付用户可见闭环，同类根因一次全仓打包修完，严禁 10~30 行微切片；跑过快检后合入 main，需独立验收集齐证据设 verificationPending=true 或完成关单。';
+    body = `${peerNote}${stageTag}仅消费 ready 池与阻塞缺陷(ready=${funnel.readyCount},active=${funnel.activeCount})：${polishRule}`;
   }
 
   const footer =
@@ -515,16 +529,19 @@ export function resolveNextBotLaneDispatch(
       activeWritableReqs.length === 0 &&
       inboxReqs.length === 0 &&
       awaitingVerificationReqs.length === 0;
+    const isHardeningStage = stageView?.stage === 'harden' || stageView?.stage === 'beta_hardening';
     const score =
       stageView?.stage === 'discovery'
         ? 90
         : emptyPipeline
           ? 91
-          : peerLanes.has('implement')
-            ? 82
-            : readyReqs.length <= 2
-              ? 78
-              : 68;
+          : isHardeningStage
+            ? 60
+            : peerLanes.has('implement')
+              ? 82
+              : readyReqs.length <= 2
+                ? 78
+                : 68;
     candidates.push({
       lane: 'discover',
       resourceProfile: 'zero_build_readonly',
