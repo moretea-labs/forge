@@ -304,7 +304,7 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
       encoding: .utf8
     )
     XCTAssertFalse(spotlight.contains("$composerState.text"))
-    XCTAssertTrue(spotlight.contains("spotlightDraft"))
+    XCTAssertTrue(spotlight.contains("draftsByBotId"))
 
     let bridgeTransport = try String(
       contentsOf: forgeNativeRoot.appendingPathComponent("ForgeBridgeTransport.swift"),

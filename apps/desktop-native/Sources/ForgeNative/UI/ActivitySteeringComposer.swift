@@ -15,15 +15,24 @@ struct ActivitySteeringComposer: View {
   let runId: String
   let onSend: (String, String) async throws -> BotSteeringNote
   let onLoad: ((String) async -> [BotSteeringNote])?
+  var onLoadThrowing: ((String) async throws -> [BotSteeringNote])? = nil
 
   @State private var draft = ""
   @State private var isSending = false
+  @State private var isLoading = false
+  @State private var refreshToken = 0
+  @State private var showAllNotes = false
   @State private var notes: [BotSteeringNote] = []
   @State private var errorText: String? = nil
   @Environment(\.forgeTheme) private var theme
 
   private var canSend: Bool {
     !isSending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  private var visibleNotes: [BotSteeringNote] {
+    let ordered = Array(notes.reversed())
+    return showAllNotes ? ordered : Array(ordered.prefix(3))
   }
 
   var body: some View {
@@ -49,7 +58,7 @@ struct ActivitySteeringComposer: View {
               ProgressView()
                 .controlSize(.mini)
             } else {
-              ForgeIcon(systemName: "paperplane", size: 11)
+              ForgeIcon(.arrowUp, size: 11)
             }
           }
           .frame(width: 22, height: 22)
@@ -59,6 +68,28 @@ struct ActivitySteeringComposer: View {
         .buttonStyle(.plain)
         .disabled(!canSend)
         .help(L10n.t("activityCorner.steer.sendHint"))
+
+        if onLoadThrowing != nil || onLoad != nil {
+          Button {
+            refreshToken &+= 1
+          } label: {
+            Group {
+              if isLoading {
+                ProgressView()
+                  .controlSize(.mini)
+              } else {
+                ForgeIcon(.rotateCw, size: 10.5)
+              }
+            }
+            .frame(width: 20, height: 22)
+            .foregroundStyle(theme.ink.tertiary.color)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(isLoading)
+          .help(L10n.t("activityCorner.steer.refreshHint"))
+          .accessibilityLabel(L10n.t("activityCorner.steer.refreshHint"))
+        }
       }
       .padding(.horizontal, 8)
       .padding(.vertical, 4)
@@ -73,7 +104,7 @@ struct ActivitySteeringComposer: View {
 
       if let errorText {
         HStack(spacing: 5) {
-          ForgeIcon(systemName: "exclamationmark.triangle", size: 10)
+          ForgeIcon(.alertTriangle, size: 10)
             .foregroundStyle(theme.semantic.decision.color)
           Text(errorText)
             .font(.system(size: 10.5))
@@ -83,7 +114,7 @@ struct ActivitySteeringComposer: View {
           Button {
             self.errorText = nil
           } label: {
-            ForgeIcon(systemName: "xmark", size: 9)
+            ForgeIcon(.x, size: 9)
               .foregroundStyle(theme.ink.tertiary.color)
           }
           .buttonStyle(.plain)
@@ -92,7 +123,7 @@ struct ActivitySteeringComposer: View {
 
       if !notes.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
-          ForEach(Array(notes.suffix(3).reversed()), id: \.noteId) { (note: BotSteeringNote) in
+          ForEach(visibleNotes, id: \.noteId) { (note: BotSteeringNote) in
             HStack(alignment: .top, spacing: 6) {
               Circle()
                 .fill(
@@ -123,13 +154,49 @@ struct ActivitySteeringComposer: View {
               }
             }
           }
+          if notes.count > 3 {
+            Button {
+              showAllNotes.toggle()
+            } label: {
+              HStack(spacing: 4) {
+                Text(
+                  showAllNotes
+                    ? L10n.t("activityCorner.steer.showLess")
+                    : L10n.t("activityCorner.steer.showAll", "\(notes.count)")
+                )
+                .font(.system(size: 10, weight: .medium))
+                ForgeIcon(showAllNotes ? .chevronUp : .chevronDown, size: 9)
+              }
+              .foregroundStyle(theme.semantic.accent.color)
+              .padding(.top, 2)
+            }
+            .buttonStyle(.plain)
+          }
         }
         .padding(.top, 2)
       }
     }
     .padding(.top, 4)
-    .task(id: runId) {
-      guard let onLoad else { return }
+    .task(id: "\(runId)-\(refreshToken)") {
+      await loadNotes()
+    }
+  }
+
+  private func loadNotes() async {
+    guard onLoadThrowing != nil || onLoad != nil else { return }
+    isLoading = true
+    defer { isLoading = false }
+    if let onLoadThrowing {
+      do {
+        let loaded = try await onLoadThrowing(runId)
+        guard !Task.isCancelled else { return }
+        notes = loaded
+        errorText = nil
+      } catch {
+        guard !Task.isCancelled else { return }
+        errorText = error.localizedDescription
+      }
+    } else if let onLoad {
       let loaded = await onLoad(runId)
       guard !Task.isCancelled else { return }
       notes = loaded

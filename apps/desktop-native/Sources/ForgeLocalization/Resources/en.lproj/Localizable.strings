@@ -932,6 +932,12 @@
 "activityCorner.listSeparator" = ", ";
 "activityCorner.jumpTargetNotFound" = "Could not find activity record \"%@\" in the current list. It may be archived or not yet synced.";
 "activityCorner.dismissJumpNotice" = "Dismiss notice";
+"activityCorner.showAll" = "Show all (%@)";
+"activityCorner.showLess" = "Show less";
+"activityCorner.filterArtifactsPlaceholder" = "Filter artifacts by title or type…";
+"activityCorner.steer.refreshHint" = "Refresh steering note status";
+"activityCorner.steer.showAll" = "Show all (%@)";
+"activityCorner.steer.showLess" = "Show fewer";
 "activityTopology.completedCount" = "%@ Completed";
 "activityTopology.parallelCount" = "%@ Parallel";
 "activityTopology.inProgressCount" = "%@ In Progress";

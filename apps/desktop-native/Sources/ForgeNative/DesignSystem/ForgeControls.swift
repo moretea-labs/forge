@@ -245,7 +245,8 @@ struct ForgeInlineTabBar<Option: Hashable>: View {
 
 /// Flat 28x28 icon button with quiet hover fill and zero bezel.
 struct ForgeFlatIconButton: View {
-  let systemName: String
+  private let systemName: String?
+  private let lucideIcon: ForgeLucideIcon?
   let helpText: String
   var isLoading: Bool = false
   var disabled: Bool = false
@@ -253,13 +254,46 @@ struct ForgeFlatIconButton: View {
   @Environment(\.forgeTheme) private var theme
   @State private var hovering = false
 
+  init(
+    systemName: String,
+    helpText: String,
+    isLoading: Bool = false,
+    disabled: Bool = false,
+    action: @escaping () -> Void
+  ) {
+    self.systemName = systemName
+    self.lucideIcon = nil
+    self.helpText = helpText
+    self.isLoading = isLoading
+    self.disabled = disabled
+    self.action = action
+  }
+
+  init(
+    icon: ForgeLucideIcon,
+    helpText: String,
+    isLoading: Bool = false,
+    disabled: Bool = false,
+    action: @escaping () -> Void
+  ) {
+    self.systemName = nil
+    self.lucideIcon = icon
+    self.helpText = helpText
+    self.isLoading = isLoading
+    self.disabled = disabled
+    self.action = action
+  }
+
   var body: some View {
     Button(action: action) {
       Group {
         if isLoading {
           ProgressView().controlSize(.small)
+        } else if let lucideIcon {
+          ForgeIcon(lucideIcon, size: ForgeRhythm.toolbarIconSize)
+            .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
         } else {
-          ForgeIcon(systemName: systemName, size: ForgeRhythm.toolbarIconSize)
+          ForgeIcon(systemName: systemName ?? "circle", size: ForgeRhythm.toolbarIconSize)
             .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
         }
       }

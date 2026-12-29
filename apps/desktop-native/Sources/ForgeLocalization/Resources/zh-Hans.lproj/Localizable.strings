@@ -932,6 +932,12 @@
 "activityCorner.listSeparator" = "、";
 "activityCorner.jumpTargetNotFound" = "未在当前活动列表中找到「%@」，可能已归档或尚未同步。";
 "activityCorner.dismissJumpNotice" = "关闭提示";
+"activityCorner.showAll" = "显示全部 (%@)";
+"activityCorner.showLess" = "收起";
+"activityCorner.filterArtifactsPlaceholder" = "筛选产物标题或类型…";
+"activityCorner.steer.refreshHint" = "刷新引导备注状态";
+"activityCorner.steer.showAll" = "显示全部 (%@)";
+"activityCorner.steer.showLess" = "收起更早备注";
 "activityTopology.completedCount" = "%@ 项完成";
 "activityTopology.parallelCount" = "%@ 项并行";
 "activityTopology.inProgressCount" = "%@ 项推进中";

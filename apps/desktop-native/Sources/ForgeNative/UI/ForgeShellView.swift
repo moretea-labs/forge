@@ -255,6 +255,9 @@ struct ForgeShellView: View {
             onLoadSteeringNotes: { runId in
               await model.runtimeBotControlStore.fetchSteeringNotes(runId: runId)
             },
+            onLoadSteeringNotesThrowing: { runId in
+              try await model.runtimeBotControlStore.fetchSteeringNotesThrowing(runId: runId)
+            },
             onContinueInBot: { itemId in
               rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
               summonBotRequest = ForgeBotSummonRequest(

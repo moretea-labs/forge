@@ -59,156 +59,6 @@ enum ActivityPanelJumpResolver {
   }
 }
 
-/// Compact floating task list shown on hovering the global top-right Activity icon.
-struct ActivityHoverTaskPopover: View {
-  let items: [DetaillessActivityItem]
-  var isBusy: Bool = false
-  var liveActivityTitle: String? = nil
-  let onSelectItem: (DetaillessActivityItem) -> Void
-  let onOpenPanel: () -> Void
-  @State private var showAllItems = false
-  @Environment(\.forgeTheme) private var theme
-
-  private var activeCount: Int {
-    items.count + (isBusy ? 1 : 0)
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 6) {
-        Text(L10n.t("activity.executingTitle"))
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-        if activeCount > 0 {
-          Text("\(activeCount)")
-            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-        Spacer()
-        Button(L10n.t("activityCorner.allPanels")) {
-          onOpenPanel()
-        }
-        .buttonStyle(.forgeGhost)
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 9)
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-
-      if !isBusy && items.isEmpty {
-        ForgeCard(style: .inset, horizontalPadding: 10, verticalPadding: 9) {
-          HStack(spacing: 7) {
-            ForgeIcon(systemName: "checkmark.circle", size: 11.5)
-              .foregroundStyle(theme.ink.tertiary.color)
-            Text(L10n.t("activity.emptyRunning"))
-              .font(.system(size: 11.5))
-              .foregroundStyle(theme.ink.secondary.color)
-          }
-        }
-        .padding(10)
-      } else {
-        ForgeScrollView {
-          LazyVStack(alignment: .leading, spacing: 2) {
-            if isBusy {
-              Button {
-                onOpenPanel()
-              } label: {
-                HStack(alignment: .center, spacing: 8) {
-                  ProgressView().controlSize(.mini)
-                  Text(liveActivityTitle ?? L10n.t("activity.currentChatRunning"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.ink.primary.color)
-                    .lineLimit(1)
-                  Spacer(minLength: 4)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .forgeHoverFill(cornerRadius: 7)
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-            }
-            let visibleItems = showAllItems ? items : Array(items.prefix(12))
-            ForEach(visibleItems) { item in
-              Button {
-                onSelectItem(item)
-              } label: {
-                HStack(alignment: .top, spacing: 8) {
-                  ForgeStatusDot(status: item.status, size: 6)
-                    .padding(.top, 5)
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                      .font(.system(size: 12, weight: .medium))
-                      .foregroundStyle(theme.ink.primary.color)
-                      .lineLimit(1)
-                    Text(item.blocker ?? item.stageSummary)
-                      .font(.system(size: 11))
-                      .foregroundStyle(
-                        item.blocker != nil
-                          ? theme.semantic.decision.color : theme.ink.secondary.color
-                      )
-                      .lineLimit(1)
-                  }
-                  Spacer(minLength: 4)
-                  Text(item.dimensions.primaryStatusLabel)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(theme.ink.tertiary.color)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .forgeHoverFill(cornerRadius: 7)
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-            }
-            if items.count > 12 {
-              Button {
-                showAllItems.toggle()
-              } label: {
-                HStack(spacing: 4) {
-                  Text(
-                    showAllItems
-                      ? L10n.t("botInspectorCapabilities.showLess")
-                      : L10n.t("botInspectorCapabilities.showAll", "\(items.count)")
-                  )
-                  .font(.system(size: 11, weight: .medium))
-                  ForgeIcon(systemName: showAllItems ? "chevron.up" : "chevron.down", size: 9.5)
-                  Spacer(minLength: 4)
-                }
-                .foregroundStyle(theme.semantic.accent.color)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .forgeHoverFill(cornerRadius: 7)
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-            }
-          }
-          .padding(6)
-        }
-        .frame(maxHeight: 300)
-      }
-    }
-    .frame(width: 292)
-    .background(
-      theme.surfaces.card.color,
-      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-    )
-    .shadow(
-      color: Color.black.opacity(theme.isDark ? 0.28 : 0.08),
-      radius: 16,
-      x: 0,
-      y: 6
-    )
-  }
-}
-
 /// Global slide-over Activity panel opened by clicking the top-right Activity icon,
 /// clicking a task in the hover list, or clicking activity inside a Bot message.
 struct ActivityCornerPanelView: View {
@@ -229,6 +79,7 @@ struct ActivityCornerPanelView: View {
   var onFollowUpActivity: ((String) -> Void)? = nil
   var onSendSteeringNote: ((String, String) async throws -> BotSteeringNote)? = nil
   var onLoadSteeringNotes: ((String) async -> [BotSteeringNote])? = nil
+  var onLoadSteeringNotesThrowing: ((String) async throws -> [BotSteeringNote])? = nil
   let onContinueInBot: (String) -> Void
 
   init(
@@ -249,6 +100,7 @@ struct ActivityCornerPanelView: View {
     onFollowUpActivity: ((String) -> Void)? = nil,
     onSendSteeringNote: ((String, String) async throws -> BotSteeringNote)? = nil,
     onLoadSteeringNotes: ((String) async -> [BotSteeringNote])? = nil,
+    onLoadSteeringNotesThrowing: ((String) async throws -> [BotSteeringNote])? = nil,
     onContinueInBot: @escaping (String) -> Void
   ) {
     self._globalActivityStore = ObservedObject(wrappedValue: globalActivityStore)
@@ -268,6 +120,7 @@ struct ActivityCornerPanelView: View {
     self.onFollowUpActivity = onFollowUpActivity
     self.onSendSteeringNote = onSendSteeringNote
     self.onLoadSteeringNotes = onLoadSteeringNotes
+    self.onLoadSteeringNotesThrowing = onLoadSteeringNotesThrowing
     self.onContinueInBot = onContinueInBot
   }
 
@@ -275,6 +128,7 @@ struct ActivityCornerPanelView: View {
   @State private var filter: ActivityFilterTab = .all
   @State private var searchQuery = ""
   @State private var debouncedSearchQuery = ""
+  @State private var artifactsSearchQuery = ""
   @State private var missingJumpTargetId: String? = nil
   @Environment(\.forgeTheme) private var theme
 
@@ -404,13 +258,13 @@ struct ActivityCornerPanelView: View {
           .buttonStyle(.forgeGhost)
           .fixedSize(horizontal: true, vertical: false)
         }
-        ForgeFlatIconButton(systemName: "sidebar.right", helpText: L10n.t("activityCorner.switchToInspector")) {
+        ForgeFlatIconButton(icon: .panelRight, helpText: L10n.t("activityCorner.switchToInspector")) {
           ForgeWindowRouter.shared.send(.toggleInspector)
         }
-        ForgeFlatIconButton(systemName: "globe", helpText: L10n.t("activityCorner.switchToBrowser")) {
+        ForgeFlatIconButton(icon: .globe, helpText: L10n.t("activityCorner.switchToBrowser")) {
           ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }
-        ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("activityCorner.closePanel")) { onClose() }
+        ForgeFlatIconButton(icon: .x, helpText: L10n.t("activityCorner.closePanel")) { onClose() }
       }
       .padding(.horizontal, 14)
       .frame(height: 44)
@@ -418,16 +272,25 @@ struct ActivityCornerPanelView: View {
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
       if panelTab == .artifacts {
-        BotArtifactsPanelContent(
-          artifacts: artifacts,
-          searchQuery: debouncedSearchQuery,
-          onOpenWorkspace: { ForgeWindowRouter.shared.send(.openDocumentWorkspace($0)) },
-          onOpenBrowserURL: { ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open, url: $0)) },
-          onLocateMessage: { onLocateMessage?($0) },
-          onFollowUpPrompt: { prompt in
-            if let onFollowUpActivity { onFollowUpActivity(prompt) } else { onContinueInBot(prompt) }
-          }
-        )
+        VStack(alignment: .leading, spacing: 0) {
+          ForgeSearchField(
+            placeholder: L10n.t("activityCorner.filterArtifactsPlaceholder"),
+            text: $artifactsSearchQuery
+          )
+          .padding(.horizontal, 14)
+          .padding(.vertical, 10)
+          Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
+          BotArtifactsPanelContent(
+            artifacts: artifacts,
+            searchQuery: artifactsSearchQuery,
+            onOpenWorkspace: { ForgeWindowRouter.shared.send(.openDocumentWorkspace($0)) },
+            onOpenBrowserURL: { ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open, url: $0)) },
+            onLocateMessage: { onLocateMessage?($0) },
+            onFollowUpPrompt: { prompt in
+              if let onFollowUpActivity { onFollowUpActivity(prompt) } else { onContinueInBot(prompt) }
+            }
+          )
+        }
       } else {
       VStack(alignment: .leading, spacing: 10) {
         ForgeSearchField(placeholder: L10n.t("activityCorner.filterPlaceholder"), text: $searchQuery)
@@ -457,7 +320,7 @@ struct ActivityCornerPanelView: View {
           if let missingId = missingJumpTargetId {
             ForgeCard(style: .inset, horizontalPadding: 10, verticalPadding: 8) {
               HStack(alignment: .top, spacing: 8) {
-                ForgeIcon(systemName: "info.circle", size: 12)
+                ForgeIcon(.info, size: 12)
                   .foregroundStyle(theme.semantic.decision.color)
                   .padding(.top, 1)
                 Text(L10n.t("activityCorner.jumpTargetNotFound", missingId))
@@ -468,7 +331,7 @@ struct ActivityCornerPanelView: View {
                 Button {
                   missingJumpTargetId = nil
                 } label: {
-                  ForgeIcon(systemName: "xmark", size: 10)
+                  ForgeIcon(.x, size: 10)
                     .foregroundStyle(theme.ink.tertiary.color)
                 }
                 .buttonStyle(.plain)
@@ -519,82 +382,85 @@ struct ActivityCornerPanelView: View {
             LazyVStack(alignment: .leading, spacing: 6) {
               ForEach(filtered) { item in
                 let isSelected = resolvedSelectedId == item.id
-                Button {
-                  missingJumpTargetId = nil
-                  selectedItemId = item.id
-                } label: {
-                  VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                      ForgeStatusDot(status: item.status, size: 6)
-                      Text(item.title)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.ink.primary.color)
-                        .lineLimit(1)
-                      Spacer()
-                      Text(item.dimensions.primaryStatusLabel)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(theme.ink.tertiary.color)
-                    }
-                    Text(item.blocker ?? item.stageSummary)
-                      .font(.system(size: 11.5))
-                      .foregroundStyle(
-                        item.blocker != nil
-                          ? theme.semantic.decision.color : theme.ink.secondary.color
-                      )
-                      .lineLimit(isSelected ? 4 : 2)
-                      .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if isSelected {
-                      let metaParts: [String] = [
-                        item.projectName ?? (item.isStandalone ? L10n.t("requirements.action.standaloneTask") : nil),
-                        TaskRelativeTimeFormatter.relativeLabel(for: item.updatedAt),
-                      ].compactMap { $0 }.filter { !$0.isEmpty }
-                      let footerMeta = metaParts.isEmpty
-                        ? item.dimensions.detailSummaryLabel
-                        : metaParts.joined(separator: " · ")
-                      HStack(spacing: 8) {
-                        Text(footerMeta)
+                VStack(alignment: .leading, spacing: 6) {
+                  Button {
+                    missingJumpTargetId = nil
+                    selectedItemId = item.id
+                  } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                      HStack(spacing: 6) {
+                        ForgeStatusDot(status: item.status, size: 6)
+                        Text(item.title)
+                          .font(.system(size: 12.5, weight: .medium))
+                          .foregroundStyle(theme.ink.primary.color)
+                          .lineLimit(1)
+                        Spacer()
+                        Text(item.dimensions.primaryStatusLabel)
                           .font(.system(size: 10.5))
                           .foregroundStyle(theme.ink.tertiary.color)
-                          .lineLimit(1)
-                          .frame(maxWidth: .infinity, alignment: .leading)
-                        Button(L10n.t("activityCorner.viewInTasks")) {
-                          onClose()
-                          ForgeWindowRouter.shared.openTaskItem(item.requirementId)
-                        }
-                        .buttonStyle(.forgeGhost)
-                        .fixedSize(horizontal: true, vertical: false)
-                        Button(L10n.t("activityCorner.continueInChat")) {
-                          onContinueInBot(item.id)
-                        }
-                        .buttonStyle(.forgeGhost)
-                        .fixedSize(horizontal: true, vertical: false)
                       }
-                      .padding(.top, 2)
-                      if let onSendSteeringNote,
-                        ActivitySteeringEligibility.isEligible(item),
-                        let runId = item.runId
-                      {
-                        ActivitySteeringComposer(
-                          runId: runId,
-                          onSend: onSendSteeringNote,
-                          onLoad: onLoadSteeringNotes
+                      Text(item.blocker ?? item.stageSummary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(
+                          item.blocker != nil
+                            ? theme.semantic.decision.color : theme.ink.secondary.color
                         )
+                        .lineLimit(isSelected ? 4 : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
+                  }
+                  .buttonStyle(.plain)
+
+                  if isSelected {
+                    let metaParts: [String] = [
+                      item.projectName ?? (item.isStandalone ? L10n.t("requirements.action.standaloneTask") : nil),
+                      TaskRelativeTimeFormatter.relativeLabel(for: item.updatedAt),
+                    ].compactMap { $0 }.filter { !$0.isEmpty }
+                    let footerMeta = metaParts.isEmpty
+                      ? item.dimensions.detailSummaryLabel
+                      : metaParts.joined(separator: " · ")
+                    HStack(spacing: 8) {
+                      Text(footerMeta)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                      Button(L10n.t("activityCorner.viewInTasks")) {
+                        onClose()
+                        ForgeWindowRouter.shared.openTaskItem(item.requirementId)
                       }
+                      .buttonStyle(.forgeGhost)
+                      .fixedSize(horizontal: true, vertical: false)
+                      Button(L10n.t("activityCorner.continueInChat")) {
+                        onContinueInBot(item.id)
+                      }
+                      .buttonStyle(.forgeGhost)
+                      .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.top, 2)
+                    if let onSendSteeringNote,
+                      ActivitySteeringEligibility.isEligible(item),
+                      let runId = item.runId
+                    {
+                      ActivitySteeringComposer(
+                        runId: runId,
+                        onSend: onSendSteeringNote,
+                        onLoad: onLoadSteeringNotes,
+                        onLoadThrowing: onLoadSteeringNotesThrowing
+                      )
                     }
                   }
-                  .padding(11)
-                  .background(
-                    isSelected ? theme.surfaces.canvasRecessed.color : theme.surfaces.card.color,
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                  )
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                      .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-                  )
-                  .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .padding(11)
+                .background(
+                  isSelected ? theme.surfaces.canvasRecessed.color : theme.surfaces.card.color,
+                  in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+                )
               }
             }
           }

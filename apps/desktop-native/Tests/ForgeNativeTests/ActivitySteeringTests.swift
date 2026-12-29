@@ -139,4 +139,26 @@ final class ActivitySteeringTests: XCTestCase {
     XCTAssertEqual(fetched.count, 1)
     XCTAssertTrue(fetched[0].isAcknowledged)
   }
+
+  @MainActor
+  func testFetchSteeringNotesThrowingPropagatesTransportError() async {
+    struct StubError: LocalizedError {
+      var errorDescription: String? { "stub_fetch_failed" }
+    }
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let store = RuntimeBotControlStore(
+      profilesURL: tempDir.appendingPathComponent("profiles.json"),
+      workflowMemoriesURL: tempDir.appendingPathComponent("memories.json")
+    ) { action, _ in
+      if action == "get_run" { throw StubError() }
+      return [:]
+    }
+
+    do {
+      _ = try await store.fetchSteeringNotesThrowing(runId: "botrun-active-1")
+      XCTFail("Expected fetchSteeringNotesThrowing to throw")
+    } catch {
+      XCTAssertEqual(error.localizedDescription, "stub_fetch_failed")
+    }
+  }
 }

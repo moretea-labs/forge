@@ -172,6 +172,7 @@ struct ActivityExecutionTopologyView: View {
   let onSelectBranch: (String) -> Void
 
   @State private var expandedBranchIds: Set<String> = []
+  @State private var collapsedBranchIds: Set<String> = []
   @Environment(\.forgeTheme) private var theme
 
   private var useHorizontalLanes: Bool {
@@ -184,7 +185,6 @@ struct ActivityExecutionTopologyView: View {
 
       if snapshot.isParallel {
         if useHorizontalLanes {
-          horizontalForkConnector
           horizontalSwimlanes
         } else {
           narrowStackedForkLanes
@@ -232,31 +232,56 @@ struct ActivityExecutionTopologyView: View {
     )
   }
 
-  private var horizontalForkConnector: some View {
-    VStack(spacing: 0) {
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(width: 1, height: 12)
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 1)
-        .padding(.horizontal, 48)
+  private func horizontalForkConnector(columnCount: Int) -> some View {
+    let safeColumns = max(columnCount, 1)
+    return GeometryReader { proxy in
+      let totalWidth = max(proxy.size.width, 0)
+      let spacing: CGFloat = 10
+      let colWidth = max((totalWidth - spacing * CGFloat(safeColumns - 1)) / CGFloat(safeColumns), 0)
+      let edgeInset = safeColumns > 1 ? colWidth / 2 : 0
+      VStack(spacing: 0) {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(width: 1, height: 12)
+        if safeColumns > 1 {
+          Rectangle()
+            .fill(theme.strokes.hairline.color)
+            .frame(height: 1)
+            .padding(.horizontal, edgeInset)
+        }
+      }
+      .frame(width: totalWidth, alignment: .center)
     }
+    .frame(height: 13)
     .frame(maxWidth: .infinity)
   }
 
+  private var branchRows: [[ActivityExecutionBranch]] {
+    let maxPerRow = 3
+    return stride(from: 0, to: snapshot.branches.count, by: maxPerRow).map { start in
+      Array(snapshot.branches[start..<min(start + maxPerRow, snapshot.branches.count)])
+    }
+  }
+
   private var horizontalSwimlanes: some View {
-    let columns = Array(
-      repeating: GridItem(.flexible(minimum: 150), spacing: 10, alignment: .top),
-      count: min(snapshot.branches.count, 3)
-    )
-    return LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
-      ForEach(snapshot.branches) { branch in
-        VStack(spacing: 0) {
-          Rectangle()
-            .fill(theme.strokes.hairline.color)
-            .frame(width: 1, height: 10)
-          branchLaneSurface(branch)
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(Array(branchRows.enumerated()), id: \.offset) { rowIndex, row in
+        if rowIndex > 0 {
+          horizontalForkConnector(columnCount: row.count)
+            .padding(.top, 4)
+        } else {
+          horizontalForkConnector(columnCount: row.count)
+        }
+        HStack(alignment: .top, spacing: 10) {
+          ForEach(row) { branch in
+            VStack(spacing: 0) {
+              Rectangle()
+                .fill(theme.strokes.hairline.color)
+                .frame(width: 1, height: 10)
+              branchLaneSurface(branch)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+          }
         }
       }
     }
@@ -287,14 +312,23 @@ struct ActivityExecutionTopologyView: View {
 
   private func branchLaneSurface(_ branch: ActivityExecutionBranch) -> some View {
     let isSelected = branch.id == selectedBranchId
-    let isExpanded = expandedBranchIds.contains(branch.id) || isSelected
+    let isExpanded = isSelected
+      ? !collapsedBranchIds.contains(branch.id)
+      : expandedBranchIds.contains(branch.id)
     let dotColor = statusColor(for: branch)
 
     return Button {
-      onSelectBranch(branch.id)
-      if expandedBranchIds.contains(branch.id) {
-        expandedBranchIds.remove(branch.id)
+      if isSelected {
+        if isExpanded {
+          collapsedBranchIds.insert(branch.id)
+          expandedBranchIds.remove(branch.id)
+        } else {
+          collapsedBranchIds.remove(branch.id)
+          expandedBranchIds.insert(branch.id)
+        }
       } else {
+        onSelectBranch(branch.id)
+        collapsedBranchIds.remove(branch.id)
         expandedBranchIds.insert(branch.id)
       }
     } label: {

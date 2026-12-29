@@ -26,7 +26,7 @@ struct ActivitySchedulesGridView: View {
             ForgeListRow(showDivider: idx < schedules.count - 1, verticalPadding: 11) {
               HStack(alignment: .center, spacing: 12) {
                 ForgeIconBadge(
-                  systemName: "clock",
+                  icon: .clock,
                   tone: item.enabled ? .positive : .neutral,
                   size: 28
                 )
@@ -116,7 +116,7 @@ struct AutomationSchedulesSection: View {
         .padding(.vertical, 8)
       } else if let problem = store.schedulesError {
         HStack(spacing: 10) {
-          ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5)
+          ForgeIcon(.alertTriangle, size: 11.5)
             .foregroundStyle(theme.semantic.decision.color)
           Text(problem)
             .font(.system(size: 12))

@@ -85,15 +85,15 @@ enum RuntimeBotSteeringError: LocalizedError, Equatable {
 }
 
 extension RuntimeBotControlStore {
-  func fetchSteeringNotes(runId: String) async -> [BotSteeringNote] {
+  func fetchSteeringNotesThrowing(runId: String) async throws -> [BotSteeringNote] {
     let cleanRunId = runId.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleanRunId.isEmpty else { return [] }
-    do {
-      let response = try await transport("get_run", ["run_id": cleanRunId])
-      return RuntimeBotSteeringNoteIO.parseNotes(fromRunResponse: response)
-    } catch {
-      return []
-    }
+    let response = try await transport("get_run", ["run_id": cleanRunId])
+    return RuntimeBotSteeringNoteIO.parseNotes(fromRunResponse: response)
+  }
+
+  func fetchSteeringNotes(runId: String) async -> [BotSteeringNote] {
+    (try? await fetchSteeringNotesThrowing(runId: runId)) ?? []
   }
 
   func sendSteeringNote(runId: String, text: String) async throws -> BotSteeringNote {
