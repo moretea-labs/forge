@@ -1003,6 +1003,7 @@
 "botChatEmpty.chipDraftBrief" = "Draft a clear explanation";
 "botChatEmpty.editMessage" = "Edit";
 "botChatHeader.otherBotPendingDecision" = "Another Bot has pending decisions (click to switch)";
+"botChatHeader.otherBotRunning" = "Another Bot is running in the background (click to switch)";
 "botChatHeader.switchBot" = "Switch Bot";
 "botChatHeader.switchOrManageBot" = "Switch or manage Bot instances";
 "botChatHeader.currentBotPendingDecision" = "Current Bot has pending decisions (click to switch or manage Bots)";

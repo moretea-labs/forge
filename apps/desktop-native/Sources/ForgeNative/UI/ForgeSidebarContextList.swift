@@ -174,7 +174,7 @@ struct ForgeSidebarContextList: View {
   private func computePendingDecisionCountByBot() -> [String: Int] {
     var counts: [String: Int] = [:]
     for bot in model.bots {
-      let c = model.cachedPendingDecisionCards(forBot: bot.id).count
+      let c = model.totalPendingDecisionCount(forBot: bot.id)
       if c > 0 { counts[bot.id] = c }
     }
     return counts
@@ -183,10 +183,14 @@ struct ForgeSidebarContextList: View {
   private var botContextHeader: some View {
     let runningBots = model.runningBotIds
     let pendingByBot = computePendingDecisionCountByBot()
-    let otherBotPending = pendingByBot.contains {
-      $0.key != model.selectedBotId && $0.value > 0
-    }
-    let otherBotRunning = runningBots.contains { $0 != model.selectedBotId }
+    let indicator = ForgeBotSwitcherChromeLogic.indicatorState(
+      selectedBotId: model.selectedBotId,
+      currentHasPending: false,
+      runningBotIds: runningBots,
+      pendingDecisionCountByBot: pendingByBot.filter { $0.key != model.selectedBotId }
+    )
+    let otherBotPending = indicator == .otherPending
+    let otherBotRunning = indicator == .otherRunning
     return HStack(spacing: 4) {
       Button {
         botSwitcherPresented.toggle()

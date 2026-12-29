@@ -33,6 +33,7 @@ struct BotSwitcherPopoverView: View {
     let isCurrent: Bool
     let pendingCount: Int
     let threadCount: Int
+    var isRunning: Bool = false
     var id: String { bot.id }
   }
 
@@ -72,8 +73,10 @@ struct BotSwitcherPopoverView: View {
               onSelectBot(row.bot.id)
             } label: {
               HStack(spacing: 8) {
-                ForgeBotMascotView(overrideStyle: row.bot.mascotStyle, scale: 0.21)
-                  .frame(width: 20, height: 20)
+                ForgeBotMascotView(
+                  isTyping: row.isRunning, overrideStyle: row.bot.mascotStyle, scale: 0.21
+                )
+                .frame(width: 20, height: 20)
                 HStack(spacing: 5) {
                   Text(row.bot.name)
                     .font(.system(size: 12.5, weight: row.isCurrent ? .semibold : .regular))
@@ -86,6 +89,8 @@ struct BotSwitcherPopoverView: View {
                 Spacer(minLength: 4)
                 if row.pendingCount > 0 {
                   ForgeMetaBadge(text: "\(row.pendingCount)", tone: .caution)
+                } else if row.isRunning {
+                  ForgeStatusDot(status: .running, size: 6)
                 } else if row.threadCount > 0 {
                   Text("\(row.threadCount)")
                     .font(.system(size: 10.5))

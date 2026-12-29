@@ -501,6 +501,62 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertTrue(shell.contains(#"@SceneStorage("forge.v4.sidebarCollapsed")"#))
   }
 
+  func testBotSwitcherChromeDeduplicationAndUnifiedIndicator() throws {
+    XCTAssertTrue(ForgeBotSwitcherChromeLogic.shouldShowHeaderBotSwitcher(sidebarCollapsed: true))
+    XCTAssertFalse(ForgeBotSwitcherChromeLogic.shouldShowHeaderBotSwitcher(sidebarCollapsed: false))
+
+    XCTAssertEqual(
+      ForgeBotSwitcherChromeLogic.indicatorState(
+        selectedBotId: "a",
+        currentHasPending: true,
+        runningBotIds: ["b"],
+        pendingDecisionCountByBot: ["b": 2]
+      ),
+      .currentPending
+    )
+    XCTAssertEqual(
+      ForgeBotSwitcherChromeLogic.indicatorState(
+        selectedBotId: "a",
+        currentHasPending: false,
+        runningBotIds: ["b"],
+        pendingDecisionCountByBot: ["b": 1]
+      ),
+      .otherPending
+    )
+    XCTAssertEqual(
+      ForgeBotSwitcherChromeLogic.indicatorState(
+        selectedBotId: "a",
+        currentHasPending: false,
+        runningBotIds: ["b"],
+        pendingDecisionCountByBot: [:]
+      ),
+      .otherRunning
+    )
+    XCTAssertEqual(
+      ForgeBotSwitcherChromeLogic.indicatorState(
+        selectedBotId: "a",
+        currentHasPending: false,
+        runningBotIds: ["a"],
+        pendingDecisionCountByBot: [:]
+      ),
+      .none
+    )
+
+    let uiRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+    let botHeader = try String(
+      contentsOf: uiRoot.appendingPathComponent("BotChatView+Header.swift"), encoding: .utf8)
+    let sidebar = try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeSidebarContextList.swift"), encoding: .utf8)
+    XCTAssertTrue(botHeader.contains("shouldShowHeaderBotSwitcher(sidebarCollapsed: sidebarCollapsed)"))
+    XCTAssertTrue(botHeader.contains("isRunning: model.runningBotIds.contains(bot.id)"))
+    XCTAssertTrue(sidebar.contains("totalPendingDecisionCount(forBot: bot.id)"))
+    XCTAssertTrue(sidebar.contains("ForgeBotSwitcherChromeLogic.indicatorState("))
+  }
+
   func testBrowserWorkbenchUnificationAndOverflowMenu() throws {
     let uiRoot = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()

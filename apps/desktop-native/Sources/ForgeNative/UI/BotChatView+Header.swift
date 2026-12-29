@@ -1,5 +1,45 @@
 import SwiftUI
 
+enum ForgeBotSwitcherIndicatorState: Equatable, Sendable {
+  case none
+  case otherRunning
+  case otherPending
+  case currentPending
+}
+
+enum ForgeBotSwitcherChromeLogic {
+  static func shouldShowHeaderBotSwitcher(sidebarCollapsed: Bool) -> Bool {
+    sidebarCollapsed
+  }
+
+  static func indicatorState(
+    selectedBotId: String,
+    currentHasPending: Bool,
+    runningBotIds: Set<String>,
+    pendingDecisionCountByBot: [String: Int]
+  ) -> ForgeBotSwitcherIndicatorState {
+    if currentHasPending || (pendingDecisionCountByBot[selectedBotId] ?? 0) > 0 {
+      return .currentPending
+    }
+    if pendingDecisionCountByBot.contains(where: { $0.key != selectedBotId && $0.value > 0 }) {
+      return .otherPending
+    }
+    if runningBotIds.contains(where: { $0 != selectedBotId }) {
+      return .otherRunning
+    }
+    return .none
+  }
+
+  static func tooltipKey(for state: ForgeBotSwitcherIndicatorState) -> String {
+    switch state {
+    case .currentPending: return "botChatHeader.currentBotPendingDecision"
+    case .otherPending: return "botChatHeader.otherBotPendingDecision"
+    case .otherRunning: return "botChatHeader.otherBotRunning"
+    case .none: return "botChatHeader.switchOrManageBot"
+    }
+  }
+}
+
 extension BotChatView {
   // MARK: - Quiet Header Controls
 
@@ -70,81 +110,91 @@ extension BotChatView {
 
       BrowserPaneHeaderToggleButton()
 
-      Button {
-        showBotSwitcher.wrappedValue.toggle()
-      } label: {
-        ViewThatFits(in: .horizontal) {
-          HStack(alignment: .center, spacing: 6) {
-            ForgeBotMascotView(
-              isTyping: model.runningBotIds.contains(model.selectedBotId),
-              overrideStyle: model.activeBotMascotStyle,
-              scale: 0.21
-            )
-            .frame(width: 20, height: 20)
+      if ForgeBotSwitcherChromeLogic.shouldShowHeaderBotSwitcher(sidebarCollapsed: sidebarCollapsed) {
+        let pendingByBot = Dictionary(
+          model.bots.map { ($0.id, model.totalPendingDecisionCount(forBot: $0.id)) },
+          uniquingKeysWith: { first, _ in first }
+        )
+        let indicator = ForgeBotSwitcherChromeLogic.indicatorState(
+          selectedBotId: model.selectedBotId,
+          currentHasPending: hasPendingDecisionCards,
+          runningBotIds: model.runningBotIds,
+          pendingDecisionCountByBot: pendingByBot
+        )
+        Button {
+          showBotSwitcher.wrappedValue.toggle()
+        } label: {
+          ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 6) {
+              ForgeBotMascotView(
+                isTyping: model.runningBotIds.contains(model.selectedBotId),
+                overrideStyle: model.activeBotMascotStyle,
+                scale: 0.21
+              )
+              .frame(width: 20, height: 20)
 
-            Text(model.activeBot.name)
-              .font(.system(size: 12.5, weight: .medium))
-              .lineLimit(1)
-              .fixedSize(horizontal: true, vertical: false)
+              Text(model.activeBot.name)
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
 
-            let totalPending = model.bots.reduce(0) { $0 + model.totalPendingDecisionCount(forBot: $1.id) }
-            if hasPendingDecisionCards {
-              Circle()
-                .fill(theme.semantic.decision.color)
-                .frame(width: 6, height: 6)
-            } else if totalPending > 0 {
-              Circle()
-                .fill(theme.semantic.decision.color.opacity(0.65))
-                .frame(width: 5.5, height: 5.5)
+              switch indicator {
+              case .currentPending:
+                Circle()
+                  .fill(theme.semantic.decision.color)
+                  .frame(width: 6, height: 6)
+              case .otherPending:
+                Circle()
+                  .fill(theme.semantic.decision.color.opacity(0.65))
+                  .frame(width: 5.5, height: 5.5)
+              case .otherRunning:
+                ForgeStatusDot(status: .running, size: 5.5)
+              case .none:
+                EmptyView()
+              }
+
+              ForgeIcon(.chevronDown, size: 10)
+                .foregroundStyle(theme.ink.tertiary.color)
             }
-
-            ForgeIcon(.chevronDown, size: 10)
-              .foregroundStyle(theme.ink.tertiary.color)
+            HStack(alignment: .center, spacing: 4) {
+              ForgeBotMascotView(
+                isTyping: model.runningBotIds.contains(model.selectedBotId),
+                overrideStyle: model.activeBotMascotStyle,
+                scale: 0.21
+              )
+              .frame(width: 20, height: 20)
+              ForgeIcon(.chevronDown, size: 10)
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
           }
-          HStack(alignment: .center, spacing: 4) {
-            ForgeBotMascotView(
-              isTyping: model.runningBotIds.contains(model.selectedBotId),
-              overrideStyle: model.activeBotMascotStyle,
-              scale: 0.21
-            )
-            .frame(width: 20, height: 20)
-            ForgeIcon(.chevronDown, size: 10)
-              .foregroundStyle(theme.ink.tertiary.color)
-          }
+          .foregroundStyle(
+            botSwitcherHovering.wrappedValue || showBotSwitcher.wrappedValue
+              ? theme.ink.primary.color : theme.ink.secondary.color
+          )
+          .padding(.leading, 8)
+          .padding(.trailing, 10)
+          .frame(height: 30)
+          .background(
+            botSwitcherHovering.wrappedValue || showBotSwitcher.wrappedValue
+              ? theme.surfaces.controlSecondary.color
+              : theme.surfaces.controlSecondary.color.opacity(0.55),
+            in: Capsule()
+          )
+          .contentShape(Capsule())
         }
-        .foregroundStyle(
-          botSwitcherHovering.wrappedValue || showBotSwitcher.wrappedValue
-            ? theme.ink.primary.color : theme.ink.secondary.color
-        )
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
-        .frame(height: 30)
-        .background(
-          botSwitcherHovering.wrappedValue || showBotSwitcher.wrappedValue
-            ? theme.surfaces.controlSecondary.color
-            : theme.surfaces.controlSecondary.color.opacity(0.55),
-          in: Capsule()
-        )
-        .contentShape(Capsule())
-      }
-      .buttonStyle(.plain)
-      .onHover { botSwitcherHovering.wrappedValue = $0 }
-      .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: botSwitcherHovering.wrappedValue)
-      .help(
-        hasPendingDecisionCards
-          ? L10n.t("botChatHeader.currentBotPendingDecision")
-          : (model.cachedPendingDecisionCards.isEmpty
-            ? L10n.t("botChatHeader.switchOrManageBot")
-            : L10n.t("botChatHeader.otherBotPendingDecision"))
-      )
-      .accessibilityLabel(L10n.t("botChatHeader.switchBot"))
-      .accessibilityIdentifier("bot.header.botSwitcher")
-      .popover(isPresented: showBotSwitcher, arrowEdge: .bottom) {
-        botSwitcherPopover(
-          showBotSwitcher: showBotSwitcher,
-          creatingBotSheet: creatingBotSheet,
-          editingBotSheet: editingBotSheet
-        )
+        .buttonStyle(.plain)
+        .onHover { botSwitcherHovering.wrappedValue = $0 }
+        .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: botSwitcherHovering.wrappedValue)
+        .help(L10n.t(ForgeBotSwitcherChromeLogic.tooltipKey(for: indicator)))
+        .accessibilityLabel(L10n.t("botChatHeader.switchBot"))
+        .accessibilityIdentifier("bot.header.botSwitcher")
+        .popover(isPresented: showBotSwitcher, arrowEdge: .bottom) {
+          botSwitcherPopover(
+            showBotSwitcher: showBotSwitcher,
+            creatingBotSheet: creatingBotSheet,
+            editingBotSheet: editingBotSheet
+          )
+        }
       }
     }
   }
@@ -161,7 +211,8 @@ extension BotChatView {
           bot: bot,
           isCurrent: bot.id == model.selectedBotId,
           pendingCount: model.totalPendingDecisionCount(forBot: bot.id),
-          threadCount: threadCounts[bot.id] ?? 0
+          threadCount: threadCounts[bot.id] ?? 0,
+          isRunning: model.runningBotIds.contains(bot.id)
         )
       },
       totalPendingDecisions: model.bots.reduce(0) { $0 + model.totalPendingDecisionCount(forBot: $1.id) },

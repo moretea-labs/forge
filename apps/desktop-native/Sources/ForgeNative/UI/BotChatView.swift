@@ -107,6 +107,11 @@ struct BotChatView: View {
           editingBotSheet: $editingBotSheet,
           botSwitcherHovering: $botSwitcherHovering
         )
+        .onChange(of: sidebarCollapsed) { collapsed in
+          if !collapsed && showBotSwitcher {
+            showBotSwitcher = false
+          }
+        }
       },
       content: {
         VStack(spacing: 0) {

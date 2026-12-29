@@ -1003,6 +1003,7 @@
 "botChatEmpty.chipDraftBrief" = "起草一份清晰说明";
 "botChatEmpty.editMessage" = "重新编辑";
 "botChatHeader.otherBotPendingDecision" = "其他 Bot 有待确认决策（点击切换查看）";
+"botChatHeader.otherBotRunning" = "其他 Bot 正在后台运行（点击切换查看）";
 "botChatHeader.switchBot" = "切换 Bot";
 "botChatHeader.switchOrManageBot" = "切换或管理 Bot 实例";
 "botChatHeader.currentBotPendingDecision" = "当前 Bot 有待确认决策（点击切换或管理 Bot）";
