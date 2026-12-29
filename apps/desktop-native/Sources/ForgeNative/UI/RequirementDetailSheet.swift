@@ -230,7 +230,7 @@ struct RequirementDetailSheet: View {
         Text(
           L10n.t(
             "requirementDetail.loadFailed",
-            "\(ForgeBridgeErrorLocalizer.presentableNotice(detailError).message)"
+            detailError
           )
         )
         .font(.system(size: 12))

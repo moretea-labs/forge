@@ -74,15 +74,12 @@ struct SettingsBackupSection: View {
       if let banner = backupBanner {
         HStack(spacing: 8) {
           ForgeIcon(
-            systemName: banner.isError ? "exclamationmark.triangle" : "checkmark.circle", size: 11.5
+            banner.isError ? .alertTriangle : .checkCircle,
+            size: 11.5
           )
           .foregroundStyle(
             banner.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
-          Text(
-            banner.isError
-              ? ForgeBridgeErrorLocalizer.presentableNotice(banner.text).message
-              : banner.text
-          )
+          Text(banner.text)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(3)

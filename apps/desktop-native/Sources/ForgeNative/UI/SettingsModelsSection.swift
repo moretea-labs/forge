@@ -54,15 +54,12 @@ struct SettingsModelsSection: View {
       if let notice = modelStatusNotice {
         HStack(spacing: 8) {
           ForgeIcon(
-            systemName: notice.isError ? "exclamationmark.triangle" : "checkmark.circle", size: 11.5
+            notice.isError ? .alertTriangle : .checkCircle,
+            size: 11.5
           )
           .foregroundStyle(
             notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
-          Text(
-            notice.isError
-              ? ForgeBridgeErrorLocalizer.presentableNotice(notice.text).message
-              : notice.text
-          )
+          Text(notice.text)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
           Spacer()

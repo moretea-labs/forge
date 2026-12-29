@@ -118,6 +118,8 @@ struct ActivitySteeringComposer: View {
               .foregroundStyle(theme.ink.tertiary.color)
           }
           .buttonStyle(.plain)
+          .help(L10n.t("botComposerRouting.close"))
+          .accessibilityLabel(L10n.t("botComposerRouting.close"))
         }
       }
 
@@ -182,23 +184,35 @@ struct ActivitySteeringComposer: View {
     }
   }
 
+  static func presentableError(
+    _ rawMessage: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    ForgeBridgeErrorLocalizer.presentableNotice(rawMessage, language: language).message
+  }
+
   private func loadNotes() async {
     guard onLoadThrowing != nil || onLoad != nil else { return }
+    let targetRunId = runId
     isLoading = true
-    defer { isLoading = false }
+    defer {
+      if runId == targetRunId {
+        isLoading = false
+      }
+    }
     if let onLoadThrowing {
       do {
-        let loaded = try await onLoadThrowing(runId)
-        guard !Task.isCancelled else { return }
+        let loaded = try await onLoadThrowing(targetRunId)
+        guard !Task.isCancelled, runId == targetRunId else { return }
         notes = loaded
         errorText = nil
       } catch {
-        guard !Task.isCancelled else { return }
-        errorText = error.localizedDescription
+        guard !Task.isCancelled, runId == targetRunId else { return }
+        errorText = Self.presentableError(error.localizedDescription)
       }
     } else if let onLoad {
-      let loaded = await onLoad(runId)
-      guard !Task.isCancelled else { return }
+      let loaded = await onLoad(targetRunId)
+      guard !Task.isCancelled, runId == targetRunId else { return }
       notes = loaded
     }
   }
@@ -206,17 +220,24 @@ struct ActivitySteeringComposer: View {
   private func submit() {
     let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, !isSending else { return }
+    let targetRunId = runId
     isSending = true
     errorText = nil
     Task {
-      defer { isSending = false }
+      defer {
+        if runId == targetRunId {
+          isSending = false
+        }
+      }
       do {
-        let saved = try await onSend(runId, trimmed)
+        let saved = try await onSend(targetRunId, trimmed)
+        guard !Task.isCancelled, runId == targetRunId else { return }
         notes.removeAll { $0.noteId == saved.noteId }
         notes.append(saved)
         draft = ""
       } catch {
-        errorText = error.localizedDescription
+        guard !Task.isCancelled, runId == targetRunId else { return }
+        errorText = Self.presentableError(error.localizedDescription)
       }
     }
   }

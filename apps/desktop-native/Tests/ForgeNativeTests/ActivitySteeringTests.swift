@@ -161,4 +161,21 @@ final class ActivitySteeringTests: XCTestCase {
       XCTAssertEqual(error.localizedDescription, "stub_fetch_failed")
     }
   }
+  func testPresentableErrorLocalizesBridgeCodesAndDekernelizesSystemErrors() {
+    let localizedTimeout = ActivitySteeringComposer.presentableError(
+      "FORGE_DESKTOP_TIMEOUT",
+      language: .zhHans
+    )
+    XCTAssertFalse(localizedTimeout.contains("FORGE_DESKTOP_TIMEOUT"))
+    XCTAssertEqual(
+      localizedTimeout,
+      ForgeBridgeErrorLocalizer.presentableNotice("FORGE_DESKTOP_TIMEOUT", language: .zhHans).message
+    )
+
+    let rawSocket = "connect ECONNREFUSED 127.0.0.1:4318"
+    let sanitizedEn = ActivitySteeringComposer.presentableError(rawSocket, language: .en)
+    XCTAssertFalse(sanitizedEn.contains("ECONNREFUSED"))
+    XCTAssertFalse(sanitizedEn.contains("127.0.0.1"))
+    XCTAssertEqual(sanitizedEn, L10n.t("bridge.error.generic", language: .en))
+  }
 }
