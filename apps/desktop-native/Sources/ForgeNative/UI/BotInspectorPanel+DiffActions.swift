@@ -6,6 +6,7 @@ extension BotInspectorPanel {
     ForgeGitDiffViewerSheet(
       model: model,
       showStagedChanges: $showStagedChanges,
+      pendingRevertTarget: $pendingSheetRevertTarget,
       initialPath: fullDiffInitialPath,
       onDismiss: { showFullDiffSheet = false },
       onRefresh: { staged in
@@ -22,9 +23,11 @@ extension BotInspectorPanel {
               reviewed, repoId: model.repoId, checkoutId: model.checkoutId
             )
           else { return }
-          showFullDiffSheet = false
-          pendingRevertTarget = reviewed
+          pendingSheetRevertTarget = reviewed
         }
+      },
+      onConfirmRevert: { target in
+        confirmRevertTarget(target)
       },
       loadPerFileSection: { path, staged in
         do {
@@ -118,27 +121,27 @@ extension BotInspectorPanel {
   func changesInlineCommitBar(activeSnapshot: AgentGitDiff?) -> some View {
     let eligibility = ForgeGitDiffParser.commitEligibility(for: activeSnapshot)
     let performInlineCommit: () -> Void = {
-      let msg = commitMessageInput.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !msg.isEmpty, let snap = activeSnapshot, !isCommitting else { return }
-      guard eligibility.isEligible else {
-        commitStatusIsError = true
-        commitStatusMessage = eligibility.helpMessage
-        return
-      }
+      guard !isCommitting else { return }
+      let rawMessage = commitMessageInput
+      guard !rawMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        let snap = activeSnapshot
+      else { return }
       isCommitting = true
       commitStatusMessage = nil
       commitStatusIsError = false
       Task {
-        let ok = await model.commitAgentChanges(snap, message: msg)
+        let outcome = await ForgeGitDiffStyle.performCommit(
+          model: model,
+          snapshot: snap,
+          rawMessage: rawMessage,
+          eligibility: eligibility
+        )
         isCommitting = false
-        if ok {
+        commitStatusIsError = outcome.isError
+        commitStatusMessage = outcome.statusMessage
+        if outcome.ok {
           commitMessageInput = ""
           showCommitBar = false
-          commitStatusIsError = false
-          commitStatusMessage = L10n.t("diffViewer.commitSucceeded")
-        } else {
-          commitStatusIsError = true
-          commitStatusMessage = model.error ?? L10n.t("diffViewer.commitFailed")
         }
       }
     }
@@ -221,7 +224,7 @@ extension BotInspectorPanel {
     language: ForgeSyntaxHighlighter.Language?,
     hPad: CGFloat
   ) -> some View {
-    let color = diffLineColor(entry.text)
+    let color = ForgeGitDiffStyle.lineColor(for: entry.kind, theme: theme)
     return HStack(alignment: .top, spacing: 0) {
       if entry.kind == .hunkHeader || entry.kind == .metaHeader {
         Text(entry.text)
@@ -248,37 +251,19 @@ extension BotInspectorPanel {
     .padding(.trailing, hPad)
     .padding(.vertical, 1)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(diffLineBackground(entry.text))
+    .background(ForgeGitDiffStyle.backgroundColor(for: entry.kind, theme: theme))
   }
 
   func diffLineRow(_ line: String, language: ForgeSyntaxHighlighter.Language?, hPad: CGFloat) -> some View {
     let kind = ForgeInlineDiffHelper.classifyLine(line)
-    let color = diffLineColor(line)
+    let color = ForgeGitDiffStyle.lineColor(for: kind, theme: theme)
     return Text(ForgeSyntaxHighlighter.diffAttributedLine(
       line, kind: kind, language: language, isDark: theme.isDark,
       baseColor: kind == .added || kind == .removed ? theme.ink.primary.color : color, prefixColor: color
     ))
     .font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
     .padding(.horizontal, hPad).padding(.vertical, 1)
-    .frame(maxWidth: .infinity, alignment: .leading).background(diffLineBackground(line))
-  }
-
-  func diffLineColor(_ line: String) -> Color {
-    switch ForgeInlineDiffHelper.classifyLine(line) {
-    case .added: return theme.semantic.delivered.color
-    case .removed: return theme.semantic.failed.color
-    case .hunkHeader: return theme.semantic.accent.color
-    case .metaHeader: return theme.ink.tertiary.color
-    case .context: return theme.ink.secondary.color
-    }
-  }
-
-  func diffLineBackground(_ line: String) -> Color {
-    switch ForgeInlineDiffHelper.classifyLine(line) {
-    case .added: return theme.semantic.delivered.color.opacity(theme.isDark ? 0.14 : 0.08)
-    case .removed: return theme.semantic.failed.color.opacity(theme.isDark ? 0.14 : 0.08)
-    case .hunkHeader: return theme.semantic.accent.color.opacity(theme.isDark ? 0.12 : 0.06)
-    case .metaHeader, .context: return .clear
-    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(ForgeGitDiffStyle.backgroundColor(for: kind, theme: theme))
   }
 }

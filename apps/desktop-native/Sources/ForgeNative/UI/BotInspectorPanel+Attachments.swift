@@ -125,11 +125,11 @@ extension BotInspectorPanel {
                 }
                 Spacer(minLength: 4)
                 if exists {
-                  Button("Finder") {
+                  Button(L10n.t("botInspectorAttachments.revealInFinder")) {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                   }
                   .buttonStyle(.forgeGhost)
-                  Button(L10n.t("enum.browserToolsPanel.downloads")) {
+                  Button(L10n.t("botInspectorAttachments.saveCopy")) {
                     let src = URL(fileURLWithPath: path)
                     let panel = NSSavePanel()
                     panel.nameFieldStringValue = src.lastPathComponent

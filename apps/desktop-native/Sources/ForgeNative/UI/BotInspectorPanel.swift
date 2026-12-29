@@ -26,6 +26,7 @@ struct BotInspectorPanel: View {
   @State var loadingUntrackedPaths: Set<String> = []
   @State private var diffScopeGeneration = 0
   @State var pendingRevertTarget: AgentGitDiff?
+  @State var pendingSheetRevertTarget: AgentGitDiff?
   @State var revertingPath: String?
   @State var showFullDiffSheet = false
   @State var fullDiffInitialPath: String?
@@ -141,14 +142,7 @@ struct BotInspectorPanel: View {
       }
       Button(L10n.t("botInspector.revertFile"), role: .destructive) {
         pendingRevertTarget = nil
-        let targetPath = target.nameOnly.first
-        revertingPath = targetPath
-        Task {
-          _ = await model.restoreAgentChanges(target)
-          if revertingPath == targetPath {
-            revertingPath = nil
-          }
-        }
+        confirmRevertTarget(target)
       }
     } message: { target in
       Text(L10n.t("botInspector.revertConfirmMessage", target.nameOnly.joined(separator: ", ")))
@@ -163,6 +157,17 @@ struct BotInspectorPanel: View {
       resetDiffCaches()
     }
     .sheet(isPresented: $showFullDiffSheet) { fullDiffViewerSheet }
+  }
+
+  func confirmRevertTarget(_ target: AgentGitDiff) {
+    let targetPath = target.nameOnly.first
+    revertingPath = targetPath
+    Task {
+      _ = await model.restoreAgentChanges(target)
+      if revertingPath == targetPath {
+        revertingPath = nil
+      }
+    }
   }
 
   @ViewBuilder

@@ -1145,6 +1145,8 @@
 "botInspectorCapabilities.mcpToolsSurface" = "Connected Tools";
 "botInspectorCapabilities.skillsLimit" = "Skills (Up to 4 Active)";
 "botInspectorCapabilities.personal" = "Personal";
+"botInspectorCapabilities.projectScope" = "Project";
+"botInspectorCapabilities.enabled" = "Enabled";
 "botInspectorCapabilities.subsystems" = "Subsystems";
 "botInspectorCapabilities.consult" = "Consult";
 "botInspectorCapabilities.insert" = "Insert";
@@ -1177,6 +1179,8 @@
 "botInspectorAttachments.addImage" = "Add Image";
 "botInspectorAttachments.addFile" = "Add File";
 "botInspectorAttachments.remove" = "Remove";
+"botInspectorAttachments.revealInFinder" = "Finder";
+"botInspectorAttachments.saveCopy" = "Save Copy…";
 "botInspectorAttachments.saveFailed" = "Failed to save file: %@";
 "botInspector.previousRunLog" = "Previous Run";
 "botInspector.globalActivity" = "Global Activity";

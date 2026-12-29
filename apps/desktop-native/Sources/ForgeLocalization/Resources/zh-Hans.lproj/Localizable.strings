@@ -1145,6 +1145,8 @@
 "botInspectorCapabilities.mcpToolsSurface" = "已接入工具";
 "botInspectorCapabilities.skillsLimit" = "Skills（最多启用 4 项）";
 "botInspectorCapabilities.personal" = "个人";
+"botInspectorCapabilities.projectScope" = "项目";
+"botInspectorCapabilities.enabled" = "已启用";
 "botInspectorCapabilities.subsystems" = "内嵌子系统（Subsystems）";
 "botInspectorCapabilities.consult" = "咨询";
 "botInspectorCapabilities.insert" = "填入";
@@ -1177,6 +1179,8 @@
 "botInspectorAttachments.addImage" = "添加图片";
 "botInspectorAttachments.addFile" = "添加文件";
 "botInspectorAttachments.remove" = "移除";
+"botInspectorAttachments.revealInFinder" = "访达";
+"botInspectorAttachments.saveCopy" = "保存副本…";
 "botInspectorAttachments.saveFailed" = "保存文件失败：%@";
 "botInspector.previousRunLog" = "上一轮执行记录";
 "botInspector.globalActivity" = "全局活动";

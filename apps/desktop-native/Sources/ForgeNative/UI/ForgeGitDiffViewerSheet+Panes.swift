@@ -16,11 +16,9 @@ extension ForgeGitDiffViewerSheet {
         && (section.map { !$0.lines.isEmpty } ?? false)
         && !(activeSnapshot?.truncated ?? false)
 
-      let numberedLines = section.map { ForgeGitDiffParser.parseNumberedLines(from: $0.lines) } ?? []
-      let splitRows = viewMode == .split ? ForgeGitDiffParser.buildSplitRows(from: numberedLines) : []
-      let hunkTargets = viewMode == .unified
-        ? ForgeGitDiffParser.hunkIDs(from: numberedLines)
-        : ForgeGitDiffParser.hunkRowIDs(from: splitRows)
+      let numberedLines = cachedNumberedLines
+      let splitRows = cachedSplitRows
+      let hunkTargets = viewMode == .unified ? cachedUnifiedHunkIDs : cachedSplitHunkIDs
 
       ScrollViewReader { scrollProxy in
         VStack(spacing: 0) {
@@ -477,6 +475,22 @@ extension ForgeGitDiffViewerSheet {
 
 
   private func lineColor(for kind: ForgeInlineDiffHelper.LineKind) -> Color {
+    ForgeGitDiffStyle.lineColor(for: kind, theme: theme)
+  }
+
+  private func backgroundColor(for kind: ForgeInlineDiffHelper.LineKind) -> Color {
+    ForgeGitDiffStyle.backgroundColor(for: kind, theme: theme)
+  }
+}
+
+enum ForgeGitDiffStyle {
+  struct CommitOutcome: Sendable {
+    let ok: Bool
+    let statusMessage: String
+    let isError: Bool
+  }
+
+  static func lineColor(for kind: ForgeInlineDiffHelper.LineKind, theme: ForgeTheme) -> Color {
     switch kind {
     case .added: return theme.semantic.delivered.color
     case .removed: return theme.semantic.failed.color
@@ -486,12 +500,37 @@ extension ForgeGitDiffViewerSheet {
     }
   }
 
-  private func backgroundColor(for kind: ForgeInlineDiffHelper.LineKind) -> Color {
+  static func backgroundColor(for kind: ForgeInlineDiffHelper.LineKind, theme: ForgeTheme) -> Color {
     switch kind {
     case .added: return theme.semantic.delivered.color.opacity(theme.isDark ? 0.14 : 0.08)
     case .removed: return theme.semantic.failed.color.opacity(theme.isDark ? 0.14 : 0.08)
     case .hunkHeader: return theme.semantic.accent.color.opacity(theme.isDark ? 0.12 : 0.06)
     case .metaHeader, .context: return .clear
     }
+  }
+
+  @MainActor
+  static func performCommit(
+    model: NativeWorkspace,
+    snapshot: AgentGitDiff,
+    rawMessage: String,
+    eligibility: ForgeGitDiffCommitEligibility
+  ) async -> CommitOutcome {
+    let message = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !message.isEmpty else {
+      return CommitOutcome(ok: false, statusMessage: "", isError: false)
+    }
+    guard eligibility.isEligible else {
+      return CommitOutcome(ok: false, statusMessage: eligibility.helpMessage, isError: true)
+    }
+    let ok = await model.commitAgentChanges(snapshot, message: message)
+    if ok {
+      return CommitOutcome(ok: true, statusMessage: L10n.t("diffViewer.commitSucceeded"), isError: false)
+    }
+    return CommitOutcome(
+      ok: false,
+      statusMessage: model.error ?? L10n.t("diffViewer.commitFailed"),
+      isError: true
+    )
   }
 }

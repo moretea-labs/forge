@@ -6,10 +6,12 @@ struct ForgeGitDiffViewerSheet: View {
   let model: NativeWorkspace
   @ObservedObject private var gitContextStore: GitContextStore
   @Binding var showStagedChanges: Bool
+  @Binding var pendingRevertTarget: AgentGitDiff?
   let initialPath: String?
   let onDismiss: () -> Void
   let onRefresh: (Bool) -> Void
   let onRequestRevertFile: (String) -> Void
+  let onConfirmRevert: (AgentGitDiff) -> Void
   let loadPerFileSection: (String, Bool) async -> Result<BotInspectorPanel.FileDiffSection, Error>
   let loadUntrackedPreview: (String) async -> BotInspectorPanel.UntrackedFilePreview
 
@@ -28,26 +30,37 @@ struct ForgeGitDiffViewerSheet: View {
   @State var commitStatusMessage: String?
   @State var commitStatusIsError = false
   @State var activeHunkIndex = 0
+  @State var cachedSnapshotKey = ""
+  @State var cachedSnapshotSections: [String: BotInspectorPanel.FileDiffSection] = [:]
+  @State var cachedRenderedDiffKey = ""
+  @State var cachedNumberedLines: [ForgeGitDiffLine] = []
+  @State var cachedSplitRows: [ForgeGitDiffSplitRow] = []
+  @State var cachedUnifiedHunkIDs: [Int] = []
+  @State var cachedSplitHunkIDs: [Int] = []
 
   @Environment(\.forgeTheme) var theme
 
   init(
     model: NativeWorkspace,
     showStagedChanges: Binding<Bool>,
+    pendingRevertTarget: Binding<AgentGitDiff?>,
     initialPath: String? = nil,
     onDismiss: @escaping () -> Void,
     onRefresh: @escaping (Bool) -> Void,
     onRequestRevertFile: @escaping (String) -> Void,
+    onConfirmRevert: @escaping (AgentGitDiff) -> Void,
     loadPerFileSection: @escaping (String, Bool) async -> Result<BotInspectorPanel.FileDiffSection, Error>,
     loadUntrackedPreview: @escaping (String) async -> BotInspectorPanel.UntrackedFilePreview
   ) {
     self.model = model
     self._gitContextStore = ObservedObject(wrappedValue: model.gitContextStore)
     self._showStagedChanges = showStagedChanges
+    self._pendingRevertTarget = pendingRevertTarget
     self.initialPath = initialPath
     self.onDismiss = onDismiss
     self.onRefresh = onRefresh
     self.onRequestRevertFile = onRequestRevertFile
+    self.onConfirmRevert = onConfirmRevert
     self.loadPerFileSection = loadPerFileSection
     self.loadUntrackedPreview = loadUntrackedPreview
     self._selectedPath = State(initialValue: initialPath)
@@ -70,7 +83,7 @@ struct ForgeGitDiffViewerSheet: View {
   var filteredPaths: [String] { ForgeGitDiffParser.filterPaths(allPaths, query: filterQuery) }
 
   var sectionsByPath: [String: BotInspectorPanel.FileDiffSection] {
-    BotInspectorPanel.parseFileDiffSections(from: activeSnapshot?.patch ?? "")
+    cachedSnapshotSections
   }
 
   private var commitEligibility: ForgeGitDiffCommitEligibility {
@@ -143,15 +156,38 @@ struct ForgeGitDiffViewerSheet: View {
     }
     .frame(minWidth: 920, idealWidth: 1120, minHeight: 620, idealHeight: 740)
     .background(theme.surfaces.windowBackdrop.color)
+    .alert(
+      L10n.t("botInspector.revertConfirmTitle"),
+      isPresented: Binding(
+        get: { pendingRevertTarget != nil },
+        set: { if !$0 { pendingRevertTarget = nil } }
+      ),
+      presenting: pendingRevertTarget
+    ) { target in
+      Button(L10n.t("botInspector.revertCancel"), role: .cancel) {
+        pendingRevertTarget = nil
+      }
+      Button(L10n.t("botInspector.revertFile"), role: .destructive) {
+        pendingRevertTarget = nil
+        onConfirmRevert(target)
+      }
+    } message: { target in
+      Text(L10n.t("botInspector.revertConfirmMessage", target.nameOnly.joined(separator: ", ")))
+    }
     .onAppear {
       if selectedPath == nil {
         selectedPath = initialPath ?? allPaths.first
       }
+      refreshSnapshotAndRenderedCaches(force: true)
       ensureSelectedFileLoaded()
     }
     .onChange(of: selectedPath) { _ in
       activeHunkIndex = 0
+      refreshRenderedDiffCache()
       ensureSelectedFileLoaded()
+    }
+    .onChange(of: viewMode) { _ in
+      refreshRenderedDiffCache()
     }
     .onChange(of: showStagedChanges) { _ in
       diffScopeGeneration &+= 1
@@ -162,6 +198,7 @@ struct ForgeGitDiffViewerSheet: View {
       activeHunkIndex = 0
       commitStatusMessage = nil
       commitStatusIsError = false
+      refreshSnapshotAndRenderedCaches(force: true)
       ensureSelectedFileLoaded()
     }
     .onChange(of: activeSnapshot?.head) { _ in
@@ -170,7 +207,11 @@ struct ForgeGitDiffViewerSheet: View {
       loadErrors.removeAll()
       loadingPaths.removeAll()
       untrackedPreviews.removeAll()
+      refreshSnapshotAndRenderedCaches(force: true)
       ensureSelectedFileLoaded()
+    }
+    .onChange(of: activeSnapshot?.patch) { _ in
+      refreshSnapshotAndRenderedCaches(force: false)
     }
   }
 
@@ -477,6 +518,7 @@ struct ForgeGitDiffViewerSheet: View {
       switch result {
       case .success(let section):
         loadedSections[key] = section
+        refreshRenderedDiffCache(force: true)
       case .failure(let error):
         loadErrors[key] = ForgeBridgeErrorLocalizer.presentableNotice(
           error.localizedDescription
@@ -485,28 +527,66 @@ struct ForgeGitDiffViewerSheet: View {
     }
   }
 
-  private func performCommit() {
-    let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !message.isEmpty, let snapshot = activeSnapshot, !isCommitting else { return }
-    guard commitEligibility.isEligible else {
-      commitStatusIsError = true
-      commitStatusMessage = commitEligibility.helpMessage
+  func refreshSnapshotAndRenderedCaches(force: Bool = false) {
+    let patch = activeSnapshot?.patch ?? ""
+    let snapKey = "\(showStagedChanges ? 1 : 0):\(activeSnapshot?.head ?? ""):\(patch.count):\(patch.hashValue)"
+    if force || cachedSnapshotKey != snapKey {
+      cachedSnapshotKey = snapKey
+      cachedSnapshotSections = BotInspectorPanel.parseFileDiffSections(from: patch)
+    }
+    refreshRenderedDiffCache(force: force)
+  }
+
+  func refreshRenderedDiffCache(force: Bool = false) {
+    guard let path = currentSelectedPath else {
+      cachedRenderedDiffKey = ""
+      cachedNumberedLines = []
+      cachedSplitRows = []
+      cachedUnifiedHunkIDs = []
+      cachedSplitHunkIDs = []
       return
     }
+    let key = scopeKey(for: path)
+    let section = cachedSnapshotSections[path] ?? loadedSections[key]
+    let lineCount = section?.lines.count ?? 0
+    let renderKey = "\(key):\(viewMode.rawValue):\(cachedSnapshotKey):\(lineCount)"
+    if !force && cachedRenderedDiffKey == renderKey { return }
+    cachedRenderedDiffKey = renderKey
+    let numbered = section.map { ForgeGitDiffParser.parseNumberedLines(from: $0.lines) } ?? []
+    cachedNumberedLines = numbered
+    cachedUnifiedHunkIDs = ForgeGitDiffParser.hunkIDs(from: numbered)
+    if viewMode == .split {
+      let split = ForgeGitDiffParser.buildSplitRows(from: numbered)
+      cachedSplitRows = split
+      cachedSplitHunkIDs = ForgeGitDiffParser.hunkRowIDs(from: split)
+    } else {
+      cachedSplitRows = []
+      cachedSplitHunkIDs = []
+    }
+  }
+
+  private func performCommit() {
+    guard !isCommitting else { return }
+    let rawMessage = commitMessage
+    guard !rawMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let snapshot = activeSnapshot
+    else { return }
     isCommitting = true
     commitStatusMessage = nil
     commitStatusIsError = false
     Task {
-      let ok = await model.commitAgentChanges(snapshot, message: message)
+      let outcome = await ForgeGitDiffStyle.performCommit(
+        model: model,
+        snapshot: snapshot,
+        rawMessage: rawMessage,
+        eligibility: commitEligibility
+      )
       isCommitting = false
-      if ok {
+      commitStatusIsError = outcome.isError
+      commitStatusMessage = outcome.statusMessage
+      if outcome.ok {
         commitMessage = ""
         showCommitBar = false
-        commitStatusIsError = false
-        commitStatusMessage = L10n.t("diffViewer.commitSucceeded")
-      } else {
-        commitStatusIsError = true
-        commitStatusMessage = model.error ?? L10n.t("diffViewer.commitFailed")
       }
     }
   }

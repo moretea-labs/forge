@@ -196,7 +196,7 @@ struct BotInspectorCapabilitiesTab: View {
                         .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                         .foregroundStyle(theme.ink.primary.color)
                       ForgeMetaBadge(
-                        text: skill.scope == "project" ? L10n.t("sidebar.projects") : L10n.t("botInspectorCapabilities.personal"),
+                        text: skill.scope == "project" ? L10n.t("botInspectorCapabilities.projectScope") : L10n.t("botInspectorCapabilities.personal"),
                         tone: skill.scope == "project" ? .accent : .neutral
                       )
                     }
@@ -239,7 +239,7 @@ struct BotInspectorCapabilitiesTab: View {
                         .foregroundStyle(theme.ink.primary.color)
                         .lineLimit(1)
                       ForgeMetaBadge(
-                        text: profile.scope == "project" ? L10n.t("sidebar.projects") : L10n.t("botInspectorCapabilities.personal"),
+                        text: profile.scope == "project" ? L10n.t("botInspectorCapabilities.projectScope") : L10n.t("botInspectorCapabilities.personal"),
                         tone: profile.scope == "project" ? .accent : .neutral
                       )
                       if let modelName = profile.model, !modelName.isEmpty {
@@ -291,7 +291,7 @@ struct BotInspectorCapabilitiesTab: View {
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(theme.semantic.accent.color)
                       ForgeMetaBadge(
-                        text: cmd.scope == "project" ? L10n.t("sidebar.projects") : L10n.t("botInspectorCapabilities.personal"),
+                        text: cmd.scope == "project" ? L10n.t("botInspectorCapabilities.projectScope") : L10n.t("botInspectorCapabilities.personal"),
                         tone: cmd.scope == "project" ? .accent : .neutral
                       )
                     }
@@ -405,7 +405,7 @@ struct BotInspectorCapabilitiesTab: View {
                   }
                   Spacer()
                   ForgeMetaBadge(
-                    text: entry.enabled ? L10n.t("enum.workflowFilterTab.active") : L10n.t("enum.workflowFilterTab.inactive"),
+                    text: entry.enabled ? L10n.t("botInspectorCapabilities.enabled") : L10n.t("botInspectorCapabilities.disabled"),
                     tone: entry.enabled ? .positive : .neutral
                   )
                 }
@@ -446,7 +446,7 @@ struct BotInspectorCapabilitiesTab: View {
                   }
                   Spacer()
                   ForgeMetaBadge(
-                    text: entry.enabled ? L10n.t("extension.renderer.open") : L10n.t("enum.workflowFilterTab.inactive"),
+                    text: entry.enabled ? L10n.t("extension.renderer.open") : L10n.t("botInspectorCapabilities.disabled"),
                     tone: entry.enabled ? .positive : .neutral
                   )
                 }
@@ -476,7 +476,7 @@ struct BotInspectorCapabilitiesTab: View {
                 }
                 Spacer()
                 ForgeMetaBadge(
-                  text: (item.enabled ?? false) ? L10n.t("enum.workflowFilterTab.active") : L10n.t("botInspectorCapabilities.disabled"),
+                  text: (item.enabled ?? false) ? L10n.t("botInspectorCapabilities.enabled") : L10n.t("botInspectorCapabilities.disabled"),
                   tone: (item.enabled ?? false) ? .positive : .neutral
                 )
               }
