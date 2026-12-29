@@ -22,7 +22,7 @@ struct BotComponentSuggestionSection: View {
   @State private var suggestionsByBlock: [Int: NativePrivateComponentSuggestion] = [:]
   @State private var dismissedKeys: Set<String> = []
   @State private var previewingSuggestion: NativePrivateComponentSuggestion?
-  @State private var measuredPreviewHeight: CGFloat = 0
+  @State private var measuredPreviewHeights: [String: CGFloat] = [:]
   @Environment(\.forgeTheme) private var theme
 
   struct CandidateBlock: Equatable {
@@ -122,14 +122,14 @@ struct BotComponentSuggestionSection: View {
             .fixedSize(horizontal: true, vertical: false)
 
             Button(L10n.t("botComponentSuggestion.createNow")) {
-              model.draft = Self.confirmationDraft(for: suggestion)
-              Task { await model.sendOrAppendInBot() }
+              sendConfirmationPreservingDraft(for: suggestion)
             }
             .buttonStyle(.forgePrimary)
             .fixedSize(horizontal: true, vertical: false)
 
             Button(L10n.t("botComponentSuggestion.insertDraft")) {
-              model.draft = Self.confirmationDraft(for: suggestion)
+              model.draft = Self.mergedDraft(
+                existing: model.draft, prompt: Self.confirmationDraft(for: suggestion))
             }
             .buttonStyle(.forgeSecondary)
             .fixedSize(horizontal: true, vertical: false)
@@ -151,8 +151,7 @@ struct BotComponentSuggestionSection: View {
           VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
               Button(L10n.t("botComponentSuggestion.createNow")) {
-                model.draft = Self.confirmationDraft(for: suggestion)
-                Task { await model.sendOrAppendInBot() }
+                sendConfirmationPreservingDraft(for: suggestion)
               }
               .buttonStyle(.forgePrimary)
               .fixedSize(horizontal: true, vertical: false)
@@ -166,7 +165,8 @@ struct BotComponentSuggestionSection: View {
             }
             HStack(spacing: 8) {
               Button(L10n.t("botComponentSuggestion.insertDraft")) {
-                model.draft = Self.confirmationDraft(for: suggestion)
+                model.draft = Self.mergedDraft(
+                  existing: model.draft, prompt: Self.confirmationDraft(for: suggestion))
               }
               .buttonStyle(.forgeSecondary)
               .fixedSize(horizontal: true, vertical: false)
@@ -191,7 +191,9 @@ struct BotComponentSuggestionSection: View {
   }
 
   private func syntheticPreviewSheet(_ suggestion: NativePrivateComponentSuggestion) -> some View {
-    let stageHeight = min(max(measuredPreviewHeight > 0 ? measuredPreviewHeight : 220, 120), 620)
+    let heightKey = PreviewSheetItem(suggestion: suggestion).id
+    let measuredHeight = measuredPreviewHeights[heightKey] ?? 0
+    let stageHeight = min(max(measuredHeight > 0 ? measuredHeight : 220, 120), 620)
     return VStack(alignment: .leading, spacing: 12) {
       // Top: Other Info (no SaaS multi-line header)
       HStack(spacing: 8) {
@@ -238,8 +240,9 @@ struct BotComponentSuggestionSection: View {
       .frame(height: stageHeight)
       .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
       .onPreferenceChange(ForgeSuggestionPreviewHeightKey.self) { height in
-        if height > 0 && abs(height - measuredPreviewHeight) > 1 {
-          measuredPreviewHeight = height
+        let previous = measuredPreviewHeights[heightKey] ?? 0
+        if height > 0 && abs(height - previous) > 1 {
+          measuredPreviewHeights[heightKey] = height
         }
       }
 
@@ -258,15 +261,15 @@ struct BotComponentSuggestionSection: View {
         .buttonStyle(.forgeGhost)
 
         Button(L10n.t("botComponentSuggestion.insertDraft")) {
-          model.draft = Self.confirmationDraft(for: suggestion)
+          model.draft = Self.mergedDraft(
+            existing: model.draft, prompt: Self.confirmationDraft(for: suggestion))
           previewingSuggestion = nil
         }
         .buttonStyle(.forgeSecondary)
 
         Button(L10n.t("botComponentSuggestion.createNow")) {
-          model.draft = Self.confirmationDraft(for: suggestion)
           previewingSuggestion = nil
-          Task { await model.sendOrAppendInBot() }
+          sendConfirmationPreservingDraft(for: suggestion)
         }
         .buttonStyle(.forgePrimary)
       }
@@ -339,7 +342,7 @@ struct BotComponentSuggestionSection: View {
       let displayTitle = safeTitle.isEmpty ? L10n.t("botComponentSuggestion.sampleField", "\(idx + 1)") : safeTitle
       templateBlocks.append([
         "type": "text",
-        "text": "\(displayTitle)：{{\(key)}}",
+        "text": L10n.t("botComponentSuggestion.fieldLine", displayTitle, "{{\(key)}}"),
       ])
       sampleValues[key] = field.example
     }
@@ -375,5 +378,25 @@ struct BotComponentSuggestionSection: View {
 
   static func confirmationDraft(for suggestion: NativePrivateComponentSuggestion) -> String {
     L10n.t("botComponentSuggestion.confirmCreatePrompt", "\(suggestion.componentId)")
+  }
+
+  static func mergedDraft(existing: String, prompt: String) -> String {
+    let trimmed = existing.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return prompt }
+    if existing.contains(prompt) { return existing }
+    return "\(trimmed)\n\n\(prompt)"
+  }
+
+  @MainActor
+  private func sendConfirmationPreservingDraft(for suggestion: NativePrivateComponentSuggestion) {
+    let priorDraft = model.draft
+    let hasUnsentDraft = !priorDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    model.draft = Self.confirmationDraft(for: suggestion)
+    Task { @MainActor in
+      await model.sendOrAppendInBot()
+      if hasUnsentDraft && model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        model.draft = priorDraft
+      }
+    }
   }
 }

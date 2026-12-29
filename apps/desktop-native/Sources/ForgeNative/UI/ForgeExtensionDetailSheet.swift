@@ -23,8 +23,7 @@ struct ForgeExtensionDetailSheet: View {
 
   private var versionNodes: [Int] {
     let current = max(1, entry.activeVersion)
-    let floorVersion = max(1, current - 4)
-    return Array((floorVersion...current).reversed())
+    return current > 1 ? [current, current - 1] : [current]
   }
 
   private var formattedUpdatedAt: String {
@@ -175,8 +174,8 @@ struct ForgeExtensionDetailSheet: View {
           }
         }
 
-        if entry.activeVersion > 5 {
-          Text(L10n.t("extensionDetail.earlierVersionsArchived", "\(entry.activeVersion - 5)"))
+        if entry.activeVersion > 2 {
+          Text(L10n.t("extensionDetail.earlierVersionsArchived", "\(entry.activeVersion - 2)"))
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
             .padding(.top, 6)

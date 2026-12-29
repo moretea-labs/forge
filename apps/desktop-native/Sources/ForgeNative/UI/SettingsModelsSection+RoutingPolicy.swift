@@ -66,6 +66,9 @@ extension SettingsModelsSection {
               ForEach(availableModelIds, id: \.self) { modelId in
                 Button {
                   routingStore.policy.preferredModelId = modelId
+                  if routingStore.policy.fallbackModelId == modelId {
+                    routingStore.policy.fallbackModelId = nil
+                  }
                 } label: {
                   if routingStore.policy.preferredModelId == modelId {
                     ForgeLabel(modelId, icon: .check)
@@ -92,9 +95,10 @@ extension SettingsModelsSection {
               Button(L10n.t("expertise.mode.auto")) {
                 routingStore.policy.fallbackModelId = nil
               }
-              if !availableModelIds.isEmpty {
+              let fallbackCandidates = availableModelIds.filter { $0 != routingStore.policy.preferredModelId }
+              if !fallbackCandidates.isEmpty {
                 Divider()
-                ForEach(availableModelIds, id: \.self) { modelId in
+                ForEach(fallbackCandidates, id: \.self) { modelId in
                   Button {
                     routingStore.policy.fallbackModelId = modelId
                   } label: {

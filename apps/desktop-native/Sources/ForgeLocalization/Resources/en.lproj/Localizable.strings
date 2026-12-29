@@ -1019,6 +1019,7 @@
 "botComponentSuggestion.sourceScopeNote" = "Source: Structured output from this reply · Scope: Local component library only (no extra permissions)";
 "botComponentSuggestion.confirmCreatePrompt" = "Confirm creating and saving the local private display component `%@` (declarative display only, no extra permissions granted) to render the structured results from the reply above, then refresh the component catalog.";
 "botComponentSuggestion.sampleField" = "Sample Field %@";
+"botComponentSuggestion.fieldLine" = "%@: %@";
 "botComponentSuggestion.createNow" = "Create Now";
 "botComposerRouting.preferred" = "Preferred · %@";
 "botComposerRouting.globalPolicy" = "Global Routing Policy…";

@@ -66,8 +66,11 @@ final class BotComponentSuggestionTests: XCTestCase {
     XCTAssertEqual(document.title, "expense_summary")
     XCTAssertEqual(document.nodes.count, 2)
     XCTAssertEqual(
-      document.nodes[0], .text("Example field：Example value", style: "body", tone: .neutral))
-    XCTAssertEqual(document.nodes[1], .text("Example count：3", style: "body", tone: .neutral))
+      document.nodes[0],
+      .text(L10n.t("botComponentSuggestion.fieldLine", "Example field", "Example value"), style: "body", tone: .neutral))
+    XCTAssertEqual(
+      document.nodes[1],
+      .text(L10n.t("botComponentSuggestion.fieldLine", "Example count", "3"), style: "body", tone: .neutral))
   }
 
   @MainActor
@@ -100,5 +103,21 @@ final class BotComponentSuggestionTests: XCTestCase {
     let req = ForgeActivityOpenRequest(itemId: "req-42", sourceMessageId: "msg-99")
     XCTAssertEqual(req.itemId, "req-42")
     XCTAssertEqual(req.sourceMessageId, "msg-99")
+  }
+
+  func testMergedDraftPreservesUnsentComposerTextAndAvoidsDuplicates() {
+    let prompt = "Confirm creating component `demo`."
+    XCTAssertEqual(BotComponentSuggestionSection.mergedDraft(existing: "", prompt: prompt), prompt)
+    XCTAssertEqual(
+      BotComponentSuggestionSection.mergedDraft(existing: "   \n ", prompt: prompt), prompt)
+    XCTAssertEqual(
+      BotComponentSuggestionSection.mergedDraft(existing: "Unsent note", prompt: prompt),
+      "Unsent note\n\n\(prompt)"
+    )
+    XCTAssertEqual(
+      BotComponentSuggestionSection.mergedDraft(
+        existing: "Unsent note\n\n\(prompt)", prompt: prompt),
+      "Unsent note\n\n\(prompt)"
+    )
   }
 }

@@ -27,10 +27,12 @@ struct ForgeExtensionsGalleryView: View {
   @State private var showSortPopover = false
   @State private var hoveringPreviewID: String?
   @State private var graceVisibleIDs: Set<String> = []
+  @State private var graceTasks: [String: Task<Void, Never>] = [:]
   @State private var undoToggle: (entry: ForgeExtensionRegistryEntry, previousEnabled: Bool)?
   @State private var searchQuery = ""
   @State private var filter: ExtensionGalleryFilter = .all
   @State private var loading = false
+  @State private var mutatingKeys: Set<String> = []
   @State private var confirmingUninstallKey: String?
   @State private var statusBanner: (text: String, isError: Bool)?
   @Environment(\.forgeTheme) private var theme
@@ -115,6 +117,8 @@ struct ForgeExtensionsGalleryView: View {
                     recordUndo: false,
                     filter: filter,
                     graceVisibleIDs: $graceVisibleIDs,
+                    graceTasks: $graceTasks,
+                    mutatingKeys: $mutatingKeys,
                     loading: $loading,
                     catalogReadFailed: $catalogReadFailed,
                     undoToggle: $undoToggle,
@@ -155,16 +159,18 @@ struct ForgeExtensionsGalleryView: View {
     }
     .task { await loadCatalog(loading: $loading, catalogReadFailed: $catalogReadFailed) }
     .sheet(item: $previewComponent) { entry in
+      let liveEntry = coordinator.entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) ?? entry
       ForgeInstalledComponentPreview(
-        entry: entry,
-        manifest: coordinator.componentsByID[entry.id],
+        entry: liveEntry,
+        manifest: coordinator.componentsByID[liveEntry.id],
         onAskBotRepair: { prompt in
-          openInBotDraft(prompt, contextTitle: entry.title)
+          openInBotDraft(prompt, contextTitle: liveEntry.title)
         },
         onRollback: { version in
           await rollbackExtension(
-            entry,
+            liveEntry,
             targetVersion: version,
+            mutatingKeys: $mutatingKeys,
             loading: $loading,
             catalogReadFailed: $catalogReadFailed,
             statusBanner: $statusBanner
@@ -173,41 +179,45 @@ struct ForgeExtensionsGalleryView: View {
       )
     }
     .sheet(item: $detailEntry) { entry in
+      let liveEntry = coordinator.entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) ?? entry
+      let liveKey = "\(liveEntry.kind.rawValue):\(liveEntry.id)"
       ForgeExtensionDetailSheet(
-        entry: entry,
-        component: coordinator.componentsByID[entry.id],
-        subsystem: coordinator.subsystemsByID[entry.id],
-        loading: loading,
+        entry: liveEntry,
+        component: coordinator.componentsByID[liveEntry.id],
+        subsystem: coordinator.subsystemsByID[liveEntry.id],
+        loading: mutatingKeys.contains(liveKey),
         onAskBot: {
-          let kindLabel = entry.kind == .component ? L10n.t("extensionsHub.action.component") : L10n.t("sidebar.subsystems")
+          let kindLabel = liveEntry.kind == .component ? L10n.t("extensionsHub.action.component") : L10n.t("sidebar.subsystems")
           detailEntry = nil
           openInBotDraft(
-            L10n.t("extensionsHub.promptOptimizeExtension", "\(kindLabel)", "\(entry.id)", "\(entry.title)"),
-            contextTitle: entry.title
+            L10n.t("extensionsHub.promptOptimizeExtension", "\(kindLabel)", "\(liveEntry.id)", "\(liveEntry.title)"),
+            contextTitle: liveEntry.title
           )
         },
-        onPreview: entry.kind == .component
+        onPreview: liveEntry.kind == .component
           ? {
             detailEntry = nil
-            previewComponent = entry
+            previewComponent = liveEntry
           }
           : nil,
         onRevokeCapability: { cap in
           Task {
             await revokeSubsystemCapability(
-              id: entry.id,
+              id: liveEntry.id,
               capability: cap,
+              mutatingKeys: $mutatingKeys,
               loading: $loading,
               catalogReadFailed: $catalogReadFailed,
               statusBanner: $statusBanner
             )
           }
         },
-        onRollback: entry.activeVersion > 1
+        onRollback: liveEntry.activeVersion > 1
           ? { targetVersion in
             await rollbackExtension(
-              entry,
+              liveEntry,
               targetVersion: targetVersion,
+              mutatingKeys: $mutatingKeys,
               loading: $loading,
               catalogReadFailed: $catalogReadFailed,
               statusBanner: $statusBanner
@@ -341,6 +351,8 @@ struct ForgeExtensionsGalleryView: View {
   private func installedGalleryTile(_ entry: ForgeExtensionRegistryEntry) -> some View {
     let component = coordinator.componentsByID[entry.id]
     let subsystem = coordinator.subsystemsByID[entry.id]
+    let entryKey = "\(entry.kind.rawValue):\(entry.id)"
+    let isMutating = mutatingKeys.contains(entryKey)
     let isHoveringPreview = hoveringPreviewID == entry.id
     let cardShape = RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
 
@@ -379,6 +391,8 @@ struct ForgeExtensionsGalleryView: View {
                   recordUndo: true,
                   filter: filter,
                   graceVisibleIDs: $graceVisibleIDs,
+                  graceTasks: $graceTasks,
+                  mutatingKeys: $mutatingKeys,
                   loading: $loading,
                   catalogReadFailed: $catalogReadFailed,
                   undoToggle: $undoToggle,
@@ -391,7 +405,7 @@ struct ForgeExtensionsGalleryView: View {
         .toggleStyle(.switch)
         .labelsHidden()
         .controlSize(.mini)
-        .disabled(loading)
+        .disabled(isMutating)
         .help(entry.enabled ? L10n.t("botInlineCard.disable") : L10n.t("activitySchedules.enable"))
       }
 
@@ -447,14 +461,18 @@ struct ForgeExtensionsGalleryView: View {
             Task {
               await uninstallExtension(
                 entry,
+                mutatingKeys: $mutatingKeys,
                 loading: $loading,
                 catalogReadFailed: $catalogReadFailed,
+                confirmingUninstallKey: $confirmingUninstallKey,
+                detailEntry: $detailEntry,
+                previewComponent: $previewComponent,
                 statusBanner: $statusBanner
               )
             }
           }
           .buttonStyle(.forgeDestructive)
-          .disabled(loading)
+          .disabled(isMutating)
 
           Button(L10n.t("browser.tab.cancel")) {
             confirmingUninstallKey = nil
@@ -473,7 +491,14 @@ struct ForgeExtensionsGalleryView: View {
               )
             }
             Button(L10n.t("extensionsHub.exportBlueprint")) {
-              Task { await exportBlueprint(kind: entry.kind, id: entry.id, loading: $loading, statusBanner: $statusBanner) }
+              Task {
+                await exportBlueprint(
+                  kind: entry.kind,
+                  id: entry.id,
+                  mutatingKeys: $mutatingKeys,
+                  statusBanner: $statusBanner
+                )
+              }
             }
             if entry.activeVersion > 1 {
               Button(L10n.t("botStream.rollbackVersion", "\(entry.activeVersion - 1)")) {
@@ -481,6 +506,7 @@ struct ForgeExtensionsGalleryView: View {
                   await rollbackExtension(
                     entry,
                     targetVersion: entry.activeVersion - 1,
+                    mutatingKeys: $mutatingKeys,
                     loading: $loading,
                     catalogReadFailed: $catalogReadFailed,
                     statusBanner: $statusBanner

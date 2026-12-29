@@ -1019,6 +1019,7 @@
 "botComponentSuggestion.sourceScopeNote" = "来源：当前回复的结构化结果 · 范围：仅本地组件库（不额外授予权限）";
 "botComponentSuggestion.confirmCreatePrompt" = "确认创建并保存本地私有展示组件 `%@`（仅声明式展示、不额外授予权限），用于渲染上方回复中的结构化结果，并在保存后刷新组件目录。";
 "botComponentSuggestion.sampleField" = "示例字段 %@";
+"botComponentSuggestion.fieldLine" = "%@：%@";
 "botComponentSuggestion.createNow" = "立即创建";
 "botComposerRouting.preferred" = "偏好 · %@";
 "botComposerRouting.globalPolicy" = "全局路由策略…";

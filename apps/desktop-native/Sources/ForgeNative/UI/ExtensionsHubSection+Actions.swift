@@ -24,17 +24,22 @@ extension ForgeExtensionsGalleryView {
     recordUndo: Bool,
     filter: ExtensionGalleryFilter,
     graceVisibleIDs: Binding<Set<String>>,
+    graceTasks: Binding<[String: Task<Void, Never>]>,
+    mutatingKeys: Binding<Set<String>>,
     loading: Binding<Bool>,
     catalogReadFailed: Binding<Bool>,
     undoToggle: Binding<(entry: ForgeExtensionRegistryEntry, previousEnabled: Bool)?>,
     statusBanner: Binding<(text: String, isError: Bool)?>
   ) async {
     let previous = entry.enabled
+    let entryKey = "\(entry.kind.rawValue):\(entry.id)"
+    let targetId = entry.id
+    graceTasks.wrappedValue.removeValue(forKey: targetId)?.cancel()
     if filter != .all {
-      graceVisibleIDs.wrappedValue.insert(entry.id)
+      graceVisibleIDs.wrappedValue.insert(targetId)
     }
-    loading.wrappedValue = true
-    defer { loading.wrappedValue = false }
+    mutatingKeys.wrappedValue.insert(entryKey)
+    defer { mutatingKeys.wrappedValue.remove(entryKey) }
     do {
       _ = try await ForgeBridge.request(
         "ext_mutate_def",
@@ -51,10 +56,11 @@ extension ForgeExtensionsGalleryView {
         statusBanner.wrappedValue = (L10n.t(enabled ? "extensions.status.enabledNamed" : "extensions.status.disabledNamed", entry.title), false)
       }
       if filter != .all {
-        let targetId = entry.id
-        Task {
+        graceTasks.wrappedValue[targetId] = Task {
           try? await Task.sleep(nanoseconds: 1_000_000_000)
+          guard !Task.isCancelled else { return }
           await MainActor.run {
+            graceTasks.wrappedValue.removeValue(forKey: targetId)
             withAnimation(.easeInOut(duration: 0.2)) {
               _ = graceVisibleIDs.wrappedValue.remove(targetId)
             }
@@ -62,7 +68,8 @@ extension ForgeExtensionsGalleryView {
         }
       }
     } catch {
-      graceVisibleIDs.wrappedValue.remove(entry.id)
+      graceTasks.wrappedValue.removeValue(forKey: targetId)?.cancel()
+      graceVisibleIDs.wrappedValue.remove(targetId)
       undoToggle.wrappedValue = nil
       statusBanner.wrappedValue = (
         L10n.t(
@@ -77,12 +84,14 @@ extension ForgeExtensionsGalleryView {
   func rollbackExtension(
     _ entry: ForgeExtensionRegistryEntry,
     targetVersion: Int,
+    mutatingKeys: Binding<Set<String>>,
     loading: Binding<Bool>,
     catalogReadFailed: Binding<Bool>,
     statusBanner: Binding<(text: String, isError: Bool)?>
   ) async {
-    loading.wrappedValue = true
-    defer { loading.wrappedValue = false }
+    let entryKey = "\(entry.kind.rawValue):\(entry.id)"
+    mutatingKeys.wrappedValue.insert(entryKey)
+    defer { mutatingKeys.wrappedValue.remove(entryKey) }
     let action = entry.kind == .subsystem ? "rollback_subsystem" : "rollback_component"
     let kindLabel = entry.kind == .subsystem ? L10n.t("sidebar.subsystems") : L10n.t("extensionsHub.action.component")
     do {
@@ -90,8 +99,8 @@ extension ForgeExtensionsGalleryView {
         "ext_mutate_def",
         ["action": action, "id": entry.id, "targetVersion": targetVersion]
       )
-      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.rolledBack", "\(kindLabel)", "\(entry.id)", "\(targetVersion)"), false)
       await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed)
+      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.rolledBack", "\(kindLabel)", "\(entry.id)", "\(targetVersion)"), false)
     } catch {
       statusBanner.wrappedValue = (
         L10n.t(
@@ -105,12 +114,17 @@ extension ForgeExtensionsGalleryView {
 
   func uninstallExtension(
     _ entry: ForgeExtensionRegistryEntry,
+    mutatingKeys: Binding<Set<String>>,
     loading: Binding<Bool>,
     catalogReadFailed: Binding<Bool>,
+    confirmingUninstallKey: Binding<String?>,
+    detailEntry: Binding<ForgeExtensionRegistryEntry?>,
+    previewComponent: Binding<ForgeExtensionRegistryEntry?>,
     statusBanner: Binding<(text: String, isError: Bool)?>
   ) async {
-    loading.wrappedValue = true
-    defer { loading.wrappedValue = false }
+    let entryKey = "\(entry.kind.rawValue):\(entry.id)"
+    mutatingKeys.wrappedValue.insert(entryKey)
+    defer { mutatingKeys.wrappedValue.remove(entryKey) }
     let kindLabel = entry.kind == .subsystem ? L10n.t("sidebar.subsystems") : L10n.t("extensionsHub.action.component")
     do {
       _ = try await ForgeBridge.request(
@@ -121,8 +135,17 @@ extension ForgeExtensionsGalleryView {
           "id": entry.id,
         ]
       )
-      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.uninstalled", "\(kindLabel)", "\(entry.title)"), false)
+      if confirmingUninstallKey.wrappedValue == entryKey {
+        confirmingUninstallKey.wrappedValue = nil
+      }
+      if detailEntry.wrappedValue?.id == entry.id && detailEntry.wrappedValue?.kind == entry.kind {
+        detailEntry.wrappedValue = nil
+      }
+      if previewComponent.wrappedValue?.id == entry.id && previewComponent.wrappedValue?.kind == entry.kind {
+        previewComponent.wrappedValue = nil
+      }
       await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed)
+      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.uninstalled", "\(kindLabel)", "\(entry.title)"), false)
     } catch {
       statusBanner.wrappedValue = (
         L10n.t(
@@ -137,12 +160,14 @@ extension ForgeExtensionsGalleryView {
   func revokeSubsystemCapability(
     id: String,
     capability: String,
+    mutatingKeys: Binding<Set<String>>,
     loading: Binding<Bool>,
     catalogReadFailed: Binding<Bool>,
     statusBanner: Binding<(text: String, isError: Bool)?>
   ) async {
-    loading.wrappedValue = true
-    defer { loading.wrappedValue = false }
+    let entryKey = "\(ForgeExtensionKind.subsystem.rawValue):\(id)"
+    mutatingKeys.wrappedValue.insert(entryKey)
+    defer { mutatingKeys.wrappedValue.remove(entryKey) }
     do {
       _ = try await ForgeBridge.request(
         "ext_mutate_def",
@@ -152,8 +177,8 @@ extension ForgeExtensionsGalleryView {
           "capabilities": [capability],
         ]
       )
-      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.permissionRevoked", "\(id)", "\(capability)"), false)
       await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed)
+      statusBanner.wrappedValue = (L10n.t("extensionsHub.action.permissionRevoked", "\(id)", "\(capability)"), false)
     } catch {
       statusBanner.wrappedValue = (
         L10n.t(
@@ -168,11 +193,12 @@ extension ForgeExtensionsGalleryView {
   func exportBlueprint(
     kind: ForgeExtensionKind,
     id: String,
-    loading: Binding<Bool>,
+    mutatingKeys: Binding<Set<String>>,
     statusBanner: Binding<(text: String, isError: Bool)?>
   ) async {
-    loading.wrappedValue = true
-    defer { loading.wrappedValue = false }
+    let entryKey = "\(kind.rawValue):\(id)"
+    mutatingKeys.wrappedValue.insert(entryKey)
+    defer { mutatingKeys.wrappedValue.remove(entryKey) }
     do {
       let raw = try await ForgeBridge.request(
         "ext_backup",

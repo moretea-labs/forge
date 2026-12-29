@@ -11,6 +11,7 @@ struct SettingsManagedApiKeysSection: View {
   @State private var newKeyLabel = ""
   @State private var newKeySecret = ""
   @State private var showNewKeyForm = false
+  @State private var confirmingDeleteRef: String?
 
   var body: some View {
       ForgeOpenSection(
@@ -186,19 +187,32 @@ struct SettingsManagedApiKeysSection: View {
                   }
                   .buttonStyle(.forgeGhost)
                   .disabled(settingsStore.loading)
-                  Button(L10n.t("historyCleanup.delete")) {
-                    managedKeyNotice = nil
-                    Task {
-                      let ok = await model.deleteManagedApiCredential(cred.credentialRef)
-                      if ok {
-                        managedKeyNotice = (L10n.t("settings.managedKeys.deletedSuccess", "\(cred.label)"), false)
-                      } else {
-                        managedKeyNotice = (model.error ?? L10n.t("settings.managedKeys.deleteFailed"), true)
+                  if confirmingDeleteRef == cred.credentialRef {
+                    Button(L10n.t("botManagement.confirmDelete")) {
+                      confirmingDeleteRef = nil
+                      managedKeyNotice = nil
+                      Task {
+                        let ok = await model.deleteManagedApiCredential(cred.credentialRef)
+                        if ok {
+                          managedKeyNotice = (L10n.t("settings.managedKeys.deletedSuccess", "\(cred.label)"), false)
+                        } else {
+                          managedKeyNotice = (model.error ?? L10n.t("settings.managedKeys.deleteFailed"), true)
+                        }
                       }
                     }
+                    .buttonStyle(.forgeDestructive)
+                    .disabled(settingsStore.loading)
+                    Button(L10n.t("browser.tab.cancel")) {
+                      confirmingDeleteRef = nil
+                    }
+                    .buttonStyle(.forgeGhost)
+                  } else {
+                    Button(L10n.t("historyCleanup.delete")) {
+                      confirmingDeleteRef = cred.credentialRef
+                    }
+                    .buttonStyle(.forgeDestructive)
+                    .disabled(settingsStore.loading)
                   }
-                  .buttonStyle(.forgeDestructive)
-                  .disabled(settingsStore.loading)
                 }
               }
             }
