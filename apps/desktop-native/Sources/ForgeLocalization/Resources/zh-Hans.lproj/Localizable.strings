@@ -902,6 +902,13 @@
 "activityCorner.switchToBrowser" = "切换到浏览器栏 (⌘⇧B)";
 "activityCorner.viewInTasks" = "在任务中查看";
 "activityCorner.continueInChat" = "在对话中继续";
+"activityCorner.steer.placeholder" = "发送实时纠偏或追问（不中断执行）...";
+"activityCorner.steer.sendHint" = "向当前活跃 BotRun 注入引导说明";
+"activityCorner.steer.pending" = "已入队 · 待下一步吸收";
+"activityCorner.steer.acknowledged" = "已确认吸收";
+"activityCorner.steer.errorMissingRun" = "未找到当前条目的活跃 BotRun ID。";
+"activityCorner.steer.errorEmpty" = "请先输入引导内容再发送。";
+"activityCorner.steer.errorInvalidReceipt" = "无法校验引导回执。";
 "activityCorner.currentChatExecution" = "当前对话执行";
 "activityCorner.noActiveOrPendingTasks" = "当前暂无推进中或待确认的任务";
 "activityCorner.noFilteredTasks" = "当前筛选下暂无任务记录";

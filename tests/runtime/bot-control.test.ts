@@ -1343,4 +1343,80 @@ describe('bot.control opt-in capability', () => {
     expect(runAfterOk.activeRequirementId).toBeNull();
     expect(runAfterOk.allowedPaths).toEqual([]);
   });
+
+  test('session_steer persists steering notes, surfaces pendingSteeringNotes on directive, and acknowledges on checkpoint', async () => {
+    const h = tempHome();
+    parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'upsert',
+        request_id: 'steer-upsert',
+        arguments: {
+          bot_id: 'steer-bot',
+          name: 'Steer Bot',
+          cadence_policy: {
+            phases: [{ id: 'implement', title: 'Implement', objective: 'Ship UI slice', writePolicy: 'open', maxTurns: 5 }],
+          },
+        },
+      }),
+    );
+    const opened = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'steer-open',
+        arguments: { bot_id: 'steer-bot', repo_id: 'repo_demo', now: '2026-12-29T01:00:00.000Z' },
+      }),
+    );
+    const runId = (opened.run as { runId: string }).runId;
+
+    const steered = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_steer',
+        request_id: 'steer-send-1',
+        arguments: {
+          run_id: runId,
+          text: '  Prioritize keyboard navigation in the diff pane  ',
+          source: 'user',
+          now: '2026-12-29T01:01:00.000Z',
+        },
+      }),
+    );
+    const note = steered.steeringNote as { noteId: string; text: string; source: string; acknowledgedAt: string | null };
+    expect(note.noteId.startsWith('steer_')).toBe(true);
+    expect(note.text).toBe('Prioritize keyboard navigation in the diff pane');
+    expect(note.source).toBe('user');
+    expect(note.acknowledgedAt).toBeNull();
+    const directivePending = ((steered.directive as { pendingSteeringNotes?: Array<{ noteId: string }> }).pendingSteeringNotes) ?? [];
+    expect(directivePending.map((n) => n.noteId)).toEqual([note.noteId]);
+
+    const cp = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'steer-ack-cp',
+        arguments: {
+          run_id: runId,
+          summary: 'Acknowledged live steering note',
+          acknowledged_steering_note_ids: [note.noteId],
+          now: '2026-12-29T01:02:00.000Z',
+        },
+      }),
+    );
+    expect(cp).toBeDefined();
+
+    const refreshed = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_directive',
+        request_id: 'steer-dir-after',
+        arguments: { run_id: runId, now: '2026-12-29T01:03:00.000Z' },
+      }),
+    );
+    expect((refreshed.directive as { pendingSteeringNotes?: unknown[] }).pendingSteeringNotes).toBeUndefined();
+    const storedNotes = ((refreshed.run as { steeringNotes?: Array<{ noteId: string; acknowledgedAt?: string | null }> }).steeringNotes) ?? [];
+    expect(storedNotes[0]?.noteId).toBe(note.noteId);
+    expect(storedNotes[0]?.acknowledgedAt).toBe('2026-12-29T01:02:00.000Z');
+  });
 });

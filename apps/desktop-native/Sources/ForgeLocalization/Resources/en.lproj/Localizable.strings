@@ -902,6 +902,13 @@
 "activityCorner.switchToBrowser" = "Switch to Browser Sidebar (⌘⇧B)";
 "activityCorner.viewInTasks" = "View in Tasks";
 "activityCorner.continueInChat" = "Continue in Chat";
+"activityCorner.steer.placeholder" = "Send live guidance without interrupting...";
+"activityCorner.steer.sendHint" = "Send steering note to this active Bot run";
+"activityCorner.steer.pending" = "Queued for next step";
+"activityCorner.steer.acknowledged" = "Acknowledged";
+"activityCorner.steer.errorMissingRun" = "No active Bot run ID found for this item.";
+"activityCorner.steer.errorEmpty" = "Enter a guidance note before sending.";
+"activityCorner.steer.errorInvalidReceipt" = "Steering note receipt could not be verified.";
 "activityCorner.currentChatExecution" = "Current Chat Execution";
 "activityCorner.noActiveOrPendingTasks" = "No in-progress or pending tasks";
 "activityCorner.noFilteredTasks" = "No tasks match the current filter";

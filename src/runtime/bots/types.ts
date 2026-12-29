@@ -202,6 +202,14 @@ export interface BotMutationReceipt {
   recordedAt: string;
 }
 
+export interface BotSteeringNote {
+  noteId: string;
+  text: string;
+  source: 'user' | 'operator' | 'system';
+  createdAt: string;
+  acknowledgedAt?: string | null;
+}
+
 export interface BotSessionRun {
   schemaVersion: 2;
   runId: string;
@@ -244,6 +252,7 @@ export interface BotSessionRun {
   } | null;
   turns: BotSessionTurnRecord[];
   shifts: BotSessionShiftRecord[];
+  steeringNotes?: BotSteeringNote[];
   completedAt?: string;
   completionSummary?: string;
   outcome?: 'clean' | 'failed' | 'cancelled';
@@ -321,6 +330,7 @@ export interface BotSessionDirective {
   stageDirective?: string;
   stageTransitionSuggestion?: BotStageTransitionSuggestion | null;
   dispatchHint?: BotDispatchHint;
+  pendingSteeringNotes?: BotSteeringNote[];
 }
 
 export interface UpsertBotProfileInput {

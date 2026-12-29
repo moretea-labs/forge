@@ -25,6 +25,7 @@ export type {
   BotSessionTurnRecord,
   BotShiftReason,
   BotStageTransitionSuggestion,
+  BotSteeringNote,
   BotTier,
   UpsertBotProfileInput,
 } from './types';
@@ -71,7 +72,9 @@ export {
   completeBotSessionRun,
   computeDirectiveForRun,
   evaluateBotSessionDirective,
+  acknowledgeBotSessionSteeringNotes,
   openBotSession,
+  recordBotSessionSteeringNote,
   resolveBoundWorkflowSummary,
   shiftBotSessionPhase,
   type BoundWorkflowSummary,

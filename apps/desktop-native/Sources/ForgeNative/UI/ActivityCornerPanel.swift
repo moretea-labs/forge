@@ -227,6 +227,8 @@ struct ActivityCornerPanelView: View {
   var onReturnToMessage: (() -> Void)? = nil
   var onLocateMessage: ((String) -> Void)? = nil
   var onFollowUpActivity: ((String) -> Void)? = nil
+  var onSendSteeringNote: ((String, String) async throws -> BotSteeringNote)? = nil
+  var onLoadSteeringNotes: ((String) async -> [BotSteeringNote])? = nil
   let onContinueInBot: (String) -> Void
 
   init(
@@ -245,6 +247,8 @@ struct ActivityCornerPanelView: View {
     onReturnToMessage: (() -> Void)? = nil,
     onLocateMessage: ((String) -> Void)? = nil,
     onFollowUpActivity: ((String) -> Void)? = nil,
+    onSendSteeringNote: ((String, String) async throws -> BotSteeringNote)? = nil,
+    onLoadSteeringNotes: ((String) async -> [BotSteeringNote])? = nil,
     onContinueInBot: @escaping (String) -> Void
   ) {
     self._globalActivityStore = ObservedObject(wrappedValue: globalActivityStore)
@@ -262,6 +266,8 @@ struct ActivityCornerPanelView: View {
     self.onReturnToMessage = onReturnToMessage
     self.onLocateMessage = onLocateMessage
     self.onFollowUpActivity = onFollowUpActivity
+    self.onSendSteeringNote = onSendSteeringNote
+    self.onLoadSteeringNotes = onLoadSteeringNotes
     self.onContinueInBot = onContinueInBot
   }
 
@@ -565,6 +571,16 @@ struct ActivityCornerPanelView: View {
                         .fixedSize(horizontal: true, vertical: false)
                       }
                       .padding(.top, 2)
+                      if let onSendSteeringNote,
+                        ActivitySteeringEligibility.isEligible(item),
+                        let runId = item.runId
+                      {
+                        ActivitySteeringComposer(
+                          runId: runId,
+                          onSend: onSendSteeringNote,
+                          onLoad: onLoadSteeringNotes
+                        )
+                      }
                     }
                   }
                   .padding(11)

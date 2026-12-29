@@ -249,6 +249,12 @@ struct ForgeShellView: View {
               activityReturnMessageId = nil; activityReturnClientMode = nil
               selectDestination(.bot, nav: navigationBindings); model.draft = prompt
             },
+            onSendSteeringNote: { runId, text in
+              try await model.runtimeBotControlStore.sendSteeringNote(runId: runId, text: text)
+            },
+            onLoadSteeringNotes: { runId in
+              await model.runtimeBotControlStore.fetchSteeringNotes(runId: runId)
+            },
             onContinueInBot: { itemId in
               rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
               summonBotRequest = ForgeBotSummonRequest(

@@ -6,6 +6,7 @@ import { evaluateBotWriteGuard } from '../../../src/runtime/bots';
 import { classifyRepositoryCommand } from '../../../src/core/repository-command/classification';
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import {
+  acknowledgeBotSessionSteeringNotes,
   checkpointBotSessionTurn,
   completeBotSessionRun,
   deleteBotProfile,
@@ -23,6 +24,7 @@ import {
   listBotWorkflowMemories,
   openBotSession,
   readBotSessionRun,
+  recordBotSessionSteeringNote,
   recordBotMutationReceipt,
   resolveBoundWorkflowSummary,
   rollbackBotProfile,
@@ -413,6 +415,7 @@ export function executeBotControlAction(
     const summary = requiredString(input, 'summary');
     const artifacts = optionalStringMap(input, 'artifacts');
     const closedRequirementIds = optionalStringArray(input, 'closed_requirement_ids');
+    const acknowledgedSteeringNoteIds = optionalStringArray(input, 'acknowledged_steering_note_ids');
     const selectedRequirementId = optionalString(input, 'selected_requirement_id');
     const preCheckpointRun = (() => {
       try {
@@ -540,12 +543,39 @@ export function executeBotControlAction(
         recordedAt: latestTurn?.recordedAt,
       });
     }
+    if (acknowledgedSteeringNoteIds && acknowledgedSteeringNoteIds.length > 0) {
+      try {
+        acknowledgeBotSessionSteeringNotes(controllerHome, {
+          runId,
+          noteIds: acknowledgedSteeringNoteIds,
+          now: optionalDate(input.now),
+        });
+      } catch {
+        // Non-fatal steering acknowledgement update
+      }
+    }
     return result({
       ...checkpointed,
       broadcastStatus,
       ...(requirementClosureStatus ? { requirementClosureStatus } : {}),
       ...(discoveredIssuesSyncStatus ? { discoveredIssuesSyncStatus } : {}),
     });
+  }
+
+  if (action === 'session_steer') {
+    const runId = requiredString(input, 'run_id');
+    const text = requiredString(input, 'text');
+    const rawSource = optionalString(input, 'source');
+    const source: 'user' | 'operator' | 'system' =
+      rawSource === 'operator' || rawSource === 'system' ? rawSource : 'user';
+    return result(
+      recordBotSessionSteeringNote(controllerHome, {
+        runId,
+        text,
+        source,
+        now: optionalDate(input.now),
+      }),
+    );
   }
 
   if (action === 'session_shift') {

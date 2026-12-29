@@ -41,6 +41,7 @@ import type {
   BotSessionDirective,
   BotSessionRun,
   BotShiftReason,
+  BotSteeringNote,
 } from './types';
 
 const phaseRecordedPaths = (r: BotSessionRun): string[] =>
@@ -245,6 +246,9 @@ export function computeDirectiveForRun(
     nextPhaseTitle: policy.phases.length > 1 ? next.phase.title : phase.title,
     ...(run.lastReview ? { lastReview: run.lastReview } : {}),
     dispatchHint: resolveDispatchHint({ policy, phase, run, phaseArtifacts, projectStage, plannedBacklogHigh }),
+    ...(run.steeringNotes?.some((n) => !n.acknowledgedAt)
+      ? { pendingSteeringNotes: run.steeringNotes.filter((n) => !n.acknowledgedAt) }
+      : {}),
   };
 }
 
@@ -1018,4 +1022,82 @@ export function completeBotSessionRun(
   const recordedWorkflowMemory: BotWorkflowMemoryRecord | undefined = !alreadyCompleted && outcome === 'clean' ? captureWorkflowMemoryOnCleanCompletion(controllerHome, getBotProfile(controllerHome, run.botId) ?? undefined, run, input.summary, now) : undefined;
   const { stageTransition, stageTransitionError } = !alreadyCompleted && outcome === 'clean' ? tryAutoStageTransition(controllerHome, run.repoId, now) : {};
   return { run, completed: !alreadyCompleted, autoRolledBackFromRevision, ...(stageTransition ? { stageTransition } : {}), ...(stageTransitionError ? { stageTransitionError } : {}), ...(recordedWorkflowMemory ? { recordedWorkflowMemory } : {}) };
+}
+
+const MAX_BOT_STEERING_NOTES = 50;
+const MAX_BOT_STEERING_TEXT_CHARS = 2000;
+
+export function recordBotSessionSteeringNote(
+  controllerHome: string,
+  input: {
+    runId: string;
+    text: string;
+    source?: 'user' | 'operator' | 'system';
+    now?: Date;
+  },
+): {
+  run: BotSessionRun;
+  steeringNote: BotSteeringNote;
+  directive: BotSessionDirective | null;
+} {
+  const run = readBotSessionRun(controllerHome, input.runId);
+  if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
+  if (run.status !== 'active') throw new Error(`BOT_RUN_NOT_ACTIVE: ${input.runId}`);
+  const bot = getBotProfile(controllerHome, run.botId);
+  if (!bot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${run.botId}`);
+  const trimmed = input.text.trim();
+  if (!trimmed) throw new Error('BOT_STEERING_NOTE_EMPTY');
+  if (trimmed.length > MAX_BOT_STEERING_TEXT_CHARS) {
+    throw new Error(`BOT_STEERING_NOTE_TOO_LONG: max ${MAX_BOT_STEERING_TEXT_CHARS} chars`);
+  }
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  const steeringNote: BotSteeringNote = {
+    noteId: `steer_${randomUUID().slice(0, 12)}`,
+    text: trimmed,
+    source: input.source ?? 'user',
+    createdAt: nowIso,
+    acknowledgedAt: null,
+  };
+  const nextNotes = [...(run.steeringNotes ?? []), steeringNote];
+  run.steeringNotes =
+    nextNotes.length > MAX_BOT_STEERING_NOTES
+      ? nextNotes.slice(nextNotes.length - MAX_BOT_STEERING_NOTES)
+      : nextNotes;
+  run.updatedAt = nowIso;
+  writeBotSessionRun(controllerHome, run);
+  return {
+    run,
+    steeringNote,
+    directive: projectDirective(controllerHome, bot, run, now),
+  };
+}
+
+export function acknowledgeBotSessionSteeringNotes(
+  controllerHome: string,
+  input: {
+    runId: string;
+    noteIds?: string[];
+    now?: Date;
+  },
+): { run: BotSessionRun; acknowledgedCount: number } {
+  const run = readBotSessionRun(controllerHome, input.runId);
+  if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
+  const existing = run.steeringNotes ?? [];
+  if (existing.length === 0) return { run, acknowledgedCount: 0 };
+  const targetSet =
+    input.noteIds && input.noteIds.length > 0 ? new Set(input.noteIds.map((id) => id.trim()).filter(Boolean)) : null;
+  const nowIso = (input.now ?? new Date()).toISOString();
+  let acknowledgedCount = 0;
+  run.steeringNotes = existing.map((note) => {
+    if (note.acknowledgedAt) return note;
+    if (targetSet && !targetSet.has(note.noteId)) return note;
+    acknowledgedCount += 1;
+    return { ...note, acknowledgedAt: nowIso };
+  });
+  if (acknowledgedCount > 0) {
+    run.updatedAt = nowIso;
+    writeBotSessionRun(controllerHome, run);
+  }
+  return { run, acknowledgedCount };
 }

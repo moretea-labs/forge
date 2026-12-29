@@ -471,7 +471,7 @@ final class RuntimeBotControlStore: ObservableObject {
 
   private let profilesURL: URL
   private let workflowMemoriesURL: URL
-  private let transport: Transport
+  let transport: Transport
 
   init(
     profilesURL: URL = RuntimeBotProfilesStoreIO.defaultProfilesURL,
