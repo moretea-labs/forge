@@ -92,12 +92,12 @@ struct ActivitySteeringComposer: View {
 
       if !notes.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
-          ForEach(Array(notes.suffix(3).reversed())) { note in
+          ForEach(Array(notes.suffix(3).reversed()), id: \.noteId) { (note: BotSteeringNote) in
             HStack(alignment: .top, spacing: 6) {
               Circle()
                 .fill(
                   note.isAcknowledged
-                    ? theme.semantic.success.color
+                    ? theme.semantic.delivered.color
                     : theme.semantic.accent.color
                 )
                 .frame(width: 5, height: 5)
@@ -113,7 +113,7 @@ struct ActivitySteeringComposer: View {
                     note.isAcknowledged
                       ? L10n.t("activityCorner.steer.acknowledged")
                       : L10n.t("activityCorner.steer.pending"),
-                    TaskRelativeTimeFormatter.relativeLabel(for: note.createdAt),
+                    TaskRelativeTimeFormatter.relativeLabel(for: note.createdAt) ?? "",
                   ]
                   .filter { !$0.isEmpty }
                   .joined(separator: " · ")

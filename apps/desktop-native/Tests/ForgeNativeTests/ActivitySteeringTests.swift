@@ -52,44 +52,43 @@ final class ActivitySteeringTests: XCTestCase {
   }
 
   func testActivitySteeringEligibilityRequiresRunIdAndActiveStatus() {
-    let baseDimensions = TaskSemanticDimensions(
-      origin: "bot",
-      executionState: .running,
-      reviewState: .none,
-      primaryStatusLabel: "Running",
-      detailSummaryLabel: "Running"
-    )
     let runningWithRunId = DetaillessActivityItem(
       id: "run:1",
-      title: "Active Bot Run",
       taskRef: "REQ-1",
       requirementId: "REQ-1",
-      runId: "botrun-product-builder-123",
+      title: "Active Bot Run",
+      projectName: "forge",
+      status: .running,
+      requirementActive: true,
+      actuallyRunning: true,
       stageSummary: "Implementing",
       blocker: nil,
-      status: .running,
-      actuallyRunning: true,
-      dimensions: baseDimensions,
-      projectName: "forge",
-      isStandalone: false,
-      updatedAt: "2026-12-29T01:00:00Z"
+      updatedAt: "2026-12-29T01:00:00Z",
+      currentPlanId: nil,
+      runId: "botrun-product-builder-123",
+      model: nil,
+      turns: 1,
+      evidenceCount: 0
     )
     XCTAssertTrue(ActivitySteeringEligibility.isEligible(runningWithRunId))
 
     let runningWithoutRunId = DetaillessActivityItem(
       id: "task:1",
-      title: "No Run ID",
       taskRef: "REQ-2",
       requirementId: "REQ-2",
-      runId: nil,
+      title: "No Run ID",
+      projectName: "forge",
+      status: .running,
+      requirementActive: true,
+      actuallyRunning: true,
       stageSummary: "Implementing",
       blocker: nil,
-      status: .running,
-      actuallyRunning: true,
-      dimensions: baseDimensions,
-      projectName: "forge",
-      isStandalone: false,
-      updatedAt: "2026-12-29T01:00:00Z"
+      updatedAt: "2026-12-29T01:00:00Z",
+      currentPlanId: nil,
+      runId: nil,
+      model: nil,
+      turns: 1,
+      evidenceCount: 0
     )
     XCTAssertFalse(ActivitySteeringEligibility.isEligible(runningWithoutRunId))
   }
