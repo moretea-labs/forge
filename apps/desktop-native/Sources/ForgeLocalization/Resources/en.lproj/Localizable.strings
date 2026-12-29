@@ -3057,3 +3057,15 @@
 "turnCheckpoint.showLess" = "Show less";
 "turnCheckpoint.showAll" = "Show all (%@)";
 "botInspector.processCancelUnconfirmed" = "Cancellation was not confirmed; process may still be running.";
+"requirements.filter.funnelHelp" = "Filter by governance funnel stage";
+"requirements.filter.funnel" = "Funnel";
+"requirements.filter.journeyHelp" = "Filter by journey cluster";
+"requirements.filter.journey" = "Journey";
+"requirements.filter.allJourneys" = "All Journeys";
+"requirementDetail.discardEditsTitle" = "Discard unsaved changes?";
+"requirementDetail.discardEditsMessage" = "Your edits to this requirement haven't been saved yet.";
+"requirementDetail.discardEditsConfirm" = "Discard Changes";
+"requirementDetail.keepEditing" = "Keep Editing";
+"requirementEdit.completeHintMissingEvidence" = "Add at least one acceptance evidence reference to confirm completion.";
+"requirementEdit.completeHintConfirmRemaining" = "Confirm all remaining work is resolved to complete this task.";
+"requirementEdit.completeHintBoth" = "Add acceptance evidence and confirm remaining work is resolved to complete.";

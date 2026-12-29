@@ -106,6 +106,8 @@ struct RequirementsWorkspaceView: View {
       scope: scope,
       statusFilter: statusFilter,
       priorityFilter: priorityFilter,
+      funnelFilter: funnelFilter,
+      journeyTagFilter: journeyTagFilter,
       searchQuery: debouncedSearchQuery,
       currentItemsCount: snapshot.currentItems.count,
       globalTotalCount: globalActivityStore.totalCount,
@@ -225,6 +227,8 @@ struct RequirementsWorkspaceView: View {
                 scope: scope,
                 statusFilter: $statusFilter,
                 priorityFilter: $priorityFilter,
+                funnelFilter: $funnelFilter,
+                journeyTagFilter: $journeyTagFilter,
                 searchQuery: $searchQuery,
                 createSheetShown: $createSheetShown,
                 onRefreshScope: refreshScope
@@ -365,10 +369,14 @@ struct RequirementsWorkspaceView: View {
       LazyVStack(alignment: .leading, spacing: 14) {
         filterRow(
           counts: snapshot.filterCounts,
+          funnelCounts: snapshot.funnelCounts,
+          availableJourneyTags: snapshot.availableJourneyTags,
           scope: scope,
           debouncedSearchQuery: debouncedSearchQuery,
           statusFilter: $statusFilter,
-          priorityFilter: $priorityFilter
+          priorityFilter: $priorityFilter,
+          funnelFilter: $funnelFilter,
+          journeyTagFilter: $journeyTagFilter
         )
         DataLoadStatusBanner(
           isLoading: globalActivityStore.loading || loadingProjectScope,
@@ -388,6 +396,8 @@ struct RequirementsWorkspaceView: View {
             scope: scope,
             statusFilter: $statusFilter,
             priorityFilter: $priorityFilter,
+            funnelFilter: $funnelFilter,
+            journeyTagFilter: $journeyTagFilter,
             searchQuery: $searchQuery,
             createSheetShown: $createSheetShown,
             onRefreshScope: refreshScope

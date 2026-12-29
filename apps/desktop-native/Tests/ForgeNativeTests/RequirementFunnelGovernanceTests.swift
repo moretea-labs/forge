@@ -161,4 +161,94 @@ final class RequirementFunnelGovernanceTests: XCTestCase {
     XCTAssertEqual(snap?.isWipAtCap, false)
     XCTAssertEqual(snap?.hasAttention, false)
   }
+
+  func testResolveHeaderCountRespectsFunnelAndJourneyFilters() {
+    let globalCounts = ["all": 100, "needs_me": 12]
+    XCTAssertEqual(
+      RequirementsWorkspaceView.resolveHeaderCount(
+        scope: .allTasks,
+        statusFilter: .all,
+        priorityFilter: "all",
+        funnelFilter: .all,
+        journeyTagFilter: "all",
+        searchQuery: "",
+        currentItemsCount: 20,
+        globalTotalCount: 100,
+        globalStatusCounts: globalCounts
+      ),
+      100
+    )
+    XCTAssertEqual(
+      RequirementsWorkspaceView.resolveHeaderCount(
+        scope: .allTasks,
+        statusFilter: .all,
+        priorityFilter: "all",
+        funnelFilter: .inbox,
+        journeyTagFilter: "all",
+        searchQuery: "",
+        currentItemsCount: 4,
+        globalTotalCount: 100,
+        globalStatusCounts: globalCounts
+      ),
+      4
+    )
+    XCTAssertEqual(
+      RequirementsWorkspaceView.resolveHeaderCount(
+        scope: .allTasks,
+        statusFilter: .all,
+        priorityFilter: "all",
+        funnelFilter: .all,
+        journeyTagFilter: "tasks",
+        searchQuery: "",
+        currentItemsCount: 7,
+        globalTotalCount: 100,
+        globalStatusCounts: globalCounts
+      ),
+      7
+    )
+  }
+
+  func testCompletionRemainingWorkAndDisabledReasonGuards() {
+    XCTAssertNil(
+      RequirementDetailSheet.resolveCompletionRemainingWork(
+        targetState: "completed", confirmClearRemaining: false
+      )
+    )
+    XCTAssertEqual(
+      RequirementDetailSheet.resolveCompletionRemainingWork(
+        targetState: "completed", confirmClearRemaining: true
+      ),
+      []
+    )
+    XCTAssertNil(
+      RequirementDetailSheet.resolveCompletionRemainingWork(
+        targetState: "open", confirmClearRemaining: true
+      )
+    )
+    XCTAssertNotNil(
+      RequirementCompleteEvidenceBox.completionDisabledReason(
+        hasEvidence: false, hasRemaining: false, confirmClearRemaining: false
+      )
+    )
+    XCTAssertNotNil(
+      RequirementCompleteEvidenceBox.completionDisabledReason(
+        hasEvidence: true, hasRemaining: true, confirmClearRemaining: false
+      )
+    )
+    XCTAssertNotNil(
+      RequirementCompleteEvidenceBox.completionDisabledReason(
+        hasEvidence: false, hasRemaining: true, confirmClearRemaining: false
+      )
+    )
+    XCTAssertNil(
+      RequirementCompleteEvidenceBox.completionDisabledReason(
+        hasEvidence: true, hasRemaining: true, confirmClearRemaining: true
+      )
+    )
+    XCTAssertNil(
+      RequirementCompleteEvidenceBox.completionDisabledReason(
+        hasEvidence: true, hasRemaining: false, confirmClearRemaining: false
+      )
+    )
+  }
 }

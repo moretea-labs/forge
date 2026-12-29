@@ -33,6 +33,8 @@ struct RequirementDetailSheet: View {
   @State private var saving = false
   @State private var actionError: String?
   @State private var copiedId = false
+  @State private var copyFeedbackTask: Task<Void, Never>?
+  @State private var showDiscardEditsDialog = false
 
   // Inline edit fields
   @State private var editTitle = ""
@@ -98,6 +100,42 @@ struct RequirementDetailSheet: View {
     .task(id: item.id) {
       await refreshDetail()
     }
+    .onDisappear {
+      copyFeedbackTask?.cancel()
+      copyFeedbackTask = nil
+    }
+    .confirmationDialog(
+      L10n.t("requirementDetail.discardEditsTitle"),
+      isPresented: $showDiscardEditsDialog,
+      titleVisibility: .visible
+    ) {
+      Button(L10n.t("requirementDetail.discardEditsConfirm"), role: .destructive) {
+        isEditing = false
+        actionError = nil
+      }
+      Button(L10n.t("requirementDetail.keepEditing"), role: .cancel) {}
+    } message: {
+      Text(L10n.t("requirementDetail.discardEditsMessage"))
+    }
+  }
+
+  private var hasUnsavedEdits: Bool {
+    guard let detail else { return false }
+    let basePriorityRaw = (detail.priority ?? "normal").lowercased()
+    let basePriority = basePriorityRaw == "medium" ? "normal" : basePriorityRaw
+    return editTitle != detail.title
+      || editOutcome != detail.outcomeStatement
+      || editCriteriaText != detail.acceptanceCriteria.joined(separator: "\n")
+      || editRemainingText != detail.remainingWork.joined(separator: "\n")
+      || editPriority != basePriority
+  }
+
+  static func resolveCompletionRemainingWork(
+    targetState: String,
+    confirmClearRemaining: Bool
+  ) -> [String]? {
+    guard targetState == "completed" else { return nil }
+    return confirmClearRemaining ? [] : nil
   }
 
   private var liveStatus: ForgeTaskStatus {
@@ -145,7 +183,12 @@ struct RequirementDetailSheet: View {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.record.recordId, forType: .string)
             copiedId = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedId = false }
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = Task {
+              try? await Task.sleep(nanoseconds: 1_400_000_000)
+              guard !Task.isCancelled else { return }
+              copiedId = false
+            }
           } label: {
             Text(copiedId ? L10n.t("requirementDetail.idCopied") : item.record.recordId)
               .font(.system(size: 10.5, design: .monospaced))
@@ -310,10 +353,25 @@ struct RequirementDetailSheet: View {
           L10n.t("requirementDetail.acceptedEvidenceCount", "\(detail.acceptedEvidenceRefs.count)")
         ) {
           ForEach(Array(detail.acceptedEvidenceRefs.enumerated()), id: \.offset) { _, ref in
-            Text(ref)
-              .font(.system(size: 11.5, design: .monospaced))
-              .foregroundStyle(theme.ink.secondary.color)
-              .textSelection(.enabled)
+            let displayLabel = TaskAcceptanceSectionView.humanizedEvidenceLabel(for: ref)
+            let isHumanized = displayLabel != ref.trimmingCharacters(in: .whitespacesAndNewlines)
+            HStack(alignment: .top, spacing: 6) {
+              ForgeIcon(.checkCircle, size: 12)
+                .foregroundStyle(theme.semantic.delivered.color)
+                .padding(.top, 2)
+              Text(displayLabel)
+                .font(isHumanized ? .system(size: 12) : .system(size: 11.5, design: .monospaced))
+                .foregroundStyle(theme.ink.secondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .help(ref)
+            }
+            .contextMenu {
+              Button(L10n.t("task.acceptance.copyEvidenceRef")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(ref, forType: .string)
+              }
+            }
           }
         }
       }
@@ -348,8 +406,12 @@ struct RequirementDetailSheet: View {
     HStack(spacing: 8) {
       if isEditing {
         Button(L10n.t("requirementDetail.cancelEditing")) {
-          isEditing = false
-          actionError = nil
+          if hasUnsavedEdits {
+            showDiscardEditsDialog = true
+          } else {
+            isEditing = false
+            actionError = nil
+          }
         }
         .buttonStyle(.forgeGhost)
         Spacer()
@@ -475,7 +537,10 @@ struct RequirementDetailSheet: View {
     saving = true
     actionError = nil
     let refs: [String]? = targetState == "completed" ? parsedLines(evidenceInput) : nil
-    let remaining: [String]? = targetState == "completed" ? [] : nil
+    let remaining: [String]? = Self.resolveCompletionRemainingWork(
+      targetState: targetState,
+      confirmClearRemaining: confirmClearRemaining
+    )
     Task {
       let err = await onTransition(
         detail.revision, detail.title, detail.outcomeStatement, detail.acceptanceCriteria,

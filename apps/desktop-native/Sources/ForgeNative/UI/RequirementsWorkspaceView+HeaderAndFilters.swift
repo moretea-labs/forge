@@ -5,6 +5,8 @@ extension RequirementsWorkspaceView {
     scope: TaskScope,
     statusFilter: TaskWorkspaceFilter,
     priorityFilter: String = "all",
+    funnelFilter: RequirementFunnelFilter = .all,
+    journeyTagFilter: String = "all",
     searchQuery: String,
     currentItemsCount: Int,
     globalTotalCount: Int,
@@ -12,6 +14,8 @@ extension RequirementsWorkspaceView {
   ) -> Int {
     if scope == .allTasks
       && priorityFilter == "all"
+      && funnelFilter == .all
+      && journeyTagFilter == "all"
       && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
       if statusFilter == .all {
@@ -94,6 +98,7 @@ extension RequirementsWorkspaceView {
   ) -> some View {
     let useGlobalCounts =
       scope == .allTasks && debouncedSearchQuery.isEmpty && priorityFilter.wrappedValue == "all"
+      && funnelFilter.wrappedValue == .all && journeyTagFilter.wrappedValue == "all"
     return HStack(spacing: 10) {
       ForgeInlineTabBar(
         options: TaskWorkspaceFilter.allCases,
@@ -114,10 +119,10 @@ extension RequirementsWorkspaceView {
       Spacer(minLength: 8)
       ForgeFlatMenuTrigger(
         systemName: "tray",
-        helpText: "Filter by governance funnel stage",
+        helpText: L10n.t("requirements.filter.funnelHelp"),
         title: {
           let active = funnelFilter.wrappedValue
-          if active == .all { return "Funnel" }
+          if active == .all { return L10n.t("requirements.filter.funnel") }
           let c = funnelCounts[active] ?? 0
           return c > 0 ? "\(active.title) \(c)" : active.title
         }()
@@ -135,13 +140,15 @@ extension RequirementsWorkspaceView {
       if !availableJourneyTags.isEmpty {
         ForgeFlatMenuTrigger(
           systemName: "tag",
-          helpText: "Filter by journey cluster",
-          title: journeyTagFilter.wrappedValue == "all" ? "Journey" : journeyTagFilter.wrappedValue
+          helpText: L10n.t("requirements.filter.journeyHelp"),
+          title: journeyTagFilter.wrappedValue == "all"
+            ? L10n.t("requirements.filter.journey") : journeyTagFilter.wrappedValue
         ) {
           Button {
             journeyTagFilter.wrappedValue = "all"
           } label: {
-            Text(journeyTagFilter.wrappedValue == "all" ? "✓ All Journeys" : "All Journeys")
+            let allLabel = L10n.t("requirements.filter.allJourneys")
+            Text(journeyTagFilter.wrappedValue == "all" ? "✓ \(allLabel)" : allLabel)
           }
           Divider()
           ForEach(availableJourneyTags, id: \.self) { tag in
@@ -189,6 +196,8 @@ extension RequirementsWorkspaceView {
     scope: TaskScope,
     statusFilter: Binding<TaskWorkspaceFilter>,
     priorityFilter: Binding<String> = .constant("all"),
+    funnelFilter: Binding<RequirementFunnelFilter> = .constant(.all),
+    journeyTagFilter: Binding<String> = .constant("all"),
     searchQuery: Binding<String>,
     createSheetShown: Binding<Bool>,
     onRefreshScope: @escaping () -> Void
@@ -204,6 +213,8 @@ extension RequirementsWorkspaceView {
     } else if hasAnyInScope
       && (statusFilter.wrappedValue != .all
         || priorityFilter.wrappedValue != "all"
+        || funnelFilter.wrappedValue != .all
+        || journeyTagFilter.wrappedValue != "all"
         || !searchQuery.wrappedValue.isEmpty)
     {
       ForgeTruthfulEmptyStateView(
@@ -214,6 +225,8 @@ extension RequirementsWorkspaceView {
         primaryAction: {
           statusFilter.wrappedValue = .all
           priorityFilter.wrappedValue = "all"
+          funnelFilter.wrappedValue = .all
+          journeyTagFilter.wrappedValue = "all"
           searchQuery.wrappedValue = ""
         }
       )

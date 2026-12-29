@@ -105,11 +105,33 @@ struct RequirementCompleteEvidenceBox: View {
 
   @Environment(\.forgeTheme) private var theme
 
+  static func completionDisabledReason(
+    hasEvidence: Bool,
+    hasRemaining: Bool,
+    confirmClearRemaining: Bool
+  ) -> String? {
+    let needsEvidence = !hasEvidence
+    let needsConfirm = hasRemaining && !confirmClearRemaining
+    if needsEvidence && needsConfirm {
+      return L10n.t("requirementEdit.completeHintBoth")
+    }
+    if needsEvidence {
+      return L10n.t("requirementEdit.completeHintMissingEvidence")
+    }
+    if needsConfirm {
+      return L10n.t("requirementEdit.completeHintConfirmRemaining")
+    }
+    return nil
+  }
+
   var body: some View {
-    let canConfirm =
-      !saving
-      && !evidenceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && (!hasRemaining || confirmClearRemaining)
+    let hasEvidence = !evidenceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let disabledReason = Self.completionDisabledReason(
+      hasEvidence: hasEvidence,
+      hasRemaining: hasRemaining,
+      confirmClearRemaining: confirmClearRemaining
+    )
+    let canConfirm = !saving && disabledReason == nil
     return VStack(alignment: .leading, spacing: 8) {
       Text(L10n.t("requirementEdit.completionEvidencePrompt"))
         .font(.system(size: 12, weight: .medium))
@@ -137,7 +159,13 @@ struct RequirementCompleteEvidenceBox: View {
         }
         .buttonStyle(.plain)
       }
-      HStack {
+      HStack(spacing: 8) {
+        if let disabledReason, !saving {
+          Text(disabledReason)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
         Spacer()
         Button(L10n.t("browser.tab.cancel"), action: onCancel)
           .buttonStyle(.forgeGhost)
@@ -147,6 +175,7 @@ struct RequirementCompleteEvidenceBox: View {
         )
         .buttonStyle(.forgePrimary)
         .disabled(!canConfirm)
+        .help(disabledReason ?? "")
       }
     }
     .padding(12)

@@ -3057,3 +3057,15 @@
 "turnCheckpoint.showLess" = "收起";
 "turnCheckpoint.showAll" = "展开全部 (%@)";
 "botInspector.processCancelUnconfirmed" = "未收到取消确认，进程可能仍在运行。";
+"requirements.filter.funnelHelp" = "按治理漏斗阶段筛选";
+"requirements.filter.funnel" = "漏斗";
+"requirements.filter.journeyHelp" = "按体验旅程筛选";
+"requirements.filter.journey" = "旅程";
+"requirements.filter.allJourneys" = "全部旅程";
+"requirementDetail.discardEditsTitle" = "放弃未保存的修改？";
+"requirementDetail.discardEditsMessage" = "你对该需求的修改尚未保存。";
+"requirementDetail.discardEditsConfirm" = "放弃修改";
+"requirementDetail.keepEditing" = "继续编辑";
+"requirementEdit.completeHintMissingEvidence" = "请至少填写一条验收证据后再确认完成。";
+"requirementEdit.completeHintConfirmRemaining" = "请先勾选确认剩余工作已全部处理。";
+"requirementEdit.completeHintBoth" = "请填写验收证据并勾选确认剩余工作已全部处理。";
