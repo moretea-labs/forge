@@ -193,6 +193,7 @@ interface PersistedDispatchState {
   completedProjectIds: string[];
   leaseSequence: number;
   workersByExecutor?: Record<string, RegisteredWorkerRecord[]>;
+  lastAssignedAtByProject?: Record<string, number>;
   sharedConfig?: DispatchSharedConfig;
 }
 
@@ -378,6 +379,7 @@ export class ForgeExecutorDispatcher {
 
   private leases: DispatchLease[] = [];
   private checkpoints: Record<string, DispatchCheckpoint> = {};
+  private lastAssignedAtByProject: Record<string, number> = {};
   private completedProjectIds = new Set<string>();
   private leaseSequence = 0;
   private workersByExecutor: Record<string, RegisteredWorkerRecord[]> = {};
@@ -495,6 +497,9 @@ export class ForgeExecutorDispatcher {
       if (parsed.workersByExecutor && typeof parsed.workersByExecutor === 'object') {
         this.workersByExecutor = { ...parsed.workersByExecutor };
       }
+      if (parsed.lastAssignedAtByProject && typeof parsed.lastAssignedAtByProject === 'object') {
+        this.lastAssignedAtByProject = { ...parsed.lastAssignedAtByProject };
+      }
       if (parsed.sharedConfig && typeof parsed.sharedConfig === 'object') {
         this.sharedSelectedProjects = normalizeStringList(parsed.sharedConfig.selectedProjects);
         this.excludedAccountIds = normalizeStringList(parsed.sharedConfig.excludedAccountIds);
@@ -518,6 +523,7 @@ export class ForgeExecutorDispatcher {
         completedProjectIds: [...this.completedProjectIds],
         leaseSequence: this.leaseSequence,
         workersByExecutor: this.workersByExecutor,
+        lastAssignedAtByProject: this.lastAssignedAtByProject,
         sharedConfig: this.getSharedConfig(),
       };
       const tmpPath = `${this.stateFilePath}.tmp`;
@@ -982,6 +988,7 @@ export class ForgeExecutorDispatcher {
           (a, b) =>
             (leasedAccountsByProject.get(a.id)?.size ?? 0) - (leasedAccountsByProject.get(b.id)?.size ?? 0) ||
             b.priority - a.priority ||
+            (this.lastAssignedAtByProject[a.id] ?? 0) - (this.lastAssignedAtByProject[b.id] ?? 0) ||
             (poolOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (poolOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
             a.name.localeCompare(b.name),
         );
@@ -1077,6 +1084,7 @@ export class ForgeExecutorDispatcher {
           : {}),
       };
       this.leases.push(lease);
+      this.lastAssignedAtByProject[project.id] = now;
       addLeasedAccount(project.id, worker.accountId);
       if (exactWork) exactLockedProjectIds.add(project.id);
       activeLeaseCountByAccount.set(worker.accountId, (activeLeaseCountByAccount.get(worker.accountId) ?? 0) + 1);
