@@ -27,6 +27,13 @@ struct KnowledgeWorkspaceDetailPane: View {
   private static let collapsedConceptLimit = 8
   private static let collapsedRelationLimit = 5
 
+  private var promotedWorkflows: [WorkflowCatalogItem] {
+    model.workflowCatalog.filter { item in
+      guard let originId = item.originMemoryId, !originId.isEmpty else { return false }
+      return originId.caseInsensitiveCompare(detail.memory.id) == .orderedSame
+    }
+  }
+
   var body: some View {
     let split = KnowledgeWorkspaceView.splitHeadlineAndBody(detail.memory.canonicalText)
     ForgeScrollView {
@@ -166,6 +173,45 @@ struct KnowledgeWorkspaceDetailPane: View {
                 withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
                   showAllRelations.toggle()
                 }
+              }
+            }
+          }
+        }
+
+        if !promotedWorkflows.isEmpty {
+          VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.t("knowledgeWorkspace.promotedWorkflows"))
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+            ForgeFlowLayout(alignment: .leading, spacing: 6) {
+              ForEach(promotedWorkflows) { workflow in
+                Button {
+                  ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: workflow.workflowId)
+                } label: {
+                  HStack(spacing: 5) {
+                    ForgeIcon(.sparkles, size: 10.5)
+                      .foregroundStyle(theme.semantic.accent.color)
+                    Text(workflow.title ?? workflow.workflowId)
+                      .font(.system(size: 11.5, weight: .medium))
+                      .foregroundStyle(theme.ink.primary.color)
+                    Text(workflow.workflowId)
+                      .font(.system(size: 10.5, design: .monospaced))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                  }
+                  .padding(.horizontal, 9)
+                  .padding(.vertical, 5)
+                  .background(
+                    theme.surfaces.canvasRecessed.color,
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                  )
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                      .strokeBorder(theme.semantic.accent.color.opacity(0.28), lineWidth: 0.6)
+                  )
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("workflow.promotion.openExistingCanvas"))
+                .accessibilityIdentifier("knowledge.detail.promotedWorkflow.\(workflow.workflowId)")
               }
             }
           }

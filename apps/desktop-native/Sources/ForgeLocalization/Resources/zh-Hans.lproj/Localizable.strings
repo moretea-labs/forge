@@ -2933,12 +2933,17 @@
 "workflow.promotion.procedureLabel" = "流程步骤与上下文";
 "workflow.promotion.openExistingCanvas" = "在画布中打开";
 "workflow.promotion.confirmPromote" = "沉淀到工作流目录";
+"workflow.promotion.confirmUpdateExisting" = "更新已有工作流";
+"workflow.promotion.duplicateIdWarning" = "工作流 ID 已存在（「%@」），提交后将更新该工作流而非新建。";
+"knowledgeWorkspace.promotedWorkflows" = "已沉淀工作流";
 "workflow.promotion.botPromptHeader" = "请将以下已验证的记忆/流程沉淀为可复用的 Forge 工作流包「%@」（`%@`），注册到工作流目录并保留来源溯源标签：";
 "workflow.runSheet.presets" = "预设";
 "workflow.runSheet.presetsHelp" = "加载或保存此工作流的可复用输入预设";
 "workflow.runSheet.saveCurrentPreset" = "将当前输入存为预设…";
 "workflow.runSheet.deletePreset" = "删除预设";
 "workflow.runSheet.presetNamePlaceholder" = "输入预设名称…";
+"workflow.runSheet.presetOverwriteWarning" = "已存在同名预设，保存后将覆盖原预设。";
+"workflow.runSheet.presetOverwriteAction" = "覆盖保存";
 "workflow.runSheet.saveToMemory" = "存入记忆";
 "workflow.runSheet.savedToMemory" = "已存入";
 "workflow.runSheet.saveToMemoryHelp" = "将本次工作流执行结果沉淀到认知记忆库";

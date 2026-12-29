@@ -95,6 +95,7 @@ struct SettingsBotSection: View {
   @State private var editingBot: ForgeBotProfile?
   @State private var creatingBot = false
   @State private var pendingDeleteBotId: String?
+  @State private var promotingWorkflowDraft: WorkflowPromotionDraft?
   @Environment(\.forgeTheme) private var theme
 
   init(
@@ -272,6 +273,9 @@ struct SettingsBotSection: View {
         store: model.runtimeBotControlStore,
         onOpenBotRun: { botId, runId in
           model.openLaunchedBotRun(botId: botId, runId: runId)
+        },
+        onPromoteToCatalog: { item in
+          promotingWorkflowDraft = .fromWorkflowMemory(item)
         }
       )
 
@@ -341,6 +345,18 @@ struct SettingsBotSection: View {
         onSave: { model.updateBot(bot.id, from: $0) },
         onDelete: { model.deleteBot(bot.id) },
         onDismiss: { editingBot = nil }
+      )
+    }
+    .sheet(item: $promotingWorkflowDraft) { draft in
+      WorkflowPromotionSheet(
+        model: model,
+        draft: draft,
+        onPromoteInBot: { prompt in
+          promotingWorkflowDraft = nil
+          ForgeWindowRouter.shared.summonBot(
+            ForgeBotSummonRequest(prompt: prompt, contextTitle: L10n.t("nav.workflows"))
+          )
+        }
       )
     }
   }

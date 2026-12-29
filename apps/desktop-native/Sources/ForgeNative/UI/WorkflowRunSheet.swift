@@ -72,36 +72,54 @@ struct WorkflowRunSheet: View {
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
       if isSavingPreset {
-        HStack(spacing: 8) {
-          TextField(L10n.t("workflow.runSheet.presetNamePlaceholder"), text: $newPresetName)
-            .textFieldStyle(.plain)
-            .font(.system(size: 12))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(
-              theme.surfaces.input.color,
-              in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-            )
-          Button(L10n.t("knowledgeWorkspace.save")) {
-            savedPresets = WorkflowInputPresetStore.savePreset(
-              workflowId: workflow.workflowId,
-              name: newPresetName,
-              values: draftValues
-            )
-            newPresetName = ""
-            isSavingPreset = false
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 8) {
+            TextField(L10n.t("workflow.runSheet.presetNamePlaceholder"), text: $newPresetName)
+              .textFieldStyle(.plain)
+              .font(.system(size: 12))
+              .padding(.horizontal, 10)
+              .frame(height: 28)
+              .background(
+                theme.surfaces.input.color,
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                  .strokeBorder(
+                    presetNameAlreadyExists
+                      ? theme.semantic.decision.color.opacity(0.7)
+                      : theme.strokes.hairline.color,
+                    lineWidth: presetNameAlreadyExists ? 1.0 : 0.5
+                  )
+              )
+              .onSubmit {
+                saveCurrentPreset()
+              }
+            Button(
+              presetNameAlreadyExists
+                ? L10n.t("workflow.runSheet.presetOverwriteAction")
+                : L10n.t("knowledgeWorkspace.save")
+            ) {
+              saveCurrentPreset()
+            }
+            .buttonStyle(.forgePrimary(size: .sm))
+            .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button(L10n.t("browser.tab.cancel")) {
+              newPresetName = ""
+              isSavingPreset = false
+            }
+            .buttonStyle(.forgeGhost)
           }
-          .buttonStyle(.forgePrimary(size: .sm))
-          .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          Button(L10n.t("browser.tab.cancel")) {
-            newPresetName = ""
-            isSavingPreset = false
+          if presetNameAlreadyExists {
+            HStack(spacing: 5) {
+              ForgeIcon(.alertTriangle, size: 10.5)
+                .foregroundStyle(theme.semantic.decision.color)
+              Text(L10n.t("workflow.runSheet.presetOverwriteWarning"))
+                .font(.system(size: 11))
+                .foregroundStyle(theme.semantic.decision.color)
+            }
+            .accessibilityIdentifier("workflow.runSheet.presetOverwriteWarning")
           }
-          .buttonStyle(.forgeGhost)
         }
       }
 
@@ -288,6 +306,24 @@ struct WorkflowRunSheet: View {
         }
       }
     }
+  }
+
+  private var presetNameAlreadyExists: Bool {
+    let trimmed = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    return savedPresets.contains { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+  }
+
+  private func saveCurrentPreset() {
+    let trimmed = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    savedPresets = WorkflowInputPresetStore.savePreset(
+      workflowId: workflow.workflowId,
+      name: trimmed,
+      values: draftValues
+    )
+    newPresetName = ""
+    isSavingPreset = false
   }
 
   private var presetMenuButton: some View {

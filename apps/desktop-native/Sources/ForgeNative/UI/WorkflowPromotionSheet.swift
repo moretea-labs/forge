@@ -110,8 +110,25 @@ struct WorkflowPromotionSheet: View {
               )
               .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                  .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+                  .strokeBorder(
+                    matchingCatalogItem != nil
+                      ? theme.semantic.decision.color.opacity(0.7)
+                      : theme.strokes.hairline.color,
+                    lineWidth: matchingCatalogItem != nil ? 1.0 : 0.5
+                  )
               )
+            if let existing = matchingCatalogItem {
+              HStack(spacing: 5) {
+                ForgeIcon(.alertTriangle, size: 11)
+                  .foregroundStyle(theme.semantic.decision.color)
+                Text(L10n.t("workflow.promotion.duplicateIdWarning", existing.title ?? existing.workflowId))
+                  .font(.system(size: 11))
+                  .foregroundStyle(theme.semantic.decision.color)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+              .padding(.top, 2)
+              .accessibilityIdentifier("workflow.promotion.duplicateWarning")
+            }
           }
 
           fieldBlock(label: L10n.t("workflow.promotion.parametersLabel")) {
@@ -185,7 +202,11 @@ struct WorkflowPromotionSheet: View {
         Button(L10n.t("browser.tab.cancel")) { dismiss() }
           .buttonStyle(.forgeSecondary)
 
-        Button(L10n.t("workflow.promotion.confirmPromote")) {
+        Button(
+          matchingCatalogItem != nil
+            ? L10n.t("workflow.promotion.confirmUpdateExisting")
+            : L10n.t("workflow.promotion.confirmPromote")
+        ) {
           let prompt = draft.buildBotPromotionPrompt()
           let targetWfId = draft.workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
           dismiss()
