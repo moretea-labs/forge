@@ -3041,3 +3041,10 @@
 "coldStart.actionConfigure" = "Configure";
 "coldStart.actionBind" = "Bind folder";
 "coldStart.actionGrant" = "Grant";
+
+"voice.recording.done" = "Done";
+"voice.recording.cancel" = "Cancel";
+"turnCheckpoint.cancel" = "Cancel";
+"turnCheckpoint.showLess" = "Show less";
+"turnCheckpoint.showAll" = "Show all (%@)";
+"botInspector.processCancelUnconfirmed" = "Cancellation was not confirmed; process may still be running.";

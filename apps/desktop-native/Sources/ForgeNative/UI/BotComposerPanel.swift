@@ -108,7 +108,6 @@ struct BotComposerPanel: View {
         .onChange(of: showRoutingPopover) { isShown in
           if !isShown {
             routingModelSearchQuery = ""
-            routingFetchNotice = nil
           }
         }
         .onChange(of: composerState.text) { _ in
@@ -276,7 +275,7 @@ struct BotComposerPanel: View {
           return
         }
         let trimmed = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !pendingImages.isEmpty else { return }
+        guard !trimmed.isEmpty || (model.selectedProviderSupportsImages && !pendingImages.isEmpty) else { return }
         let turnOverride = oneOffModelOverride
         if clientMode == .bot {
           Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
@@ -411,7 +410,7 @@ struct BotComposerPanel: View {
         let canSend =
           !voiceDictation.blocksSend
           && (!composerState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !pendingImages.isEmpty)
+            || (model.selectedProviderSupportsImages && !pendingImages.isEmpty))
         let isStreaming = clientMode == .bot ? model.isActiveThreadBusy : model.busy
         if isStreaming {
           Button {
@@ -490,7 +489,7 @@ struct BotComposerPanel: View {
           (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? (item as? URL)
         guard let url else { return }
         DispatchQueue.main.async {
-          if imageExts.contains(url.pathExtension.lowercased()) {
+          if model.selectedProviderSupportsImages && imageExts.contains(url.pathExtension.lowercased()) {
             model.addPendingImages([url])
           } else {
             model.addPendingContextFiles([url])

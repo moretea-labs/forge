@@ -350,6 +350,32 @@ struct ForgeShellView: View {
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         clientModeBinding.wrappedValue = (clientMode == .bot ? .agent : .bot)
       }
+    case .openInspector:
+      if destination != .bot || activeSubsystemId != nil { selectDestination(.bot, nav: navigationBindings) }
+      if rightRailPane != .inspector {
+        let transition = ForgePaneLayoutState.resolvedInspectorToggle(
+          currentMode: clientMode,
+          currentPane: rightRailPane
+        )
+        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+          if transition.switchedFromBot {
+            navigationStore.botReturnAnchor = ForgePaneLayoutState.resolvedModeToggleAnchor(
+              currentMode: clientMode,
+              nextMode: transition.nextMode,
+              existingAnchor: navigationStore.botReturnAnchor,
+              botId: model.selectedBotId,
+              botName: model.activeBot.name,
+              threadId: model.selectedThreadId
+            )
+            clientModeRaw = transition.nextMode.rawValue
+          }
+          if rightRailPane == .activity {
+            activityReturnMessageId = nil
+            activityReturnClientMode = nil
+          }
+          rightRailPane = .inspector
+        }
+      }
     case .toggleInspector:
       if destination != .bot || activeSubsystemId != nil { selectDestination(.bot, nav: navigationBindings) }
       let transition = ForgePaneLayoutState.resolvedInspectorToggle(

@@ -44,13 +44,9 @@ struct BotInspectorProcessControlRow: View {
       }
 
       if let message = statusMessage, !message.isEmpty {
-        Text(
-          statusIsError
-            ? ForgeBridgeErrorLocalizer.presentableNotice(message).message
-            : message
-        )
+        Text(message)
           .font(.system(size: 10.5))
-          .foregroundStyle(statusIsError ? theme.semantic.decision.color : theme.ink.secondary.color)
+          .foregroundStyle(statusIsError ? theme.semantic.failed.color : theme.ink.secondary.color)
           .lineLimit(2)
       }
 
@@ -121,10 +117,17 @@ struct BotInspectorProcessControlRow: View {
         args["repoId"] = repoId
       }
       do {
-        _ = try await ForgeBridge.request("runtime_process_cancel", args, bypassCache: true)
-        cancelled = true
-        statusIsError = false
-        statusMessage = L10n.t("botInspector.processCancelled")
+        let response = try await ForgeBridge.request("runtime_process_cancel", args, bypassCache: true)
+        let container = (response["data"] as? [String: Any]) ?? response
+        let confirmedCancelled = (container["cancelled"] as? Bool) ?? (response["cancelled"] as? Bool) ?? false
+        if confirmedCancelled {
+          cancelled = true
+          statusIsError = false
+          statusMessage = L10n.t("botInspector.processCancelled")
+        } else {
+          statusIsError = true
+          statusMessage = L10n.t("botInspector.processCancelUnconfirmed")
+        }
       } catch {
         statusIsError = true
         statusMessage = L10n.t(

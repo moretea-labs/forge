@@ -9,7 +9,7 @@ struct VoiceRecordingStrip: View {
       if voiceDictation.isStarting {
         ProgressView().controlSize(.small)
       } else {
-        ForgeStatusDot(status: .waitingDecision)
+        ForgeStatusDot(status: .running)
       }
       VStack(alignment: .leading, spacing: 1) {
         Text(voiceDictation.isStarting ? L10n.t("voice.recording.preparingMicrophone") : L10n.t("voice.recording.dictating"))
@@ -28,13 +28,13 @@ struct VoiceRecordingStrip: View {
         }
       }
       Spacer()
-      Button(L10n.t("botStream.done")) {
+      Button(L10n.t("voice.recording.done")) {
         finishVoiceDictation()
       }
       .buttonStyle(.forgePrimary)
       .disabled(!voiceDictation.isRecording)
       .accessibilityIdentifier("agent.voice.finish")
-      Button(L10n.t("browser.tab.cancel")) {
+      Button(L10n.t("voice.recording.cancel")) {
         voiceDictation.cancel()
       }
       .buttonStyle(.forgeGhost)

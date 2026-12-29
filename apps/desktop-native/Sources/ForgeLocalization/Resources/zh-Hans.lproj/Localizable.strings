@@ -3041,3 +3041,10 @@
 "coldStart.actionConfigure" = "配置";
 "coldStart.actionBind" = "绑定目录";
 "coldStart.actionGrant" = "去授权";
+
+"voice.recording.done" = "完成";
+"voice.recording.cancel" = "取消";
+"turnCheckpoint.cancel" = "取消";
+"turnCheckpoint.showLess" = "收起";
+"turnCheckpoint.showAll" = "展开全部 (%@)";
+"botInspector.processCancelUnconfirmed" = "未收到取消确认，进程可能仍在运行。";

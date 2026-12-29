@@ -18,6 +18,7 @@ struct ForgeGitDiffViewerSheet: View {
   @State var filterQuery = ""
   @State var loadedSections: [String: BotInspectorPanel.FileDiffSection] = [:]
   @State var loadingPaths: Set<String> = []
+  @State var diffScopeGeneration = 0
   @State var loadErrors: [String: String] = [:]
   @State var untrackedPreviews: [String: BotInspectorPanel.UntrackedFilePreview] = [:]
   @State var copiedPath: String?
@@ -153,6 +154,7 @@ struct ForgeGitDiffViewerSheet: View {
       ensureSelectedFileLoaded()
     }
     .onChange(of: showStagedChanges) { _ in
+      diffScopeGeneration &+= 1
       loadedSections.removeAll()
       loadErrors.removeAll()
       loadingPaths.removeAll()
@@ -163,8 +165,10 @@ struct ForgeGitDiffViewerSheet: View {
       ensureSelectedFileLoaded()
     }
     .onChange(of: activeSnapshot?.head) { _ in
+      diffScopeGeneration &+= 1
       loadedSections.removeAll()
       loadErrors.removeAll()
+      loadingPaths.removeAll()
       untrackedPreviews.removeAll()
       ensureSelectedFileLoaded()
     }
@@ -449,11 +453,13 @@ struct ForgeGitDiffViewerSheet: View {
 
   func fetchSelectedFile(path: String, force: Bool) {
     let key = scopeKey(for: path)
+    let generation = diffScopeGeneration
     if untrackedSet.contains(path) {
       if !force && untrackedPreviews[key] != nil { return }
       loadingPaths.insert(key)
       Task {
         let preview = await loadUntrackedPreview(path)
+        guard diffScopeGeneration == generation else { return }
         loadingPaths.remove(key)
         untrackedPreviews[key] = preview
       }
@@ -466,6 +472,7 @@ struct ForgeGitDiffViewerSheet: View {
     let targetStaged = showStagedChanges
     Task {
       let result = await loadPerFileSection(path, targetStaged)
+      guard diffScopeGeneration == generation else { return }
       loadingPaths.remove(key)
       switch result {
       case .success(let section):

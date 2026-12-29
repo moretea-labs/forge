@@ -98,7 +98,7 @@ struct BotDecisionCardsSection: View {
             waitingDecisionTaskCard(task, botName: activeBotName, mascotStyle: activeBotMascot)
           }
         }
-        if let error = userRequestsStatusStore.error, !error.isEmpty, !pendingDecisionCards.isEmpty {
+        if let error = userRequestsStatusStore.error, !error.isEmpty {
           ForgeRecoverableErrorBanner(
             message: error,
             diagnosticDetail: userRequestsStatusStore.errorDiagnostic,

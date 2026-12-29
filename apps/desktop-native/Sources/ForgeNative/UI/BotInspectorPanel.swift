@@ -27,8 +27,6 @@ struct BotInspectorPanel: View {
   @State private var diffScopeGeneration = 0
   @State var pendingRevertTarget: AgentGitDiff?
   @State var revertingPath: String?
-  @State private var showRevertAllAlert = false
-  @State private var revertingAll = false
   @State var showFullDiffSheet = false
   @State var fullDiffInitialPath: String?
   @State var diffFileFilter = ""
@@ -155,26 +153,6 @@ struct BotInspectorPanel: View {
     } message: { target in
       Text(L10n.t("botInspector.revertConfirmMessage", target.nameOnly.joined(separator: ", ")))
     }
-    .alert(
-      L10n.t("botInspector.revertAllConfirmTitle"),
-      isPresented: $showRevertAllAlert
-    ) {
-      Button(L10n.t("botInspector.revertCancel"), role: .cancel) {}
-      Button(L10n.t("botInspector.revertAllButton"), role: .destructive) {
-        revertingAll = true
-        Task {
-          _ = await model.revertAllTrackedAgentChanges()
-          revertingAll = false
-        }
-      }
-    } message: {
-      Text(
-        L10n.t(
-          "botInspector.revertAllConfirmMessage",
-          "\(model.agentChanges?.nameOnly.count ?? 0)"
-        )
-      )
-    }
     .onChange(of: model.repoId) { _ in
       resetDiffCaches()
     }
@@ -244,7 +222,7 @@ struct BotInspectorPanel: View {
               ev.status == "completed"
                 ? theme.semantic.delivered.color
                 : (ev.status == "failed"
-                  ? theme.semantic.decision.color : theme.semantic.accent.color)
+                  ? theme.semantic.failed.color : theme.semantic.accent.color)
             )
             .frame(width: 6, height: 6)
             .padding(.top, 5)
@@ -265,7 +243,7 @@ struct BotInspectorPanel: View {
             Text(ev.statusLabel)
               .font(.system(size: 10.5))
               .foregroundStyle(
-                ev.status == "failed" ? theme.semantic.decision.color : theme.ink.secondary.color)
+                ev.status == "failed" ? theme.semantic.failed.color : theme.ink.secondary.color)
             if let duration = ev.durationLabel {
               Text(duration)
                 .font(.system(size: 10, design: .monospaced))
@@ -420,7 +398,7 @@ struct BotInspectorPanel: View {
                 subtitle: [ev.statusLabel, ev.durationLabel].compactMap { $0 }.joined(
                   separator: " · "),
                 tone: ev.status == "failed"
-                  ? .caution : (ev.status == "completed" ? .positive : .neutral)
+                  ? .critical : (ev.status == "completed" ? .positive : .neutral)
               )
             }
           }
@@ -509,7 +487,7 @@ struct BotInspectorPanel: View {
         changesFileFilterBar
       }
 
-      if model.changesLoading || !snapshotMatchesMode {
+      if model.changesLoading {
         ForgeInlineEmptyNotice(L10n.t("botInspector.loadingWorkspaceChanges"))
       } else if !changedPaths.isEmpty {
         if isCombinedTruncated {

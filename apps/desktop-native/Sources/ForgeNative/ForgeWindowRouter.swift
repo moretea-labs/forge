@@ -21,6 +21,7 @@ enum ForgeWindowRoute: Equatable, Sendable {
   case toggleSidebar
   case toggleClientMode
   case toggleInspector
+  case openInspector
   case toggleBrowserSplit
   case openBrowserPane(ForgeBrowserPaneRequest)
   case openDocumentWorkspace(ForgeDocumentWorkspaceRequest)

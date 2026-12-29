@@ -125,7 +125,7 @@ struct BotTurnCheckpointTerminalCard: View {
         Text(feedback)
           .font(.system(size: 10.5))
           .foregroundStyle(
-            rewindFeedbackIsError ? theme.semantic.decision.color : theme.semantic.delivered.color
+            rewindFeedbackIsError ? theme.semantic.failed.color : theme.semantic.delivered.color
           )
           .padding(.horizontal, 10)
           .padding(.bottom, 6)
@@ -157,7 +157,7 @@ struct BotTurnCheckpointTerminalCard: View {
                 Spacer()
                 if !touchedPaths.isEmpty {
                   Button(L10n.t("turnCheckpoint.openDiffInInspector")) {
-                    ForgeWindowRouter.shared.send(.toggleInspector)
+                    ForgeWindowRouter.shared.send(.openInspector)
                   }
                   .buttonStyle(.forgeGhost)
                 }
@@ -227,7 +227,7 @@ struct BotTurnCheckpointTerminalCard: View {
           .fill(
             item.status == "completed"
               ? theme.semantic.delivered.color
-              : (item.isFailure ? theme.semantic.decision.color : theme.semantic.accent.color)
+              : (item.isFailure ? theme.semantic.failed.color : theme.semantic.accent.color)
           )
           .frame(width: 6, height: 6)
         Text(item.title)
@@ -445,7 +445,7 @@ struct BotTurnCheckpointTerminalCard: View {
 
       HStack {
         Spacer()
-        Button(L10n.t("botInspector.revertCancel")) {
+        Button(L10n.t("turnCheckpoint.cancel")) {
           showRewindSheet = false
         }
         .buttonStyle(.forgeSecondary)
@@ -472,8 +472,8 @@ struct BotTurnCheckpointTerminalCard: View {
       HStack(spacing: 4) {
         Text(
           isExpanded
-            ? L10n.t("botInspectorCapabilities.showLess")
-            : L10n.t("botInspectorCapabilities.showAll", "\(totalCount)")
+            ? L10n.t("turnCheckpoint.showLess")
+            : L10n.t("turnCheckpoint.showAll", "\(totalCount)")
         )
         .font(.system(size: 11, weight: .medium))
         ForgeIcon(systemName: isExpanded ? "chevron.up" : "chevron.down", size: 9.5)
