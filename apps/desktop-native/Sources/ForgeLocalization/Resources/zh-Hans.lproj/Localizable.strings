@@ -2891,6 +2891,9 @@
 "computerUse.hud.handedOffTitle" = "控制权已交回给你";
 "computerUse.hud.openForge" = "回到 Forge";
 "computerUse.live.waitingFrameWithTarget" = "等待画面 · %@";
+"computerUse.live.earlierStepsHidden" = "展开更早的 %@ 步";
+"computerUse.live.showRecentSteps" = "仅看最近 3 步";
+"computerUse.live.closePreview" = "关闭预览";
 "settings.runtime.workerStderrEmptySubtitle" = "暂无最近 stderr 日志（环形缓冲上限 200 行）";
 "settings.runtime.workerStderrCountSubtitle" = "最近 %@ 行（上限 200 行）";
 "settings.runtime.workerStderrHide" = "收起日志";

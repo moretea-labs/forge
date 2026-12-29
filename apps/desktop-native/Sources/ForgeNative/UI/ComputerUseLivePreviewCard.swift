@@ -12,6 +12,7 @@ struct ComputerUseLivePreviewCard: View {
   var onStopAndTakeOver: (() -> Void)? = nil
 
   @State private var isExpanded: Bool = true
+  @State private var showAllCompactSteps: Bool = false
   @State private var showFullPreview: Bool = false
   @State private var pulsePhase: Bool = false
   @State private var localTakeoverRequested: Bool = false
@@ -217,6 +218,7 @@ struct ComputerUseLivePreviewCard: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("computerUse.live.openFullPreview"))
+        .accessibilityLabel(L10n.t("computerUse.live.openFullPreview"))
       }
 
       Button {
@@ -229,6 +231,7 @@ struct ComputerUseLivePreviewCard: View {
       }
       .buttonStyle(.plain)
       .help(isExpanded ? L10n.t("designSystem.action.collapse") : L10n.t("agentActivityStrip.expand"))
+      .accessibilityLabel(isExpanded ? L10n.t("designSystem.action.collapse") : L10n.t("agentActivityStrip.expand"))
     }
   }
 
@@ -258,7 +261,12 @@ struct ComputerUseLivePreviewCard: View {
               .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             if let coord = snapshot.activeStep?.coordinate {
-              actionReticle(in: geo.size, point: coord, isActive: snapshot.isActive)
+              actionReticle(
+                in: geo.size,
+                imageSize: image.size,
+                point: coord,
+                isActive: snapshot.isActive
+              )
             }
           }
         }
@@ -295,7 +303,6 @@ struct ComputerUseLivePreviewCard: View {
               .lineLimit(1)
           }
           Spacer(minLength: 6)
-          stopTakeOverButton(snapshot: snapshot, compactLabel: true)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -314,9 +321,6 @@ struct ComputerUseLivePreviewCard: View {
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(theme.ink.primary.color)
             .lineLimit(1)
-          if snapshot.isActive {
-            stopTakeOverButton(snapshot: snapshot, compactLabel: true)
-          }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -345,11 +349,15 @@ struct ComputerUseLivePreviewCard: View {
   @ViewBuilder
   private func actionReticle(
     in size: CGSize,
+    imageSize: CGSize,
     point: ComputerUseFeedbackProjection.NormalizedPoint,
     isActive: Bool
   ) -> some View {
-    let x = size.width * point.clampedX
-    let y = size.height * point.clampedY
+    let target = ComputerUseFeedbackProjection.reticlePoint(
+      for: point,
+      imageSize: imageSize,
+      in: size
+    )
     ZStack {
       Circle()
         .stroke(theme.semantic.accent.color.opacity(pulsePhase && isActive ? 0.25 : 0.7), lineWidth: 1.5)
@@ -358,14 +366,36 @@ struct ComputerUseLivePreviewCard: View {
         .fill(theme.semantic.accent.color)
         .frame(width: 6, height: 6)
     }
-    .position(x: x, y: y)
+    .position(x: target.x, y: target.y)
     .allowsHitTesting(false)
   }
 
   @ViewBuilder
   private func stepTimeline(snapshot: ComputerUseFeedbackProjection.Snapshot) -> some View {
-    let displaySteps = compact ? Array(snapshot.steps.suffix(3)) : snapshot.steps
+    let compactCap = 3
+    let hiddenCount = compact ? max(0, snapshot.steps.count - compactCap) : 0
+    let displaySteps = (compact && !showAllCompactSteps) ? Array(snapshot.steps.suffix(compactCap)) : snapshot.steps
     VStack(alignment: .leading, spacing: 4) {
+      if hiddenCount > 0 {
+        Button {
+          withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+            showAllCompactSteps.toggle()
+          }
+        } label: {
+          HStack(spacing: 5) {
+            ForgeIcon(systemName: showAllCompactSteps ? "chevron.up" : "chevron.down", size: 9.5)
+            Text(
+              showAllCompactSteps
+                ? L10n.t("computerUse.live.showRecentSteps")
+                : L10n.t("computerUse.live.earlierStepsHidden", "\(hiddenCount)")
+            )
+            .font(.system(size: 10.5, weight: .medium))
+          }
+          .foregroundStyle(theme.ink.tertiary.color)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("computerUse.live.toggleEarlierSteps")
+      }
       ForEach(displaySteps) { step in
         HStack(spacing: 7) {
           Circle()
@@ -425,13 +455,36 @@ struct ComputerUseLivePreviewCard: View {
             .foregroundStyle(theme.ink.secondary.color)
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
+        .accessibilityLabel(L10n.t("computerUse.live.closePreview"))
       }
       if let image {
-        Image(nsImage: image)
-          .resizable()
-          .aspectRatio(contentMode: .fit)
-          .frame(maxWidth: 820, maxHeight: 540)
-          .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        GeometryReader { geo in
+          ZStack {
+            Image(nsImage: image)
+              .resizable()
+              .aspectRatio(contentMode: .fit)
+              .frame(width: geo.size.width, height: geo.size.height)
+              .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if let coord = snapshot.activeStep?.coordinate {
+              actionReticle(
+                in: geo.size,
+                imageSize: image.size,
+                point: coord,
+                isActive: snapshot.isActive
+              )
+            }
+          }
+        }
+        .frame(maxWidth: 820, maxHeight: 500)
+      } else {
+        ForgeInlineEmptyNotice(waitingSubtitle(snapshot: snapshot))
+          .frame(maxWidth: 820, minHeight: 160)
+      }
+      if snapshot.hasSteps {
+        stepTimeline(snapshot: snapshot)
+          .padding(.top, 4)
       }
     }
     .padding(16)

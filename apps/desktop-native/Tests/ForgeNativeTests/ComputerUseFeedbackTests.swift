@@ -167,4 +167,44 @@ final class ComputerUseFeedbackTests: XCTestCase {
     )
     XCTAssertLessThanOrEqual(clamped.width, narrow.width - 32 + 0.1)
   }
+
+  func testFittedImageRectAndReticlePointAccountForLetterboxing() {
+    // Wide 16:9 image inside a square 200x200 container -> letterboxed top/bottom.
+    let letterboxed = ComputerUseFeedbackProjection.fittedImageRect(
+      imageSize: CGSize(width: 1600, height: 800),
+      in: CGSize(width: 200, height: 200)
+    )
+    XCTAssertNotNil(letterboxed)
+    XCTAssertEqual(letterboxed!.minX, 0, accuracy: 0.1)
+    XCTAssertEqual(letterboxed!.minY, 50, accuracy: 0.1)
+    XCTAssertEqual(letterboxed!.width, 200, accuracy: 0.1)
+    XCTAssertEqual(letterboxed!.height, 100, accuracy: 0.1)
+
+    let topCenter = ComputerUseFeedbackProjection.reticlePoint(
+      for: ComputerUseFeedbackProjection.NormalizedPoint(x: 0.5, y: 0.0),
+      imageSize: CGSize(width: 1600, height: 800),
+      in: CGSize(width: 200, height: 200)
+    )
+    XCTAssertEqual(topCenter.x, 100, accuracy: 0.1)
+    // Clamped y=0.04 inside y=[50, 150] -> 54.0 (not 8.0 inside letterbox!).
+    XCTAssertEqual(topCenter.y, 54, accuracy: 0.1)
+
+    // Tall 1:2 image inside a wide 200x200 container -> pillarboxed left/right.
+    let pillarboxed = ComputerUseFeedbackProjection.fittedImageRect(
+      imageSize: CGSize(width: 400, height: 800),
+      in: CGSize(width: 200, height: 200)
+    )
+    XCTAssertNotNil(pillarboxed)
+    XCTAssertEqual(pillarboxed!.minX, 50, accuracy: 0.1)
+    XCTAssertEqual(pillarboxed!.minY, 0, accuracy: 0.1)
+    XCTAssertEqual(pillarboxed!.width, 100, accuracy: 0.1)
+    XCTAssertEqual(pillarboxed!.height, 200, accuracy: 0.1)
+
+    XCTAssertNil(
+      ComputerUseFeedbackProjection.fittedImageRect(
+        imageSize: CGSize(width: 0, height: 800),
+        in: CGSize(width: 200, height: 200)
+      )
+    )
+  }
 }

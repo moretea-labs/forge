@@ -295,6 +295,38 @@ enum ComputerUseFeedbackProjection {
     )
   }
 
+  /// Computes the aspect-fit image rectangle inside a container so coordinate reticles
+  /// align to the actual screenshot pixels instead of drifting into letterbox margins.
+  static func fittedImageRect(imageSize: CGSize, in containerSize: CGSize) -> CGRect? {
+    guard imageSize.width > 0, imageSize.height > 0,
+      containerSize.width > 0, containerSize.height > 0
+    else { return nil }
+    let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+    let width = imageSize.width * scale
+    let height = imageSize.height * scale
+    let originX = (containerSize.width - width) * 0.5
+    let originY = (containerSize.height - height) * 0.5
+    return CGRect(x: originX, y: originY, width: width, height: height)
+  }
+
+  /// Maps a normalized screenshot coordinate onto the fitted image frame inside a container.
+  static func reticlePoint(
+    for point: NormalizedPoint,
+    imageSize: CGSize,
+    in containerSize: CGSize
+  ) -> CGPoint {
+    if let rect = fittedImageRect(imageSize: imageSize, in: containerSize) {
+      return CGPoint(
+        x: rect.minX + rect.width * point.clampedX,
+        y: rect.minY + rect.height * point.clampedY
+      )
+    }
+    return CGPoint(
+      x: containerSize.width * point.clampedX,
+      y: containerSize.height * point.clampedY
+    )
+  }
+
   /// Concise single-line label for compact live pills inside streaming bubbles.
   static func compactLiveLabel(from events: [AgentLiveActivityEvent]?) -> String? {
     let snap = snapshot(from: events)

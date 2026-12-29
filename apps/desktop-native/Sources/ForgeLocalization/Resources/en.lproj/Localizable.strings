@@ -2891,6 +2891,9 @@
 "computerUse.hud.handedOffTitle" = "You're back in control";
 "computerUse.hud.openForge" = "Show Forge";
 "computerUse.live.waitingFrameWithTarget" = "Waiting for capture · %@";
+"computerUse.live.earlierStepsHidden" = "Show %@ earlier steps";
+"computerUse.live.showRecentSteps" = "Show recent 3 steps";
+"computerUse.live.closePreview" = "Close preview";
 "settings.runtime.workerStderrEmptySubtitle" = "No recent stderr logs (200-line ring buffer)";
 "settings.runtime.workerStderrCountSubtitle" = "Recent %@ lines (200-line cap)";
 "settings.runtime.workerStderrHide" = "Hide Logs";
