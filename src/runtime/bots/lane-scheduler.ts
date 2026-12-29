@@ -313,6 +313,20 @@ export function resolveNextBotLaneDispatch(
   const discoveryBackpressureActive =
     botDiscoveryOpenCount >= discoveryBacklogCap || readyReqs.length >= 10;
 
+  const PLANNER_TRIAGE_COOLDOWN_MS = 30 * 60 * 1000;
+  const completedRuns = listBotSessionRuns(controllerHome, { repoId: cleanRepoId, status: 'completed', limit: 30 });
+  const recentlyTriagedReqIds = new Set<string>();
+  for (const r of completedRuns) {
+    if (r.botId !== 'product-planner' || r.outcome !== 'clean' || !r.activeRequirementId) continue;
+    const finishedMs = Date.parse(r.completedAt || r.updatedAt || '');
+    if (Number.isFinite(finishedMs) && nowMs - finishedMs >= 0 && nowMs - finishedMs < PLANNER_TRIAGE_COOLDOWN_MS) {
+      recentlyTriagedReqIds.add(r.activeRequirementId);
+    }
+  }
+  const eligibleInboxReqs = inboxReqs.filter(
+    (r) => effectiveRequirementOrigin(r) === 'user' || !recentlyTriagedReqIds.has(r.requirementId),
+  );
+
   const funnel: BotLaneDispatchDecision['funnel'] = {
     ...(stageView?.stage ? { stage: stageView.stage } : {}),
     inboxCount: inboxReqs.length,
@@ -395,14 +409,16 @@ export function resolveNextBotLaneDispatch(
   if (
     plannerBotId &&
     !peerLanes.has('triage') &&
-    (userInboxReqs.length > 0 || inboxReqs.length >= 3 || (inboxReqs.length > 0 && readyReqs.length === 0))
+    (userInboxReqs.length > 0 ||
+      eligibleInboxReqs.length >= 3 ||
+      (eligibleInboxReqs.length > 0 && readyReqs.length === 0))
   ) {
-    const score = userInboxReqs.length > 0 ? 100 : inboxReqs.length >= 3 ? 86 : 79;
+    const score = userInboxReqs.length > 0 ? 100 : eligibleInboxReqs.length >= 3 ? 86 : 79;
     candidates.push({
       lane: 'triage',
       resourceProfile: 'zero_build_readonly',
       botId: plannerBotId,
-      targetRequirementId: (userInboxReqs[0] ?? inboxReqs[0])?.requirementId ?? null,
+      targetRequirementId: (userInboxReqs[0] ?? eligibleInboxReqs[0])?.requirementId ?? null,
       score,
       reason: userInboxReqs.length > 0 ? 'user_inbox_priority_triage' : 'inbox_batch_global_triage',
     });
@@ -513,7 +529,11 @@ export function resolveNextBotLaneDispatch(
     hostPressure.writePressureHigh ||
     blockedPlan.candidates.length > 0
   ) {
-    let backfillBotId = plannerBotId ?? discovererBotId ?? builderBotId!;
+    const safeDiscovererId = !discoveryBackpressureActive && !stageBlocksDiscovery ? discovererBotId : undefined;
+    const plannerHasFreshWork = Boolean(plannerBotId && eligibleInboxReqs.length > 0);
+    let backfillBotId = plannerHasFreshWork
+      ? plannerBotId!
+      : safeDiscovererId ?? (plannerBotId && inboxReqs.length === 0 ? plannerBotId : undefined) ?? builderBotId!;
     if (blockedPlan.candidates.length > 0) {
       try {
         const spawned = ensureReadonlyBackfillForBlockedRuns(controllerHome, {
@@ -528,18 +548,21 @@ export function resolveNextBotLaneDispatch(
         // Fall back to existing readonly specialist
       }
     }
-    candidates.push({
-      lane: 'backfill',
-      resourceProfile: 'zero_build_readonly',
-      botId: backfillBotId,
-      targetRequirementId: inboxReqs[0]?.requirementId ?? null,
-      journeyTag: stageView?.nextAuditJourney,
-      score: candidates.length === 0 ? 64 : 60,
-      reason:
-        hostPressure.heavyLocalBusy || hostPressure.writePressureHigh
-          ? 'host_pressure_readonly_steal'
-          : 'blocked_writer_readonly_backfill',
-    });
+    const backfillTargetReqId = plannerHasFreshWork ? (eligibleInboxReqs[0]?.requirementId ?? null) : null;
+    if (candidates.length === 0 || backfillTargetReqId !== null || backfillBotId !== plannerBotId) {
+      candidates.push({
+        lane: 'backfill',
+        resourceProfile: 'zero_build_readonly',
+        botId: backfillBotId,
+        targetRequirementId: backfillTargetReqId,
+        journeyTag: stageView?.nextAuditJourney,
+        score: candidates.length === 0 ? 64 : 60,
+        reason:
+          hostPressure.heavyLocalBusy || hostPressure.writePressureHigh
+            ? 'host_pressure_readonly_steal'
+            : 'blocked_writer_readonly_backfill',
+      });
+    }
   }
 
   candidates.sort((a, b) => b.score - a.score);

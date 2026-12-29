@@ -341,6 +341,17 @@ export function openBotSession(
   }
 
   if (!run) {
+    if (bot.botId === 'product-discoverer' && effectiveRepoId) {
+      const stagePolicy = projectStagePolicy(controllerHome, effectiveRepoId, now);
+      if (stagePolicy?.stage === 'release_converge' || stagePolicy?.stage === 'maintenance') {
+        throw new Error(`BOT_DISCOVERY_BLOCKED_BY_STAGE: ${stagePolicy.stage}`);
+      }
+      if (stagePolicy?.discoveryBackpressureActive) {
+        throw new Error(
+          `BOT_DISCOVERY_BACKPRESSURE_ACTIVE: botDiscoveryOpen=${stagePolicy.botDiscoveryOpenCount}/${stagePolicy.discoveryBacklogCap}, ready=${stagePolicy.readyCount}`,
+        );
+      }
+    }
     const firstPhase = bot.cadencePolicy?.phases[0];
     if (requestedReqId) {
       assertRequirementExclusive(controllerHome, {

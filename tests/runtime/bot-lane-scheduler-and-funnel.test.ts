@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ForgeExecutorDispatcher } from '../../src/runtime/autopilot/executor-dispatch';
 import {
+  completeBotSessionRun,
+  openBotSession,
   projectStagePolicy,
   recordJourneyCoverageAudit,
   resolveNextBotLaneDispatch,
@@ -401,7 +403,7 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     // When a peer account is already running implement, scheduler must NOT spawn discover under high ready backlog
     const decision = resolveNextBotLaneDispatch(home, repoId, 'ReadyBacklogApp', {
       hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
-      peerActiveLanes: ['implement'],
+      peerLanes: ['implement'],
     });
     expect(decision?.lane).not.toBe('discover');
   });
@@ -421,8 +423,116 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
 
     const decision = resolveNextBotLaneDispatch(home, repoId, 'ReleaseApp', {
       hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
-      peerActiveLanes: ['implement'],
+      peerLanes: ['implement'],
     });
     expect(decision?.lane).not.toBe('discover');
+  });
+
+  it('blocks openBotSession from starting a new product-discoverer run in release_converge or under backpressure', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_guard_disc';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'release_converge',
+      defaultBotId: 'product-builder',
+      wipCap: 2,
+      discoveryBacklogCap: 6,
+    });
+
+    expect(() =>
+      openBotSession(home, {
+        botId: 'product-discoverer',
+        repoId,
+        newRun: true,
+      }),
+    ).toThrow(/BOT_DISCOVERY_BLOCKED_BY_STAGE/);
+
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      defaultBotId: 'product-builder',
+      wipCap: 2,
+      discoveryBacklogCap: 1,
+    });
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-DISC-CAP-1',
+        repoId,
+        origin: 'bot_discovery',
+        triageStage: 'inbox',
+        title: 'Bot backlog item',
+        outcomeStatement: 'Triggers discovery backpressure',
+      },
+    );
+
+    expect(() =>
+      openBotSession(home, {
+        botId: 'product-discoverer',
+        repoId,
+        newRun: true,
+      }),
+    ).toThrow(/BOT_DISCOVERY_BACKPRESSURE_ACTIVE/);
+  });
+
+  it('skips recently triaged non-user inbox items during backfill so product-planner does not spin', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_planner_cooldown';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      defaultBotId: 'product-builder',
+      wipCap: 4,
+      discoveryBacklogCap: 1,
+    });
+
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-STUCK-INBOX',
+        repoId,
+        origin: 'bot_discovery',
+        triageStage: 'inbox',
+        title: 'Stuck bot discovery item',
+        outcomeStatement: 'Not promoted to ready',
+      },
+    );
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-READY-WORK',
+        repoId,
+        origin: 'user',
+        triageStage: 'ready',
+        title: 'Ready work item',
+        outcomeStatement: 'Should be built without planner spin',
+      },
+    );
+
+    const now = new Date('2026-12-29T11:30:00Z');
+    const plannerSession = openBotSession(home, {
+      botId: 'product-planner',
+      repoId,
+      requirementId: 'REQ-STUCK-INBOX',
+      newRun: true,
+      now: new Date('2026-12-29T11:20:00Z'),
+    });
+    completeBotSessionRun(home, {
+      runId: plannerSession.run.runId,
+      outcome: 'clean',
+      summary: 'Reviewed inbox item without promoting',
+      now: new Date('2026-12-29T11:22:00Z'),
+    });
+
+    const decision = resolveNextBotLaneDispatch(home, repoId, 'PlannerCooldownApp', {
+      hostPressure: { heavyLocalBusy: true, writePressureHigh: true, reason: 'xcodebuild_active' },
+      now,
+    });
+    expect(decision?.targetRequirementId).not.toBe('REQ-STUCK-INBOX');
   });
 });
