@@ -269,7 +269,9 @@ export function projectStagePolicy(
   ).length;
   const botDiscoveryOpenCount = openReqs.filter((req) => effectiveRequirementOrigin(req) === 'bot_discovery').length;
   const discoveryBacklogCap = policy?.discoveryBacklogCap ?? DEFAULT_DISCOVERY_BACKLOG_CAP;
-  const discoveryBackpressureActive = botDiscoveryOpenCount >= discoveryBacklogCap;
+  const readyBacklogHighForDiscovery = readyCount >= 10;
+  const discoveryBackpressureActive =
+    botDiscoveryOpenCount >= discoveryBacklogCap || readyBacklogHighForDiscovery;
   const nextAuditJourneyEntry = selectNextAuditJourney(policy?.journeyCoverage);
   const nextAuditJourney = nextAuditJourneyEntry?.label
     ? `${nextAuditJourneyEntry.journey}（${nextAuditJourneyEntry.label}）`
@@ -283,7 +285,7 @@ export function projectStagePolicy(
   if (effectiveStage === 'build') {
     parts.push(
       discoveryBackpressureActive
-        ? `阶段[build]（产品建设闭环·存量消费优先）：AI 挖掘未消化 ${botDiscoveryOpenCount}/${discoveryBacklogCap} 条（用户需求永不限流），暂停批量 AI 新挖，聚焦${scopeText}直接消费 ready 池最高优需求整块实现并自测交付（仅在发现阻塞级真缺陷时登记）。【反微切片硬规】同类根因须一次全仓打包修完，严禁按单文件/单处日志拆成碎 commit 与碎需求。`
+        ? `阶段[build]（产品建设闭环·存量消费优先）：${botDiscoveryOpenCount >= discoveryBacklogCap ? `AI 挖掘未消化 ${botDiscoveryOpenCount}/${discoveryBacklogCap} 条` : `ready 池已积压 ${readyCount} 条（≥10）`}（用户需求永不限流），暂停批量 AI 新挖，聚焦${scopeText}直接消费 ready 池最高优需求整块实现并自测交付（仅在发现阻塞级真缺陷时登记）。【反微切片硬规】同类根因须一次全仓打包修完，严禁按单文件/单处日志拆成碎 commit 与碎需求。`
         : plannedBacklogHigh
           ? `阶段[build]（产品建设闭环·存量消费优先）：当前 planned 池已积压 ${plannedRequirementCount} 条待办（ready=${readyCount}, inbox=${inboxCount}），优先消化已治理 ready 方案，用户新需求与阻塞缺陷仍零阻力入池。`
           : `阶段[build]（产品建设闭环）：遵循「关联旅程挖掘(inbox) → 全局治理方案冻结(ready) → 整块实现 → 独立验收」漏斗。聚焦${scopeText}${nextAuditJourney ? `（下轮覆盖旅程：${nextAuditJourney}）` : ''}，用户需求直通优先，AI 挖掘先入 inbox 聚类治理后再落码。【反微切片硬规】同类根因须一次全仓打包修完，严禁拆碎 commit。`,

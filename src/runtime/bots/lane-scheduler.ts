@@ -310,7 +310,8 @@ export function resolveNextBotLaneDispatch(
   );
   const botDiscoveryOpenCount = openReqs.filter((r) => effectiveRequirementOrigin(r) === 'bot_discovery').length;
   const discoveryBacklogCap = policy?.discoveryBacklogCap ?? DEFAULT_DISCOVERY_BACKLOG_CAP;
-  const discoveryBackpressureActive = botDiscoveryOpenCount >= discoveryBacklogCap;
+  const discoveryBackpressureActive =
+    botDiscoveryOpenCount >= discoveryBacklogCap || readyReqs.length >= 10;
 
   const funnel: BotLaneDispatchDecision['funnel'] = {
     ...(stageView?.stage ? { stage: stageView.stage } : {}),
@@ -471,7 +472,14 @@ export function resolveNextBotLaneDispatch(
   }
 
   // 5. P2: Coverage-guided clustered global discovery (zero_build_readonly)
-  if (discovererBotId && !discoveryBackpressureActive && !peerLanes.has('discover')) {
+  const stageBlocksDiscovery =
+    stageView?.stage === 'release_converge' || stageView?.stage === 'maintenance';
+  if (
+    discovererBotId &&
+    !discoveryBackpressureActive &&
+    !stageBlocksDiscovery &&
+    !peerLanes.has('discover')
+  ) {
     const emptyPipeline =
       readyReqs.length === 0 &&
       activeWritableReqs.length === 0 &&

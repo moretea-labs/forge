@@ -364,4 +364,65 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     // Without observed commit/job/process ref, verification fails closed as expected
     expect(closeRes[0]?.status).toBe('failed');
   });
+
+  it('activates discovery backpressure when ready backlog hits 10 even with zero bot_discovery open items', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_ready_backlog';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      defaultBotId: 'product-builder',
+      wipCap: 4,
+      discoveryBacklogCap: 6,
+    });
+
+    for (let i = 0; i < 10; i++) {
+      createRequirement(
+        { controllerHome: home },
+        {
+          requirementId: `REQ-READY-${i}`,
+          repoId,
+          origin: 'user',
+          triageStage: 'ready',
+          title: `Ready item ${i}`,
+          outcomeStatement: `Ship ready item ${i}`,
+        },
+      );
+    }
+
+    const stage = projectStagePolicy(home, repoId);
+    expect(stage?.botDiscoveryOpenCount).toBe(0);
+    expect(stage?.readyCount).toBe(10);
+    expect(stage?.discoveryBackpressureActive).toBe(true);
+    expect(stage?.guidance).toContain('ready 池已积压 10 条');
+
+    // When a peer account is already running implement, scheduler must NOT spawn discover under high ready backlog
+    const decision = resolveNextBotLaneDispatch(home, repoId, 'ReadyBacklogApp', {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+      peerActiveLanes: ['implement'],
+    });
+    expect(decision?.lane).not.toBe('discover');
+  });
+
+  it('blocks discover lane during release_converge and maintenance stages even when backlog is small', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_release_stage';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'release_converge',
+      defaultBotId: 'product-builder',
+      wipCap: 2,
+      discoveryBacklogCap: 6,
+    });
+
+    const decision = resolveNextBotLaneDispatch(home, repoId, 'ReleaseApp', {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+      peerActiveLanes: ['implement'],
+    });
+    expect(decision?.lane).not.toBe('discover');
+  });
 });
