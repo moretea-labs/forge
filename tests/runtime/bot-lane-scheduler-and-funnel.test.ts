@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseDarwinAvailableMemoryBytes } from '../../src/runtime/bots/lane-scheduler';
 import { ForgeExecutorDispatcher } from '../../src/runtime/autopilot/executor-dispatch';
 import {
   completeBotSessionRun,
@@ -628,5 +629,39 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     expect(decision?.lane).toBe('discover');
     expect(decision?.prompt).toContain('仅审计现有功能');
     expect(decision?.prompt).toContain('严禁提出大型新功能');
+  });
+
+  it('parses macOS vm_stat reclaimable memory bytes accurately and returns null on malformed output', () => {
+    const sample = [
+      'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+      'Pages free:                                   100000.',
+      'Pages active:                                 480000.',
+      'Pages inactive:                               400000.',
+      'Pages speculative:                              5000.',
+      'Pages wired down:                             190000.',
+      'Pages purgeable:                               15000.',
+    ].join('\n');
+    expect(parseDarwinAvailableMemoryBytes(sample)).toBe((100000 + 400000 + 5000 + 15000) * 16384);
+    expect(parseDarwinAvailableMemoryBytes('invalid output')).toBeNull();
+  });
+
+  it('reports peer lane contention accurately instead of host pressure when backfill runs on healthy host', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_peer_contention_backfill';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'release_converge',
+      defaultBotId: 'qa-hardener',
+    });
+
+    const decision = resolveNextBotLaneDispatch(home, repoId, 'GenericReleaseApp', {
+      peerLanes: ['implement'],
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(decision?.lane).toBe('backfill');
+    expect(decision?.prompt).toContain('当前主写轨已由其他账号占用');
+    expect(decision?.prompt).not.toContain('当前本机重构建/写轨受限');
   });
 });

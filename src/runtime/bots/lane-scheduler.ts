@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import { listRequirements } from '../control-plane/persistence/requirement-store';
 import type { Requirement } from '../control-plane/persistence/requirement-types';
@@ -81,13 +82,60 @@ export interface BotLaneDispatchDecision {
 const DEFAULT_MAX_PROMPT_LENGTH = 760;
 const DEFAULT_MAX_SESSION_ROUNDS = 6;
 
+const DARWIN_MEM_CACHE_TTL_MS = 5_000;
+let darwinAvailableMemCache: { value: number; sampledAt: number } | null = null;
+
+/**
+ * Parse macOS `vm_stat` output to compute genuinely available bytes
+ * (free + inactive + speculative + purgeable), avoiding false-positive
+ * memory pressure from file cache that `os.freemem()` excludes.
+ */
+export function parseDarwinAvailableMemoryBytes(vmStatOutput: string): number | null {
+  const pageSizeMatch = vmStatOutput.match(/page size of\s+(\d+)\s+bytes/i);
+  if (!pageSizeMatch) return null;
+  const pageSize = Number(pageSizeMatch[1]);
+  if (!Number.isFinite(pageSize) || pageSize <= 0) return null;
+  const readPages = (label: string): number => {
+    const match = vmStatOutput.match(new RegExp(`^Pages ${label}:\\s+(\\d+)\\.?`, 'mi'));
+    return match ? Number(match[1]) : 0;
+  };
+  const freePages = readPages('free');
+  const inactivePages = readPages('inactive');
+  const speculativePages = readPages('speculative');
+  const purgeablePages = readPages('purgeable');
+  const totalPages = freePages + inactivePages + speculativePages + purgeablePages;
+  if (!Number.isFinite(totalPages) || totalPages <= 0) return null;
+  return totalPages * pageSize;
+}
+
+function sampleAvailableMemoryBytes(totalMem: number): number {
+  const osFree = os.freemem?.() || totalMem;
+  if (process.platform !== 'darwin') return osFree;
+  const now = Date.now();
+  if (darwinAvailableMemCache && now - darwinAvailableMemCache.sampledAt < DARWIN_MEM_CACHE_TTL_MS) {
+    return darwinAvailableMemCache.value;
+  }
+  try {
+    const out = execFileSync('vm_stat', [], { encoding: 'utf8', timeout: 500 });
+    const parsed = parseDarwinAvailableMemoryBytes(out);
+    if (parsed !== null) {
+      const clamped = Math.min(totalMem, Math.max(osFree, parsed));
+      darwinAvailableMemCache = { value: clamped, sampledAt: now };
+      return clamped;
+    }
+  } catch {
+    // Fall back to os.freemem() when vm_stat is unavailable or times out.
+  }
+  return osFree;
+}
+
 export function sampleHostResourceSnapshot(overrides?: Partial<HostResourceSnapshot>): HostResourceSnapshot {
   const cpus = Math.max(1, os.cpus()?.length || 1);
   const load1m = os.loadavg?.()[0] ?? 0;
   const loadPerCore = Number((load1m / cpus).toFixed(2));
   const totalMem = os.totalmem?.() || 1;
-  const freeMem = os.freemem?.() || totalMem;
-  const freeMemoryRatio = Number((freeMem / totalMem).toFixed(3));
+  const availableMem = sampleAvailableMemoryBytes(totalMem);
+  const freeMemoryRatio = Number((availableMem / totalMem).toFixed(3));
   const autoHeavyBusy = loadPerCore >= 0.85 || freeMemoryRatio < 0.08;
   const autoWriteHigh = loadPerCore >= 1.25 || freeMemoryRatio < 0.04;
   const heavyLocalBusy = overrides?.heavyLocalBusy ?? autoHeavyBusy;
@@ -241,9 +289,13 @@ function buildLanePrompt(input: {
     body = `${peerNote}独立视角验收（待验=${funnel.awaitingVerificationCount}）：对已交付切片按验收标准做端到端/UI/真实流程批量验收；全部通过则关单(verificationState=verified)，发现真缺陷记为 acceptance_blocker 高优回流，严禁扩项。`;
   } else if (candidate.lane === 'backfill') {
     const releaseLocked = stage === 'release_converge' || stage === 'maintenance';
+    const pressureConstrained = hostPressure.heavyLocalBusy || hostPressure.writePressureHigh;
+    const backfillReason = pressureConstrained
+      ? `当前本机重构建/写轨受限(${hostPressure.reason || 'host_pressure'})`
+      : `当前主写轨已由其他账号占用或暂不可写`;
     body = releaseLocked
-      ? `${peerNote}当前本机重构建/写轨受限(${hostPressure.reason || 'blocked'})，发版冻结期自动切入零构建只读补位：仅做本版验收核对、已登记阻塞根因分析与回归证据整理，严禁扩项或启动新需求挖掘，避免空转。`
-      : `${peerNote}当前本机重构建/写轨受限(${hostPressure.reason || 'blocked'})，自动切入零构建只读补位：先做 inbox 全局治理、未覆盖旅程走查或阻塞根因分析并沉淀结构化发现，避免空转。`;
+      ? `${peerNote}${backfillReason}，发版冻结期自动切入零构建只读补位：仅做本版验收核对、已登记阻塞根因分析与回归证据整理，严禁扩项或启动新需求挖掘，避免空转。`
+      : `${peerNote}${backfillReason}，自动切入零构建只读补位：先做 inbox 全局治理、未覆盖旅程走查或阻塞根因分析并沉淀结构化发现，避免空转。`;
   } else {
     const stageTag = stage ? `[${stage}]` : '';
     const polishRule = isPolishOnlyStage
