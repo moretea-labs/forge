@@ -266,6 +266,8 @@ struct SettingsBotSection: View {
 
       RuntimeSpecialistHierarchySection()
 
+      SettingsProjectGovernanceSection(projects: projects)
+
       RuntimeWorkflowMemoriesSection(
         store: model.runtimeBotControlStore,
         onOpenBotRun: { botId, runId in

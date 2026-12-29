@@ -24,6 +24,7 @@ struct ProjectAutopilotPopover: View {
   @State private var feedbackText: String?
   @State private var stagePolicySnapshot: BotStagePolicySnapshot?
   @State private var loadingStagePolicy = false
+  @State private var updatingStagePolicy = false
   @Environment(\.forgeTheme) private var theme
 
   private enum BudgetPreset: String, CaseIterable {
@@ -162,13 +163,19 @@ struct ProjectAutopilotPopover: View {
         )
       }
 
-      if repoId != nil {
+      if let repoId, !repoId.isEmpty {
         ProjectStageGovernanceSection(
           snapshot: stagePolicySnapshot,
-          loading: loadingStagePolicy
+          loading: loadingStagePolicy,
+          updating: updatingStagePolicy,
+          onSelectStage: { option in
+            Task { await updateRepoStage(option, repoId: repoId) }
+          },
+          onReconcile: {
+            Task { await reconcileRepoStage(repoId: repoId) }
+          }
         )
         .task(id: repoId) {
-          guard let repoId, !repoId.isEmpty else { return }
           loadingStagePolicy = true
           defer { loadingStagePolicy = false }
           if let res = try? await RuntimeBotControlStore.defaultTransport(
@@ -436,5 +443,44 @@ struct ProjectAutopilotPopover: View {
     if blockedSkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonBlocked", blockedSkipped)) }
     if failed > 0 { parts.append(L10n.t("projectAutopilot.reasonFailed", failed)) }
     feedbackText = parts.joined(separator: " · ")
+  }
+
+  private func updateRepoStage(_ option: BotProjectStageOption, repoId: String) async {
+    updatingStagePolicy = true
+    defer { updatingStagePolicy = false }
+    let enforcement = stagePolicySnapshot?.enforcementMode ?? "advisory"
+    do {
+      let res = try await RuntimeBotControlStore.defaultTransport(
+        "set_repo_policy",
+        [
+          "repo_id": repoId,
+          "enforcement_mode": enforcement,
+          "stage": option.rawValue,
+        ]
+      )
+      if let updated = BotStagePolicySnapshot.parse(res) {
+        stagePolicySnapshot = updated
+      }
+      feedbackText = L10n.t("stageGovernance.stageUpdated", projectLabel, option.title)
+    } catch {
+      feedbackText = L10n.t("stageGovernance.stageUpdateFailed", projectLabel)
+    }
+  }
+
+  private func reconcileRepoStage(repoId: String) async {
+    updatingStagePolicy = true
+    defer { updatingStagePolicy = false }
+    do {
+      let res = try await RuntimeBotControlStore.defaultTransport(
+        "reconcile_stage",
+        ["repo_id": repoId]
+      )
+      if let updated = BotStagePolicySnapshot.parse(res) {
+        stagePolicySnapshot = updated
+      }
+      feedbackText = L10n.t("stageGovernance.reconciled", projectLabel)
+    } catch {
+      feedbackText = L10n.t("stageGovernance.reconcileFailed", projectLabel)
+    }
   }
 }

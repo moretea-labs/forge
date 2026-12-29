@@ -89,37 +89,70 @@ final class RequirementFunnelGovernanceTests: XCTestCase {
     XCTAssertEqual(detail?.deferReason, "host busy")
   }
 
-  func testBotStagePolicySnapshotParsesPolicyAndJourneyCoverage() {
+  func testBotStagePolicySnapshotParsesLiveSchemaAndJourneyCoverage() {
     let payload: [String: Any] = [
-      "data": [
-        "policy": [
-          "stage": "build",
-          "wipCap": 4,
-          "discoveryBacklogCap": 6,
-          "focusScopes": ["client", "mcp"],
-          "journeyCoverage": [
-            ["journey": "tasks", "label": "Tasks Funnel", "lastAuditedAt": "2020-01-01T00:00:00Z", "lastDeliveredVersion": "0.1.107"],
-            ["journey": "browser", "lastAuditedAt": ISO8601DateFormatter().string(from: Date())],
-          ],
+      "policy": [
+        "stage": "build",
+        "enforcementMode": "strict",
+        "wipCap": 4,
+        "discoveryBacklogCap": 6,
+        "focusScopes": ["client", "mcp"],
+        "stageDirective": "Prioritize large UX closures.",
+        "journeyCoverage": [
+          ["journey": "tasks", "label": "Tasks Funnel", "lastAuditedAt": "2020-01-01T00:00:00Z", "lastDeliveredVersion": "0.1.107"],
+          ["journey": "browser", "lastAuditedAt": ISO8601DateFormatter().string(from: Date())],
         ],
-        "stagePolicy": [
-          "activeCount": 4,
-          "botDiscoveryOpenCount": 6,
-        ],
-      ]
+      ],
+      "stagePolicy": [
+        "activeRequirementCount": 4,
+        "inboxCount": 2,
+        "readyCount": 89,
+        "awaitingVerificationCount": 6,
+        "acceptanceBlockerCount": 1,
+        "doneRequirementCount": 101,
+        "botDiscoveryOpenCount": 6,
+        "wipCapReached": true,
+        "discoveryBackpressureActive": true,
+        "nextAuditJourney": "tasks",
+      ],
     ]
     let snap = BotStagePolicySnapshot.parse(payload)
-    XCTAssertEqual(snap?.displayStage, "build")
+    XCTAssertEqual(snap?.stage, "build")
+    XCTAssertEqual(snap?.enforcementMode, "strict")
     XCTAssertEqual(snap?.activeCount, 4)
     XCTAssertEqual(snap?.wipCap, 4)
     XCTAssertEqual(snap?.isWipAtCap, true)
+    XCTAssertEqual(snap?.inboxCount, 2)
+    XCTAssertEqual(snap?.readyCount, 89)
+    XCTAssertEqual(snap?.awaitingVerificationCount, 6)
+    XCTAssertEqual(snap?.acceptanceBlockerCount, 1)
+    XCTAssertEqual(snap?.doneRequirementCount, 101)
     XCTAssertEqual(snap?.botDiscoveryOpenCount, 6)
     XCTAssertEqual(snap?.discoveryBacklogCap, 6)
     XCTAssertEqual(snap?.isDiscoveryBackpressured, true)
+    XCTAssertEqual(snap?.hasAttention, true)
+    XCTAssertEqual(snap?.stageDirective, "Prioritize large UX closures.")
+    XCTAssertEqual(snap?.nextAuditJourney, "tasks")
     XCTAssertEqual(snap?.focusScopes, ["client", "mcp"])
     XCTAssertEqual(snap?.journeyCoverage.count, 2)
     XCTAssertEqual(snap?.journeyCoverage[0].displayName, "Tasks Funnel")
     XCTAssertEqual(snap?.journeyCoverage[0].isStale, true)
     XCTAssertEqual(snap?.journeyCoverage[1].isStale, false)
+    XCTAssertEqual(snap?.staleJourneyCount, 1)
+  }
+
+  func testBotStagePolicySnapshotSupportsLegacyWrappedActiveCount() {
+    let payload: [String: Any] = [
+      "data": [
+        "policy": ["stage": "harden", "wipCap": 3],
+        "stagePolicy": ["activeCount": 2, "botDiscoveryOpenCount": 1],
+      ]
+    ]
+    let snap = BotStagePolicySnapshot.parse(payload)
+    XCTAssertEqual(snap?.stage, "harden")
+    XCTAssertEqual(snap?.enforcementMode, "advisory")
+    XCTAssertEqual(snap?.activeCount, 2)
+    XCTAssertEqual(snap?.isWipAtCap, false)
+    XCTAssertEqual(snap?.hasAttention, false)
   }
 }
