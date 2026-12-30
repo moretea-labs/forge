@@ -14,7 +14,6 @@ extension ForgeGitDiffViewerSheet {
       let preview = untrackedPreviews[key]
       let canRevert = !isUntracked && !showStagedChanges
         && (section.map { !$0.lines.isEmpty } ?? false)
-        && !(activeSnapshot?.truncated ?? false)
 
       let numberedLines = cachedNumberedLines
       let splitRows = cachedSplitRows
@@ -165,21 +164,65 @@ extension ForgeGitDiffViewerSheet {
         HStack(spacing: 3) {
           ForgeFlatIconButton(
             systemName: "chevron.up",
-            helpText: L10n.t("diffViewer.prevHunk")
+            helpText: "\(L10n.t("diffViewer.prevHunk")) (⌥↑)"
           ) {
             onJumpToHunk(clampedHunk - 1)
           }
+          .keyboardShortcut(.upArrow, modifiers: .option)
           .disabled(clampedHunk <= 0)
           Text("\(clampedHunk + 1)/\(hunkTargets.count)")
             .font(.system(size: 10.5, design: .monospaced))
             .foregroundStyle(theme.ink.tertiary.color)
           ForgeFlatIconButton(
             systemName: "chevron.down",
-            helpText: L10n.t("diffViewer.nextHunk")
+            helpText: "\(L10n.t("diffViewer.nextHunk")) (⌥↓)"
           ) {
             onJumpToHunk(clampedHunk + 1)
           }
+          .keyboardShortcut(.downArrow, modifiers: .option)
           .disabled(clampedHunk >= hunkTargets.count - 1)
+        }
+      }
+
+      Button {
+        if showStagedChanges { unstagePaths([path]) } else { stagePaths([path]) }
+      } label: {
+        HStack(spacing: 4) {
+          ForgeIcon(systemName: showStagedChanges ? "minus.circle" : "plus.circle", size: 10.5)
+          Text(L10n.t(showStagedChanges ? "diffViewer.unstageFile" : "diffViewer.stageFile"))
+            .font(.system(size: 11))
+        }
+      }
+      .buttonStyle(.forgeGhost)
+      .keyboardShortcut("s", modifiers: [.command, .shift])
+      .disabled(isMutatingStage)
+      .help("\(L10n.t(showStagedChanges ? "diffViewer.unstageFile" : "diffViewer.stageFile")) (⌘⇧S)")
+
+      let isReviewed = reviewedPaths.contains(path)
+      Button {
+        toggleReviewed(path)
+      } label: {
+        HStack(spacing: 4) {
+          ForgeIcon(systemName: isReviewed ? "checkmark.circle.fill" : "circle", size: 10.5)
+            .foregroundStyle(isReviewed ? theme.semantic.delivered.color : theme.ink.secondary.color)
+          Text(L10n.t(isReviewed ? "diffViewer.reviewedBadge" : "diffViewer.markReviewed"))
+            .font(.system(size: 11))
+        }
+      }
+      .buttonStyle(.forgeGhost)
+      .keyboardShortcut("r", modifiers: [.command, .shift])
+      .help("\(L10n.t(isReviewed ? "diffViewer.unmarkReviewed" : "diffViewer.markReviewed")) (⌘⇧R)")
+
+      ForgeFlatMenuTrigger(
+        systemName: "sparkles",
+        helpText: L10n.t("diffViewer.askBotMenu"),
+        title: L10n.t("diffViewer.askBotMenu")
+      ) {
+        Button(L10n.t("diffViewer.askBotExplain")) {
+          askBotAboutFile(path: path, section: section, fixMode: false)
+        }
+        Button(L10n.t("diffViewer.askBotFix")) {
+          askBotAboutFile(path: path, section: section, fixMode: true)
         }
       }
 
@@ -202,6 +245,12 @@ extension ForgeGitDiffViewerSheet {
       }
 
       if let fileURL = resolvedFileURL(for: path) {
+        ForgeFlatIconButton(
+          systemName: "square.and.pencil",
+          helpText: L10n.t("diffViewer.openInEditor")
+        ) {
+          NSWorkspace.shared.open(fileURL)
+        }
         ForgeFlatIconButton(
           systemName: "folder",
           helpText: L10n.t("diffViewer.revealInFinder")
@@ -287,7 +336,9 @@ extension ForgeGitDiffViewerSheet {
                   baseColor: line.kind == .added || line.kind == .removed
                     ? theme.ink.primary.color
                     : accentColor,
-                  prefixColor: accentColor
+                  prefixColor: accentColor,
+                  emphasizedRanges: cachedWordHighlights[line.id] ?? [],
+                  emphasisBackground: ForgeGitDiffStyle.wordHighlightColor(for: line.kind, theme: theme)
                 )
               )
               .font(.system(size: 11, design: .monospaced))
@@ -368,7 +419,9 @@ extension ForgeGitDiffViewerSheet {
             baseColor: line.kind == .added || line.kind == .removed
               ? theme.ink.primary.color
               : accentColor,
-            prefixColor: accentColor
+            prefixColor: accentColor,
+            emphasizedRanges: cachedWordHighlights[line.id] ?? [],
+            emphasisBackground: ForgeGitDiffStyle.wordHighlightColor(for: line.kind, theme: theme)
           )
         )
         .font(.system(size: 11, design: .monospaced))
@@ -560,28 +613,11 @@ enum ForgeGitDiffStyle {
     }
   }
 
-  @MainActor
-  static func performCommit(
-    model: NativeWorkspace,
-    snapshot: AgentGitDiff,
-    rawMessage: String,
-    eligibility: ForgeGitDiffCommitEligibility
-  ) async -> CommitOutcome {
-    let message = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !message.isEmpty else {
-      return CommitOutcome(ok: false, statusMessage: "", isError: false)
+  static func wordHighlightColor(for kind: ForgeInlineDiffHelper.LineKind, theme: ForgeTheme) -> Color? {
+    switch kind {
+    case .added: return theme.semantic.delivered.color.opacity(theme.isDark ? 0.36 : 0.24)
+    case .removed: return theme.semantic.failed.color.opacity(theme.isDark ? 0.36 : 0.24)
+    case .hunkHeader, .metaHeader, .context: return nil
     }
-    guard eligibility.isEligible else {
-      return CommitOutcome(ok: false, statusMessage: eligibility.helpMessage, isError: true)
-    }
-    let ok = await model.commitAgentChanges(snapshot, message: message)
-    if ok {
-      return CommitOutcome(ok: true, statusMessage: L10n.t("diffViewer.commitSucceeded"), isError: false)
-    }
-    return CommitOutcome(
-      ok: false,
-      statusMessage: model.error ?? L10n.t("diffViewer.commitFailed"),
-      isError: true
-    )
   }
 }

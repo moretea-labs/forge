@@ -424,7 +424,7 @@ describe('handoff and facade contracts', () => {
       'restore_paths',
       'stage_paths',
       'status',
-      'switch_branch',
+      'switch_branch', 'unstage_paths',
     ]);
     expect(schema?.actions?.status).toMatchObject({ readOnly: true, risk: 'readonly' });
     expect(schema?.actions?.status?.argumentsSchema?.required).toBeUndefined();

@@ -230,13 +230,165 @@ enum ForgeGitDiffParser {
     return paths.filter { $0.localizedCaseInsensitiveContains(trimmed) }
   }
 
-  /// Mirrors GitContextStore commit validation so Commit UI matches runtime rules accurately.
-  static func commitEligibility(for snapshot: AgentGitDiff?) -> ForgeGitDiffCommitEligibility {
+  /// Evaluates commit eligibility for either the full tracked set or a user-selected file subset.
+  /// Large repo-wide diffs (`snapshot.truncated == true`) remain eligible because selective commit
+  /// fetches a fresh per-subset diff (up to 512KB) before committing.
+  static func commitEligibility(
+    for snapshot: AgentGitDiff?,
+    selectedPaths: Set<String> = []
+  ) -> ForgeGitDiffCommitEligibility {
     guard let snapshot else { return .noSnapshot }
-    if snapshot.truncated { return .truncated }
-    if snapshot.nameOnly.isEmpty { return .noTrackedFiles }
-    if snapshot.patch.isEmpty { return .emptyPatch }
-    return .eligible(trackedCount: snapshot.nameOnly.count)
+    let scopedTracked: [String]
+    if selectedPaths.isEmpty {
+      scopedTracked = snapshot.nameOnly
+    } else {
+      scopedTracked = snapshot.nameOnly.filter { selectedPaths.contains($0) }
+    }
+    if scopedTracked.isEmpty { return .noTrackedFiles }
+    if !snapshot.truncated && snapshot.patch.isEmpty { return .emptyPatch }
+    return .eligible(trackedCount: scopedTracked.count)
+  }
+
+  /// Computes inline word/token diff highlight ranges (character offsets in line body after `+`/`-`)
+  /// for paired consecutive removed/added lines across a diff.
+  static func computeWordHighlights(for lines: [ForgeGitDiffLine]) -> [Int: [Range<Int>]] {
+    var highlights: [Int: [Range<Int>]] = [:]
+    var pendingRemoved: [ForgeGitDiffLine] = []
+    var pendingAdded: [ForgeGitDiffLine] = []
+
+    func flushBlock() {
+      let pairCount = min(pendingRemoved.count, pendingAdded.count)
+      if pairCount > 0 {
+        for idx in 0..<pairCount {
+          let removedLine = pendingRemoved[idx]
+          let addedLine = pendingAdded[idx]
+          let oldBody = String(removedLine.text.dropFirst())
+          let newBody = String(addedLine.text.dropFirst())
+          let pair = wordDiffRanges(oldBody: oldBody, newBody: newBody)
+          if !pair.oldRanges.isEmpty {
+            highlights[removedLine.id] = pair.oldRanges
+          }
+          if !pair.newRanges.isEmpty {
+            highlights[addedLine.id] = pair.newRanges
+          }
+        }
+      }
+      pendingRemoved.removeAll(keepingCapacity: true)
+      pendingAdded.removeAll(keepingCapacity: true)
+    }
+
+    for line in lines {
+      switch line.kind {
+      case .removed:
+        pendingRemoved.append(line)
+      case .added:
+        pendingAdded.append(line)
+      case .context, .hunkHeader, .metaHeader:
+        flushBlock()
+      }
+    }
+    flushBlock()
+    return highlights
+  }
+
+  private struct DiffToken {
+    let text: String
+    let start: Int
+    let end: Int
+    let isWhitespace: Bool
+  }
+
+  private static func tokenizeForWordDiff(_ text: String) -> [DiffToken] {
+    var tokens: [DiffToken] = []
+    let chars = Array(text)
+    let count = chars.count
+    var i = 0
+    while i < count {
+      let ch = chars[i]
+      let start = i
+      if ch.isWhitespace {
+        while i < count && chars[i].isWhitespace { i += 1 }
+        tokens.append(DiffToken(text: String(chars[start..<i]), start: start, end: i, isWhitespace: true))
+      } else if ch.isLetter || ch.isNumber || ch == "_" {
+        while i < count && (chars[i].isLetter || chars[i].isNumber || chars[i] == "_") { i += 1 }
+        tokens.append(DiffToken(text: String(chars[start..<i]), start: start, end: i, isWhitespace: false))
+      } else {
+        i += 1
+        tokens.append(DiffToken(text: String(ch), start: start, end: i, isWhitespace: false))
+      }
+    }
+    return tokens
+  }
+
+  /// Computes changed character ranges in `oldBody` and `newBody` using token-level LCS.
+  static func wordDiffRanges(oldBody: String, newBody: String) -> (oldRanges: [Range<Int>], newRanges: [Range<Int>]) {
+    guard oldBody != newBody else { return ([], []) }
+    let oldTokens = tokenizeForWordDiff(oldBody)
+    let newTokens = tokenizeForWordDiff(newBody)
+    let m = oldTokens.count
+    let n = newTokens.count
+    guard m > 0, n > 0, m <= 256, n <= 256, m * n <= 65_536 else {
+      return ([], [])
+    }
+
+    var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+    for i in stride(from: m - 1, through: 0, by: -1) {
+      for j in stride(from: n - 1, through: 0, by: -1) {
+        if oldTokens[i].text == newTokens[j].text {
+          dp[i][j] = dp[i + 1][j + 1] + 1
+        } else {
+          dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+        }
+      }
+    }
+
+    var oldMatched = Array(repeating: false, count: m)
+    var newMatched = Array(repeating: false, count: n)
+    var commonNonWhitespace = 0
+    var i = 0
+    var j = 0
+    while i < m && j < n {
+      if oldTokens[i].text == newTokens[j].text {
+        oldMatched[i] = true
+        newMatched[j] = true
+        if !oldTokens[i].isWhitespace {
+          commonNonWhitespace += 1
+        }
+        i += 1
+        j += 1
+      } else if dp[i + 1][j] >= dp[i][j + 1] {
+        i += 1
+      } else {
+        j += 1
+      }
+    }
+
+    // If lines share no meaningful tokens at all, skip word emphasis to avoid highlighting entire unrelated lines.
+    guard commonNonWhitespace > 0 else { return ([], []) }
+
+    func collectRanges(tokens: [DiffToken], matched: [Bool]) -> [Range<Int>] {
+      var ranges: [Range<Int>] = []
+      var currentStart: Int?
+      var currentEnd = 0
+      for idx in 0..<tokens.count {
+        if !matched[idx] {
+          if currentStart == nil { currentStart = tokens[idx].start }
+          currentEnd = tokens[idx].end
+        } else if let start = currentStart {
+          ranges.append(start..<currentEnd)
+          currentStart = nil
+        }
+      }
+      if let start = currentStart {
+        ranges.append(start..<currentEnd)
+      }
+      return ranges
+    }
+
+    return (
+      collectRanges(tokens: oldTokens, matched: oldMatched),
+      collectRanges(tokens: newTokens, matched: newMatched)
+    )
   }
 
   /// Computes aggregate + / - totals across combined snapshot sections and lazily loaded per-file sections.

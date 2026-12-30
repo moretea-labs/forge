@@ -219,7 +219,9 @@ public enum ForgeSyntaxHighlighter {
     language: Language?,
     isDark: Bool,
     baseColor: Color,
-    prefixColor: Color
+    prefixColor: Color,
+    emphasizedRanges: [Range<Int>] = [],
+    emphasisBackground: Color? = nil
   ) -> AttributedString {
     if line.isEmpty { return AttributedString(" ") }
     switch kind {
@@ -228,7 +230,7 @@ public enum ForgeSyntaxHighlighter {
       result.foregroundColor = prefixColor
       return result
     case .added, .removed, .context:
-      guard let language, let first = line.first, first == "+" || first == "-" || first == " " else {
+      guard let first = line.first, first == "+" || first == "-" || first == " " else {
         var result = AttributedString(line)
         result.foregroundColor = baseColor
         return result
@@ -237,7 +239,25 @@ public enum ForgeSyntaxHighlighter {
       result.foregroundColor = prefixColor
       let body = String(line.dropFirst())
       if !body.isEmpty {
-        result.append(attributedLine(body, language: language, isDark: isDark, baseColor: baseColor))
+        var bodyAttr: AttributedString
+        if let language {
+          bodyAttr = attributedLine(body, language: language, isDark: isDark, baseColor: baseColor)
+        } else {
+          bodyAttr = AttributedString(body)
+          bodyAttr.foregroundColor = baseColor
+        }
+        if let emphasisBackground, !emphasizedRanges.isEmpty {
+          let totalChars = bodyAttr.characters.count
+          for range in emphasizedRanges {
+            let lower = max(0, min(range.lowerBound, totalChars))
+            let upper = max(lower, min(range.upperBound, totalChars))
+            guard upper > lower else { continue }
+            let startIdx = bodyAttr.characters.index(bodyAttr.startIndex, offsetBy: lower)
+            let endIdx = bodyAttr.characters.index(bodyAttr.startIndex, offsetBy: upper)
+            bodyAttr[startIdx..<endIdx].backgroundColor = emphasisBackground
+          }
+        }
+        result.append(bodyAttr)
       }
       return result
     }

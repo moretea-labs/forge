@@ -789,45 +789,14 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
-        "read_agent_git_diff" => {
-            let repo_id = required(args, "repoId")?;
-            let checkout_id = required(args, "checkoutId")?;
-            let paths = if args.get("paths").is_some() {
-                Some(required_strings(args, "paths", 32)?)
-            } else {
-                None
-            };
-            read_agent_git_diff_for_review(
-                &repo_id,
-                Some(&checkout_id),
-                args.get("staged").and_then(Value::as_bool).unwrap_or(false),
-                paths.as_deref(),
-            )
-            .await
-        }
-        "commit_agent_git_files" => {
-            commit_reviewed_agent_git_files(
-                required(args, "repoId")?,
-                required(args, "checkoutId")?,
-                required(args, "message")?,
-                required_strings(args, "paths", 32)?,
-                args.get("staged").and_then(Value::as_bool).unwrap_or(false),
-                required_bounded(args, "expectedPatch", 20_000)?,
-                required(args, "expectedHead")?,
-                required(args, "expectedBranch")?,
-            )
-            .await
-        }
-        "restore_agent_git_files" => {
-            restore_reviewed_agent_git_files(
-                required(args, "repoId")?,
-                required(args, "checkoutId")?,
-                required_strings(args, "paths", 32)?,
-                required_bounded(args, "expectedPatch", 20_000)?,
-                required(args, "expectedHead")?,
-                required(args, "expectedBranch")?,
-            )
-            .await
+        "read_agent_git_diff"
+        | "stage_agent_git_files"
+        | "unstage_agent_git_files"
+        | "commit_agent_git_files"
+        | "restore_agent_git_files" => {
+            dispatch_native_git_bridge_command(method, args)
+                .await
+                .unwrap_or_else(|| Err("FORGE_NATIVE_BRIDGE_METHOD_UNSUPPORTED".to_string()))
         }
         "read_local_api_settings" => tokio::task::spawn_blocking(read_local_api_settings)
             .await

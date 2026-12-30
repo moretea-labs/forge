@@ -10,6 +10,7 @@ import {
   CONTROLLER_CAPABILITY_DESCRIPTORS,
   controllerCapabilitySchemaFor,
 } from './controller-capability-schemas';
+import { REPOSITORY_GIT_PATH_ACTIONS } from './repository-git-capability-actions';
 import {
   FACADE_TOOLS,
   type CapabilityDescriptor,
@@ -1144,47 +1145,7 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
           },
         },
       },
-      stage_paths: {
-        readOnly: false,
-        risk: 'local_repo_write',
-        argumentsSchema: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['paths'],
-          properties: {
-            paths: { type: 'array', minItems: 1, maxItems: 128, items: { type: 'string' } },
-          },
-        },
-      },
-      commit_paths: {
-        readOnly: false,
-        risk: 'local_repo_write',
-        argumentsSchema: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['paths', 'message'],
-          properties: {
-            paths: { type: 'array', minItems: 1, maxItems: 128, items: { type: 'string' } },
-            message: { type: 'string', minLength: 1 },
-          },
-        },
-      },
-      restore_paths: {
-        readOnly: false,
-        risk: 'destructive',
-        argumentsSchema: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['paths', 'expected_head', 'expected_branch', 'expected_patch', 'confirm_authorization'],
-          properties: {
-            paths: { type: 'array', minItems: 1, maxItems: 128, items: { type: 'string' } },
-            expected_head: { type: 'string', minLength: 1, maxLength: 128 },
-            expected_branch: { type: 'string', minLength: 1, maxLength: 512 },
-            expected_patch: { type: 'string', minLength: 1, maxLength: 20000 },
-            confirm_authorization: { type: 'boolean', const: true },
-          },
-        },
-      },
+      ...REPOSITORY_GIT_PATH_ACTIONS,
       delete_remote_branch: {
         readOnly: false,
         risk: 'destructive_remote',

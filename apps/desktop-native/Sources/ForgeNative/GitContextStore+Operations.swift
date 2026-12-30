@@ -278,4 +278,153 @@ extension GitContextStore {
       return false
     }
   }
+
+  func stageAgentFiles(
+    paths: [String],
+    repoId targetRepoId: String?,
+    checkoutId targetCheckoutId: String?,
+    stagedView: Bool,
+    isCurrent: @MainActor (Int, String, String) -> Bool,
+    onError: @MainActor (String?) -> Void,
+    onRefresh: @MainActor (Bool) async -> Void
+  ) async -> Bool {
+    await mutateStagedState(
+      method: "stage_agent_git_files",
+      paths: paths,
+      repoId: targetRepoId,
+      checkoutId: targetCheckoutId,
+      stagedView: stagedView,
+      isCurrent: isCurrent,
+      onError: onError,
+      onRefresh: onRefresh
+    )
+  }
+
+  func unstageAgentFiles(
+    paths: [String],
+    repoId targetRepoId: String?,
+    checkoutId targetCheckoutId: String?,
+    stagedView: Bool,
+    isCurrent: @MainActor (Int, String, String) -> Bool,
+    onError: @MainActor (String?) -> Void,
+    onRefresh: @MainActor (Bool) async -> Void
+  ) async -> Bool {
+    await mutateStagedState(
+      method: "unstage_agent_git_files",
+      paths: paths,
+      repoId: targetRepoId,
+      checkoutId: targetCheckoutId,
+      stagedView: stagedView,
+      isCurrent: isCurrent,
+      onError: onError,
+      onRefresh: onRefresh
+    )
+  }
+
+  private func mutateStagedState(
+    method: String,
+    paths: [String],
+    repoId targetRepoId: String?,
+    checkoutId targetCheckoutId: String?,
+    stagedView: Bool,
+    isCurrent: @MainActor (Int, String, String) -> Bool,
+    onError: @MainActor (String?) -> Void,
+    onRefresh: @MainActor (Bool) async -> Void
+  ) async -> Bool {
+    let cleaned = Array(Set(paths.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    guard let targetRepoId, let targetCheckoutId, !cleaned.isEmpty, !changesLoading else {
+      return false
+    }
+    let requestGeneration = agentChangesRequestGeneration
+    changesLoading = true
+    do {
+      _ = try await ForgeBridge.request(
+        method,
+        [
+          "repoId": targetRepoId,
+          "checkoutId": targetCheckoutId,
+          "paths": cleaned,
+        ])
+      guard
+        finishAgentChangesMutation(
+          generation: requestGeneration,
+          isCurrent: { isCurrent($0, targetRepoId, targetCheckoutId) },
+          onClearError: { onError(nil) }
+        )
+      else { return false }
+      await onRefresh(stagedView)
+      return true
+    } catch {
+      guard isCurrent(requestGeneration, targetRepoId, targetCheckoutId) else { return false }
+      changesLoading = false
+      onError(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
+      await onRefresh(stagedView)
+      return false
+    }
+  }
+
+  func commitAgentPaths(
+    paths: [String],
+    staged: Bool,
+    message: String,
+    repoId targetRepoId: String?,
+    checkoutId targetCheckoutId: String?,
+    isCurrent: @MainActor (Int, String, String) -> Bool,
+    onError: @MainActor (String?) -> Void,
+    onRefresh: @MainActor (Bool) async -> Void
+  ) async -> Bool {
+    let cleaned = Array(Set(paths.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let targetRepoId, let targetCheckoutId, !cleaned.isEmpty, !trimmedMessage.isEmpty, !changesLoading else {
+      onError(L10n.t("git.error.cannotCommit"))
+      return false
+    }
+    let requestGeneration = agentChangesRequestGeneration
+    changesLoading = true
+    do {
+      let reviewed = try await loadAgentChanges(
+        repoId: targetRepoId,
+        checkoutId: targetCheckoutId,
+        paths: cleaned,
+        staged: staged
+      )
+      guard isCurrent(requestGeneration, targetRepoId, targetCheckoutId) else { return false }
+      guard !reviewed.truncated, !reviewed.nameOnly.isEmpty, !reviewed.patch.isEmpty else {
+        changesLoading = false
+        onError(
+          reviewed.truncated
+            ? L10n.t("diffViewer.commitDisabledTruncated")
+            : L10n.t("git.error.cannotCommit")
+        )
+        return false
+      }
+      _ = try await ForgeBridge.request(
+        "commit_agent_git_files",
+        [
+          "repoId": targetRepoId,
+          "checkoutId": targetCheckoutId,
+          "message": trimmedMessage,
+          "paths": reviewed.nameOnly,
+          "staged": reviewed.staged,
+          "expectedPatch": reviewed.patch,
+          "expectedHead": reviewed.head,
+          "expectedBranch": reviewed.branch,
+        ])
+      guard
+        finishAgentChangesMutation(
+          generation: requestGeneration,
+          isCurrent: { isCurrent($0, targetRepoId, targetCheckoutId) },
+          onClearError: { onError(nil) }
+        )
+      else { return false }
+      await onRefresh(staged)
+      return true
+    } catch {
+      guard isCurrent(requestGeneration, targetRepoId, targetCheckoutId) else { return false }
+      changesLoading = false
+      onError(ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
+      await onRefresh(staged)
+      return false
+    }
+  }
 }

@@ -135,4 +135,53 @@ extension NativeWorkspace {
       onRefresh: { [weak self] staged in await self?.refreshAgentChanges(staged: staged) }
     )
   }
+
+  func stageAgentFiles(paths: [String], stagedView: Bool = false) async -> Bool {
+    await gitContextStore.stageAgentFiles(
+      paths: paths,
+      repoId: repoId,
+      checkoutId: checkoutId,
+      stagedView: stagedView,
+      isCurrent: { [weak self] gen, targetRepoId, targetCheckoutId in
+        self?.agentChangesRequestIsCurrent(
+          generation: gen, repoId: targetRepoId, checkoutId: targetCheckoutId
+        ) ?? false
+      },
+      onError: { [weak self] message in self?.error = message },
+      onRefresh: { [weak self] staged in await self?.refreshAgentChanges(staged: staged) }
+    )
+  }
+
+  func unstageAgentFiles(paths: [String], stagedView: Bool = true) async -> Bool {
+    await gitContextStore.unstageAgentFiles(
+      paths: paths,
+      repoId: repoId,
+      checkoutId: checkoutId,
+      stagedView: stagedView,
+      isCurrent: { [weak self] gen, targetRepoId, targetCheckoutId in
+        self?.agentChangesRequestIsCurrent(
+          generation: gen, repoId: targetRepoId, checkoutId: targetCheckoutId
+        ) ?? false
+      },
+      onError: { [weak self] message in self?.error = message },
+      onRefresh: { [weak self] staged in await self?.refreshAgentChanges(staged: staged) }
+    )
+  }
+
+  func commitAgentPaths(paths: [String], staged: Bool, message: String) async -> Bool {
+    await gitContextStore.commitAgentPaths(
+      paths: paths,
+      staged: staged,
+      message: message,
+      repoId: repoId,
+      checkoutId: checkoutId,
+      isCurrent: { [weak self] gen, targetRepoId, targetCheckoutId in
+        self?.agentChangesRequestIsCurrent(
+          generation: gen, repoId: targetRepoId, checkoutId: targetCheckoutId
+        ) ?? false
+      },
+      onError: { [weak self] message in self?.error = message },
+      onRefresh: { [weak self] staged in await self?.refreshAgentChanges(staged: staged) }
+    )
+  }
 }

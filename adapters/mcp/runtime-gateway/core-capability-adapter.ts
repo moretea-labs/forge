@@ -6,6 +6,7 @@ import {
   restoreSelectedPaths,
   selectedPathDiff,
   stageSelectedPaths,
+  unstageSelectedPaths,
 } from '../../../src/runtime/repositories/selected-path-actions';
 import { repositoryGitDiff } from '../../../src/runtime/repositories/structured-git';
 import { result } from './result-adapter';
@@ -787,10 +788,22 @@ export async function callCoreCapabilityAdapter(
           staged.execution.ok !== true,
         );
       }
+      case 'unstage_paths': {
+        const unstaged = unstageSelectedPaths(ctx.controllerHome, repository, { paths: input.paths });
+        return result(
+          {
+            repoId: repository.repoId,
+            checkoutId: repository.activeCheckoutId,
+            ...unstaged,
+          },
+          unstaged.execution.ok !== true,
+        );
+      }
       case 'commit_paths': {
         const committed = commitSelectedPaths(ctx.controllerHome, repository, {
           paths: input.paths,
           message: input.message,
+          stagedOnly: input.staged_only === true,
         });
         return result(
           {

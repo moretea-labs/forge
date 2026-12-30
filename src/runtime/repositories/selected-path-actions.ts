@@ -21,6 +21,7 @@ import {
 } from '../execution/process-runtime/resource-claims';
 import type { ResourceClaimSpec } from '../../runtime/execution/jobs/types';
 import type { RepositoryRecord } from '../../core/repository/types';
+import { exactStagedIndexCandidate, executeStagePaths, executeUnstagePaths } from './selected-path-stage-actions';
 
 const DEFAULT_MAX_OUTPUT_BYTES = 128 * 1024;
 const MAX_OUTPUT_BYTES = 512 * 1024;
@@ -407,19 +408,11 @@ export function selectedPathDiff(
   };
 }
 
-export function stageSelectedPaths(
-  controllerHome: string,
-  repository: RepositoryRecord,
-  input: { paths: unknown },
-): { paths: string[]; execution: RepositoryGitExecution } {
-  const paths = normalizeSelectedPaths(repository, input.paths);
-  return {
-    paths,
-    execution: executeRepositoryGitCommand(controllerHome, repository, {
-      args: ['add', '--all', '--', ...paths],
-      authorization: 'explicit_user_request',
-    }),
-  };
+export function stageSelectedPaths(controllerHome: string, repository: RepositoryRecord, input: { paths: unknown }): { paths: string[]; execution: RepositoryGitExecution } {
+  return executeStagePaths(controllerHome, repository, normalizeSelectedPaths(repository, input.paths));
+}
+export function unstageSelectedPaths(controllerHome: string, repository: RepositoryRecord, input: { paths: unknown }): { paths: string[]; execution: RepositoryGitExecution } {
+  return executeUnstagePaths(controllerHome, repository, normalizeSelectedPaths(repository, input.paths));
 }
 
 function currentHeadRef(repository: RepositoryRecord): string {
@@ -711,30 +704,18 @@ function selectedWorkingTreeCommitHeadRef(repository: RepositoryRecord, hooks: S
   return headRef;
 }
 
-function buildSelectedWorkingTreeCandidate(
-  controllerHome: string,
-  repository: RepositoryRecord,
-  baseHead: string,
-  paths: string[],
-  message: string,
-): ReturnType<typeof exactWorkingTreeCandidate> & { indexSnapshot: string } {
+function buildSelectedWorkingTreeCandidate(controllerHome: string, repository: RepositoryRecord, baseHead: string, paths: string[], message: string, stagedOnly = false): ReturnType<typeof exactWorkingTreeCandidate> & { indexSnapshot: string } {
   return withRepositoryMutationExclusion(
-    controllerHome,
-    repository.repoId,
-    'selected-working-tree-snapshot:' + repository.activeCheckoutId,
+    controllerHome, repository.repoId, 'selected-working-tree-snapshot:' + repository.activeCheckoutId,
     () => {
-      // This read is intentionally outside the shared Git-index lease. The
-      // path read claim stabilizes selected entries; post-commit reconciliation
-      // compares them under the exclusive index lease and skips reset if they changed.
       const index = runGit(repository, ['ls-files', '--stage', '-z', '--', ...paths], 128 * 1024);
-      if (!index.ok) {
-        throw new Error('SELECTED_COMMIT_INDEX_SNAPSHOT_FAILED: ' + (index.stderr || 'exit ' + index.exitCode));
-      }
-      const indexSnapshot = index.stdout;
-      return { ...exactWorkingTreeCandidate(repository, baseHead, paths, message), indexSnapshot };
+      if (!index.ok) throw new Error('SELECTED_COMMIT_INDEX_SNAPSHOT_FAILED: ' + (index.stderr || 'exit ' + index.exitCode));
+      const candidate = stagedOnly
+        ? exactStagedIndexCandidate(repository, baseHead, paths, message)
+        : exactWorkingTreeCandidate(repository, baseHead, paths, message);
+      return { ...candidate, indexSnapshot: index.stdout };
     },
-    undefined,
-    claimPathReads(paths, repository.activeCheckoutId, repository.repoId),
+    undefined, claimPathReads(paths, repository.activeCheckoutId, repository.repoId),
   );
 }
 
@@ -834,13 +815,7 @@ function selectedWorkingTreeCommitError(
   };
 }
 
-function commitSelectedWorkingTreePathsUnderLease(
-  controllerHome: string,
-  repository: RepositoryRecord,
-  paths: string[],
-  message: string,
-  hooks: SelectedWorkingTreeCommitHooks = {},
-): SelectedPatchCommitResult {
+function commitSelectedWorkingTreePathsUnderLease(controllerHome: string, repository: RepositoryRecord, paths: string[], message: string, hooks: SelectedWorkingTreeCommitHooks = {}, stagedOnly = false): SelectedPatchCommitResult {
   const headRef = selectedWorkingTreeCommitHeadRef(repository, hooks);
   let firstBaseHead = '';
 
@@ -853,7 +828,7 @@ function commitSelectedWorkingTreePathsUnderLease(
     if (!baseHead) throw new Error('SELECTED_COMMIT_HEAD_MISSING: HEAD could not be resolved');
     if (!firstBaseHead) firstBaseHead = baseHead;
 
-    const candidate = buildSelectedWorkingTreeCandidate(controllerHome, repository, baseHead, paths, message);
+    const candidate = buildSelectedWorkingTreeCandidate(controllerHome, repository, baseHead, paths, message, stagedOnly);
     hooks.beforeCommitGuard?.({
       repository,
       requestedPaths: paths,
@@ -919,6 +894,7 @@ export function commitSelectedWorkingTreePaths(
   input: {
     paths: unknown;
     message: unknown;
+    stagedOnly?: boolean;
     beforeStageGuard?: () => void;
     beforeCommitGuard?: SelectedPathBeforeCommitGuard;
     afterCommit?: () => void;
@@ -928,14 +904,10 @@ export function commitSelectedWorkingTreePaths(
   const paths = normalizeSelectedPaths(repository, input.paths);
   const message = String(input.message ?? '').trim();
   if (!message) throw new Error('COMMIT_MESSAGE_REQUIRED: message is required');
-
-  const hooks: SelectedWorkingTreeCommitHooks = {
-    beforeStageGuard: input.beforeStageGuard,
-    beforeCommitGuard: input.beforeCommitGuard,
-    afterCommit: input.afterCommit,
-    beforeRefUpdateGuard: input.beforeRefUpdateGuard,
-  };
-  return commitSelectedWorkingTreePathsUnderLease(controllerHome, repository, paths, message, hooks);
+  return commitSelectedWorkingTreePathsUnderLease(controllerHome, repository, paths, message, {
+    beforeStageGuard: input.beforeStageGuard, beforeCommitGuard: input.beforeCommitGuard,
+    afterCommit: input.afterCommit, beforeRefUpdateGuard: input.beforeRefUpdateGuard,
+  }, input.stagedOnly === true);
 }
 /**
  * Commit only the reviewed patch hunks. A private temporary index builds the
@@ -988,7 +960,7 @@ export function restoreSelectedPaths(
   const expectedHead = String(input.expectedHead ?? '').trim();
   const expectedBranch = String(input.expectedBranch ?? '').trim();
   const expectedPatch = String(input.expectedPatch ?? '');
-  if (!expectedHead || !expectedBranch || !expectedPatch || Buffer.byteLength(expectedPatch, 'utf8') > 20_000) {
+  if (!expectedHead || !expectedBranch || !expectedPatch || Buffer.byteLength(expectedPatch, 'utf8') > MAX_OUTPUT_BYTES) {
     throw new Error(
       'SELECTED_PATH_RESTORE_REVIEW_REQUIRED: expected head, branch, and bounded non-empty patch are required',
     );
@@ -1025,7 +997,7 @@ export function restoreSelectedPaths(
           'SELECTED_PATH_RESTORE_SCOPE_CHANGED: selected paths are no longer the exact tracked unstaged change set',
         );
       }
-      const patch = runGit(repository, ['diff', '--', ...paths], 64 * 1024);
+      const patch = runGit(repository, ['diff', '--', ...paths], MAX_OUTPUT_BYTES);
       if (!patch.ok) {
         throw new Error('SELECTED_PATH_RESTORE_DIFF_FAILED: unable to re-read selected working-tree patch');
       }
@@ -1077,6 +1049,7 @@ export function commitSelectedPaths(
   input: {
     paths: unknown;
     message: unknown;
+    stagedOnly?: boolean;
     beforeStageGuard?: () => void;
     beforeCommitGuard?: SelectedPathBeforeCommitGuard;
     afterCommit?: () => void;
@@ -1087,13 +1060,9 @@ export function commitSelectedPaths(
   if (scope.source !== 'explicit_paths') {
     throw new Error('SELECTED_PATH_COMMIT_SCOPE_INVALID: selected-path commit requires explicit path scope');
   }
-
   const committed = commitSelectedWorkingTreePaths(controllerHome, repository, {
-    paths: scope.paths,
-    message: input.message,
-    beforeStageGuard: input.beforeStageGuard,
-    beforeCommitGuard: input.beforeCommitGuard,
-    afterCommit: input.afterCommit,
+    paths: scope.paths, message: input.message, stagedOnly: input.stagedOnly === true,
+    beforeStageGuard: input.beforeStageGuard, beforeCommitGuard: input.beforeCommitGuard, afterCommit: input.afterCommit,
   });
   return {
     ...committed,

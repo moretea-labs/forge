@@ -107,10 +107,22 @@ final class ForgeGitDiffModelsTests: XCTestCase {
 
     let truncated = AgentGitDiff(
       repoId: "r", checkoutId: "c", branch: "main", head: "h",
-      staged: false, paths: ["a.swift"], nameOnly: ["a.swift"], stat: "",
+      staged: false, paths: ["a.swift", "b.swift"], nameOnly: ["a.swift", "b.swift"], stat: "",
       patch: "+x", truncated: true, untracked: []
     )
-    XCTAssertEqual(ForgeGitDiffParser.commitEligibility(for: truncated), .truncated)
+    XCTAssertEqual(ForgeGitDiffParser.commitEligibility(for: truncated), .eligible(trackedCount: 2))
+    XCTAssertEqual(
+      ForgeGitDiffParser.commitEligibility(for: truncated, selectedPaths: ["a.swift"]),
+      .eligible(trackedCount: 1)
+    )
+    XCTAssertEqual(
+      ForgeGitDiffParser.commitEligibility(for: truncated, selectedPaths: []),
+      .eligible(trackedCount: 2)
+    )
+    XCTAssertEqual(
+      ForgeGitDiffParser.commitEligibility(for: truncated, selectedPaths: ["untracked.txt"]),
+      .noTrackedFiles
+    )
 
     let valid = AgentGitDiff(
       repoId: "r", checkoutId: "c", branch: "main", head: "h",
@@ -118,6 +130,34 @@ final class ForgeGitDiffModelsTests: XCTestCase {
       patch: "@@ -1 +1 @@\n-a\n+b", truncated: false, untracked: []
     )
     XCTAssertEqual(ForgeGitDiffParser.commitEligibility(for: valid), .eligible(trackedCount: 2))
+    XCTAssertEqual(
+      ForgeGitDiffParser.commitEligibility(for: valid, selectedPaths: ["b.swift"]),
+      .eligible(trackedCount: 1)
+    )
+  }
+
+  func testWordDiffHighlightsChangedTokensInPairedLines() {
+    let rawLines = [
+      "@@ -1,3 +1,3 @@",
+      " let keep = 1",
+      "-let timeout = 20_000",
+      "+let timeout = 512_000",
+      "-let completelyDifferentLine = alphaBetaGamma()",
+      "+// unrelated comment text here",
+    ]
+    let numbered = ForgeGitDiffParser.parseNumberedLines(from: rawLines)
+    let highlights = ForgeGitDiffParser.computeWordHighlights(for: numbered)
+
+    // Line index 2 ("-let timeout = 20_000") vs 3 ("+let timeout = 512_000"):
+    // body without prefix is "let timeout = 20_000" -> "20_000" is at UTF-16 range 14..<20.
+    let removedRanges = highlights[2] ?? []
+    let addedRanges = highlights[3] ?? []
+    XCTAssertEqual(removedRanges, [14..<20])
+    XCTAssertEqual(addedRanges, [14..<21])
+
+    // Unrelated lines (4 vs 5) should have no noisy highlights.
+    XCTAssertNil(highlights[4])
+    XCTAssertNil(highlights[5])
   }
 
   func testAggregateLineStatsIncludesLoadedSections() {

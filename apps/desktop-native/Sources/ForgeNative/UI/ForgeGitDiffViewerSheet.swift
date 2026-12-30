@@ -37,6 +37,10 @@ struct ForgeGitDiffViewerSheet: View {
   @State var cachedSplitRows: [ForgeGitDiffSplitRow] = []
   @State var cachedUnifiedHunkIDs: [Int] = []
   @State var cachedSplitHunkIDs: [Int] = []
+  @State var cachedWordHighlights: [Int: [Range<Int>]] = [:]
+  @State var selectedCommitPaths: Set<String> = []
+  @State var reviewedPaths: Set<String> = []
+  @State var isMutatingStage = false
 
   @Environment(\.forgeTheme) var theme
 
@@ -86,8 +90,8 @@ struct ForgeGitDiffViewerSheet: View {
     cachedSnapshotSections
   }
 
-  private var commitEligibility: ForgeGitDiffCommitEligibility {
-    ForgeGitDiffParser.commitEligibility(for: activeSnapshot)
+  var commitEligibility: ForgeGitDiffCommitEligibility {
+    ForgeGitDiffParser.commitEligibility(for: activeSnapshot, selectedPaths: selectedCommitPaths)
   }
 
   private var aggregateStats: (additions: Int, deletions: Int) {
@@ -195,6 +199,7 @@ struct ForgeGitDiffViewerSheet: View {
       loadErrors.removeAll()
       loadingPaths.removeAll()
       untrackedPreviews.removeAll()
+      selectedCommitPaths.removeAll()
       activeHunkIndex = 0
       commitStatusMessage = nil
       commitStatusIsError = false
@@ -207,6 +212,7 @@ struct ForgeGitDiffViewerSheet: View {
       loadErrors.removeAll()
       loadingPaths.removeAll()
       untrackedPreviews.removeAll()
+      selectedCommitPaths.removeAll()
       refreshSnapshotAndRenderedCaches(force: true)
       ensureSelectedFileLoaded()
     }
@@ -279,6 +285,19 @@ struct ForgeGitDiffViewerSheet: View {
       }
 
       if !allPaths.isEmpty {
+        if !showStagedChanges && !untrackedPaths.isEmpty && !commitEligibility.isEligible {
+          Button {
+            stagePaths(selectedCommitPaths.isEmpty ? allPaths : Array(selectedCommitPaths))
+          } label: {
+            HStack(spacing: 4) {
+              if isMutatingStage { ProgressView().controlSize(.mini) }
+              else { ForgeIcon(systemName: "plus.circle", size: 11.5) }
+              Text(L10n.t("diffViewer.stageAll")).font(.system(size: 11.5, weight: .medium))
+            }
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(isMutatingStage)
+        }
         Button {
           withAnimation(ForgeTheme.interactiveSpring) {
             showCommitBar.toggle()
@@ -408,6 +427,11 @@ struct ForgeGitDiffViewerSheet: View {
 
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
+      if !allPaths.isEmpty {
+        sidebarBatchBar
+        Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
+      }
+
       if filteredPaths.isEmpty {
         VStack(spacing: 6) {
           Text(
@@ -444,67 +468,6 @@ struct ForgeGitDiffViewerSheet: View {
       }
     }
     .background(theme.surfaces.canvasRecessed.color.opacity(0.3))
-  }
-
-  private func sidebarRow(path: String) -> some View {
-    let isSelected = currentSelectedPath == path
-    let isUntracked = untrackedSet.contains(path)
-    let section = sectionsByPath[path] ?? loadedSections[scopeKey(for: path)]
-    let display = ForgeGitDiffParser.fileDisplayName(path)
-
-    return Button {
-      selectedPath = path
-    } label: {
-      HStack(spacing: 6) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(display.name)
-            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .monospaced))
-            .foregroundStyle(theme.ink.primary.color)
-            .lineLimit(1)
-            .truncationMode(.middle)
-          if let dir = display.directory {
-            Text(dir)
-              .font(.system(size: 10, design: .monospaced))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .lineLimit(1)
-              .truncationMode(.head)
-          }
-        }
-        Spacer(minLength: 4)
-        if isUntracked {
-          ForgeMetaBadge(text: L10n.t("botInspector.untracked"), tone: .neutral)
-        } else if let section {
-          HStack(spacing: 3) {
-            if section.additions > 0 {
-              Text("+\(section.additions)")
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(theme.semantic.delivered.color)
-            }
-            if section.deletions > 0 {
-              Text("-\(section.deletions)")
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(theme.semantic.failed.color)
-            }
-          }
-        }
-      }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 6)
-      .background(
-        isSelected ? theme.semantic.accent.color.opacity(theme.isDark ? 0.18 : 0.12) : .clear,
-        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .strokeBorder(
-            isSelected ? theme.semantic.accent.color.opacity(0.35) : .clear,
-            lineWidth: 0.5
-          )
-      )
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .help(path)
   }
 
   func scopeKey(for path: String) -> String {
@@ -579,6 +542,7 @@ struct ForgeGitDiffViewerSheet: View {
     let numbered = section.map { ForgeGitDiffParser.parseNumberedLines(from: $0.lines) } ?? []
     cachedNumberedLines = numbered
     cachedUnifiedHunkIDs = ForgeGitDiffParser.hunkIDs(from: numbered)
+    cachedWordHighlights = ForgeGitDiffParser.computeWordHighlights(for: numbered)
     if viewMode == .split {
       let split = ForgeGitDiffParser.buildSplitRows(from: numbered)
       cachedSplitRows = split
@@ -588,31 +552,4 @@ struct ForgeGitDiffViewerSheet: View {
       cachedSplitHunkIDs = []
     }
   }
-
-  private func performCommit() {
-    guard !isCommitting else { return }
-    let rawMessage = commitMessage
-    guard !rawMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      let snapshot = activeSnapshot
-    else { return }
-    isCommitting = true
-    commitStatusMessage = nil
-    commitStatusIsError = false
-    Task {
-      let outcome = await ForgeGitDiffStyle.performCommit(
-        model: model,
-        snapshot: snapshot,
-        rawMessage: rawMessage,
-        eligibility: commitEligibility
-      )
-      isCommitting = false
-      commitStatusIsError = outcome.isError
-      commitStatusMessage = outcome.statusMessage
-      if outcome.ok {
-        commitMessage = ""
-        showCommitBar = false
-      }
-    }
-  }
-
 }
