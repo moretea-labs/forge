@@ -47,6 +47,51 @@ enum ComputerUseScreenLockHUDPolicy {
     }
     return NSSize(width: 460, height: 42)
   }
+
+  /// Picks the display currently containing the HUD's center when visible;
+  /// falls back to `fallback` if the previous display was disconnected.
+  static func selectScreenFrameForExistingPanel(
+    currentFrame: NSRect,
+    candidates: [NSRect],
+    fallback: NSRect
+  ) -> NSRect {
+    let center = NSPoint(x: currentFrame.midX, y: currentFrame.midY)
+    if let match = candidates.first(where: { $0.contains(center) }) {
+      return match
+    }
+    if let best = candidates
+      .map({ (screen: $0, area: $0.intersection(currentFrame).width * $0.intersection(currentFrame).height) })
+      .filter({ $0.area > 0 })
+      .max(by: { $0.area < $1.area })
+    {
+      return best.screen
+    }
+    return fallback
+  }
+
+  /// Computes the target panel frame while preserving the user's dragged position
+  /// and keeping the top edge (`maxY`) anchored when expanding or collapsing preview.
+  static func repositionFrame(
+    currentFrame: NSRect?,
+    preferredSize: NSSize,
+    within visible: NSRect,
+    topMargin: CGFloat = 14,
+    edgeMargin: CGFloat = 16
+  ) -> NSRect {
+    guard let currentFrame else {
+      return topCenterFrame(size: preferredSize, within: visible, topMargin: topMargin)
+    }
+    let clampedWidth = min(preferredSize.width, max(240, visible.width - edgeMargin * 2))
+    let clampedHeight = min(preferredSize.height, max(42, visible.height - topMargin - edgeMargin))
+    let minX = visible.minX + edgeMargin
+    let maxX = max(minX, visible.maxX - clampedWidth - edgeMargin)
+    let x = min(max(currentFrame.midX - clampedWidth / 2, minX), maxX)
+    let minY = visible.minY + edgeMargin
+    let maxY = max(minY, visible.maxY - clampedHeight - topMargin)
+    let anchoredOriginY = currentFrame.maxY - clampedHeight
+    let y = min(max(anchoredOriginY, minY), maxY)
+    return NSRect(x: x, y: y, width: clampedWidth, height: clampedHeight)
+  }
 }
 
 @MainActor
@@ -56,6 +101,8 @@ final class ComputerUseScreenLockHUDState: ObservableObject {
   @Published var progressLabel: String?
   @Published var activeAppName: String?
   @Published var previewSource: ComputerUseFeedbackProjection.PreviewSource?
+  @Published var activeCoordinate: ComputerUseFeedbackProjection.NormalizedPoint?
+  @Published var activeCoordinateLabel: String?
   @Published var isPreviewExpanded: Bool = false
   @Published var targetThreadId: String?
 }
@@ -81,10 +128,26 @@ final class ComputerUseScreenLockHUDController: NSObject {
   }
 
   private func observeWorkspace() {
-    Publishers.Merge3(
+    let backgroundLiveUpdates = workspace.executionRegistry.$runningThreadIds
+      .map { [weak self] ids -> AnyPublisher<Void, Never> in
+        guard let self, !ids.isEmpty else {
+          return Empty<Void, Never>().eraseToAnyPublisher()
+        }
+        let publishers = ids.sorted().map { threadId in
+          self.workspace.executionRegistry.streamState(for: threadId).$liveActivity
+            .map { _ in () }
+            .eraseToAnyPublisher()
+        }
+        return Publishers.MergeMany(publishers).eraseToAnyPublisher()
+      }
+      .switchToLatest()
+      .eraseToAnyPublisher()
+
+    Publishers.Merge4(
       workspace.streamState.$liveActivity.map { _ in () }.eraseToAnyPublisher(),
       workspace.$selectedThreadId.map { _ in () }.eraseToAnyPublisher(),
-      workspace.executionRegistry.$runningThreadIds.map { _ in () }.eraseToAnyPublisher()
+      workspace.executionRegistry.$runningThreadIds.map { _ in () }.eraseToAnyPublisher(),
+      backgroundLiveUpdates
     )
     .receive(on: RunLoop.main)
     .sink { [weak self] in
@@ -123,7 +186,9 @@ final class ComputerUseScreenLockHUDController: NSObject {
     }
 
     if let takeoverThreadId {
-      let snap = ComputerUseFeedbackProjection.emptySnapshot(takeoverRequested: true)
+      let events = workspace.executionRegistry.streamState(for: takeoverThreadId).liveActivity?.events
+        ?? (takeoverThreadId == workspace.selectedThreadId ? workspace.liveActivity?.events : nil)
+      let snap = ComputerUseFeedbackProjection.snapshot(from: events, takeoverRequested: true)
       return (takeoverThreadId, snap)
     }
     return nil
@@ -133,6 +198,8 @@ final class ComputerUseScreenLockHUDController: NSObject {
     guard let candidate = activeCandidate() else {
       hudState.isPreviewExpanded = false
       hudState.previewSource = nil
+      hudState.activeCoordinate = nil
+      hudState.activeCoordinateLabel = nil
       hudState.progressLabel = nil
       hudState.activeAppName = nil
       hidePanel()
@@ -144,11 +211,13 @@ final class ComputerUseScreenLockHUDController: NSObject {
     hudState.progressLabel = snap.progressLabel
     hudState.activeAppName = snap.activeAppName
     hudState.previewSource = snap.latestPreviewSource
+    hudState.activeCoordinate = snap.activeStep?.coordinate
+    hudState.activeCoordinateLabel = snap.activeStep?.coordinateLabel
     hudState.targetThreadId = candidate.threadId
     if snap.latestPreviewSource == nil || snap.lockState == .handedOff {
       hudState.isPreviewExpanded = false
     }
-    showPanel()
+    showPanel(forceReposition: false)
 
     if snap.lockState == .handedOff {
       scheduleReceiptDismiss()
@@ -161,19 +230,32 @@ final class ComputerUseScreenLockHUDController: NSObject {
   private func togglePreviewExpanded() {
     guard hudState.previewSource != nil else { return }
     hudState.isPreviewExpanded.toggle()
-    showPanel()
+    showPanel(forceReposition: false)
   }
 
   private func handleStopAndTakeOver() {
     let targetId = hudState.targetThreadId ?? workspace.selectedThreadId
+    receiptDismissTask?.cancel()
+    receiptDismissTask = nil
     takeoverThreadId = targetId
     hudState.lockState = .takingOver
-    showPanel()
+    showPanel(forceReposition: false)
     Task { @MainActor [weak self] in
       guard let self else { return }
       await self.workspace.cancel(threadId: targetId)
-      self.hudState.lockState = .handedOff
-      self.scheduleReceiptDismiss()
+      guard self.takeoverThreadId == targetId else { return }
+      let events = targetId.flatMap { id in
+        self.workspace.executionRegistry.streamState(for: id).liveActivity?.events
+      } ?? (targetId == self.workspace.selectedThreadId ? self.workspace.liveActivity?.events : nil)
+      let snap = ComputerUseFeedbackProjection.snapshot(from: events, takeoverRequested: true)
+      if snap.isActive {
+        // Still winding down: wait for stream events to settle, refreshHUD() will dismiss.
+        self.hudState.lockState = .takingOver
+      } else {
+        self.hudState.lockState = .handedOff
+        self.hudState.isPreviewExpanded = false
+        self.scheduleReceiptDismiss()
+      }
     }
   }
 
@@ -182,6 +264,15 @@ final class ComputerUseScreenLockHUDController: NSObject {
     receiptDismissTask = Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: 2_400_000_000)
       guard !Task.isCancelled, let self else { return }
+      if let targetId = self.takeoverThreadId {
+        let events = self.workspace.executionRegistry.streamState(for: targetId).liveActivity?.events
+          ?? (targetId == self.workspace.selectedThreadId ? self.workspace.liveActivity?.events : nil)
+        let snap = ComputerUseFeedbackProjection.snapshot(from: events, takeoverRequested: true)
+        if snap.isActive {
+          self.hudState.lockState = .takingOver
+          return
+        }
+      }
       self.takeoverThreadId = nil
       self.hudState.lockState = .idle
       self.hidePanel()
@@ -249,18 +340,43 @@ final class ComputerUseScreenLockHUDController: NSObject {
     )
   }
 
-  private func showPanel() {
+  private func showPanel(forceReposition: Bool = false) {
     let target = ensurePanel()
-    let visible = currentTargetVisibleFrame()
     let preferredSize = ComputerUseScreenLockHUDPolicy.preferredPanelSize(
       isPreviewExpanded: hudState.isPreviewExpanded,
       hasPreview: hudState.previewSource != nil
     )
-    let frame = ComputerUseScreenLockHUDPolicy.topCenterFrame(
-      size: preferredSize,
-      within: visible
-    )
-    target.setFrame(frame, display: true)
+    let frame: NSRect
+    if !forceReposition && target.isVisible {
+      let current = target.frame
+      let fallback = currentTargetVisibleFrame()
+      let screens = NSScreen.screens.map(\.visibleFrame)
+      let activeScreen = screens.isEmpty
+        ? fallback
+        : ComputerUseScreenLockHUDPolicy.selectScreenFrameForExistingPanel(
+          currentFrame: current,
+          candidates: screens,
+          fallback: fallback
+        )
+      frame = ComputerUseScreenLockHUDPolicy.repositionFrame(
+        currentFrame: current,
+        preferredSize: preferredSize,
+        within: activeScreen
+      )
+    } else {
+      let visible = currentTargetVisibleFrame()
+      frame = ComputerUseScreenLockHUDPolicy.topCenterFrame(
+        size: preferredSize,
+        within: visible
+      )
+    }
+    if abs(target.frame.origin.x - frame.origin.x) > 0.5
+      || abs(target.frame.origin.y - frame.origin.y) > 0.5
+      || abs(target.frame.size.width - frame.size.width) > 0.5
+      || abs(target.frame.size.height - frame.size.height) > 0.5
+    {
+      target.setFrame(frame, display: true)
+    }
     if !target.isVisible {
       target.orderFrontRegardless()
     }
@@ -424,22 +540,74 @@ private struct ComputerUseScreenLockHUDView: View {
         state.lockState != .handedOff,
         let previewImage = ComputerUseFeedbackProjection.loadPreviewImage(from: state.previewSource)
       {
-        Image(nsImage: previewImage)
-          .resizable()
-          .aspectRatio(contentMode: .fit)
-          .frame(maxWidth: .infinity, maxHeight: 162)
-          .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-          .padding(6)
-          .background(
-            theme.surfaces.cardElevated.color.opacity(0.96),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-              .strokeBorder(tint.opacity(0.35), lineWidth: 0.8)
-          )
-          .shadow(color: Color.black.opacity(theme.isDark ? 0.28 : 0.10), radius: 10, y: 4)
-          .onTapGesture(perform: onShowForge)
+        GeometryReader { geo in
+          ZStack {
+            Image(nsImage: previewImage)
+              .resizable()
+              .aspectRatio(contentMode: .fit)
+              .frame(width: geo.size.width, height: geo.size.height)
+              .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if let coord = state.activeCoordinate {
+              let target = ComputerUseFeedbackProjection.reticlePoint(
+                for: coord,
+                imageSize: previewImage.size,
+                in: geo.size
+              )
+              ZStack {
+                Circle()
+                  .stroke(
+                    tint.opacity(pulsing && state.lockState == .controlling && !reduceMotion ? 0.25 : 0.72),
+                    lineWidth: 1.5
+                  )
+                  .frame(
+                    width: pulsing && state.lockState == .controlling && !reduceMotion ? 26 : 16,
+                    height: pulsing && state.lockState == .controlling && !reduceMotion ? 26 : 16
+                  )
+                Circle()
+                  .fill(tint)
+                  .frame(width: 5.5, height: 5.5)
+              }
+              .position(x: target.x, y: target.y)
+              .allowsHitTesting(false)
+            }
+
+            if let coordLabel = state.activeCoordinateLabel {
+              VStack {
+                Spacer()
+                HStack {
+                  Spacer()
+                  Text(coordLabel)
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(theme.ink.secondary.color)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(theme.surfaces.card.color.opacity(0.92), in: Capsule())
+                    .overlay(
+                      Capsule().strokeBorder(theme.strokes.hairline.color.opacity(0.55), lineWidth: 0.5)
+                    )
+                }
+              }
+              .padding(6)
+              .allowsHitTesting(false)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 158)
+        .padding(6)
+        .background(
+          theme.surfaces.cardElevated.color.opacity(0.96),
+          in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(tint.opacity(0.35), lineWidth: 0.8)
+        )
+        .shadow(color: Color.black.opacity(theme.isDark ? 0.28 : 0.10), radius: 10, y: 4)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onShowForge)
+        .accessibilityIdentifier("computerUse.hud.expandedPreview")
       }
     }
     .padding(.horizontal, 8)

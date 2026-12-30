@@ -263,4 +263,60 @@ final class ComputerUseFeedbackTests: XCTestCase {
       42
     )
   }
+
+  func testHUDRepositionPreservesDraggedAnchorAndClampsMultiMonitor() {
+    let left = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let right = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+
+    // Initial show places at top center.
+    let initial = ComputerUseScreenLockHUDPolicy.repositionFrame(
+      currentFrame: nil,
+      preferredSize: NSSize(width: 460, height: 42),
+      within: left
+    )
+    XCTAssertEqual(initial.midX, left.midX, accuracy: 0.1)
+    XCTAssertEqual(initial.maxY, left.maxY - 14, accuracy: 0.1)
+
+    // User drags HUD to the right side of the left monitor; live update must keep it there.
+    let dragged = NSRect(x: 900, y: 760, width: 460, height: 42)
+    let kept = ComputerUseScreenLockHUDPolicy.repositionFrame(
+      currentFrame: dragged,
+      preferredSize: NSSize(width: 460, height: 42),
+      within: left
+    )
+    XCTAssertEqual(kept.origin.x, dragged.origin.x, accuracy: 0.1)
+    XCTAssertEqual(kept.origin.y, dragged.origin.y, accuracy: 0.1)
+
+    // Expanding preview grows downward while keeping the pill top edge (maxY) anchored.
+    let expanded = ComputerUseScreenLockHUDPolicy.repositionFrame(
+      currentFrame: dragged,
+      preferredSize: NSSize(width: 460, height: 224),
+      within: left
+    )
+    XCTAssertEqual(expanded.maxY, dragged.maxY, accuracy: 0.1)
+    XCTAssertEqual(expanded.height, 224, accuracy: 0.1)
+    XCTAssertEqual(expanded.midX, dragged.midX, accuracy: 0.1)
+
+    // Existing panel prefers its own display even when mouse moves elsewhere.
+    let onRight = NSRect(x: 2000, y: 800, width: 460, height: 42)
+    XCTAssertEqual(
+      ComputerUseScreenLockHUDPolicy.selectScreenFrameForExistingPanel(
+        currentFrame: onRight,
+        candidates: [left, right],
+        fallback: left
+      ),
+      right
+    )
+
+    // Disconnected screen falls back cleanly.
+    let orphaned = NSRect(x: -2000, y: 500, width: 460, height: 42)
+    XCTAssertEqual(
+      ComputerUseScreenLockHUDPolicy.selectScreenFrameForExistingPanel(
+        currentFrame: orphaned,
+        candidates: [left, right],
+        fallback: left
+      ),
+      left
+    )
+  }
 }
