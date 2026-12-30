@@ -1,8 +1,6 @@
-import { spawnSync } from 'child_process';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { capProcessOutput, redactProcessOutput } from '../../effects/process-runner';
 import type { RepositoryRecord } from '../../core/repository/types';
 import {
   executeRepositoryGitCommand,
@@ -11,39 +9,12 @@ import {
 
 const MAX_STAGE_OUTPUT_BYTES = 512 * 1024;
 
-function runStageGit(
+export type StageGitRunner = (
   repository: RepositoryRecord,
   args: string[],
-  maxOutputBytes = MAX_STAGE_OUTPUT_BYTES,
-  options: { input?: string; env?: Record<string, string> } = {},
-): { ok: boolean; exitCode: number; stdout: string; stderr: string } {
-  const result = spawnSync('git', ['-C', repository.canonicalRoot, ...args], {
-    cwd: repository.canonicalRoot,
-    encoding: 'utf-8',
-    env: {
-      ...process.env,
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_CONFIG_NOSYSTEM: '1',
-      CI: '1',
-      ...options.env,
-    },
-    ...(options.input !== undefined ? { input: options.input } : {}),
-    stdio: [options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    maxBuffer: Math.max(maxOutputBytes, 1024 * 1024),
-  });
-  const stderr = [
-    typeof result.stderr === 'string' ? result.stderr : '',
-    result.error instanceof Error ? result.error.message : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-  return {
-    ok: result.status === 0 && !result.error,
-    exitCode: result.status ?? 1,
-    stdout: capProcessOutput(redactProcessOutput(typeof result.stdout === 'string' ? result.stdout : ''), maxOutputBytes),
-    stderr: capProcessOutput(redactProcessOutput(stderr), maxOutputBytes),
-  };
-}
+  maxOutputBytes: number,
+  options?: { input?: string; env?: Record<string, string> },
+) => { ok: boolean; exitCode: number; stdout: string; stderr: string };
 
 function nulSeparatedPaths(output: string): string[] {
   return output
@@ -75,6 +46,7 @@ export function executeUnstagePaths(
   controllerHome: string,
   repository: RepositoryRecord,
   paths: string[],
+  runStageGit: StageGitRunner,
 ): { paths: string[]; execution: RepositoryGitExecution } {
   const headCheck = runStageGit(repository, ['rev-parse', '--verify', 'HEAD'], 16 * 1024);
   const hasHead = headCheck.ok && headCheck.stdout.trim().length > 0;
@@ -92,6 +64,7 @@ export function exactStagedIndexCandidate(
   baseHead: string,
   selectedPaths: string[],
   message: string,
+  runStageGit: StageGitRunner,
 ): { candidateHead: string; paths: string[] } {
   const tempRoot = mkdtempSync(join(tmpdir(), 'forge-exact-staged-index-'));
   const indexPath = join(tempRoot, 'index');

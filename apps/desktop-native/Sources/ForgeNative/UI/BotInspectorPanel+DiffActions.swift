@@ -1,12 +1,102 @@
 import ForgeExtensionHost
 import SwiftUI
 
+@MainActor
+final class BotInspectorDiffState: ObservableObject {
+  @Published var expandedDiffPaths: Set<String> = []
+  @Published var showStagedChanges = false
+  @Published var perFileDiffSections: [String: BotInspectorPanel.FileDiffSection] = [:]
+  @Published var loadingDiffPaths: Set<String> = []
+  @Published var untrackedPreviews: [String: BotInspectorPanel.UntrackedFilePreview] = [:]
+  @Published var loadingUntrackedPaths: Set<String> = []
+  @Published var pendingRevertTarget: AgentGitDiff?
+  @Published var pendingSheetRevertTarget: AgentGitDiff?
+  @Published var revertingPath: String?
+  @Published var showFullDiffSheet = false
+  @Published var fullDiffInitialPath: String?
+  @Published var diffFileFilter = ""
+  @Published var showCommitBar = false
+  @Published var commitMessageInput = ""
+  @Published var isCommitting = false
+  @Published var commitStatusMessage: String?
+  @Published var commitStatusIsError = false
+}
+
 extension BotInspectorPanel {
+  var expandedDiffPaths: Set<String> {
+    get { diffState.expandedDiffPaths }
+    nonmutating set { diffState.expandedDiffPaths = newValue }
+  }
+  var showStagedChanges: Bool {
+    get { diffState.showStagedChanges }
+    nonmutating set { diffState.showStagedChanges = newValue }
+  }
+  var perFileDiffSections: [String: FileDiffSection] {
+    get { diffState.perFileDiffSections }
+    nonmutating set { diffState.perFileDiffSections = newValue }
+  }
+  var loadingDiffPaths: Set<String> {
+    get { diffState.loadingDiffPaths }
+    nonmutating set { diffState.loadingDiffPaths = newValue }
+  }
+  var untrackedPreviews: [String: UntrackedFilePreview] {
+    get { diffState.untrackedPreviews }
+    nonmutating set { diffState.untrackedPreviews = newValue }
+  }
+  var loadingUntrackedPaths: Set<String> {
+    get { diffState.loadingUntrackedPaths }
+    nonmutating set { diffState.loadingUntrackedPaths = newValue }
+  }
+  var pendingRevertTarget: AgentGitDiff? {
+    get { diffState.pendingRevertTarget }
+    nonmutating set { diffState.pendingRevertTarget = newValue }
+  }
+  var pendingSheetRevertTarget: AgentGitDiff? {
+    get { diffState.pendingSheetRevertTarget }
+    nonmutating set { diffState.pendingSheetRevertTarget = newValue }
+  }
+  var revertingPath: String? {
+    get { diffState.revertingPath }
+    nonmutating set { diffState.revertingPath = newValue }
+  }
+  var showFullDiffSheet: Bool {
+    get { diffState.showFullDiffSheet }
+    nonmutating set { diffState.showFullDiffSheet = newValue }
+  }
+  var fullDiffInitialPath: String? {
+    get { diffState.fullDiffInitialPath }
+    nonmutating set { diffState.fullDiffInitialPath = newValue }
+  }
+  var diffFileFilter: String {
+    get { diffState.diffFileFilter }
+    nonmutating set { diffState.diffFileFilter = newValue }
+  }
+  var showCommitBar: Bool {
+    get { diffState.showCommitBar }
+    nonmutating set { diffState.showCommitBar = newValue }
+  }
+  var commitMessageInput: String {
+    get { diffState.commitMessageInput }
+    nonmutating set { diffState.commitMessageInput = newValue }
+  }
+  var isCommitting: Bool {
+    get { diffState.isCommitting }
+    nonmutating set { diffState.isCommitting = newValue }
+  }
+  var commitStatusMessage: String? {
+    get { diffState.commitStatusMessage }
+    nonmutating set { diffState.commitStatusMessage = newValue }
+  }
+  var commitStatusIsError: Bool {
+    get { diffState.commitStatusIsError }
+    nonmutating set { diffState.commitStatusIsError = newValue }
+  }
+
   var fullDiffViewerSheet: some View {
     ForgeGitDiffViewerSheet(
       model: model,
-      showStagedChanges: $showStagedChanges,
-      pendingRevertTarget: $pendingSheetRevertTarget,
+      showStagedChanges: $diffState.showStagedChanges,
+      pendingRevertTarget: $diffState.pendingSheetRevertTarget,
       initialPath: fullDiffInitialPath,
       onDismiss: { showFullDiffSheet = false },
       onRefresh: { staged in
@@ -147,7 +237,7 @@ extension BotInspectorPanel {
     }
     return VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 6) {
-        TextField(L10n.t("diffViewer.commitPlaceholder"), text: $commitMessageInput)
+        TextField(L10n.t("diffViewer.commitPlaceholder"), text: $diffState.commitMessageInput)
           .textFieldStyle(.plain)
           .font(.system(size: 11.5))
           .padding(.horizontal, 8)
@@ -194,7 +284,7 @@ extension BotInspectorPanel {
     HStack(spacing: 6) {
       ForgeIcon(systemName: "magnifyingglass", size: 10.5)
         .foregroundStyle(theme.ink.tertiary.color)
-      TextField(L10n.t("diffViewer.filterPlaceholder"), text: $diffFileFilter)
+      TextField(L10n.t("diffViewer.filterPlaceholder"), text: $diffState.diffFileFilter)
         .textFieldStyle(.plain)
         .font(.system(size: 11.5))
       if !diffFileFilter.isEmpty {

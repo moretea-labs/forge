@@ -412,7 +412,7 @@ export function stageSelectedPaths(controllerHome: string, repository: Repositor
   return executeStagePaths(controllerHome, repository, normalizeSelectedPaths(repository, input.paths));
 }
 export function unstageSelectedPaths(controllerHome: string, repository: RepositoryRecord, input: { paths: unknown }): { paths: string[]; execution: RepositoryGitExecution } {
-  return executeUnstagePaths(controllerHome, repository, normalizeSelectedPaths(repository, input.paths));
+  return executeUnstagePaths(controllerHome, repository, normalizeSelectedPaths(repository, input.paths), runGit);
 }
 
 function currentHeadRef(repository: RepositoryRecord): string {
@@ -711,7 +711,7 @@ function buildSelectedWorkingTreeCandidate(controllerHome: string, repository: R
       const index = runGit(repository, ['ls-files', '--stage', '-z', '--', ...paths], 128 * 1024);
       if (!index.ok) throw new Error('SELECTED_COMMIT_INDEX_SNAPSHOT_FAILED: ' + (index.stderr || 'exit ' + index.exitCode));
       const candidate = stagedOnly
-        ? exactStagedIndexCandidate(repository, baseHead, paths, message)
+        ? exactStagedIndexCandidate(repository, baseHead, paths, message, runGit)
         : exactWorkingTreeCandidate(repository, baseHead, paths, message);
       return { ...candidate, indexSnapshot: index.stdout };
     },

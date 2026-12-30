@@ -1,7 +1,141 @@
 import ForgeExtensionHost
 import SwiftUI
 
+@MainActor
+final class ForgeGitDiffViewerState: ObservableObject {
+  @Published var viewMode: ForgeGitDiffViewMode = .unified
+  @Published var selectedPath: String?
+  @Published var filterQuery = ""
+  @Published var loadedSections: [String: BotInspectorPanel.FileDiffSection] = [:]
+  @Published var loadingPaths: Set<String> = []
+  @Published var diffScopeGeneration = 0
+  @Published var loadErrors: [String: String] = [:]
+  @Published var untrackedPreviews: [String: BotInspectorPanel.UntrackedFilePreview] = [:]
+  @Published var showCommitBar = false
+  @Published var commitMessage = ""
+  @Published var isCommitting = false
+  @Published var commitStatusMessage: String?
+  @Published var commitStatusIsError = false
+  @Published var activeHunkIndex = 0
+  @Published var cachedSnapshotKey = ""
+  @Published var cachedSnapshotSections: [String: BotInspectorPanel.FileDiffSection] = [:]
+  @Published var cachedRenderedDiffKey = ""
+  @Published var cachedNumberedLines: [ForgeGitDiffLine] = []
+  @Published var cachedSplitRows: [ForgeGitDiffSplitRow] = []
+  @Published var cachedUnifiedHunkIDs: [Int] = []
+  @Published var cachedSplitHunkIDs: [Int] = []
+  @Published var cachedWordHighlights: [Int: [Range<Int>]] = [:]
+  @Published var selectedCommitPaths: Set<String> = []
+  @Published var reviewedPaths: Set<String> = []
+  @Published var isMutatingStage = false
+
+  init(initialPath: String? = nil) {
+    self.selectedPath = initialPath
+  }
+}
+
 extension ForgeGitDiffViewerSheet {
+  var viewMode: ForgeGitDiffViewMode {
+    get { viewerState.viewMode }
+    nonmutating set { viewerState.viewMode = newValue }
+  }
+  var selectedPath: String? {
+    get { viewerState.selectedPath }
+    nonmutating set { viewerState.selectedPath = newValue }
+  }
+  var filterQuery: String {
+    get { viewerState.filterQuery }
+    nonmutating set { viewerState.filterQuery = newValue }
+  }
+  var loadedSections: [String: BotInspectorPanel.FileDiffSection] {
+    get { viewerState.loadedSections }
+    nonmutating set { viewerState.loadedSections = newValue }
+  }
+  var loadingPaths: Set<String> {
+    get { viewerState.loadingPaths }
+    nonmutating set { viewerState.loadingPaths = newValue }
+  }
+  var diffScopeGeneration: Int {
+    get { viewerState.diffScopeGeneration }
+    nonmutating set { viewerState.diffScopeGeneration = newValue }
+  }
+  var loadErrors: [String: String] {
+    get { viewerState.loadErrors }
+    nonmutating set { viewerState.loadErrors = newValue }
+  }
+  var untrackedPreviews: [String: BotInspectorPanel.UntrackedFilePreview] {
+    get { viewerState.untrackedPreviews }
+    nonmutating set { viewerState.untrackedPreviews = newValue }
+  }
+  var showCommitBar: Bool {
+    get { viewerState.showCommitBar }
+    nonmutating set { viewerState.showCommitBar = newValue }
+  }
+  var commitMessage: String {
+    get { viewerState.commitMessage }
+    nonmutating set { viewerState.commitMessage = newValue }
+  }
+  var isCommitting: Bool {
+    get { viewerState.isCommitting }
+    nonmutating set { viewerState.isCommitting = newValue }
+  }
+  var commitStatusMessage: String? {
+    get { viewerState.commitStatusMessage }
+    nonmutating set { viewerState.commitStatusMessage = newValue }
+  }
+  var commitStatusIsError: Bool {
+    get { viewerState.commitStatusIsError }
+    nonmutating set { viewerState.commitStatusIsError = newValue }
+  }
+  var activeHunkIndex: Int {
+    get { viewerState.activeHunkIndex }
+    nonmutating set { viewerState.activeHunkIndex = newValue }
+  }
+  var cachedSnapshotKey: String {
+    get { viewerState.cachedSnapshotKey }
+    nonmutating set { viewerState.cachedSnapshotKey = newValue }
+  }
+  var cachedSnapshotSections: [String: BotInspectorPanel.FileDiffSection] {
+    get { viewerState.cachedSnapshotSections }
+    nonmutating set { viewerState.cachedSnapshotSections = newValue }
+  }
+  var cachedRenderedDiffKey: String {
+    get { viewerState.cachedRenderedDiffKey }
+    nonmutating set { viewerState.cachedRenderedDiffKey = newValue }
+  }
+  var cachedNumberedLines: [ForgeGitDiffLine] {
+    get { viewerState.cachedNumberedLines }
+    nonmutating set { viewerState.cachedNumberedLines = newValue }
+  }
+  var cachedSplitRows: [ForgeGitDiffSplitRow] {
+    get { viewerState.cachedSplitRows }
+    nonmutating set { viewerState.cachedSplitRows = newValue }
+  }
+  var cachedUnifiedHunkIDs: [Int] {
+    get { viewerState.cachedUnifiedHunkIDs }
+    nonmutating set { viewerState.cachedUnifiedHunkIDs = newValue }
+  }
+  var cachedSplitHunkIDs: [Int] {
+    get { viewerState.cachedSplitHunkIDs }
+    nonmutating set { viewerState.cachedSplitHunkIDs = newValue }
+  }
+  var cachedWordHighlights: [Int: [Range<Int>]] {
+    get { viewerState.cachedWordHighlights }
+    nonmutating set { viewerState.cachedWordHighlights = newValue }
+  }
+  var selectedCommitPaths: Set<String> {
+    get { viewerState.selectedCommitPaths }
+    nonmutating set { viewerState.selectedCommitPaths = newValue }
+  }
+  var reviewedPaths: Set<String> {
+    get { viewerState.reviewedPaths }
+    nonmutating set { viewerState.reviewedPaths = newValue }
+  }
+  var isMutatingStage: Bool {
+    get { viewerState.isMutatingStage }
+    nonmutating set { viewerState.isMutatingStage = newValue }
+  }
+
   var effectiveCommitPaths: [String] {
     if selectedCommitPaths.isEmpty { return trackedPaths }
     return trackedPaths.filter { selectedCommitPaths.contains($0) }

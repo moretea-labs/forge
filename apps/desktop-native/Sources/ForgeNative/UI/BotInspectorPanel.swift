@@ -16,26 +16,10 @@ struct BotInspectorPanel: View {
   let activeAutopilotItems: [DetaillessActivityItem]
   let onChooseImages: () -> Void
   let onChooseContextFiles: () -> Void
-  @State var expandedDiffPaths: Set<String> = []
-  @State var showStagedChanges = false
-  @State var perFileDiffSections: [String: FileDiffSection] = [:]
-  @State var loadingDiffPaths: Set<String> = []
+  @StateObject var diffState = BotInspectorDiffState()
   @State private var perFileDiffErrors: [String: String] = [:]
   @State private var truncatedPerFilePaths: Set<String> = []
-  @State var untrackedPreviews: [String: UntrackedFilePreview] = [:]
-  @State var loadingUntrackedPaths: Set<String> = []
   @State private var diffScopeGeneration = 0
-  @State var pendingRevertTarget: AgentGitDiff?
-  @State var pendingSheetRevertTarget: AgentGitDiff?
-  @State var revertingPath: String?
-  @State var showFullDiffSheet = false
-  @State var fullDiffInitialPath: String?
-  @State var diffFileFilter = ""
-  @State var showCommitBar = false
-  @State var commitMessageInput = ""
-  @State var isCommitting = false
-  @State var commitStatusMessage: String?
-  @State var commitStatusIsError = false
   @State private var expandedEventOutputIds: Set<String> = []
   @State private var showAllKnowledgeItems = false
   @State private var showAllAutopilotItems = false
@@ -156,7 +140,7 @@ struct BotInspectorPanel: View {
     .onChange(of: model.agentChanges?.head) { _ in
       resetDiffCaches()
     }
-    .sheet(isPresented: $showFullDiffSheet) { fullDiffViewerSheet }
+    .sheet(isPresented: $diffState.showFullDiffSheet) { fullDiffViewerSheet }
   }
 
   func confirmRevertTarget(_ target: AgentGitDiff) {

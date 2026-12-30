@@ -226,6 +226,15 @@ async function isKeychainItemBlockedAsync(service: string, account: string, erro
   }
 }
 
+function runCredentialHelperSync(command: string, args: string[], input?: string): string {
+  return execFileSync(command, args, {
+    ...(input !== undefined ? { input } : {}),
+    encoding: 'utf8',
+    stdio: [input !== undefined ? 'pipe' : 'ignore', 'pipe', 'ignore'],
+    timeout: 2_000,
+  });
+}
+
 function readKeychainSecretSync(service: string, account: string): KeychainLookupResult {
   const cacheKey = `${service}::${account}`;
   const cached = keychainApiKeyCache.get(cacheKey);
@@ -233,15 +242,14 @@ function readKeychainSecretSync(service: string, account: string): KeychainLooku
     return cached.result;
   }
   try {
-    const value = execFileSync(
-      '/usr/bin/security',
-      ['find-generic-password', '-s', service, '-a', account, '-w'],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-        timeout: 2_000,
-      },
-    ).trim();
+    const value = runCredentialHelperSync('/usr/bin/security', [
+      'find-generic-password',
+      '-s',
+      service,
+      '-a',
+      account,
+      '-w',
+    ]).trim();
     const result: KeychainLookupResult = { value: value || undefined, blocked: false };
     keychainApiKeyCache.set(cacheKey, { result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
     return result;
@@ -375,12 +383,7 @@ function readTrustedHelperCredentialSync(
   const payload = JSON.stringify({ credentialRef, endpoint: normalizedEndpoint });
   for (const helper of trustedDesktopHelperCandidates(homeDir)) {
     try {
-      const stdout = execFileSync(helper, ['--resolve-managed-credential'], {
-        input: payload,
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'ignore'],
-        timeout: 2_000,
-      });
+      const stdout = runCredentialHelperSync(helper, ['--resolve-managed-credential'], payload);
       const parsed = parseTrustedHelperOutput(stdout);
       if (parsed.handled) {
         keychainApiKeyCache.set(cacheKey, { result: parsed.result, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });

@@ -15,32 +15,8 @@ struct ForgeGitDiffViewerSheet: View {
   let loadPerFileSection: (String, Bool) async -> Result<BotInspectorPanel.FileDiffSection, Error>
   let loadUntrackedPreview: (String) async -> BotInspectorPanel.UntrackedFilePreview
 
-  @State var viewMode: ForgeGitDiffViewMode = .unified
-  @State var selectedPath: String?
-  @State var filterQuery = ""
-  @State var loadedSections: [String: BotInspectorPanel.FileDiffSection] = [:]
-  @State var loadingPaths: Set<String> = []
-  @State var diffScopeGeneration = 0
-  @State var loadErrors: [String: String] = [:]
-  @State var untrackedPreviews: [String: BotInspectorPanel.UntrackedFilePreview] = [:]
+  @StateObject var viewerState = ForgeGitDiffViewerState()
   @StateObject var copyFeedback = ForgeCopyFeedbackController()
-  @State var showCommitBar = false
-  @State var commitMessage = ""
-  @State var isCommitting = false
-  @State var commitStatusMessage: String?
-  @State var commitStatusIsError = false
-  @State var activeHunkIndex = 0
-  @State var cachedSnapshotKey = ""
-  @State var cachedSnapshotSections: [String: BotInspectorPanel.FileDiffSection] = [:]
-  @State var cachedRenderedDiffKey = ""
-  @State var cachedNumberedLines: [ForgeGitDiffLine] = []
-  @State var cachedSplitRows: [ForgeGitDiffSplitRow] = []
-  @State var cachedUnifiedHunkIDs: [Int] = []
-  @State var cachedSplitHunkIDs: [Int] = []
-  @State var cachedWordHighlights: [Int: [Range<Int>]] = [:]
-  @State var selectedCommitPaths: Set<String> = []
-  @State var reviewedPaths: Set<String> = []
-  @State var isMutatingStage = false
 
   @Environment(\.forgeTheme) var theme
 
@@ -67,7 +43,7 @@ struct ForgeGitDiffViewerSheet: View {
     self.onConfirmRevert = onConfirmRevert
     self.loadPerFileSection = loadPerFileSection
     self.loadUntrackedPreview = loadUntrackedPreview
-    self._selectedPath = State(initialValue: initialPath)
+    self._viewerState = StateObject(wrappedValue: ForgeGitDiffViewerState(initialPath: initialPath))
   }
 
   var activeSnapshot: AgentGitDiff? {
@@ -331,7 +307,7 @@ struct ForgeGitDiffViewerSheet: View {
     HStack(spacing: 8) {
       ForgeIcon(systemName: "arrow.triangle.branch", size: 11.5)
         .foregroundStyle(theme.ink.tertiary.color)
-      TextField(L10n.t("diffViewer.commitPlaceholder"), text: $commitMessage)
+      TextField(L10n.t("diffViewer.commitPlaceholder"), text: $viewerState.commitMessage)
         .textFieldStyle(.plain)
         .font(.system(size: 12))
         .padding(.horizontal, 8)
@@ -393,7 +369,7 @@ struct ForgeGitDiffViewerSheet: View {
       HStack(spacing: 6) {
         ForgeIcon(systemName: "magnifyingglass", size: 11)
           .foregroundStyle(theme.ink.tertiary.color)
-        TextField(L10n.t("diffViewer.filterPlaceholder"), text: $filterQuery)
+        TextField(L10n.t("diffViewer.filterPlaceholder"), text: $viewerState.filterQuery)
           .textFieldStyle(.plain)
           .font(.system(size: 11.5))
         if !filterQuery.isEmpty {
