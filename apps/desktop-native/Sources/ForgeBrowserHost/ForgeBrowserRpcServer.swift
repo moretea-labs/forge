@@ -550,11 +550,14 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
     case "handoff.request":
       let tabId = try requireString(params, "tabId")
       let reason = params["reason"] as? String ?? L10n.t("browser.rpc.manualAuthRequired")
+      let hasAuthHintsParam = params.keys.contains("authHints")
       let parsedHints = (params["authHints"] as? [String: Any]).flatMap {
         ForgeBrowserAuthHints.from(dictionary: $0)
       }
       let tab = try await MainActor.run {
-        _ = try store.setAuthHints(tabId: tabId, authHints: parsedHints)
+        if hasAuthHintsParam {
+          _ = try store.setAuthHints(tabId: tabId, authHints: parsedHints)
+        }
         store.recordAction(tabId: tabId, action: "handoff", target: reason)
         return try store.requestHandoff(tabId: tabId, reason: reason)
       }

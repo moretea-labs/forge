@@ -783,7 +783,7 @@ final class ForgeBrowserHostTests: XCTestCase {
     let resolvedResult = try XCTUnwrap(resolvedResp["result"] as? [String: Any])
     XCTAssertTrue(resolvedResult["authHints"] is NSNull || resolvedResult["authHints"] == nil)
 
-    // Re-set then verify handoff.request with omitted authHints clears stale hints.
+    // Re-set then verify handoff.request with omitted authHints preserves existing hints.
     _ = try await callRPC(
       url: rpcURL, token: manifest.token, method: "tab.set_auth_hints",
       params: [
@@ -799,7 +799,9 @@ final class ForgeBrowserHostTests: XCTestCase {
       url: rpcURL, token: manifest.token, method: "handoff.request",
       params: ["tabId": tab.id, "reason": "Manual check"])
     let omittedResult = try XCTUnwrap(omittedHandoffResp["result"] as? [String: Any])
-    XCTAssertTrue(omittedResult["authHints"] is NSNull || omittedResult["authHints"] == nil)
+    let preservedHints = try XCTUnwrap(omittedResult["authHints"] as? [String: Any])
+    XCTAssertEqual(preservedHints["origin"] as? String, "https://idmsa.apple.com")
+    XCTAssertEqual(preservedHints["detectedAuthPage"] as? Bool, true)
 
     // Re-set then verify handoff.request with invalid authHints clears stale hints.
     _ = try await callRPC(

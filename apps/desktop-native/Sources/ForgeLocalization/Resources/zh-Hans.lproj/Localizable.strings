@@ -2792,7 +2792,7 @@
 "browser.authHints.cta.unlockVault" = "解锁保险库";
 "browser.authHints.cta.authorizeCredential" = "去授权";
 "browser.authHints.cta.manageCredentials" = "管理凭证";
-"browser.authHints.a11y.unlockVault" = "打开凭证设置以解锁 Forge 本地保险库";
+"browser.authHints.a11y.unlockVault" = "在当前页面打开保险库解锁浮层以解锁 Forge 本地保险库";
 "browser.authHints.a11y.authorizeCredential" = "打开凭证设置以授权站点凭证";
 "browser.authHints.a11y.manageCredentials" = "打开凭证设置以管理已保存站点授权";
 "userRequest.actionRequired.grantPermission" = "授予权限";
