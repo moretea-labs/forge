@@ -98,7 +98,7 @@ struct WorkflowMemoryPickerSheet: View {
         .frame(maxWidth: .infinity, minHeight: 160)
       } else {
         ForgeScrollView {
-          VStack(alignment: .leading, spacing: 10) {
+          LazyVStack(alignment: .leading, spacing: 10) {
             if !filteredCandidates.isEmpty {
               ForgeListContainer {
                 ForEach(Array(filteredCandidates.enumerated()), id: \.element.id) { index, candidate in
