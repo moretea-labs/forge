@@ -32,7 +32,7 @@ private struct BrowserStorageInspectorContent: View {
   @State private var storageEntries: [(key: String, value: String)] = []
   @State private var loading = false
   @State private var filterQuery: String = ""
-  @State private var copiedId: String?
+  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @State private var deletingId: String?
   @State private var errorNotice: String?
   @State private var statusNotice: String?
@@ -194,14 +194,14 @@ private struct BrowserStorageInspectorContent: View {
               Button {
                 copyValue(cookie.value, id: copyId)
               } label: {
-                ForgeIcon(systemName: copiedId == copyId ? "checkmark" : "doc.on.doc", size: 11)
+                ForgeIcon(systemName: copyFeedback.isCopied(copyId) ? "checkmark" : "doc.on.doc", size: 11)
                   .foregroundStyle(
-                    copiedId == copyId ? theme.semantic.delivered.color : theme.ink.secondary.color
+                    copyFeedback.isCopied(copyId) ? theme.semantic.delivered.color : theme.ink.secondary.color
                   )
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
-              .help(copiedId == copyId ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
+              .help(copyFeedback.isCopied(copyId) ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
               let deleteId = "dc:\(cookie.storageInspectorKey)"
               Button {
                 guard deletingId == nil else { return }
@@ -270,14 +270,14 @@ private struct BrowserStorageInspectorContent: View {
               Button {
                 copyValue(entry.value, id: copyId)
               } label: {
-                ForgeIcon(systemName: copiedId == copyId ? "checkmark" : "doc.on.doc", size: 11)
+                ForgeIcon(systemName: copyFeedback.isCopied(copyId) ? "checkmark" : "doc.on.doc", size: 11)
                   .foregroundStyle(
-                    copiedId == copyId ? theme.semantic.delivered.color : theme.ink.secondary.color
+                    copyFeedback.isCopied(copyId) ? theme.semantic.delivered.color : theme.ink.secondary.color
                   )
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
-              .help(copiedId == copyId ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
+              .help(copyFeedback.isCopied(copyId) ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
               let deleteId = "ds:\(entry.key)"
               Button {
                 guard deletingId == nil, let tabId = store.activeTab?.id else { return }
@@ -370,12 +370,7 @@ private struct BrowserStorageInspectorContent: View {
   }
 
   private func copyValue(_ value: String, id: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(value, forType: .string)
-    copiedId = id
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-      if copiedId == id { copiedId = nil }
-    }
+    copyFeedback.copy(value, key: id, durationNanoseconds: 1_200_000_000)
   }
 }
 

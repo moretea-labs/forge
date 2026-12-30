@@ -25,9 +25,11 @@ struct SettingsRuntimeSection: View {
   @State private var diagnosing = false
   @State private var historyCleanupShown = false
   @State private var copiedEndpoint = false
+  @State private var endpointCopyResetTask: Task<Void, Never>?
   @State private var workerStderrLines: [String] = []
   @State private var showWorkerStderr = false
   @State private var copiedStderr = false
+  @State private var stderrCopyResetTask: Task<Void, Never>?
 
   static func localizedConnectionTitle(_ raw: String) -> String {
     let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -47,7 +49,7 @@ struct SettingsRuntimeSection: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
       localDatabaseSection(historyCleanupShown: $historyCleanupShown)
-      mcpServiceSection(copiedEndpoint: $copiedEndpoint)
+      mcpServiceSection(copiedEndpoint: $copiedEndpoint, endpointCopyResetTask: $endpointCopyResetTask)
       ForgeOpenSection(
         L10n.t("settings.runtime.environmentAndConnection"),
         subtitle: L10n.t("settings.runtime.sectionSubtitle")
@@ -207,12 +209,14 @@ struct SettingsRuntimeSection: View {
           .buttonStyle(.forgeSecondary)
           if !workerStderrLines.isEmpty {
             Button(copiedStderr ? L10n.t("settings.runtime.workerStderrCopied") : L10n.t("settings.runtime.workerStderrCopy")) {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(workerStderrLines.joined(separator: "\n"), forType: .string)
+              ForgeClipboard.write(workerStderrLines.joined(separator: "\n"))
               copiedStderr = true
-              Task {
+              stderrCopyResetTask?.cancel()
+              stderrCopyResetTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
                 copiedStderr = false
+                stderrCopyResetTask = nil
               }
             }
             .buttonStyle(.forgeSecondary)

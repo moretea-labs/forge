@@ -19,7 +19,7 @@ struct WorkflowRunSheet: View {
   @State private var newPresetName = ""
   @State private var running = false
   @State private var resultBanner: WorkflowExecutionOutcome?
-  @State private var copiedRunId: String?
+  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @State private var savingOutcomeToMemory = false
   @State private var savedOutcomeToMemory = false
   @State private var lastExecutedInputsSummary: String?
@@ -166,17 +166,11 @@ struct WorkflowRunSheet: View {
                   .textSelection(.enabled)
 
                 Button {
-                  NSPasteboard.general.clearContents()
-                  NSPasteboard.general.setString(runId, forType: .string)
-                  copiedRunId = runId
-                  Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    if copiedRunId == runId { copiedRunId = nil }
-                  }
+                  copyFeedback.copy(runId, key: runId)
                 } label: {
-                  ForgeIcon(copiedRunId == runId ? .check : .copy, size: 10)
+                  ForgeIcon(copyFeedback.isCopied(runId) ? .check : .copy, size: 10)
                     .foregroundStyle(
-                      copiedRunId == runId
+                      copyFeedback.isCopied(runId)
                         ? theme.semantic.delivered.color
                         : theme.ink.tertiary.color
                     )
@@ -186,7 +180,7 @@ struct WorkflowRunSheet: View {
                 .buttonStyle(.plain)
                 .help(
                   L10n.t(
-                    copiedRunId == runId
+                    copyFeedback.isCopied(runId)
                       ? "settings.workflowMemories.copiedRunId"
                       : "settings.workflowMemories.copyRunIdHelp"
                   )

@@ -37,6 +37,7 @@ struct ForgeExtensionsGalleryView: View {
   @State private var statusBanner: (text: String, isError: Bool)?
   @State private var exportedBundlePath: String?
   @State private var copiedExportPath = false
+  @State private var exportCopyResetTask: Task<Void, Never>?
   @Environment(\.forgeTheme) private var theme
 
   init(model: NativeWorkspace, filterKind: ForgeExtensionKind) {
@@ -112,9 +113,15 @@ struct ForgeExtensionsGalleryView: View {
               }
               .buttonStyle(.forgeGhost)
               Button(copiedExportPath ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("projectAction.copyPath")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(path, forType: .string)
+                ForgeClipboard.write(path)
                 copiedExportPath = true
+                exportCopyResetTask?.cancel()
+                exportCopyResetTask = Task { @MainActor in
+                  try? await Task.sleep(nanoseconds: 1_500_000_000)
+                  guard !Task.isCancelled else { return }
+                  copiedExportPath = false
+                  exportCopyResetTask = nil
+                }
               }
               .buttonStyle(.forgeGhost)
             }
@@ -133,6 +140,7 @@ struct ForgeExtensionsGalleryView: View {
               .buttonStyle(.forgeGhost)
             }
             Button(L10n.t("botComposerRouting.close")) {
+              exportCopyResetTask?.cancel(); exportCopyResetTask = nil
               undoToggle = nil; statusBanner = nil; exportedBundlePath = nil; copiedExportPath = false
             }
             .buttonStyle(.forgeGhost)

@@ -5,8 +5,20 @@ struct WorkspaceNoticeButton: View {
   @Binding var error: String?
   @State private var noticePopoverShown = false
   @State private var showDiagnostics = false
-  @State private var copiedDiagnostics = false
+  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @Environment(\.forgeTheme) private var theme
+
+  static func diagnosticsClipboardText(
+    rawError: String,
+    notice: ForgeBridgeErrorLocalizer.LocalizedNotice
+  ) -> String {
+    if let detail = notice.diagnosticDetail?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !detail.isEmpty
+    {
+      return detail
+    }
+    return rawError
+  }
 
   var body: some View {
     if let error {
@@ -47,10 +59,11 @@ struct WorkspaceNoticeButton: View {
           }
           HStack(spacing: 8) {
             if notice.diagnosticDetail != nil {
-              Button(L10n.t(copiedDiagnostics ? "notice.copied" : "notice.copyDiagnostics")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(error, forType: .string)
-                copiedDiagnostics = true
+              Button(L10n.t(copyFeedback.isCopied("diagnostics") ? "notice.copied" : "notice.copyDiagnostics")) {
+                copyFeedback.copy(
+                  Self.diagnosticsClipboardText(rawError: error, notice: notice),
+                  key: "diagnostics"
+                )
               }
               .buttonStyle(.forgeGhost)
             }
@@ -58,7 +71,7 @@ struct WorkspaceNoticeButton: View {
             Button(L10n.t("common.clear")) {
               self.error = nil
               showDiagnostics = false
-              copiedDiagnostics = false
+              copyFeedback.reset()
               noticePopoverShown = false
             }
             .buttonStyle(.forgeGhost)
@@ -66,6 +79,10 @@ struct WorkspaceNoticeButton: View {
         }
         .padding(12)
         .frame(width: 280)
+      }
+      .onChange(of: error) { _ in
+        showDiagnostics = false
+        copyFeedback.reset()
       }
     }
   }

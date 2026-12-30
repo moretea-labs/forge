@@ -11,7 +11,7 @@ struct BotTurnCheckpointTerminalCard: View {
 
   @State private var expanded = false
   @State private var expandedOutputIds: Set<String> = []
-  @State private var copiedOutputId: String?
+  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @State private var showRewindSheet = false
   @State private var rewindPlan: TurnRewindPlan?
   @State private var loadingPlan = false
@@ -249,18 +249,12 @@ struct BotTurnCheckpointTerminalCard: View {
         if item.hasInlineOutput {
           Button {
             if let text = item.output {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(text, forType: .string)
-              copiedOutputId = item.id
-              Task {
-                try? await Task.sleep(for: .seconds(1.5))
-                if copiedOutputId == item.id { copiedOutputId = nil }
-              }
+              copyFeedback.copy(text, key: item.id)
             }
           } label: {
-            ForgeIcon(copiedOutputId == item.id ? .check : .copy, size: 10.5)
+            ForgeIcon(copyFeedback.isCopied(item.id) ? .check : .copy, size: 10.5)
               .foregroundStyle(
-                copiedOutputId == item.id ? theme.semantic.delivered.color : theme.ink.tertiary.color
+                copyFeedback.isCopied(item.id) ? theme.semantic.delivered.color : theme.ink.tertiary.color
               )
           }
           .buttonStyle(.plain)

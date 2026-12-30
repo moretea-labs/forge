@@ -7,7 +7,7 @@ struct RuntimeWorkflowMemoriesSection: View {
   var onOpenBotRun: ((_ botId: String?, _ runId: String) -> Void)? = nil
   var onPromoteToCatalog: ((RuntimeBotWorkflowMemoryItem) -> Void)? = nil
   @State private var isExpanded: Bool
-  @State private var copiedRunId: String?
+  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @Environment(\.forgeTheme) private var theme
 
   init(
@@ -101,19 +101,11 @@ struct RuntimeWorkflowMemoriesSection: View {
               .truncationMode(.middle)
               .textSelection(.enabled)
             Button {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(runId, forType: .string)
-              copiedRunId = runId
-              Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if copiedRunId == runId {
-                  copiedRunId = nil
-                }
-              }
+              copyFeedback.copy(runId, key: runId)
             } label: {
-              ForgeIcon(copiedRunId == runId ? .check : .copy, size: 10)
+              ForgeIcon(copyFeedback.isCopied(runId) ? .check : .copy, size: 10)
                 .foregroundStyle(
-                  copiedRunId == runId
+                  copyFeedback.isCopied(runId)
                     ? theme.semantic.delivered.color
                     : theme.ink.tertiary.color
                 )
@@ -123,7 +115,7 @@ struct RuntimeWorkflowMemoriesSection: View {
             .buttonStyle(.plain)
             .help(
               L10n.t(
-                copiedRunId == runId
+                copyFeedback.isCopied(runId)
                   ? "settings.workflowMemories.copiedRunId"
                   : "settings.workflowMemories.copyRunIdHelp"
               )

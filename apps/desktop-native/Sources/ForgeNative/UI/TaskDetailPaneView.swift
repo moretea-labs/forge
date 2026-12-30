@@ -41,7 +41,7 @@ struct TaskDetailPaneView: View {
   @Environment(\.forgeTheme) var theme
   @State private var showGoalSection = false
   @State private var showTechInfo = false
-  @State private var copiedId = false
+  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @State private var confirmDeleteShown = false
   @State private var selectedPendingRequestId: String?
 
@@ -595,14 +595,8 @@ struct TaskDetailPaneView: View {
             .foregroundStyle(theme.ink.secondary.color)
             .textSelection(.enabled)
           Spacer(minLength: 6)
-          Button(copiedId ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy")) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(item.requirementId, forType: .string)
-            copiedId = true
-            Task {
-              try? await Task.sleep(nanoseconds: 1_200_000_000)
-              copiedId = false
-            }
+          Button(copyFeedback.isCopied(item.requirementId) ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy")) {
+            copyFeedback.copy(item.requirementId, key: item.requirementId, durationNanoseconds: 1_200_000_000)
           }
           .buttonStyle(.forgeSecondary(size: .sm))
         }

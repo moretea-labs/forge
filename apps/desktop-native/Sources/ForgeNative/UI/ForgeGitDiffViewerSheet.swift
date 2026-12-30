@@ -23,8 +23,7 @@ struct ForgeGitDiffViewerSheet: View {
   @State var diffScopeGeneration = 0
   @State var loadErrors: [String: String] = [:]
   @State var untrackedPreviews: [String: BotInspectorPanel.UntrackedFilePreview] = [:]
-  @State var copiedPath: String?
-  @State var copiedPatchPath: String?
+  @StateObject var copyFeedback = ForgeCopyFeedbackController()
   @State var showCommitBar = false
   @State var commitMessage = ""
   @State var isCommitting = false

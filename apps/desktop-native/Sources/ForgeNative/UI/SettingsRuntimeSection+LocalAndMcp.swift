@@ -70,7 +70,7 @@ extension SettingsRuntimeSection {
     }
   }
 
-  func mcpServiceSection(copiedEndpoint: Binding<Bool>) -> some View {
+  func mcpServiceSection(copiedEndpoint: Binding<Bool>, endpointCopyResetTask: Binding<Task<Void, Never>?>) -> some View {
     let mcp = runtimeStore.mcpServiceStatus
     let isRunning = mcp?.running == true
     return ForgeOpenSection(
@@ -123,12 +123,14 @@ extension SettingsRuntimeSection {
                 copiedEndpoint.wrappedValue
                   ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy")
               ) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(mcp.endpoint, forType: .string)
+                ForgeClipboard.write(mcp.endpoint)
                 copiedEndpoint.wrappedValue = true
-                Task {
+                endpointCopyResetTask.wrappedValue?.cancel()
+                endpointCopyResetTask.wrappedValue = Task { @MainActor in
                   try? await Task.sleep(nanoseconds: 1_500_000_000)
+                  guard !Task.isCancelled else { return }
                   copiedEndpoint.wrappedValue = false
+                  endpointCopyResetTask.wrappedValue = nil
                 }
               }
               .buttonStyle(.forgeGhost)

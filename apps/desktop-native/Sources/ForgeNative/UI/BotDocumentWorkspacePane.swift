@@ -16,7 +16,7 @@ struct BotDocumentWorkspacePane: View {
   let onComponentInvoke: (String, Any?) async throws -> Any?
   let onClose: () -> Void
 
-  @State private var copied = false
+  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @State private var saveStatus: String?
   @State private var annotations: [BotDocumentAnnotation] = []
   @State private var editingSectionIndex: Int?
@@ -91,16 +91,10 @@ struct BotDocumentWorkspacePane: View {
       }
 
       ForgeFlatIconButton(
-        systemName: copied ? "checkmark" : "doc.on.doc",
+        systemName: copyFeedback.isCopied("markdown") ? "checkmark" : "doc.on.doc",
         helpText: L10n.t("markdownReader.copyMarkdown")
       ) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(request.markdown, forType: .string)
-        copied = true
-        Task {
-          try? await Task.sleep(for: .seconds(1.5))
-          copied = false
-        }
+        copyFeedback.copy(request.markdown, key: "markdown")
       }
 
       ForgeFlatIconButton(

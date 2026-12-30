@@ -184,19 +184,14 @@ extension ForgeGitDiffViewerSheet {
       }
 
       if let patchText = copyablePatchText(section: section, preview: preview, isUntracked: isUntracked) {
+        let patchKey = "patch:\(path)"
         Button {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(patchText, forType: .string)
-          copiedPatchPath = path
-          Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_400_000_000)
-            if copiedPatchPath == path { copiedPatchPath = nil }
-          }
+          copyFeedback.copy(patchText, key: patchKey, durationNanoseconds: 1_400_000_000)
         } label: {
           HStack(spacing: 4) {
-            ForgeIcon(copiedPatchPath == path ? .check : .copy, size: 10.5)
+            ForgeIcon(copyFeedback.isCopied(patchKey) ? .check : .copy, size: 10.5)
             Text(
-              copiedPatchPath == path
+              copyFeedback.isCopied(patchKey)
                 ? L10n.t("diffViewer.copiedPatch")
                 : L10n.t("diffViewer.copyPatch")
             )
@@ -215,19 +210,14 @@ extension ForgeGitDiffViewerSheet {
         }
       }
 
+      let pathKey = "path:\(path)"
       Button {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(path, forType: .string)
-        copiedPath = path
-        Task { @MainActor in
-          try? await Task.sleep(nanoseconds: 1_400_000_000)
-          if copiedPath == path { copiedPath = nil }
-        }
+        copyFeedback.copy(path, key: pathKey, durationNanoseconds: 1_400_000_000)
       } label: {
         HStack(spacing: 4) {
-          ForgeIcon(copiedPath == path ? .check : .copy, size: 10.5)
+          ForgeIcon(copyFeedback.isCopied(pathKey) ? .check : .copy, size: 10.5)
           Text(
-            copiedPath == path
+            copyFeedback.isCopied(pathKey)
               ? L10n.t("diffViewer.copiedPath")
               : L10n.t("diffViewer.copyPath")
           )

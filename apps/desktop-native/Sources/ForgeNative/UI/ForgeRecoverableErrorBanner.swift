@@ -12,7 +12,7 @@ struct ForgeRecoverableErrorBanner: View {
   var copyAccessibilityId: String? = nil
 
   @State private var showDiagnostics = false
-  @State private var copiedDiagnostics = false
+  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @Environment(\.forgeTheme) private var theme
 
   static func resolvedNotice(
@@ -82,20 +82,14 @@ struct ForgeRecoverableErrorBanner: View {
     )
     .onChange(of: message) { _ in
       showDiagnostics = false
-      copiedDiagnostics = false
+      copyFeedback.reset()
     }
   }
 
   @ViewBuilder
   private func copyButton(detail: String) -> some View {
-    let button = Button(L10n.t(copiedDiagnostics ? "notice.copied" : "notice.copyDiagnostics")) {
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(detail, forType: .string)
-      copiedDiagnostics = true
-      Task {
-        try? await Task.sleep(for: .seconds(1.5))
-        copiedDiagnostics = false
-      }
+    let button = Button(L10n.t(copyFeedback.isCopied("diagnostics") ? "notice.copied" : "notice.copyDiagnostics")) {
+      copyFeedback.copy(detail, key: "diagnostics")
     }
     .buttonStyle(.forgeGhost)
     if let copyAccessibilityId {
