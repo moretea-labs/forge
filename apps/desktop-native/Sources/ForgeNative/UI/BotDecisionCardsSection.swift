@@ -103,7 +103,7 @@ struct BotDecisionCardsSection: View {
             message: error,
             diagnosticDetail: userRequestsStatusStore.errorDiagnostic,
             isLoading: userRequestsStatusStore.loading,
-            onRetry: { Task { await model.loadUserRequests() } },
+            onRetry: retryUserRequests,
             copyAccessibilityId: "bot.decisions.copyErrorDiagnostics"
           )
         }
@@ -398,5 +398,9 @@ struct BotDecisionCardsSection: View {
         req, decision: decision, dismiss: dismiss, source: .botStream)
       resolvingDecisionIds.remove(req.requestId)
     }
+  }
+
+  private func retryUserRequests() {
+    Task { await model.loadUserRequests() }
   }
 }

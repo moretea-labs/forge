@@ -123,10 +123,10 @@ struct SettingsProjectGovernanceSection: View {
                     loading: isLoading && snap == nil,
                     updating: updatingRepoId == repoId,
                     onSelectStage: { option in
-                      Task { await setStage(option, for: project, current: snap) }
+                      handleSelectStage(option, for: project, current: snap)
                     },
                     onReconcile: {
-                      Task { await reconcile(for: project) }
+                      handleReconcile(for: project)
                     }
                   )
                 }
@@ -200,5 +200,17 @@ struct SettingsProjectGovernanceSection: View {
     } catch {
       statusFeedback = L10n.t("stageGovernance.reconcileFailed", project.displayName)
     }
+  }
+
+  private func handleSelectStage(
+    _ option: BotProjectStageOption,
+    for project: ForgeProject,
+    current: BotStagePolicySnapshot?
+  ) {
+    Task { await setStage(option, for: project, current: current) }
+  }
+
+  private func handleReconcile(for project: ForgeProject) {
+    Task { await reconcile(for: project) }
   }
 }

@@ -165,7 +165,7 @@ struct WorkflowsWorkspaceView: View {
               ? (automationStore.schedulesReadLoading || automationStore.schedulesActionLoading)
               : governanceStore.loading
           ) {
-            Task { await reload() }
+            triggerReload()
           }
         }
       }
@@ -209,7 +209,7 @@ struct WorkflowsWorkspaceView: View {
                 message: err,
                 diagnosticDetail: governanceStore.errorDiagnostic,
                 isLoading: governanceStore.loading,
-                onRetry: { Task { await reload() } }
+                onRetry: triggerReload
               )
             }
             WorkflowsCatalogSection(
@@ -241,17 +241,7 @@ struct WorkflowsWorkspaceView: View {
               } : nil,
               onConfigureWorkflow: { configuringWorkflow = $0 },
               onRunWorkflow: { runningWorkflow = $0 },
-              onToggleWorkflowLifecycle: { wf in
-                togglingWorkflowId = wf.workflowId
-                Task {
-                  await model.setWorkflowLifecycle(
-                    workflowId: wf.workflowId,
-                    action: wf.isActive ? "deactivate" : "activate",
-                    expectedRevision: wf.revision
-                  )
-                  togglingWorkflowId = nil
-                }
-              },
+              onToggleWorkflowLifecycle: toggleWorkflowLifecycle,
               onRequestUninstallWorkflow: { pendingUninstallWorkflow = $0 },
               onOpenOriginMemory: { memoryId in
                 ForgeWindowRouter.shared.openKnowledgeMemory(memoryId)
@@ -348,9 +338,7 @@ struct WorkflowsWorkspaceView: View {
           viewMode = .canvas
         },
         onPromoted: { _, scheduleAttached in
-          if scheduleAttached {
-            Task { await model.loadSchedulePage() }
-          }
+          handlePromoted(scheduleAttached: scheduleAttached)
         }
       )
     }
@@ -480,5 +468,27 @@ struct WorkflowsWorkspaceView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+  }
+
+  private func triggerReload() {
+    Task { await reload() }
+  }
+
+  private func toggleWorkflowLifecycle(_ wf: WorkflowCatalogItem) {
+    togglingWorkflowId = wf.workflowId
+    Task {
+      await model.setWorkflowLifecycle(
+        workflowId: wf.workflowId,
+        action: wf.isActive ? "deactivate" : "activate",
+        expectedRevision: wf.revision
+      )
+      togglingWorkflowId = nil
+    }
+  }
+
+  private func handlePromoted(scheduleAttached: Bool) {
+    if scheduleAttached {
+      Task { await model.loadSchedulePage() }
+    }
   }
 }

@@ -44,7 +44,7 @@ extension BotChatView {
         }
       },
       onBindWorkspace: {
-        showProjectPopover = true
+        openProjectPopover()
       },
       onOpenPermission: { kind in
         if let url = kind.settingsURL {

@@ -163,28 +163,11 @@ struct SettingsManagedApiKeysSection: View {
                     ? L10n.t("settings.managedKeys.revokeAuthorization")
                     : L10n.t("botInlineCard.authorize")
                 ) {
-                  let targetAuthorized = !cred.authorized
-                  managedKeyNotice = nil
-                  Task {
-                    let ok = await model.setManagedApiCredentialAuthorization(
-                      cred.credentialRef, authorized: targetAuthorized)
-                    if ok {
-                      managedKeyNotice = (
-                        targetAuthorized
-                          ? L10n.t("settings.managedKeys.authorizedSuccess", "\(cred.label)")
-                          : L10n.t("settings.managedKeys.revokedSuccess", "\(cred.label)"),
-                        false
-                      )
-                    } else {
-                      managedKeyNotice = (
-                        model.error
-                          ?? (targetAuthorized
-                            ? L10n.t("settings.managedKeys.authorizeFailed")
-                            : L10n.t("settings.managedKeys.revokeFailed")),
-                        true
-                      )
-                    }
-                  }
+                  toggleManagedKeyAuthorization(
+                    credentialRef: cred.credentialRef,
+                    label: cred.label,
+                    targetAuthorized: !cred.authorized
+                  )
                 }
                 .buttonStyle(.forgeGhost)
                 .disabled(settingsStore.loading)
@@ -239,6 +222,34 @@ struct SettingsManagedApiKeysSection: View {
             }
           }
         }
+      }
+    }
+  }
+
+  private func toggleManagedKeyAuthorization(
+    credentialRef: String,
+    label: String,
+    targetAuthorized: Bool
+  ) {
+    managedKeyNotice = nil
+    Task {
+      let ok = await model.setManagedApiCredentialAuthorization(
+        credentialRef, authorized: targetAuthorized)
+      if ok {
+        managedKeyNotice = (
+          targetAuthorized
+            ? L10n.t("settings.managedKeys.authorizedSuccess", "\(label)")
+            : L10n.t("settings.managedKeys.revokedSuccess", "\(label)"),
+          false
+        )
+      } else {
+        managedKeyNotice = (
+          model.error
+            ?? (targetAuthorized
+              ? L10n.t("settings.managedKeys.authorizeFailed")
+              : L10n.t("settings.managedKeys.revokeFailed")),
+          true
+        )
       }
     }
   }

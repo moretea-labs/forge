@@ -41,7 +41,7 @@ struct BotChatView: View {
   @State private var scopeRevision: UInt64 = 0
 
   @State private var showRoutingPopover = false
-  @State var showProjectPopover = false
+  @State private var showProjectPopover = false
   @State private var showBotSwitcher = false
   @State private var showThreadHistory = false
   @State private var creatingBotSheet = false
@@ -70,6 +70,14 @@ struct BotChatView: View {
 
   private var inlineSystemItems: [BotInlineSystemItem] {
     botStreamStore.items(for: model.selectedThreadId)
+  }
+
+  func openProjectPopover() {
+    showProjectPopover = true
+  }
+
+  private func openOutcomeConversation(_ requirementId: String) {
+    Task { await model.prepareGlobalTaskConversation(requirementId) }
   }
 
   var body: some View {
@@ -151,7 +159,7 @@ struct BotChatView: View {
                 MissionOutcomesPulseView(
                   items: Array(liveOutcomes.prefix(3)),
                   onOpenItem: { item in
-                    Task { await model.prepareGlobalTaskConversation(item.requirementId) }
+                    openOutcomeConversation(item.requirementId)
                   },
                   onViewAllGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) }
                 )

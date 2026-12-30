@@ -163,17 +163,14 @@ struct AutomationSchedulesSection: View {
           schedules: store.schedules,
           schedulesLoading: (store.schedulesReadLoading || store.schedulesActionLoading),
           onTrigger: { item in
-            Task { await control(item, .trigger, owner) }
+            triggerSchedule(item, owner: owner)
           },
           onToggle: { item in
-            Task {
-              await control(
-                item, item.enabled ? .pause : .resume, owner)
-            }
+            toggleSchedule(item, owner: owner)
           },
           onEdit: { item in editingSchedule = item },
           onDelete: { item in
-            Task { await control(item, .delete, owner) }
+            deleteSchedule(item, owner: owner)
           },
           onCreate: { showCreateSheet = true }
         )
@@ -224,5 +221,17 @@ struct AutomationSchedulesSection: View {
         .buttonStyle(.forgeSecondary)
       }
     }
+  }
+
+  private func triggerSchedule(_ item: ProjectScheduleDetail, owner: String) {
+    Task { await control(item, .trigger, owner) }
+  }
+
+  private func toggleSchedule(_ item: ProjectScheduleDetail, owner: String) {
+    Task { await control(item, item.enabled ? .pause : .resume, owner) }
+  }
+
+  private func deleteSchedule(_ item: ProjectScheduleDetail, owner: String) {
+    Task { await control(item, .delete, owner) }
   }
 }

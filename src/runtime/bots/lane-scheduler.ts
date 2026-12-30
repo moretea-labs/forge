@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import os from 'node:os';
 import { listRequirements } from '../control-plane/persistence/requirement-store';
 import type { Requirement } from '../control-plane/persistence/requirement-types';
@@ -86,6 +86,7 @@ const DEFAULT_MAX_PARALLEL_BACKFILLS = 2;
 
 const DARWIN_MEM_CACHE_TTL_MS = 5_000;
 let darwinAvailableMemCache: { value: number; sampledAt: number } | null = null;
+let darwinAvailableMemRefreshInFlight = false;
 
 /**
  * Parse macOS `vm_stat` output to compute genuinely available bytes
@@ -113,22 +114,17 @@ export function parseDarwinAvailableMemoryBytes(vmStatOutput: string): number | 
 function sampleAvailableMemoryBytes(totalMem: number): number {
   const osFree = os.freemem?.() || totalMem;
   if (process.platform !== 'darwin') return osFree;
-  const now = Date.now();
-  if (darwinAvailableMemCache && now - darwinAvailableMemCache.sampledAt < DARWIN_MEM_CACHE_TTL_MS) {
-    return darwinAvailableMemCache.value;
+  if (!darwinAvailableMemRefreshInFlight && (!darwinAvailableMemCache || Date.now() - darwinAvailableMemCache.sampledAt >= DARWIN_MEM_CACHE_TTL_MS)) {
+    darwinAvailableMemRefreshInFlight = true;
+    try {
+      execFile('vm_stat', [], { encoding: 'utf8', timeout: 500 }, (err, stdout) => {
+        darwinAvailableMemRefreshInFlight = false;
+        const parsed = !err && typeof stdout === 'string' ? parseDarwinAvailableMemoryBytes(stdout) : null;
+        if (parsed !== null) darwinAvailableMemCache = { value: Math.min(totalMem, Math.max(osFree, parsed)), sampledAt: Date.now() };
+      });
+    } catch { darwinAvailableMemRefreshInFlight = false; }
   }
-  try {
-    const out = execFileSync('vm_stat', [], { encoding: 'utf8', timeout: 500 });
-    const parsed = parseDarwinAvailableMemoryBytes(out);
-    if (parsed !== null) {
-      const clamped = Math.min(totalMem, Math.max(osFree, parsed));
-      darwinAvailableMemCache = { value: clamped, sampledAt: now };
-      return clamped;
-    }
-  } catch {
-    // Fall back to os.freemem() when vm_stat is unavailable or times out.
-  }
-  return osFree;
+  return darwinAvailableMemCache?.value ?? osFree;
 }
 
 export function sampleHostResourceSnapshot(overrides?: Partial<HostResourceSnapshot>): HostResourceSnapshot {

@@ -17,8 +17,24 @@ struct ComputerUseLivePreviewCard: View {
   @State private var selectedStepId: String? = nil
   @State private var pulsePhase: Bool = false
   @State private var localTakeoverRequested: Bool = false
+  @State private var takeoverResetTask: Task<Void, Never>? = nil
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private func cancelTakeoverReset() {
+    takeoverResetTask?.cancel()
+    takeoverResetTask = nil
+  }
+
+  private func scheduleTakeoverReset() {
+    cancelTakeoverReset()
+    takeoverResetTask = Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 2_600_000_000)
+      guard !Task.isCancelled else { return }
+      localTakeoverRequested = false
+      takeoverResetTask = nil
+    }
+  }
 
   private var effectiveTakeoverRequested: Bool {
     isTakeoverRequested || localTakeoverRequested
@@ -59,15 +75,14 @@ struct ComputerUseLivePreviewCard: View {
       .onChange(of: snapshot.isActive) { active in
         syncPulse(active: active)
         if active {
+          cancelTakeoverReset()
           selectedStepId = nil
+        } else if localTakeoverRequested && !isTakeoverRequested {
+          scheduleTakeoverReset()
         }
-        if !active && localTakeoverRequested && !isTakeoverRequested {
-          // Keep handedOff receipt briefly visible, then reset local flag if new steps arrive later.
-          Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
-            localTakeoverRequested = false
-          }
-        }
+      }
+      .onDisappear {
+        cancelTakeoverReset()
       }
       .sheet(isPresented: $showFullPreview) {
         fullPreviewSheet(snapshot: snapshot)
