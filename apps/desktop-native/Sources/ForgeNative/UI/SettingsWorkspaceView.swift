@@ -133,6 +133,10 @@ struct SettingsWorkspaceView: View {
   @State private var backupLoading = false
   @State private var backupRefreshToken = 0
 
+  private func refreshCurrentTab() {
+    Task { await loadDataForTab(tab, isExplicitRefresh: true) }
+  }
+
   private var isCurrentTabLoading: Bool {
     switch tab {
     case .general, .bot, .usage: return false
@@ -166,7 +170,7 @@ struct SettingsWorkspaceView: View {
               helpText: L10n.t("common.refresh"),
               isLoading: isCurrentTabLoading
             ) {
-              Task { await loadDataForTab(tab, isExplicitRefresh: true) }
+              refreshCurrentTab()
             }
           }
         }

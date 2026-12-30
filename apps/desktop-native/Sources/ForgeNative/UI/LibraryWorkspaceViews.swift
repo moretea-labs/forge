@@ -137,10 +137,7 @@ struct ExtensionsWorkspaceView: View {
             isLoading: model.pluginManagementLoading || model.pluginsLoading
               || model.extensionCatalogLoading
           ) {
-            Task {
-              await model.loadPluginsPage()
-              await model.refreshExtensionCatalog()
-            }
+            refreshCatalog()
           }
         }
       }
@@ -489,5 +486,12 @@ struct ExtensionsWorkspaceView: View {
     }
     if lower.contains("ios") || lower.contains("app_store") { return ("iphone", .accent) }
     return ("puzzlepiece.extension.fill", .accent)
+  }
+
+  private func refreshCatalog() {
+    Task {
+      await model.loadPluginsPage()
+      await model.refreshExtensionCatalog()
+    }
   }
 }

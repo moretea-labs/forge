@@ -316,11 +316,7 @@ struct CredentialVaultSheet: View {
           helpText: L10n.t("settings.connections.refreshCredentials"),
           isLoading: settingsStore.localVaultLoading || settingsStore.brokeredCredentialsLoading
         ) {
-          Task {
-            async let vaultTask: Void = model.loadLocalVaultState()
-            async let brokeredTask: Void = model.loadBrokeredCredentials()
-            _ = await (vaultTask, brokeredTask)
-          }
+          refreshCredentials()
         }
         Button(L10n.t("settings.connections.goToSettings")) {
           dismiss()
@@ -344,6 +340,14 @@ struct CredentialVaultSheet: View {
     .padding(20)
     .frame(width: 660)
     .task {
+      async let vaultTask: Void = model.loadLocalVaultState()
+      async let brokeredTask: Void = model.loadBrokeredCredentials()
+      _ = await (vaultTask, brokeredTask)
+    }
+  }
+
+  private func refreshCredentials() {
+    Task {
       async let vaultTask: Void = model.loadLocalVaultState()
       async let brokeredTask: Void = model.loadBrokeredCredentials()
       _ = await (vaultTask, brokeredTask)

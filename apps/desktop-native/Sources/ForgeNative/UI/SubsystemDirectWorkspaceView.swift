@@ -89,7 +89,7 @@ struct SubsystemDirectWorkspaceView: View {
           ForgeFlatIconButton(
             systemName: "arrow.clockwise", helpText: L10n.t("subsystem.workspace.reloadUI"), isLoading: loadingUI
           ) {
-            Task { await reloadUI(force: true) }
+            triggerReloadUI()
           }
           if let manifest {
             ForgeFlatMenuTrigger(
@@ -269,5 +269,9 @@ struct SubsystemDirectWorkspaceView: View {
       loadedSubsystemId = targetId
       statusText = nil
     }
+  }
+
+  private func triggerReloadUI() {
+    Task { await reloadUI(force: true) }
   }
 }

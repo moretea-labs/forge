@@ -174,11 +174,15 @@ struct SettingsRuntimeSection: View {
     }
     .sheet(isPresented: $historyCleanupShown) {
       HistoryCleanupSheet {
-        Task {
-          await model.loadLocalDatabaseHealth()
-          await model.loadGlobalActivity()
-        }
+        handleHistoryCleanupCompleted()
       }
+    }
+  }
+
+  private func handleHistoryCleanupCompleted() {
+    Task {
+      await model.loadLocalDatabaseHealth()
+      await model.loadGlobalActivity()
     }
   }
 

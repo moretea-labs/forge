@@ -72,11 +72,7 @@ struct BotAssistantMessageRow: View {
                 onComponentInvoke: {
                   try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
                 },
-                onComponentRepair: { componentId, payloadJSON in
-                  model.draft =
-                    L10n.t("botAssistantRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(500)))")
-                  Task { await model.sendOrAppendInBot() }
-                }
+                onComponentRepair: repairComponent
               )
 
               if isLastBubble && message.incomplete != true {
@@ -116,18 +112,7 @@ struct BotAssistantMessageRow: View {
                 BotUpdatedComponentsStrip(
                   entries: updatedComponentEntries,
                   onPreview: onPreviewComponent,
-                  onRollback: { entry in
-                    Task {
-                      _ = try? await ForgeBridge.request(
-                        "ext_mutate_def",
-                        [
-                          "action": "rollback_component", "id": entry.id,
-                          "targetVersion": entry.activeVersion - 1,
-                        ]
-                      )
-                      _ = await model.refreshExtensionCatalog()
-                    }
-                  }
+                  onRollback: rollbackUpdatedComponent
                 )
               }
             }
@@ -149,15 +134,7 @@ struct BotAssistantMessageRow: View {
           } label: {
             ForgeLabel(L10n.t("bot.decision.quoteReply"), icon: .cornerUpLeft)
           }
-          Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(message.text, forType: .string)
-            copied = true
-            Task {
-              try? await Task.sleep(for: .seconds(1.5))
-              copied = false
-            }
-          } label: {
+          Button(action: copyMessage) {
             ForgeLabel(L10n.t("agentMessageRow.copy"), icon: .copy)
           }
           Button(action: openInDocumentWorkspace) {
@@ -261,15 +238,7 @@ struct BotAssistantMessageRow: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("bot.assistantRow.quoteReply")
 
-            Button {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(message.text, forType: .string)
-              copied = true
-              Task {
-                try? await Task.sleep(for: .seconds(1.5))
-                copied = false
-              }
-            } label: {
+            Button(action: copyMessage) {
               HStack(alignment: .center, spacing: 4) {
                 ForgeIcon(copied ? .check : .copy, size: 12.5)
                 Text(copied ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy"))
@@ -331,6 +300,35 @@ struct BotAssistantMessageRow: View {
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+  }
+
+  private func repairComponent(_ componentId: String, payloadJSON: String) {
+    model.draft =
+      L10n.t("botAssistantRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(500)))")
+    Task { await model.sendOrAppendInBot() }
+  }
+
+  private func rollbackUpdatedComponent(_ entry: ForgeExtensionRegistryEntry) {
+    Task {
+      _ = try? await ForgeBridge.request(
+        "ext_mutate_def",
+        [
+          "action": "rollback_component", "id": entry.id,
+          "targetVersion": entry.activeVersion - 1,
+        ]
+      )
+      _ = await model.refreshExtensionCatalog()
+    }
+  }
+
+  private func copyMessage() {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(message.text, forType: .string)
+    copied = true
+    Task {
+      try? await Task.sleep(for: .seconds(1.5))
+      copied = false
+    }
   }
 
   private func quoteThisMessage() {

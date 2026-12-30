@@ -73,7 +73,7 @@ struct ProjectWorkspaceView: View {
             helpText: L10n.t("nav.refreshWorkspace"),
             isLoading: projectCatalogStore.projectsLoading
           ) {
-            Task { await onRefresh() }
+            triggerRefresh()
           }
         }
       },
@@ -145,5 +145,9 @@ struct ProjectWorkspaceView: View {
         }
       }
     )
+  }
+
+  private func triggerRefresh() {
+    Task { await onRefresh() }
   }
 }

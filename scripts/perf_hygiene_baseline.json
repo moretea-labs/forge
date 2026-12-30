@@ -1,41 +1,5 @@
 {
   "files": {
-    "apps/desktop-native/Sources/ForgeNative/UI/ActivitySchedulesSection.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 2
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/BotAssistantMessageRow.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 2
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/BotComposerPanel.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 2
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/BotInlineProviderSetupBody.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/ExtensionsHubSection.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/LibraryWorkspaceViews.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/ProjectWorkspaceView.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/SettingsConnectionsSection.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/SettingsRuntimeSection.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/SettingsWorkspaceView.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/SubsystemDirectWorkspaceView.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "apps/desktop-native/Sources/ForgeNative/UI/WorkflowsWorkspaceView.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 2
-    },
     "src/runtime/agents/executable-resolver.ts": {
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
@@ -205,6 +169,6 @@
     "NON_PRIVATE_VIEW_STATE": 0,
     "SYNC_CHILD_PROCESS_IN_RUNTIME": 87,
     "UNBOUNDED_ANIMATION_MODIFIER": 0,
-    "UNSTRUCTURED_TASK_IN_BODY": 16
+    "UNSTRUCTURED_TASK_IN_BODY": 0
   }
 }

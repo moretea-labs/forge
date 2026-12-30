@@ -145,32 +145,7 @@ struct BotInlineProviderSetupBody: View {
 
       HStack(spacing: 8) {
         Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("botProviderSetup.saveAndEnable")) {
-          let label = labelText.trimmingCharacters(in: .whitespacesAndNewlines)
-          let ep = endpointText.trimmingCharacters(in: .whitespacesAndNewlines)
-          let mod = modelText.trimmingCharacters(in: .whitespacesAndNewlines)
-          let key = apiKeyText.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard !ep.isEmpty, !mod.isEmpty else {
-            feedback = (L10n.t("botProviderSetup.missingEndpointOrModel"), true)
-            return
-          }
-          saving = true
-          Task {
-            let err = await context.onSaveQuickProvider(
-              label.isEmpty ? mod : label,
-              ep,
-              mod,
-              apiProtocol,
-              key.isEmpty ? nil : key,
-              selectedCredentialRef.isEmpty ? nil : selectedCredentialRef
-            )
-            saving = false
-            if let err {
-              feedback = (err, true)
-            } else {
-              apiKeyText = ""
-              feedback = (L10n.t("botProviderSetup.savedAndEnabled", "\(label.isEmpty ? mod : label)", "\(mod)"), false)
-            }
-          }
+          saveQuickProvider()
         }
         .buttonStyle(.forgePrimary)
         .disabled(saving)
@@ -179,6 +154,35 @@ struct BotInlineProviderSetupBody: View {
           context.onOpenSettingsModels()
         }
         .buttonStyle(.forgeSecondary)
+      }
+    }
+  }
+
+  private func saveQuickProvider() {
+    let label = labelText.trimmingCharacters(in: .whitespacesAndNewlines)
+    let ep = endpointText.trimmingCharacters(in: .whitespacesAndNewlines)
+    let mod = modelText.trimmingCharacters(in: .whitespacesAndNewlines)
+    let key = apiKeyText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !ep.isEmpty, !mod.isEmpty else {
+      feedback = (L10n.t("botProviderSetup.missingEndpointOrModel"), true)
+      return
+    }
+    saving = true
+    Task {
+      let err = await context.onSaveQuickProvider(
+        label.isEmpty ? mod : label,
+        ep,
+        mod,
+        apiProtocol,
+        key.isEmpty ? nil : key,
+        selectedCredentialRef.isEmpty ? nil : selectedCredentialRef
+      )
+      saving = false
+      if let err {
+        feedback = (err, true)
+      } else {
+        apiKeyText = ""
+        feedback = (L10n.t("botProviderSetup.savedAndEnabled", "\(label.isEmpty ? mod : label)", "\(mod)"), false)
       }
     }
   }

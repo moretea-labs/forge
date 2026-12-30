@@ -75,9 +75,7 @@ struct BotComposerPanel: View {
           onOpenProject: { model.openProject($0) },
           onSwitchToAssistant: { model.switchToAssistantMainThread() },
           onRemoveProject: { model.removeProjectFromList($0) },
-          onRegisterFolder: { p in
-            Task { _ = await model.registerProject(path: p, openConversation: true) }
-          }
+          onRegisterFolder: registerProjectFolder
         )
         .zIndex(20)
       }
@@ -92,11 +90,7 @@ struct BotComposerPanel: View {
         BotComposerSuggestionsBar(
           builtInSpecs: builtInSpecs, customCommands: customCommands,
           highlightedIndex: min(highlightedSlashIndex, max(0, totalSuggestions - 1)),
-          onSelectBuiltIn: { spec in
-            composerState.text = spec.command
-            slashPopupDismissed = false
-            Task { await model.sendOrAppendInBot() }
-          },
+          onSelectBuiltIn: selectBuiltInCommand,
           onSelectCustom: { cmd in
             slashPopupDismissed = false
             model.prepareCommand(cmd)
@@ -500,4 +494,14 @@ struct BotComposerPanel: View {
     return true
   }
 
+
+  private func registerProjectFolder(_ path: String) {
+    Task { _ = await model.registerProject(path: path, openConversation: true) }
+  }
+
+  private func selectBuiltInCommand(_ spec: BotSlashCommandSpec) {
+    composerState.text = spec.command
+    slashPopupDismissed = false
+    Task { await model.sendOrAppendInBot() }
+  }
 }
