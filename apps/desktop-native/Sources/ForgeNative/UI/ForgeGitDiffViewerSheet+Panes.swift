@@ -375,6 +375,7 @@ extension ForgeGitDiffViewerSheet {
                 .padding(.vertical, 3)
                 .frame(width: max(proxy.size.width, halfWidth * 2 + 1), alignment: .leading)
                 .background(backgroundColor(for: .hunkHeader))
+                .id(row.id)
             case .metaHeader(let text):
               Text(text)
                 .font(.system(size: 10.5, design: .monospaced))

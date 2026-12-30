@@ -406,7 +406,7 @@ mod tests {
         assert_eq!(MAX_AGENT_GIT_DIFF_BYTES, 512 * 1024);
         assert_eq!(MAX_AGENT_GIT_PATHS, 128);
 
-        let args = agent_git_diff_arguments(true, &["src/a.rs".to_string()]);
+        let args = agent_git_diff_arguments(true);
         assert_eq!(args["max_bytes"], serde_json::json!(512 * 1024));
         assert_eq!(args["staged"], serde_json::json!(true));
     }
