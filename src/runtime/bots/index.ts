@@ -117,6 +117,7 @@ export {
   type ProjectStagePolicyView,
 } from './stage';
 
+export { resolveAssistantLaneDispatch } from './assistant-lane';
 export {
   resolveNextBotLaneDispatch,
   sampleHostResourceSnapshot,

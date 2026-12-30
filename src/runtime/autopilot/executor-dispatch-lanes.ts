@@ -1,3 +1,4 @@
+import { resolveAssistantLaneDispatch } from '../bots/assistant-lane';
 import {
   resolveNextBotLaneDispatch,
   type BotDispatchLane,
@@ -14,6 +15,8 @@ export interface DispatchProject {
   status: 'ready' | 'running' | 'queued' | 'completed';
   priority: number;
   repositoryId?: string;
+  /** Optional bot id for repo-less, cross-project assistant tasks (e.g. growth-operator). */
+  botId?: string;
   releaseMode?: string;
   rootPath?: string;
   lastSummary?: string;
@@ -234,7 +237,22 @@ export function resolveLaneForAssignment(input: {
   heavyLocalDeferred: boolean;
   now: number;
 }) {
-  if (!input.controllerHome || !input.project.repositoryId) return null;
+  if (!input.controllerHome) return null;
+  if (!input.project.repositoryId) {
+    if (!input.project.botId) return null;
+    return resolveAssistantLaneDispatch(
+      input.controllerHome,
+      input.project.name || input.project.id,
+      input.project.botId,
+      {
+        peerLanes: input.peerLanes,
+        peerAccountCount: input.peerAccountCount,
+        hostPressure: input.hostPressure,
+        heavyLocalDeferred: input.heavyLocalDeferred,
+        now: new Date(input.now),
+      },
+    );
+  }
   return resolveNextBotLaneDispatch(
     input.controllerHome,
     input.project.repositoryId,
@@ -264,6 +282,66 @@ export function evaluateLeaseFollowUp(input: {
     input;
   const summarySignal = String(request.lastSummary || '');
   if (!controllerHome || !project.repositoryId) {
+    const assistantBotId = request.botId ?? lease.botId ?? project.botId;
+    if (controllerHome && assistantBotId) {
+      const assistantDecision = resolveAssistantLaneDispatch(
+        controllerHome,
+        project.name || project.id,
+        assistantBotId,
+        {
+          peerLanes,
+          peerAccountCount: peerLanes.length,
+          hostPressure,
+          heavyLocalDeferred,
+          currentSession: {
+            botId: assistantBotId,
+            botRunId: request.botRunId ?? lease.botRunId,
+            lane: request.lane ?? lease.lane,
+            round: Number.isInteger(request.round) ? request.round : 1,
+            lastSummary: summarySignal,
+          },
+          now: new Date(now),
+        },
+      );
+      if (assistantDecision) {
+        if (assistantDecision.resetSession) {
+          return {
+            response: {
+              ok: true,
+              action: 'reset_session',
+              resetReason: assistantDecision.resetReason ?? 'perspective_changed',
+              lane: assistantDecision.lane,
+              resourceProfile: assistantDecision.resourceProfile,
+              botId: assistantDecision.botId,
+              ...(assistantDecision.botRunId ? { botRunId: assistantDecision.botRunId } : {}),
+              targetRequirementId: null,
+            },
+            mutatedLease: false,
+          };
+        }
+        lease.renewedAt = now;
+        lease.expiresAt = now + leaseTtlMs;
+        lease.lane = assistantDecision.lane;
+        lease.resourceProfile = assistantDecision.resourceProfile;
+        lease.botId = assistantDecision.botId;
+        if (assistantDecision.botRunId) lease.botRunId = assistantDecision.botRunId;
+        lease.targetRequirementId = null;
+        return {
+          response: {
+            ok: true,
+            action: 'followup',
+            prompt: assistantDecision.prompt,
+            promptSource: assistantDecision.promptSource,
+            lane: assistantDecision.lane,
+            resourceProfile: assistantDecision.resourceProfile,
+            botId: assistantDecision.botId,
+            ...(assistantDecision.botRunId ? { botRunId: assistantDecision.botRunId } : {}),
+            targetRequirementId: null,
+          },
+          mutatedLease: true,
+        };
+      }
+    }
     const round = Number.isInteger(request.round) && (request.round ?? 0) > 0 ? request.round! : 1;
     if (round >= 6) {
       return {

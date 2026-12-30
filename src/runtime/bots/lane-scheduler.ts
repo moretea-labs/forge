@@ -15,7 +15,7 @@ import {
 import { getBotProfile, getBotRepoPolicy, listBotProfiles, listBotSessionRuns } from './store';
 import type { BotExecutionProfile, BotProjectStage, BotSessionRun } from './types';
 
-export type BotDispatchLane = 'release' | 'triage' | 'discover' | 'implement' | 'verify' | 'backfill';
+export type BotDispatchLane = 'release' | 'triage' | 'discover' | 'implement' | 'verify' | 'backfill' | 'growth' | 'assistant';
 export type BotResourceProfile = 'heavy_local' | 'light_write' | 'zero_build_readonly';
 
 export interface HostResourceSnapshot {
@@ -286,6 +286,8 @@ function buildLanePrompt(input: {
     body = `${peerNote}全程只读全局需求挖掘（AI未消化=${funnel.botDiscoveryOpenCount}/${funnel.discoveryBacklogCap}）：${journeyHint}，${discoveryScope}带 journeyTag 登记到 inbox 等全局治理；严禁挑局部单文件微修或补日志凑数，checkpoint 时记录 auditedJourney。`;
   } else if (candidate.lane === 'verify') {
     body = `${peerNote}独立视角验收（待验=${funnel.awaitingVerificationCount}）：对已交付切片按验收标准做端到端/UI/真实流程批量验收；全部通过则关单(verificationState=verified)，发现真缺陷记为 acceptance_blocker 高优回流，严禁扩项。`;
+  } else if (candidate.lane === 'growth') {
+    body = `${peerNote}推广与ASO持续学习轨道（默认只读learn，不强制每轮发帖）：先调 rh_context 关联已有推广/ASO记忆并在结束时提交 learning_feedback 持续训练排序头；用 growth_mode 确认本轮模式，优先研究目标端用户社区高互动帖特征、用 growth_ranks_record 记录关键词搜索排名、用 growth_competitor_keywords 反查竞品高排名词，按 hypothesis/validated/refuted 沉淀记忆；仅到期回采切 evaluate，冷却期满足且过敏感词/去AI味检查时低频直发非微信渠道（微信需人工审批、抖音不发、V2EX禁用、ASC关键词仅提提案）。`;
   } else if (candidate.lane === 'backfill') {
     const releaseLocked = stage === 'release_converge' || stage === 'maintenance';
     const pressureConstrained = hostPressure.heavyLocalBusy || hostPressure.writePressureHigh;
@@ -474,18 +476,25 @@ export function resolveNextBotLaneDispatch(
   const plannerBotId = pickActiveProfileId(profileMap, ['product-planner']);
   const discovererBotId = pickActiveProfileId(profileMap, ['product-discoverer']);
   const defaultBot = policy?.defaultBotId;
+  const growthProfile = profileMap.get('growth-operator');
+  const growthBotId =
+    growthProfile &&
+    growthProfile.lifecycle !== 'archived' &&
+    (defaultBot === 'growth-operator' || (growthProfile.boundWorkspaceIds ?? []).includes(cleanRepoId))
+      ? growthProfile.botId
+      : undefined;
   const builderBotId = pickActiveProfileId(profileMap, [
-    defaultBot && !['product-planner', 'product-discoverer', RELEASE_MANAGER].includes(defaultBot)
+    defaultBot && !['product-planner', 'product-discoverer', 'growth-operator', RELEASE_MANAGER].includes(defaultBot)
       ? defaultBot
       : undefined,
     'product-builder',
     'feature-builder',
     'product-dev',
-    defaultBot,
+    defaultBot && defaultBot !== 'growth-operator' ? defaultBot : undefined,
   ]);
   const verifierBotId = pickActiveProfileId(profileMap, ['qa-hardener', builderBotId]);
 
-  if (!plannerBotId && !discovererBotId && !builderBotId && !verifierBotId) {
+  if (!plannerBotId && !discovererBotId && !builderBotId && !verifierBotId && !growthBotId) {
     return null;
   }
 
@@ -614,6 +623,31 @@ export function resolveNextBotLaneDispatch(
     });
   }
 
+  // 5b. Growth + ASO continuous learning & low-frequency publishing lane (zero_build_readonly)
+  if (growthBotId && !peerLanes.has('growth')) {
+    const isPrimaryGrowthRepo = defaultBot === 'growth-operator';
+    const devOccupiedOrBusy =
+      peerLanes.has('implement') ||
+      peerLanes.has('verify') ||
+      hostPressure.heavyLocalBusy ||
+      hostPressure.writePressureHigh;
+    const idleOrMaintenance =
+      stageView?.stage === 'maintenance' || (readyReqs.length === 0 && activeWritableReqs.length === 0);
+    const score = isPrimaryGrowthRepo ? 95 : devOccupiedOrBusy ? 87 : idleOrMaintenance ? 86 : 74;
+    candidates.push({
+      lane: 'growth',
+      resourceProfile: 'zero_build_readonly',
+      botId: growthBotId,
+      targetRequirementId: null,
+      score,
+      reason: isPrimaryGrowthRepo
+        ? 'primary_growth_lane'
+        : devOccupiedOrBusy
+          ? 'concurrent_growth_learning_alongside_dev'
+          : 'published_app_growth_aso_learning',
+    });
+  }
+
   // 6. Work-stealing readonly backfill when heavy/write lanes are blocked or unavailable
   if (
     candidates.length === 0 ||
@@ -723,7 +757,14 @@ function evaluateSessionReset(
       resetReason: `requirement_switched:${current.requirementId}->${next.targetRequirementId}`,
     };
   }
-  if (current.requirementId && !next.targetRequirementId && next.lane !== 'discover' && next.lane !== 'triage') {
+  if (
+    current.requirementId &&
+    !next.targetRequirementId &&
+    next.lane !== 'discover' &&
+    next.lane !== 'triage' &&
+    next.lane !== 'growth' &&
+    next.lane !== 'assistant'
+  ) {
     return { resetSession: true, resetReason: 'requirement_closed_reset' };
   }
   if ((current.round ?? 0) >= maxSessionRounds) {

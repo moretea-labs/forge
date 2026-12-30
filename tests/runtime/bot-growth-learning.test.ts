@@ -6,6 +6,7 @@ import {
   analyzeCompetitorKeywordGaps,
   buildGrowthLearningSignalDraft,
   isGrowthMutationActivity,
+  resolveAssistantLaneDispatch,
   resolveGrowthWorkMode,
   resolveNextBotLaneDispatch,
   setBotRepoPolicy,
@@ -434,6 +435,116 @@ describe('Structured ASO keyword rank time-series store', () => {
         return { concepts: c.cnt, terms: t.cnt };
       });
       expect(oldIndexCounts).toEqual({ concepts: 0, terms: 0 });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('schedules growth-operator into a concurrent zero_build_readonly growth lane for bound published apps', () => {
+    const home = mkdtempSync(join(tmpdir(), 'forge-growth-lane-'));
+    try {
+      ensureControllerHome(home);
+      const repoId = 'repo_published_app';
+      upsertBotProfile(home, {
+        botId: 'mocha',
+        name: 'Mocha',
+        tier: 'assistant',
+        lifecycle: 'pinned',
+        roleSummary: 'Primary coordinator assistant',
+        systemInstructions: 'Coordinate specialists across products.',
+      });
+      upsertBotProfile(home, {
+        botId: 'product-builder',
+        name: 'Product Builder',
+        tier: 'specialist',
+        parentBotId: 'mocha',
+        lifecycle: 'reusable',
+        roleSummary: 'Builder',
+        systemInstructions: 'Build features.',
+      });
+      upsertBotProfile(home, {
+        botId: 'growth-operator',
+        name: 'Growth Operator',
+        tier: 'specialist',
+        parentBotId: 'mocha',
+        lifecycle: 'pinned',
+        roleSummary: 'Growth and ASO learning operator',
+        systemInstructions: 'Learn viral patterns, track ASO rankings, and publish safely.',
+        boundWorkspaceIds: [repoId],
+      });
+      setBotRepoPolicy(home, {
+        repoId,
+        stage: 'build',
+        defaultBotId: 'product-builder',
+        enforcementMode: 'advisory',
+      });
+
+      const concurrent = resolveNextBotLaneDispatch(home, repoId, 'Published App', {
+        peerLanes: ['implement'],
+      });
+      expect(concurrent).not.toBeNull();
+      expect(concurrent?.lane).toBe('growth');
+      expect(concurrent?.botId).toBe('growth-operator');
+      expect(concurrent?.resourceProfile).toBe('zero_build_readonly');
+      expect(concurrent?.prompt).toContain('growth_ranks_record');
+      expect(concurrent?.prompt).toContain('growth_competitor_keywords');
+
+      setBotRepoPolicy(home, {
+        repoId,
+        stage: 'build',
+        defaultBotId: 'growth-operator',
+        enforcementMode: 'advisory',
+      });
+      const primary = resolveNextBotLaneDispatch(home, repoId, 'Growth Hub');
+      expect(primary?.lane).toBe('growth');
+      expect(primary?.botId).toBe('growth-operator');
+      expect(primary?.reason).toBe('primary_growth_lane');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('dispatches repo-less standalone assistant tasks for growth and general assistants', () => {
+    const home = mkdtempSync(join(tmpdir(), 'forge-assistant-lane-'));
+    try {
+      ensureControllerHome(home);
+      upsertBotProfile(home, {
+        botId: 'mocha',
+        name: 'Mocha',
+        tier: 'assistant',
+        lifecycle: 'pinned',
+        roleSummary: 'Primary coordinator assistant',
+        systemInstructions: 'Coordinate specialists and standalone assistant tasks.',
+      });
+      upsertBotProfile(home, {
+        botId: 'growth-operator',
+        name: 'Growth Operator',
+        tier: 'specialist',
+        parentBotId: 'mocha',
+        lifecycle: 'pinned',
+        roleSummary: 'Cross-product growth assistant',
+        systemInstructions: 'Learn and promote across all published products.',
+      });
+      upsertBotProfile(home, {
+        botId: 'research-assistant',
+        name: 'Research Assistant',
+        tier: 'assistant',
+        lifecycle: 'pinned',
+        roleSummary: 'General assistant',
+        systemInstructions: 'Synthesize notes across topics.',
+      });
+
+      const growth = resolveAssistantLaneDispatch(home, 'Cross-Product Growth', 'growth-operator');
+      expect(growth?.lane).toBe('growth');
+      expect(growth?.resourceProfile).toBe('zero_build_readonly');
+      expect(growth?.reason).toBe('standalone_growth_assistant_task');
+      expect(growth?.prompt).toContain('learning_feedback');
+
+      const general = resolveAssistantLaneDispatch(home, 'Personal Research', 'research-assistant');
+      expect(general?.lane).toBe('assistant');
+      expect(general?.resourceProfile).toBe('zero_build_readonly');
+      expect(general?.reason).toBe('standalone_assistant_task');
+      expect(general?.prompt).toContain('rh_context');
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
