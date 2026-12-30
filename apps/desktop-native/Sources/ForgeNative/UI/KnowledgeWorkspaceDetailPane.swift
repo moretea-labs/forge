@@ -164,21 +164,30 @@ struct KnowledgeWorkspaceDetailPane: View {
             ForEach(visibleRelations) { rel in
               let targetId = rel.fromId == detail.memory.id ? rel.toId : rel.fromId
               let linkedItem = allItems.first(where: { $0.memory.id == targetId })
+              let displayLabel: String = {
+                if let text = linkedItem?.memory.canonicalText { return text }
+                let short = targetId.count > 12 ? String(targetId.suffix(8)) : targetId
+                return L10n.t("knowledgeWorkspace.relatedMemoryRef", short)
+              }()
               Button {
+                selectedTag = nil
                 if linkedItem != nil {
-                  selectedTag = nil
                   selectedMemoryId = targetId
+                } else {
+                  ForgeWindowRouter.shared.openKnowledgeMemory(targetId)
                 }
               } label: {
                 HStack(spacing: 6) {
                   Text(rel.relation)
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(theme.ink.tertiary.color)
-                  Text(linkedItem?.memory.canonicalText ?? targetId)
+                  Text(displayLabel)
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.ink.secondary.color)
                     .lineLimit(1)
                   Spacer()
+                  ForgeIcon(.chevronRight, size: 10)
+                    .foregroundStyle(theme.ink.tertiary.color)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -188,7 +197,6 @@ struct KnowledgeWorkspaceDetailPane: View {
                 )
               }
               .buttonStyle(.plain)
-              .disabled(linkedItem == nil)
             }
             if relations.count > Self.collapsedRelationLimit {
               expandToggleButton(

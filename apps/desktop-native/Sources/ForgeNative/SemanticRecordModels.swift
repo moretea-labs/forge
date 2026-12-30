@@ -245,7 +245,7 @@ enum SemanticRecordDetail {
   case plan(PlanRecordDetail)
 }
 enum ProjectScheduleAction: String {
-  case pause, resume, trigger
+  case pause, resume, trigger, delete
 }
 
 struct ProjectScheduleDetail: Identifiable {
@@ -259,6 +259,11 @@ struct ProjectScheduleDetail: Identifiable {
   let nextEligibleAt: String?
   let pausedReason: String?
   var repoId: String? = nil
+  var workflowId: String? = nil
+  var projectId: String? = nil
+  var triggerType: String? = nil
+  var everyMinutes: Int? = nil
+  var cronExpression: String? = nil
   var id: String { repoId.map { "\($0):\(scheduleId)" } ?? scheduleId }
 }
 

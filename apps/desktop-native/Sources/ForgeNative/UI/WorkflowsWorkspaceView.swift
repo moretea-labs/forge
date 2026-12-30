@@ -43,6 +43,7 @@ struct WorkflowsWorkspaceView: View {
   @State private var showInstallSheet = false
   @State private var showAddPopover = false
   @State private var showMemoryPickerSheet = false
+  @State private var scheduleEditorWorkflow: WorkflowCatalogItem?
   @SceneStorage("forge.v4.workflowViewMode") private var viewModeRaw: String = WorkflowViewMode.list
     .rawValue
   private var viewMode: WorkflowViewMode {
@@ -141,6 +142,7 @@ struct WorkflowsWorkspaceView: View {
                   let hasAnyMemory =
                     !botControlStore.recalledWorkflowMemories.isEmpty
                     || !botControlStore.workflowMemories.isEmpty
+                    || !(model.knowledgeStore.result?.items.isEmpty ?? true)
                   if hasAnyMemory {
                     showMemoryPickerSheet = true
                   } else {
@@ -234,6 +236,9 @@ struct WorkflowsWorkspaceView: View {
               onControlSchedule: { schedule, action in
                 await model.controlScheduleForBot(schedule, action: action)
               },
+              onCreateScheduleForWorkflow: repoId != nil ? { wf in
+                scheduleEditorWorkflow = wf
+              } : nil,
               onConfigureWorkflow: { configuringWorkflow = $0 },
               onRunWorkflow: { runningWorkflow = $0 },
               onToggleWorkflowLifecycle: { wf in
@@ -348,10 +353,16 @@ struct WorkflowsWorkspaceView: View {
       WorkflowMemoryPickerSheet(
         recalledMemories: botControlStore.recalledWorkflowMemories,
         allMemories: botControlStore.workflowMemories,
+        knowledgeMemories: model.knowledgeStore.result?.items ?? [],
         catalog: catalog,
         onSelectToPromote: { item in
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
             promotingDraft = .fromWorkflowMemory(item)
+          }
+        },
+        onSelectKnowledgeToPromote: { memory in
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            promotingDraft = .fromKnowledgeMemory(memory)
           }
         },
         onOpenWorkflowCanvas: { wf in
@@ -372,6 +383,26 @@ struct WorkflowsWorkspaceView: View {
     }
     .sheet(isPresented: $showInstallSheet) {
       InstallWorkflowPackageSheet(model: model)
+    }
+    .sheet(item: $scheduleEditorWorkflow) { wf in
+      if let owner = repoId {
+        ProjectScheduleEditorSheet(
+          repoId: owner,
+          presetWorkflowId: wf.workflowId,
+          onSave: { name, wfId, projId, triggerType, everyMinutes, cronExpression, enabled in
+            await automationStore.createProjectSchedule(
+              repoId: owner,
+              name: name,
+              workflowId: wfId,
+              projectId: projId,
+              triggerType: triggerType,
+              everyMinutes: everyMinutes,
+              cronExpression: cronExpression,
+              enabled: enabled
+            )
+          }
+        )
+      }
     }
     .confirmationDialog(
       L10n.t("workflow.workspace.confirmUninstallTitle", "\(pendingUninstallWorkflow?.displayTitle ?? "")"),

@@ -5,8 +5,10 @@ import SwiftUI
 struct WorkflowMemoryPickerSheet: View {
   let recalledMemories: [RuntimeBotWorkflowMemoryItem]
   let allMemories: [RuntimeBotWorkflowMemoryItem]
+  var knowledgeMemories: [KnowledgeItemDetail] = []
   let catalog: [WorkflowCatalogItem]
   let onSelectToPromote: (RuntimeBotWorkflowMemoryItem) -> Void
+  var onSelectKnowledgeToPromote: ((KnowledgeMemoryDetail) -> Void)? = nil
   let onOpenWorkflowCanvas: (WorkflowCatalogItem) -> Void
   let onRunWorkflow: (WorkflowCatalogItem) -> Void
   let onCreateWithBot: () -> Void
@@ -25,6 +27,15 @@ struct WorkflowMemoryPickerSheet: View {
 
   private var filteredCandidates: [WorkflowMemoryPromotionLookup.Candidate] {
     WorkflowMemoryPromotionLookup.filterCandidates(allCandidates, query: searchQuery)
+  }
+
+  private var filteredKnowledgeMemories: [KnowledgeItemDetail] {
+    let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !trimmed.isEmpty else { return knowledgeMemories }
+    return knowledgeMemories.filter { item in
+      item.memory.canonicalText.lowercased().contains(trimmed)
+        || item.memory.concepts.contains { $0.lowercased().contains(trimmed) }
+    }
   }
 
   private var unpromotedCount: Int {
@@ -70,10 +81,10 @@ struct WorkflowMemoryPickerSheet: View {
 
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
-      if filteredCandidates.isEmpty {
+      if filteredCandidates.isEmpty && filteredKnowledgeMemories.isEmpty {
         VStack(spacing: 8) {
           Text(
-            allCandidates.isEmpty
+            (allCandidates.isEmpty && knowledgeMemories.isEmpty)
               ? L10n.t("settings.workflowMemories.empty")
               : L10n.t("library.notFound", "\(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines))")
           )
@@ -87,9 +98,24 @@ struct WorkflowMemoryPickerSheet: View {
         .frame(maxWidth: .infinity, minHeight: 160)
       } else {
         ForgeScrollView {
-          ForgeListContainer {
-            ForEach(Array(filteredCandidates.enumerated()), id: \.element.id) { index, candidate in
-              candidateRow(candidate, showDivider: index < filteredCandidates.count - 1)
+          VStack(alignment: .leading, spacing: 10) {
+            if !filteredCandidates.isEmpty {
+              ForgeListContainer {
+                ForEach(Array(filteredCandidates.enumerated()), id: \.element.id) { index, candidate in
+                  candidateRow(candidate, showDivider: index < filteredCandidates.count - 1)
+                }
+              }
+            }
+            if !filteredKnowledgeMemories.isEmpty {
+              Text(L10n.t("workflow.memoryPicker.knowledgeSection"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.ink.secondary.color)
+                .padding(.horizontal, 4)
+              ForgeListContainer {
+                ForEach(Array(filteredKnowledgeMemories.enumerated()), id: \.element.memory.id) { index, item in
+                  knowledgeRow(item, showDivider: index < filteredKnowledgeMemories.count - 1)
+                }
+              }
             }
           }
           .padding(.vertical, 2)
@@ -228,6 +254,46 @@ struct WorkflowMemoryPickerSheet: View {
           }
           .buttonStyle(.forgePrimary(size: .sm))
           .accessibilityIdentifier("workflow.memoryPicker.select.\(memory.memoryId)")
+        }
+      }
+    }
+  }
+
+  private func knowledgeRow(_ item: KnowledgeItemDetail, showDivider: Bool) -> some View {
+    let split = KnowledgeWorkspaceView.splitHeadlineAndBody(item.memory.canonicalText)
+    return ForgeListRow(showDivider: showDivider) {
+      HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(split.headline)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(theme.ink.primary.color)
+            .lineLimit(1)
+          if !split.preview.isEmpty {
+            Text(split.preview)
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(2)
+          }
+          if !item.memory.concepts.isEmpty {
+            Text(item.memory.concepts.prefix(4).joined(separator: ", "))
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+          }
+        }
+        Spacer(minLength: 8)
+        if let onSelectKnowledgeToPromote {
+          Button {
+            dismiss()
+            onSelectKnowledgeToPromote(item.memory)
+          } label: {
+            HStack(spacing: 4) {
+              ForgeIcon(.sparkles, size: 10)
+              Text(L10n.t("settings.workflowMemories.promote"))
+                .font(.system(size: 11.5, weight: .medium))
+            }
+          }
+          .buttonStyle(.forgePrimary(size: .sm))
         }
       }
     }

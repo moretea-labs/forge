@@ -38,6 +38,7 @@ export const RH_PROJECT_OPERATIONS = [
   'plan_revise',
   'plan_list',
   'schedule_create',
+  'schedule_update',
   'schedule_list',
   'schedule_get',
   'schedule_pause',

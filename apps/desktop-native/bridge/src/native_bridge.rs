@@ -280,6 +280,33 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
+        "create_project_schedule" => {
+            create_project_schedule(
+                required(args, "repoId")?,
+                optional_project_text(args, "name", 256)?.unwrap_or_default(),
+                required(args, "workflowId")?,
+                optional_project_text(args, "projectId", 256)?,
+                optional_project_text(args, "triggerType", 64)?.unwrap_or_else(|| "interval".to_string()),
+                args.get("everyMinutes").and_then(Value::as_i64),
+                optional_project_text(args, "cronExpression", 128)?,
+                args.get("enabled").and_then(Value::as_bool),
+            )
+            .await
+        }
+        "update_project_schedule" => {
+            update_project_schedule(
+                required(args, "repoId")?,
+                required(args, "scheduleId")?,
+                optional_project_text(args, "name", 256)?,
+                optional_project_text(args, "triggerType", 64)?,
+                args.get("everyMinutes").and_then(Value::as_i64),
+                optional_project_text(args, "cronExpression", 128)?,
+                args.get("enabled").and_then(Value::as_bool),
+                optional_project_text(args, "workflowId", 256)?,
+                optional_project_text(args, "projectId", 256)?,
+            )
+            .await
+        }
         "read_project_plugins" => read_project_plugins(required(args, "repoId")?).await,
         "read_project_autopilot_statuses" => {
             read_project_autopilot_statuses(
@@ -794,7 +821,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         | "unstage_agent_git_files"
         | "commit_agent_git_files"
         | "restore_agent_git_files" => {
-            dispatch_native_git_bridge_command(method, args)
+            dispatch_native_git_bridge_command(operation, args)
                 .await
                 .unwrap_or_else(|| Err("FORGE_NATIVE_BRIDGE_METHOD_UNSUPPORTED".to_string()))
         }

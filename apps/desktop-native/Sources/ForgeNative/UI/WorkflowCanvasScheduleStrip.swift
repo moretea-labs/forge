@@ -26,6 +26,9 @@ struct WorkflowCanvasScheduleStrip: View {
     let idToken = workflow.workflowId.lowercased()
     let titleToken = workflow.displayTitle.lowercased()
     return schedules.filter { item in
+      if let boundId = item.workflowId?.trimmingCharacters(in: .whitespacesAndNewlines), !boundId.isEmpty {
+        return boundId.lowercased() == idToken
+      }
       let op = item.operation.lowercased()
       let name = item.name.lowercased()
       return op.contains(idToken)

@@ -333,7 +333,10 @@ extension WorkflowGovernanceStore {
   func installWorkflowPackage(bundle: [String: Any], projectId: String?) async -> Bool {
     loading = true
     defer { loading = false }
-    let args: [String: Any] = ["bundle": bundle]
+    var args: [String: Any] = ["bundle": bundle]
+    if let projectId, !projectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      args["projectId"] = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     do {
       _ = try await ForgeBridge.request("install_workflow_package", args)
       error = nil

@@ -540,6 +540,10 @@ struct KnowledgeWorkspaceView: View {
         onPromoteInBot: { prompt in
           promotingDraft = nil
           routeToBot(prompt)
+        },
+        onOpenExistingCanvas: { wfId in
+          promotingDraft = nil
+          ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: wfId)
         }
       )
     }

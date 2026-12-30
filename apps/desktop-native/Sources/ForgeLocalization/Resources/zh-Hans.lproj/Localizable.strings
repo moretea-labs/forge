@@ -3130,3 +3130,19 @@
 "workflow.memoryPicker.openCanvas" = "画布";
 "workflow.memoryPicker.updateWorkflowHelp" = "基于此记忆更新已提升的工作流";
 "workflow.memoryPicker.runPromotedHelp" = "运行已提升的工作流";
+
+"common.edit" = "编辑";
+"common.delete" = "删除";
+"common.saving" = "保存中…";
+"automation.schedule.stillPresentAfterDelete" = "删除后定时任务仍存在。";
+"knowledgeWorkspace.relatedMemoryRef" = "关联记忆（%@）";
+"workflow.memoryPicker.knowledgeSection" = "认知记忆库";
+"schedule.editor.createTitle" = "新建工作流定时任务";
+"schedule.editor.editTitle" = "编辑定时任务";
+"schedule.editor.nameLabel" = "任务名称";
+"schedule.editor.namePlaceholder" = "每日检查";
+"schedule.editor.workflowIdLabel" = "工作流 ID";
+"schedule.editor.triggerLabel" = "触发方式";
+"schedule.editor.everyMinutesLabel" = "间隔（分钟）";
+"schedule.editor.cronLabel" = "Cron 表达式";
+"schedule.editor.save" = "保存定时任务";

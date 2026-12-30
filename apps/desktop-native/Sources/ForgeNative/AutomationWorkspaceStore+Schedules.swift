@@ -35,17 +35,23 @@ extension AutomationWorkspaceStore {
     let rows = data["schedules"] as? [[String: Any]] ?? []
     return rows.compactMap { row in
       guard let scheduleId = row["scheduleId"] as? String else { return nil }
+      let triggerDict = row["trigger"] as? [String: Any] ?? [:]
       return ProjectScheduleDetail(
         scheduleId: scheduleId,
         name: row["name"] as? String ?? scheduleId,
         enabled: row["enabled"] as? Bool == true,
-        trigger: scheduleTriggerLabel(row["trigger"] as? [String: Any] ?? [:]),
+        trigger: scheduleTriggerLabel(triggerDict),
         operation: row["operation"] as? String ?? "unknown",
         updatedAt: row["updatedAt"] as? String,
         lastTriggeredAt: row["lastTriggeredAt"] as? String,
         nextEligibleAt: row["nextEligibleAt"] as? String,
         pausedReason: row["pausedReason"] as? String,
-        repoId: repoId
+        repoId: repoId,
+        workflowId: row["workflowId"] as? String,
+        projectId: row["projectId"] as? String,
+        triggerType: triggerDict["type"] as? String,
+        everyMinutes: (triggerDict["everyMinutes"] as? NSNumber)?.intValue,
+        cronExpression: triggerDict["cronExpression"] as? String
       )
     }
   }
@@ -59,6 +65,11 @@ extension AutomationWorkspaceStore {
     if action == .trigger {
       return receipt["occurrence"] as? [String: Any] == nil
         ? L10n.t("automation.schedule.noExecutionInstance")
+        : nil
+    }
+    if action == .delete {
+      return refreshed.contains(where: { $0.scheduleId == scheduleId })
+        ? L10n.t("automation.schedule.stillPresentAfterDelete")
         : nil
     }
     guard let updated = refreshed.first(where: { $0.scheduleId == scheduleId }) else {
@@ -289,6 +300,82 @@ extension AutomationWorkspaceStore {
       )
       if generation == scheduleRequestGeneration { schedulesError = message }
       return message
+    }
+  }
+
+  @discardableResult
+  func createProjectSchedule(
+    repoId: String,
+    name: String,
+    workflowId: String,
+    projectId: String?,
+    triggerType: String,
+    everyMinutes: Int?,
+    cronExpression: String?,
+    enabled: Bool = true
+  ) async -> String? {
+    var args: [String: Any] = [
+      "repoId": repoId,
+      "name": name,
+      "workflowId": workflowId,
+      "triggerType": triggerType,
+      "enabled": enabled,
+    ]
+    if let projectId, !projectId.isEmpty { args["projectId"] = projectId }
+    if let everyMinutes, everyMinutes > 0 { args["everyMinutes"] = everyMinutes }
+    if let cronExpression, !cronExpression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      args["cronExpression"] = cronExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    do {
+      _ = try await ForgeBridge.request("create_project_schedule", args)
+      let value = try await ForgeBridge.request("read_project_schedules", ["repoId": repoId])
+      if schedulesRepoId == repoId {
+        schedules = Self.projectScheduleRows(value, repoId: repoId)
+      }
+      schedulesError = nil
+      return nil
+    } catch {
+      return ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
+  }
+
+  @discardableResult
+  func updateProjectSchedule(
+    repoId: String,
+    scheduleId: String,
+    name: String?,
+    triggerType: String?,
+    everyMinutes: Int?,
+    cronExpression: String?,
+    enabled: Bool?,
+    workflowId: String? = nil,
+    projectId: String? = nil
+  ) async -> String? {
+    var args: [String: Any] = [
+      "repoId": repoId,
+      "scheduleId": scheduleId,
+    ]
+    if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      args["name"] = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if let triggerType, !triggerType.isEmpty { args["triggerType"] = triggerType }
+    if let everyMinutes, everyMinutes > 0 { args["everyMinutes"] = everyMinutes }
+    if let cronExpression, !cronExpression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      args["cronExpression"] = cronExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if let enabled { args["enabled"] = enabled }
+    if let workflowId, !workflowId.isEmpty { args["workflowId"] = workflowId }
+    if let projectId { args["projectId"] = projectId }
+    do {
+      _ = try await ForgeBridge.request("update_project_schedule", args)
+      let value = try await ForgeBridge.request("read_project_schedules", ["repoId": repoId])
+      if schedulesRepoId == repoId {
+        schedules = Self.projectScheduleRows(value, repoId: repoId)
+      }
+      schedulesError = nil
+      return nil
+    } catch {
+      return ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 }

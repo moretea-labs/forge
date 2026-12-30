@@ -359,6 +359,8 @@ fn main() -> std::process::ExitCode {
             semantic_projects::read_project_plan_list,
             semantic_projects::read_project_schedules,
             semantic_projects::control_project_schedule,
+            semantic_projects::create_project_schedule,
+            semantic_projects::update_project_schedule,
             semantic_projects::read_project_plugins,
             git_tools::read_agent_git_diff,
             git_tools::commit_agent_git_files,

@@ -439,6 +439,7 @@ pub(crate) async fn control_project_schedule(
         "pause" => "schedule_pause",
         "resume" => "schedule_resume",
         "trigger" => "schedule_trigger",
+        "delete" => "schedule_delete",
         _ => return Err("FORGE_DESKTOP_SCHEDULE_ACTION_UNSUPPORTED".to_string()),
     };
     let result = call_project_semantics_tool(json!({
@@ -448,6 +449,96 @@ pub(crate) async fn control_project_schedule(
             "request_id": request_id("project-schedule-control")
     }))
     .await?;
+    Ok(semantic_facade_data(result))
+}
+
+#[tauri::command]
+pub(crate) async fn create_project_schedule(
+    repo_id: String,
+    name: String,
+    workflow_id: String,
+    project_id: Option<String>,
+    trigger_type: String,
+    every_minutes: Option<i64>,
+    cron_expression: Option<String>,
+    enabled: Option<bool>,
+) -> Result<Value, String> {
+    if repo_id.trim().is_empty() {
+        return Err("FORGE_DESKTOP_REPOSITORY_REQUIRED".to_string());
+    }
+    let wf_id = workflow_id.trim();
+    if wf_id.is_empty() {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_REQUIRED".to_string());
+    }
+    let mut arguments = json!({
+        "repo_id": repo_id.trim(),
+        "operation": "schedule_create",
+        "schedule_mode": "workflow_invoke",
+        "workflow_id": wf_id,
+        "schedule_name": if name.trim().is_empty() { format!("Workflow: {wf_id}") } else { name.trim().to_string() },
+        "trigger_type": trigger_type.trim(),
+        "enabled": enabled.unwrap_or(true),
+        "request_id": request_id("project-schedule-create")
+    });
+    if let Some(pid) = project_id.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        arguments["project_id"] = Value::String(pid);
+    }
+    if let Some(mins) = every_minutes.filter(|v| *v > 0) {
+        arguments["every_minutes"] = json!(mins);
+    }
+    if let Some(cron) = cron_expression.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        arguments["cron_expression"] = Value::String(cron);
+    }
+    let result = call_project_semantics_tool(arguments).await?;
+    Ok(semantic_facade_data(result))
+}
+
+#[tauri::command]
+pub(crate) async fn update_project_schedule(
+    repo_id: String,
+    schedule_id: String,
+    name: Option<String>,
+    trigger_type: Option<String>,
+    every_minutes: Option<i64>,
+    cron_expression: Option<String>,
+    enabled: Option<bool>,
+    workflow_id: Option<String>,
+    project_id: Option<String>,
+) -> Result<Value, String> {
+    if repo_id.trim().is_empty() {
+        return Err("FORGE_DESKTOP_REPOSITORY_REQUIRED".to_string());
+    }
+    if schedule_id.trim().is_empty() {
+        return Err("FORGE_DESKTOP_SCHEDULE_REQUIRED".to_string());
+    }
+    let mut arguments = json!({
+        "repo_id": repo_id.trim(),
+        "operation": "schedule_update",
+        "schedule_id": schedule_id.trim(),
+        "request_id": request_id("project-schedule-update")
+    });
+    if let Some(n) = name.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        arguments["schedule_name"] = Value::String(n);
+    }
+    if let Some(tt) = trigger_type.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        arguments["trigger_type"] = Value::String(tt);
+    }
+    if let Some(mins) = every_minutes.filter(|v| *v > 0) {
+        arguments["every_minutes"] = json!(mins);
+    }
+    if let Some(cron) = cron_expression.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        arguments["cron_expression"] = Value::String(cron);
+    }
+    if let Some(en) = enabled {
+        arguments["enabled"] = Value::Bool(en);
+    }
+    if let Some(wf) = workflow_id.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        arguments["workflow_id"] = Value::String(wf);
+    }
+    if let Some(pid) = project_id {
+        arguments["project_id"] = Value::String(pid.trim().to_string());
+    }
+    let result = call_project_semantics_tool(arguments).await?;
     Ok(semantic_facade_data(result))
 }
 

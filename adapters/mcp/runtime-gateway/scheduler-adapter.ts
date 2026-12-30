@@ -20,12 +20,15 @@ import {
 import { createSupervisorHealthSchedule } from '../../../src/runtime/workflow/schedules/supervisor-health';
 import { createGithubIssueWatchSchedule } from '../../../src/runtime/workflow/schedules/github-issue-watch';
 import { createMailWatchPollSchedule } from '../../../src/runtime/workflow/schedules/mail-watch-poll';
+import { randomUUID } from 'crypto';
 import { evaluateSchedule } from '../../../src/runtime/workflow/schedules/engine';
+import { WORKFLOW_SCHEDULE_OPERATION } from '../../../src/runtime/workflows/schedule-invocation';
 import { result } from './result-adapter';
 import { selected } from './shared-adapter';
 
 export type RhProjectScheduleOperation =
   | 'schedule_create'
+  | 'schedule_update'
   | 'schedule_list'
   | 'schedule_get'
   | 'schedule_pause'
@@ -35,6 +38,7 @@ export type RhProjectScheduleOperation =
 
 const RH_PROJECT_SCHEDULE_OPERATIONS = new Set<RhProjectScheduleOperation>([
   'schedule_create',
+  'schedule_update',
   'schedule_list',
   'schedule_get',
   'schedule_pause',
@@ -43,7 +47,7 @@ const RH_PROJECT_SCHEDULE_OPERATIONS = new Set<RhProjectScheduleOperation>([
   'schedule_trigger',
 ]);
 
-const OPERATOR_OBSERVATION_OPERATIONS = new Set(['browser_probe', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll']);
+const OPERATOR_OBSERVATION_OPERATIONS = new Set(['browser_probe', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll', WORKFLOW_SCHEDULE_OPERATION]);
 
 function assertOperatorObservationSchedule(operation: string): void {
   if (!OPERATOR_OBSERVATION_OPERATIONS.has(operation)) throw new Error('SCHEDULE_NOT_BROWSER_OBSERVATION');
@@ -104,7 +108,7 @@ export async function callRhProjectScheduleAdapter(
         : undefined;
       const scheduleModeRaw = String(args.schedule_mode ?? 'browser_watch').trim();
       if (
-        !['browser_watch', 'browser_keepalive', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll'].includes(
+        !['browser_watch', 'browser_keepalive', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll', 'workflow_invoke'].includes(
           scheduleModeRaw,
         )
       )
@@ -130,6 +134,76 @@ export async function callRhProjectScheduleAdapter(
           buildFacadeResult({
             summary: `Supervisor rescue schedule ${created.schedule.scheduleId} configured.`,
             data: { schedule: created.schedule },
+          }) as unknown as Record<string, unknown>,
+        );
+      }
+      if (scheduleModeRaw === 'workflow_invoke') {
+        const workflowId = String(args.workflow_id ?? '').trim();
+        if (!workflowId || workflowId.length > 128) throw new Error('WORKFLOW_SCHEDULE_WORKFLOW_ID_REQUIRED');
+        const projectId =
+          typeof args.project_id === 'string' && args.project_id.trim() ? args.project_id.trim() : undefined;
+        const inputs =
+          args.inputs && typeof args.inputs === 'object' && !Array.isArray(args.inputs)
+            ? (args.inputs as Record<string, unknown>)
+            : undefined;
+        const resolvedTriggerType = triggerType ?? (typeof args.cron_expression === 'string' && args.cron_expression.trim() ? 'cron' : 'interval');
+        const now = new Date().toISOString();
+        const createdScheduleId =
+          scheduleId || `sched-wf-${randomUUID().slice(0, 8)}`;
+        const scheduleName =
+          typeof args.schedule_name === 'string' && args.schedule_name.trim()
+            ? args.schedule_name.trim()
+            : `Workflow: ${workflowId}`;
+        const everyMinutes =
+          typeof args.every_minutes === 'number' && Number.isFinite(args.every_minutes) && args.every_minutes > 0
+            ? Math.trunc(args.every_minutes)
+            : 60;
+        const cronExpression =
+          typeof args.cron_expression === 'string' && args.cron_expression.trim()
+            ? args.cron_expression.trim()
+            : undefined;
+        const saved = saveSchedule(ctx.controllerHome, {
+          schemaVersion: 1,
+          revision: 1,
+          scheduleId: createdScheduleId,
+          requestId: String(args.schedule_request_id ?? `workflow-schedule:${createdScheduleId}`).trim(),
+          repoId: repository.repoId,
+          name: scheduleName,
+          enabled: args.enabled !== false,
+          trigger: {
+            type: resolvedTriggerType,
+            ...(resolvedTriggerType === 'interval' ? { everyMinutes } : {}),
+            ...(resolvedTriggerType === 'cron' && cronExpression ? { cronExpression } : {}),
+            ...(typeof args.schedule_timezone === 'string' && args.schedule_timezone.trim()
+              ? { timezone: args.schedule_timezone.trim() }
+              : {}),
+          },
+          policy: {
+            maxActiveOccurrences: 1,
+            maxFailures: typeof args.max_failures === 'number' ? Math.max(1, Math.trunc(args.max_failures)) : 3,
+            cooldownMinutes: typeof args.cooldown_minutes === 'number' ? Math.max(0, Math.trunc(args.cooldown_minutes)) : 5,
+            dailyBudgetMinutes:
+              typeof args.daily_budget_minutes === 'number' ? Math.max(1, Math.trunc(args.daily_budget_minutes)) : 120,
+            shadowMode: args.shadow_mode === true,
+          },
+          action: {
+            operation: WORKFLOW_SCHEDULE_OPERATION,
+            target: 'controller',
+            arguments: {
+              workflow_id: workflowId,
+              ...(projectId ? { project_id: projectId } : {}),
+              ...(inputs ? { inputs } : {}),
+            },
+          },
+          stopConditions: Array.isArray(args.stop_conditions) ? args.stop_conditions.map(String) : [],
+          createdAt: now,
+          updatedAt: now,
+          consecutiveFailures: 0,
+        });
+        return result(
+          buildFacadeResult({
+            summary: `Workflow schedule ${saved.scheduleId} configured for ${workflowId}.`,
+            data: { schedule: saved },
           }) as unknown as Record<string, unknown>,
         );
       }
@@ -291,17 +365,41 @@ export async function callRhProjectScheduleAdapter(
             lastTriggeredAt,
             nextEligibleAt,
             pausedReason,
-          }) => ({
-            scheduleId,
-            name,
-            enabled,
-            trigger,
-            operation: action.operation,
-            updatedAt,
-            lastTriggeredAt,
-            nextEligibleAt,
-            pausedReason,
-          }),
+          }) => {
+            const rawArgs =
+              action.arguments && typeof action.arguments === 'object' && !Array.isArray(action.arguments)
+                ? (action.arguments as Record<string, unknown>)
+                : undefined;
+            const wfId =
+              action.operation === WORKFLOW_SCHEDULE_OPERATION && typeof rawArgs?.workflow_id === 'string'
+                ? rawArgs.workflow_id
+                : undefined;
+            const projId =
+              action.operation === WORKFLOW_SCHEDULE_OPERATION && typeof rawArgs?.project_id === 'string'
+                ? rawArgs.project_id
+                : undefined;
+            const wfInputs =
+              action.operation === WORKFLOW_SCHEDULE_OPERATION &&
+              rawArgs?.inputs &&
+              typeof rawArgs.inputs === 'object' &&
+              !Array.isArray(rawArgs.inputs)
+                ? (rawArgs.inputs as Record<string, unknown>)
+                : undefined;
+            return {
+              scheduleId,
+              name,
+              enabled,
+              trigger,
+              operation: action.operation,
+              ...(wfId ? { workflowId: wfId } : {}),
+              ...(projId ? { projectId: projId } : {}),
+              ...(wfInputs ? { inputs: wfInputs } : {}),
+              updatedAt,
+              lastTriggeredAt,
+              nextEligibleAt,
+              pausedReason,
+            };
+          },
         );
       const visibleIds = new Set(visible.map((entry) => entry.scheduleId));
       const data = {
@@ -331,6 +429,70 @@ export async function callRhProjectScheduleAdapter(
       };
       return result(
         buildFacadeResult({ summary: `Schedule ${scheduleId}.`, data }) as unknown as Record<string, unknown>,
+      );
+    }
+    if (operation === 'schedule_update') {
+      const existing = getSchedule(ctx.controllerHome, repository.repoId, scheduleId);
+      assertOperatorObservationSchedule(existing.action.operation);
+      const nextName =
+        typeof args.schedule_name === 'string' && args.schedule_name.trim()
+          ? args.schedule_name.trim()
+          : existing.name;
+      const nextEnabled = typeof args.enabled === 'boolean' ? args.enabled : existing.enabled;
+      const nextTriggerTypeRaw = typeof args.trigger_type === 'string' ? args.trigger_type.trim() : '';
+      const nextTriggerType = ['interval', 'cron', 'manual'].includes(nextTriggerTypeRaw)
+        ? (nextTriggerTypeRaw as 'interval' | 'cron' | 'manual')
+        : existing.trigger.type;
+      const nextTrigger = { ...existing.trigger, type: nextTriggerType };
+      if (nextTriggerType === 'interval') {
+        if (typeof args.every_minutes === 'number' && Number.isFinite(args.every_minutes) && args.every_minutes > 0) {
+          nextTrigger.everyMinutes = Math.trunc(args.every_minutes);
+        }
+        delete nextTrigger.cronExpression;
+      } else if (nextTriggerType === 'cron') {
+        if (typeof args.cron_expression === 'string' && args.cron_expression.trim()) {
+          nextTrigger.cronExpression = args.cron_expression.trim();
+        }
+        delete nextTrigger.everyMinutes;
+      } else if (nextTriggerType === 'manual') {
+        delete nextTrigger.everyMinutes;
+        delete nextTrigger.cronExpression;
+      }
+      if (typeof args.schedule_timezone === 'string') {
+        nextTrigger.timezone = args.schedule_timezone.trim() || undefined;
+      }
+      const nextAction = { ...existing.action };
+      if (existing.action.operation === WORKFLOW_SCHEDULE_OPERATION) {
+        const prevArgs =
+          existing.action.arguments && typeof existing.action.arguments === 'object' && !Array.isArray(existing.action.arguments)
+            ? { ...(existing.action.arguments as Record<string, unknown>) }
+            : {};
+        if (typeof args.workflow_id === 'string' && args.workflow_id.trim()) {
+          prevArgs.workflow_id = args.workflow_id.trim();
+        }
+        if (typeof args.project_id === 'string') {
+          if (args.project_id.trim()) prevArgs.project_id = args.project_id.trim();
+          else delete prevArgs.project_id;
+        }
+        if (args.inputs && typeof args.inputs === 'object' && !Array.isArray(args.inputs)) {
+          prevArgs.inputs = args.inputs;
+        }
+        nextAction.arguments = prevArgs;
+      }
+      const saved = saveSchedule(ctx.controllerHome, {
+        ...existing,
+        name: nextName,
+        enabled: nextEnabled,
+        trigger: nextTrigger,
+        action: nextAction,
+        updatedAt: new Date().toISOString(),
+        ...(nextEnabled ? { pausedReason: undefined } : {}),
+      });
+      return result(
+        buildFacadeResult({
+          summary: `Schedule ${scheduleId} is updated.`,
+          data: { schedule: saved },
+        }) as unknown as Record<string, unknown>,
       );
     }
     if (operation === 'schedule_pause') {

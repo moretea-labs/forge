@@ -3130,3 +3130,19 @@
 "workflow.memoryPicker.openCanvas" = "Canvas";
 "workflow.memoryPicker.updateWorkflowHelp" = "Update promoted workflow from this memory";
 "workflow.memoryPicker.runPromotedHelp" = "Run promoted workflow";
+
+"common.edit" = "Edit";
+"common.delete" = "Delete";
+"common.saving" = "Saving…";
+"automation.schedule.stillPresentAfterDelete" = "Schedule is still present after deletion.";
+"knowledgeWorkspace.relatedMemoryRef" = "Related memory (%@)";
+"workflow.memoryPicker.knowledgeSection" = "Knowledge Memories";
+"schedule.editor.createTitle" = "New Workflow Schedule";
+"schedule.editor.editTitle" = "Edit Schedule";
+"schedule.editor.nameLabel" = "Schedule Name";
+"schedule.editor.namePlaceholder" = "Daily review";
+"schedule.editor.workflowIdLabel" = "Workflow ID";
+"schedule.editor.triggerLabel" = "Trigger";
+"schedule.editor.everyMinutesLabel" = "Interval (minutes)";
+"schedule.editor.cronLabel" = "Cron Expression";
+"schedule.editor.save" = "Save Schedule";

@@ -10,7 +10,7 @@ enum ForgeBridge {
     "read_repository_access", "set_repository_access", "set_repository_checkout_policy", "read_project_overview",
     "read_global_requirements", "read_global_requirement_detail", "read_global_task_execution",
     "read_project_requirement_list", "read_project_plan_list", "read_project_autopilot_statuses",
-    "read_project_schedules", "control_project_schedule", "read_project_plugins",
+    "read_project_schedules", "control_project_schedule", "create_project_schedule", "update_project_schedule", "read_project_plugins",
     "read_user_requests", "control_user_request",
     "read_requirement_detail", "read_plan_detail", "create_requirement", "create_plan",
     "revise_requirement", "revise_plan", "autopilot_control",

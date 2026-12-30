@@ -41,7 +41,9 @@ fn push_event_for_operation(operation: &str, args: &Value) -> Option<&'static st
         | "archive_requirement"
         | "unarchive_requirement"
         | "delete_requirement"
-        | "control_project_schedule" => Some("task.updated"),
+        | "control_project_schedule"
+        | "create_project_schedule"
+        | "update_project_schedule" => Some("task.updated"),
         _ => None,
     }
 }

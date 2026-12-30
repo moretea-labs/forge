@@ -21,6 +21,7 @@ struct WorkflowsCatalogSection: View {
   let onClearSearchAndFilter: () -> Void
   let onOpenAllSchedules: () -> Void
   let onControlSchedule: (ProjectScheduleDetail, ProjectScheduleAction) async -> String?
+  var onCreateScheduleForWorkflow: ((WorkflowCatalogItem) -> Void)? = nil
   let onConfigureWorkflow: (WorkflowCatalogItem) -> Void
   let onRunWorkflow: (WorkflowCatalogItem) -> Void
   let onToggleWorkflowLifecycle: (WorkflowCatalogItem) -> Void
@@ -285,6 +286,7 @@ struct WorkflowsCatalogSection: View {
               schedules: schedules,
               schedulesLoading: schedulesLoading,
               onControlSchedule: onControlSchedule,
+              onCreateScheduleForWorkflow: onCreateScheduleForWorkflow,
               onOpenAllSchedules: onOpenAllSchedules,
               onOpenConfig: onConfigureWorkflow,
               onRunWorkflow: onRunWorkflow,

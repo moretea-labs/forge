@@ -9,6 +9,7 @@ struct WorkflowCanvasFlowView: View {
   var schedules: [ProjectScheduleDetail] = []
   var schedulesLoading: Bool = false
   var onControlSchedule: ((ProjectScheduleDetail, ProjectScheduleAction) async -> String?)? = nil
+  var onCreateScheduleForWorkflow: ((WorkflowCatalogItem) -> Void)? = nil
   var onOpenAllSchedules: (() -> Void)? = nil
   let onOpenConfig: (WorkflowCatalogItem) -> Void
   let onRunWorkflow: (WorkflowCatalogItem) -> Void
@@ -69,8 +70,12 @@ struct WorkflowCanvasFlowView: View {
           schedulesLoading: schedulesLoading,
           onControlSchedule: onControlSchedule,
           onCreateScheduleForWorkflow: { wf in
-            onContinueInBot(
-              L10n.t("workflow.canvas.createSchedulePrompt", "\(wf.workflowId)", "\(wf.displayTitle)"))
+            if let onCreateScheduleForWorkflow {
+              onCreateScheduleForWorkflow(wf)
+            } else {
+              onContinueInBot(
+                L10n.t("workflow.canvas.createSchedulePrompt", "\(wf.workflowId)", "\(wf.displayTitle)"))
+            }
           },
           onOpenAllSchedules: {
             onOpenAllSchedules?()

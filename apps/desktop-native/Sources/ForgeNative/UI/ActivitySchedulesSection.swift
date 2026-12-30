@@ -5,6 +5,9 @@ struct ActivitySchedulesGridView: View {
   let schedulesLoading: Bool
   let onTrigger: (ProjectScheduleDetail) -> Void
   let onToggle: (ProjectScheduleDetail) -> Void
+  var onEdit: ((ProjectScheduleDetail) -> Void)? = nil
+  var onDelete: ((ProjectScheduleDetail) -> Void)? = nil
+  var onCreate: (() -> Void)? = nil
 
   @Environment(\.forgeTheme) private var theme
 
@@ -13,6 +16,10 @@ struct ActivitySchedulesGridView: View {
       HStack(spacing: 12) {
         ForgeInlineEmptyNotice(L10n.t("activitySchedules.emptyDescription"))
         Spacer(minLength: 8)
+        if let onCreate {
+          Button(L10n.t("workflow.schedule.addSchedule")) { onCreate() }
+            .buttonStyle(.forgePrimary(size: .sm))
+        }
         Button(L10n.t("activitySchedules.goToWorkflows")) {
           ForgeWindowRouter.shared.openAutomation(AutomationTab.workflows)
         }
@@ -20,7 +27,14 @@ struct ActivitySchedulesGridView: View {
       }
     } else {
       VStack(alignment: .leading, spacing: 10) {
-        ForgeSectionHeader(L10n.t("activitySchedules.scheduledTasks"), count: schedules.count)
+        HStack {
+          ForgeSectionHeader(L10n.t("activitySchedules.scheduledTasks"), count: schedules.count)
+          Spacer()
+          if let onCreate {
+            Button(L10n.t("workflow.schedule.addSchedule")) { onCreate() }
+              .buttonStyle(.forgeSecondary(size: .sm))
+          }
+        }
         ForgeListContainer {
           ForEach(Array(schedules.enumerated()), id: \.element.id) { idx, item in
             ForgeListRow(showDivider: idx < schedules.count - 1, verticalPadding: 11) {
@@ -62,6 +76,16 @@ struct ActivitySchedulesGridView: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
+                  if let onEdit {
+                    Button(L10n.t("common.edit")) { onEdit(item) }
+                      .buttonStyle(.forgeGhost)
+                      .disabled(schedulesLoading)
+                  }
+                  if let onDelete {
+                    Button(L10n.t("common.delete")) { onDelete(item) }
+                      .buttonStyle(.forgeGhost)
+                      .disabled(schedulesLoading)
+                  }
                   Button(item.enabled ? L10n.t("task.action.pause") : L10n.t("activitySchedules.enable")) { onToggle(item) }
                     .buttonStyle(.forgeGhost)
                     .disabled(schedulesLoading)
@@ -99,6 +123,8 @@ struct AutomationSchedulesSection: View {
   let refresh: () async -> Void
   let control: (ProjectScheduleDetail, ProjectScheduleAction, String) async -> Void
   @ObservedObject var store: AutomationWorkspaceStore
+  @State private var showCreateSheet = false
+  @State private var editingSchedule: ProjectScheduleDetail?
   @Environment(\.forgeTheme) private var theme
 
   @ViewBuilder
@@ -144,7 +170,49 @@ struct AutomationSchedulesSection: View {
               await control(
                 item, item.enabled ? .pause : .resume, owner)
             }
-          })
+          },
+          onEdit: { item in editingSchedule = item },
+          onDelete: { item in
+            Task { await control(item, .delete, owner) }
+          },
+          onCreate: { showCreateSheet = true }
+        )
+        .sheet(isPresented: $showCreateSheet) {
+          ProjectScheduleEditorSheet(
+            repoId: owner,
+            onSave: { name, wfId, projId, triggerType, everyMinutes, cronExpression, enabled in
+              await store.createProjectSchedule(
+                repoId: owner,
+                name: name,
+                workflowId: wfId,
+                projectId: projId,
+                triggerType: triggerType,
+                everyMinutes: everyMinutes,
+                cronExpression: cronExpression,
+                enabled: enabled
+              )
+            }
+          )
+        }
+        .sheet(item: $editingSchedule) { item in
+          ProjectScheduleEditorSheet(
+            repoId: owner,
+            existingSchedule: item,
+            onSave: { name, wfId, projId, triggerType, everyMinutes, cronExpression, enabled in
+              await store.updateProjectSchedule(
+                repoId: owner,
+                scheduleId: item.scheduleId,
+                name: name,
+                triggerType: triggerType,
+                everyMinutes: everyMinutes,
+                cronExpression: cronExpression,
+                enabled: enabled,
+                workflowId: wfId,
+                projectId: projId
+              )
+            }
+          )
+        }
       }
     } else {
       HStack(spacing: 12) {
