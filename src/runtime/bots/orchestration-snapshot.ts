@@ -7,7 +7,7 @@ import {
   type HostResourceSnapshot,
 } from './lane-scheduler';
 import { getBotRepoPolicy, listBotSessionRuns } from './store';
-import type { BotProjectStage } from './types';
+import type { BotProjectStage, BotReleaseFacts } from './types';
 
 export interface BotOrchestrationRunView {
   runId: string;
@@ -23,6 +23,8 @@ export interface BotOrchestrationSnapshot {
   stage?: BotProjectStage;
   stageDirective?: string;
   defaultBotId?: string;
+  releaseFacts?: BotReleaseFacts;
+  policyStaleHints?: string[];
   hostPressure: HostResourceSnapshot;
   activeRuns: BotOrchestrationRunView[];
   recommendedNext: {
@@ -34,8 +36,37 @@ export interface BotOrchestrationSnapshot {
   } | null;
 }
 
+const POST_SUBMIT_RELEASE_STATUSES = new Set([
+  'WAITING_FOR_REVIEW',
+  'IN_REVIEW',
+  'PENDING_DEVELOPER_RELEASE',
+  'READY_FOR_SALE',
+  'READY_FOR_DISTRIBUTION',
+  'RELEASED',
+  'SUBMITTED',
+]);
+
 function isClosedState(state: string): boolean {
   return state === 'done' || state === 'cancelled';
+}
+
+function computePolicyStaleHints(
+  stage: BotProjectStage | undefined,
+  releaseFacts: BotReleaseFacts | undefined,
+): string[] {
+  const hints: string[] = [];
+  const normStatus = releaseFacts?.status?.trim().toUpperCase();
+  if (
+    (stage === 'release_converge' || stage === 'maintenance') &&
+    normStatus &&
+    POST_SUBMIT_RELEASE_STATUSES.has(normStatus)
+  ) {
+    const ver = [releaseFacts?.version, releaseFacts?.build ? `build ${releaseFacts.build}` : ''].filter(Boolean).join(' ');
+    hints.push(
+      `当前 stage=${stage}，但 releaseFacts 显示${ver ? ` ${ver}` : ''} 已处于 ${normStatus}；可由模型调用 bot.control(set_repo_policy) 切换至 build 并自动收口旧阶段 run。`,
+    );
+  }
+  return hints;
 }
 
 /**
@@ -82,11 +113,14 @@ export function buildOrchestrationSnapshot(
     hostPressure: options.hostPressure,
   });
 
+  const policyStaleHints = computePolicyStaleHints(policy?.stage, policy?.releaseFacts);
   return {
     repoId: cleanRepoId,
     ...(policy?.stage ? { stage: policy.stage } : {}),
     ...(policy?.stageDirective ? { stageDirective: policy.stageDirective } : {}),
     ...(policy?.defaultBotId ? { defaultBotId: policy.defaultBotId } : {}),
+    ...(policy?.releaseFacts ? { releaseFacts: policy.releaseFacts } : {}),
+    ...(policyStaleHints.length > 0 ? { policyStaleHints } : {}),
     hostPressure,
     activeRuns,
     recommendedNext: decision

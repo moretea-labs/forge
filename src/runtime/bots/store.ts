@@ -615,6 +615,7 @@ export function setBotRepoPolicy(
     releaseRequirementId?: string | null;
     releaseBugIds?: string[];
     releaseTaskIds?: string[];
+    releaseFacts?: BotRepoPolicy["releaseFacts"] | null;
     expectedReleaseRequirementId?: string | null;
     now?: Date;
   },
@@ -664,6 +665,7 @@ export function setBotRepoPolicy(
       releaseRequirementId,
       releaseBugIds: releaseBugIds ?? [],
       releaseTaskIds: releaseTaskIds ?? [],
+      releaseFacts: input.releaseFacts,
       nowIso,
     });
     store.repoPolicies = {

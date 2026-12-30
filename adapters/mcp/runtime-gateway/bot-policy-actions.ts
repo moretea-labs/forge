@@ -8,7 +8,7 @@ import {
 import { buildOrchestrationSnapshot } from '../../../src/runtime/bots/orchestration-snapshot';
 import { reconcileReleaseManagerHandoff } from '../../../src/runtime/bots/orchestration';
 import { getBotRepoPolicy } from '../../../src/runtime/bots/store';
-import type { BotEnforcementMode, BotProjectStage, BotReleaseSubmitPolicy } from '../../../src/runtime/bots/types';
+import type { BotEnforcementMode, BotProjectStage, BotReleaseFacts, BotReleaseSubmitPolicy } from '../../../src/runtime/bots/types';
 import { result } from './result-adapter';
 
 function optStr(input: Record<string, unknown>, key: string): string | undefined {
@@ -113,6 +113,12 @@ export function executeBotRepoPolicyAction(
         : typeof input.stage_directive === 'string'
           ? input.stage_directive
           : undefined,
+    releaseFacts:
+      input.release_facts === null
+        ? null
+        : input.release_facts && typeof input.release_facts === 'object' && !Array.isArray(input.release_facts)
+          ? (input.release_facts as BotReleaseFacts)
+          : undefined,
     now,
   });
   const stageOrBotChanged =
@@ -138,5 +144,6 @@ export function executeBotRepoPolicyAction(
     policy,
     release: releaseScope(controllerHome, repoId),
     stagePolicy: projectStagePolicy(controllerHome, repoId),
+    orchestrationSnapshot: buildOrchestrationSnapshot(controllerHome, repoId),
   });
 }

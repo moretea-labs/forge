@@ -594,6 +594,22 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
                 ],
               },
               stage_directive: { anyOf: [{ type: 'string', maxLength: 500 }, { type: 'null' }] },
+              release_facts: {
+                anyOf: [
+                  {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      version: { type: 'string', maxLength: 64 },
+                      build: { type: 'string', maxLength: 64 },
+                      status: { type: 'string', maxLength: 64 },
+                      source: { type: 'string', maxLength: 64 },
+                      observedAt: { type: 'string', maxLength: 64 },
+                    },
+                  },
+                  { type: 'null' },
+                ],
+              },
               release_task_ids: { type: 'array', maxItems: 100, items: idField },
               release_bug_ids: { type: 'array', maxItems: 100, items: idField },
               now: { type: 'string', maxLength: 64 },

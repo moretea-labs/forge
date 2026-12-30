@@ -20,6 +20,14 @@ export interface BotJourneyCoverageEntry {
   lastDeliveredVersion?: string;
 }
 
+export interface BotReleaseFacts {
+  version?: string;
+  build?: string;
+  status?: string;
+  source?: string;
+  observedAt?: string;
+}
+
 export interface BotRepoPolicy {
   repoId: string;
   enforcementMode: BotEnforcementMode;
@@ -37,6 +45,8 @@ export interface BotRepoPolicy {
   releaseRequirementId?: string;
   releaseBugIds?: string[];
   releaseTaskIds?: string[];
+  /** Optional objective release facts reported by plugins/models so orchestration can detect stale release locks. */
+  releaseFacts?: BotReleaseFacts;
   updatedAt: string;
 }
 

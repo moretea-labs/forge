@@ -2,6 +2,7 @@ import type {
   BotEnforcementMode,
   BotJourneyCoverageEntry,
   BotProjectStage,
+  BotReleaseFacts,
   BotReleaseSubmitPolicy,
   BotRepoPolicy,
 } from './types';
@@ -70,10 +71,33 @@ export function normalizeJourneyCoverage(values: unknown): BotJourneyCoverageEnt
   return out.length > 0 ? out : undefined;
 }
 
+export function normalizeReleaseFacts(value: unknown): BotReleaseFacts | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const obj = value as Record<string, unknown>;
+  const str = (k: string, max = 64) =>
+    typeof obj[k] === "string" && (obj[k] as string).trim() ? (obj[k] as string).trim().slice(0, max) : undefined;
+  const version = str("version", 64);
+  const build = str("build", 64);
+  const status = str("status", 64);
+  const source = str("source", 64);
+  const rawObserved = typeof obj.observedAt === "string" ? obj.observedAt.trim() : "";
+  const observedAt =
+    rawObserved && Number.isFinite(Date.parse(rawObserved)) ? new Date(Date.parse(rawObserved)).toISOString() : undefined;
+  if (!version && !build && !status && !source && !observedAt) return undefined;
+  return {
+    ...(version ? { version } : {}),
+    ...(build ? { build } : {}),
+    ...(status ? { status } : {}),
+    ...(source ? { source } : {}),
+    ...(observedAt ? { observedAt } : {}),
+  };
+}
+
 export function buildRepoPolicyView(repoId: string, policy: BotRepoPolicy, updatedAt: string): BotRepoPolicy {
   const focusScopes = normalizeFocusScopes(policy.focusScopes);
   const journeyCoverage = normalizeJourneyCoverage(policy.journeyCoverage);
   const stageDirective = typeof policy.stageDirective === 'string' ? policy.stageDirective.trim().slice(0, 500) : '';
+  const releaseFacts = normalizeReleaseFacts(policy.releaseFacts);
   const wipCap =
     typeof policy.wipCap === 'number' && Number.isInteger(policy.wipCap) && policy.wipCap >= 1 && policy.wipCap <= 50
       ? policy.wipCap
@@ -105,6 +129,7 @@ export function buildRepoPolicyView(repoId: string, policy: BotRepoPolicy, updat
           releaseTaskIds: policy.releaseTaskIds ?? [],
         }
       : {}),
+    ...(releaseFacts ? { releaseFacts } : {}),
     ...(policy.defaultBotId?.trim() ? { defaultBotId: policy.defaultBotId.trim() } : {}),
     updatedAt: policy.updatedAt ?? updatedAt,
   };
@@ -125,6 +150,7 @@ export interface MergeRepoPolicyInput {
   releaseRequirementId?: string;
   releaseBugIds: string[];
   releaseTaskIds: string[];
+  releaseFacts?: BotReleaseFacts | null;
   nowIso: string;
 }
 
@@ -203,6 +229,10 @@ export function mergeRepoPolicyFields(existing: BotRepoPolicy | undefined, input
     nextStageDirective = input.stageDirective.trim().slice(0, 500) || undefined;
   }
 
+  let nextReleaseFacts: BotReleaseFacts | undefined = normalizeReleaseFacts(existing?.releaseFacts);
+  if (input.releaseFacts === null) nextReleaseFacts = undefined;
+  else if (input.releaseFacts !== undefined) nextReleaseFacts = normalizeReleaseFacts(input.releaseFacts);
+
   return {
     repoId: input.repoId,
     enforcementMode: input.enforcementMode,
@@ -221,6 +251,7 @@ export function mergeRepoPolicyFields(existing: BotRepoPolicy | undefined, input
           releaseTaskIds: [...new Set(input.releaseTaskIds)],
         }
       : {}),
+    ...(nextReleaseFacts ? { releaseFacts: nextReleaseFacts } : {}),
     ...(input.defaultBotId ? { defaultBotId: input.defaultBotId } : {}),
     updatedAt: input.nowIso,
   };

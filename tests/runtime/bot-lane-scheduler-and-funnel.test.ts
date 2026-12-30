@@ -745,4 +745,48 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     );
     expect(snapshot.recommendedNext?.targetRequirementId).toBe('REQ-USER-URGENT');
   });
+
+  it('surfaces releaseFacts and policyStaleHints when release_converge meets WAITING_FOR_REVIEW', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_release_facts';
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'release_converge',
+      releaseFacts: {
+        version: '1.5',
+        build: '211',
+        status: 'WAITING_FOR_REVIEW',
+        source: 'asc',
+      },
+    });
+
+    const staleSnap = buildOrchestrationSnapshot(home, repoId, {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(staleSnap.releaseFacts?.status).toBe('WAITING_FOR_REVIEW');
+    expect(staleSnap.policyStaleHints?.length).toBe(1);
+    expect(staleSnap.policyStaleHints?.[0]).toContain('WAITING_FOR_REVIEW');
+
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+    });
+    const buildSnap = buildOrchestrationSnapshot(home, repoId, {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(buildSnap.policyStaleHints).toBeUndefined();
+    expect(buildSnap.releaseFacts?.build).toBe('211');
+
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      releaseFacts: null,
+    });
+    const clearedSnap = buildOrchestrationSnapshot(home, repoId, {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(clearedSnap.releaseFacts).toBeUndefined();
+  });
 });
