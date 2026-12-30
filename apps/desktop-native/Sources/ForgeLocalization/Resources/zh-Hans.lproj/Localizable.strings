@@ -47,6 +47,12 @@
 "mission.flywheelHelp" = "打开自动化与记忆飞轮 (⌘3)";
 "mission.inspector" = "检查栏";
 "mission.inspectorHelp" = "按需展开执行细节与改动检查栏 (⌘⌥I)";
+"mission.outcomes.title" = "团队实时成果";
+"mission.outcomes.viewAll" = "查看全部目标";
+"mission.ribbon.handoffAlert" = "%@ 项浏览器待接管";
+"mission.ribbon.takeOverNow" = "立即接管";
+"mission.ribbon.pendingDecision" = "%@ 项待决策";
+"mission.ribbon.teamActive" = "%@ 个运行中";
 "nav.project" = "工作区";
 "nav.browser" = "浏览器";
 "nav.knowledge" = "知识";

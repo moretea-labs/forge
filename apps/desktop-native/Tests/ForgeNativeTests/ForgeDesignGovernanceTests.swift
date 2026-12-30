@@ -548,4 +548,19 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertFalse(knowledge.contains(#"Text("记忆库")"#))
     XCTAssertTrue(knowledge.contains("localizedScopeLabel"))
   }
+
+  func testMissionCommandCenterAndLiveRibbonContract() throws {
+    let botChat = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotChatView.swift"), encoding: .utf8)
+    let strip = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/MissionCommandStripView.swift"), encoding: .utf8)
+
+    XCTAssertTrue(botChat.contains("MissionCommandStripView("))
+    XCTAssertTrue(botChat.contains("MissionOutcomesPulseView("))
+    XCTAssertTrue(botChat.contains("MissionLiveStatusRibbon.make("))
+    XCTAssertTrue(strip.contains("struct MissionLiveStatusRibbon"))
+    XCTAssertTrue(strip.contains("struct MissionOutcomesPulseView"))
+    XCTAssertTrue(strip.contains("mission.ribbon.handoffAlert"))
+    XCTAssertTrue(strip.contains("mission.ribbon.pendingDecision"))
+  }
 }

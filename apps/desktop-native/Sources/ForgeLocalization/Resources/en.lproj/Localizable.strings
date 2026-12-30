@@ -47,6 +47,12 @@
 "mission.flywheelHelp" = "Open Automation & Memory Flywheel (⌘3)";
 "mission.inspector" = "Inspector";
 "mission.inspectorHelp" = "Toggle on-demand execution & diff inspector (⌘⌥I)";
+"mission.outcomes.title" = "Live Team Outcomes";
+"mission.outcomes.viewAll" = "View Goals";
+"mission.ribbon.handoffAlert" = "%@ browser handoff";
+"mission.ribbon.takeOverNow" = "Take over";
+"mission.ribbon.pendingDecision" = "%@ pending";
+"mission.ribbon.teamActive" = "%@ running";
 "nav.project" = "Workspaces";
 "nav.browser" = "Browser";
 "nav.knowledge" = "Knowledge";

@@ -128,6 +128,9 @@ struct BotChatView: View {
             let activeGoalsCount = model.globalActivityStore.cachedItems.filter {
               $0.status == .running || $0.status == .waitingDecision
             }.count
+            let liveOutcomes = model.globalActivityStore.cachedItems.filter {
+              $0.status == .running || $0.status == .waitingDecision || $0.status == .delivered
+            }
             VStack(spacing: 18) {
               Spacer(minLength: 12)
               MissionCommandStripView(
@@ -144,6 +147,17 @@ struct BotChatView: View {
               )
               .frame(maxWidth: contentMaxWidth)
               .padding(.horizontal, 24)
+              if !liveOutcomes.isEmpty {
+                MissionOutcomesPulseView(
+                  items: Array(liveOutcomes.prefix(3)),
+                  onOpenItem: { item in
+                    Task { await model.prepareGlobalTaskConversation(item.requirementId) }
+                  },
+                  onViewAllGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) }
+                )
+                .frame(maxWidth: contentMaxWidth)
+                .padding(.horizontal, 24)
+              }
               BotEmptyHeroView(
                 activeContextName: model.semanticProject?.displayName ?? model.project?.displayName
                   ?? model.projects.first?.displayName,
@@ -204,6 +218,7 @@ struct BotChatView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           } else {
+            MissionLiveStatusRibbon.make(model: model)
             ScrollViewReader { proxy in
               ForgeScrollView(
                 onReachTopBoundary: {

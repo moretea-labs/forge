@@ -133,6 +133,224 @@ struct MissionCommandStripView: View {
   }
 }
 
+/// Compact always-on Mission status ribbon rendered above active conversation streams.
+/// Preserves multi-Bot autonomous team presence, live browser/desktop takeover alerts,
+/// active goals count, and on-demand Inspector access without turning into a SaaS toolbar.
+struct MissionLiveStatusRibbon: View {
+  let bots: [ForgeBotProfile]
+  let selectedBotId: String
+  let runningBotIds: Set<String>
+  let pendingDecisionCountByBot: [String: Int]
+  let activeGoalsCount: Int
+  let onSelectBot: (String) -> Void
+  let onOpenGoals: () -> Void
+  let onToggleBrowserTakeover: () -> Void
+  let onToggleInspector: () -> Void
+
+  @ObservedObject private var browserStore = ForgeBrowserStore.shared
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    let handoffCount = browserStore.pendingHandoffCount
+    let tabCount = browserStore.tabs.count
+    let runningCount = runningBotIds.count
+    let totalPending = pendingDecisionCountByBot.values.reduce(0, +)
+
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        // Compact overlapping multi-Bot team cluster
+        HStack(spacing: -4) {
+          ForEach(Array(bots.prefix(5)), id: \.id) { bot in
+            let isSelected = bot.id == selectedBotId
+            let isRunning = runningBotIds.contains(bot.id)
+            Button {
+              onSelectBot(bot.id)
+            } label: {
+              ZStack(alignment: .bottomTrailing) {
+                ForgeBotMascotView(
+                  isTyping: isRunning,
+                  overrideStyle: bot.mascotStyle,
+                  scale: 0.17
+                )
+                .frame(width: 20, height: 20)
+                .background(theme.surfaces.canvasOpaque.color, in: Circle())
+                .overlay(
+                  Circle()
+                    .strokeBorder(
+                      isSelected ? theme.semantic.accent.color : theme.strokes.hairline.color,
+                      lineWidth: isSelected ? 1.25 : 0.6
+                    )
+                )
+                if isRunning {
+                  Circle()
+                    .fill(theme.semantic.running.color)
+                    .frame(width: 5.5, height: 5.5)
+                    .overlay(Circle().strokeBorder(theme.surfaces.warmCanvas.color, lineWidth: 1))
+                }
+              }
+              .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(bot.name)
+            .accessibilityIdentifier("mission.ribbon.bot.\(bot.id)")
+          }
+        }
+
+        if runningCount > 0 || totalPending > 0 {
+          Text(
+            runningCount > 0
+              ? L10n.t("mission.ribbon.teamActive", "\(runningCount)")
+              : L10n.t("mission.ribbon.pendingDecision", "\(totalPending)")
+          )
+          .font(.system(size: 11, weight: .medium).monospacedDigit())
+          .foregroundStyle(runningCount > 0 ? theme.semantic.running.color : theme.semantic.decision.color)
+          .lineLimit(1)
+        }
+
+        Spacer(minLength: 6)
+
+        if handoffCount > 0 {
+          Button(action: onToggleBrowserTakeover) {
+            HStack(spacing: 5) {
+              ForgeIcon(.globe, size: 11)
+              Text(L10n.t("mission.ribbon.handoffAlert", "\(handoffCount)"))
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+              Text(L10n.t("mission.ribbon.takeOverNow"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(theme.semantic.decision.color.opacity(0.24), in: Capsule())
+            }
+            .foregroundStyle(theme.semantic.decision.color)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(theme.semantic.decision.color.opacity(0.11), in: Capsule())
+            .overlay(
+              Capsule()
+                .strokeBorder(theme.semantic.decision.color.opacity(0.4), lineWidth: 0.6)
+            )
+            .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t("mission.takeoverHelp"))
+          .accessibilityIdentifier("mission.ribbon.handoffAlert")
+        } else {
+          MissionQuickPill(
+            icon: .globe,
+            label: tabCount > 0
+              ? L10n.t("mission.takeoverTabs", "\(tabCount)")
+              : L10n.t("mission.takeoverReady"),
+            tint: tabCount > 0 ? theme.semantic.running.color : nil,
+            helpText: L10n.t("mission.takeoverHelp"),
+            action: onToggleBrowserTakeover
+          )
+          .accessibilityIdentifier("mission.ribbon.takeover")
+        }
+
+        if activeGoalsCount > 0 {
+          MissionQuickPill(
+            icon: .layers,
+            label: L10n.t("mission.goalsActive", "\(activeGoalsCount)"),
+            tint: theme.semantic.accent.color,
+            helpText: L10n.t("mission.goalsHelp"),
+            action: onOpenGoals
+          )
+          .accessibilityIdentifier("mission.ribbon.goals")
+        }
+
+        MissionQuickPill(
+          icon: .panelRight,
+          label: L10n.t("mission.inspector"),
+          tint: nil,
+          helpText: L10n.t("mission.inspectorHelp"),
+          action: onToggleInspector
+        )
+        .accessibilityIdentifier("mission.ribbon.inspector")
+      }
+      .padding(.horizontal, 20)
+      .frame(height: 34)
+      .background(theme.surfaces.warmCanvas.color.opacity(0.92))
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color.opacity(0.55))
+        .frame(height: 0.5)
+    }
+    .accessibilityIdentifier("mission.liveStatusRibbon")
+  }
+}
+
+/// Concise live outcomes pulse shown on the Mission landing screen when real team work exists.
+/// Surfaces running, decision-waiting, and recently completed deliverables without empty chrome.
+struct MissionOutcomesPulseView: View {
+  let items: [DetaillessActivityItem]
+  let onOpenItem: (DetaillessActivityItem) -> Void
+  let onViewAllGoals: () -> Void
+
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    if !items.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 6) {
+          Text(L10n.t("mission.outcomes.title"))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(theme.ink.tertiary.color)
+          Spacer()
+          Button(action: onViewAllGoals) {
+            HStack(spacing: 3) {
+              Text(L10n.t("mission.outcomes.viewAll"))
+                .font(.system(size: 11, weight: .medium))
+              ForgeIcon(.chevronRight, size: 10)
+            }
+            .foregroundStyle(theme.ink.tertiary.color)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("mission.outcomes.viewAll")
+        }
+        .padding(.horizontal, 4)
+
+        VStack(spacing: 4) {
+          ForEach(items.prefix(3)) { item in
+            Button {
+              onOpenItem(item)
+            } label: {
+              HStack(spacing: 8) {
+                ForgeStatusDot(status: item.status, size: 6)
+                Text(item.title)
+                  .font(.system(size: 12.5, weight: .medium))
+                  .foregroundStyle(theme.ink.primary.color)
+                  .lineLimit(1)
+                Spacer(minLength: 8)
+                if let projectName = item.projectName, !projectName.isEmpty {
+                  Text(projectName)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                }
+                ForgeIcon(.chevronRight, size: 10)
+                  .foregroundStyle(theme.ink.tertiary.color.opacity(0.65))
+              }
+              .padding(.horizontal, 10)
+              .frame(height: 30)
+              .background(theme.surfaces.canvasOpaque.color.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  .strokeBorder(theme.strokes.hairline.color.opacity(0.65), lineWidth: 0.5)
+              )
+              .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("mission.outcomes.item.\(item.id)")
+          }
+        }
+      }
+      .accessibilityIdentifier("mission.outcomesPulse")
+    }
+  }
+}
+
 private struct MissionQuickPill: View {
   let icon: ForgeLucideIcon
   let label: String
@@ -171,5 +389,29 @@ private struct MissionQuickPill: View {
     .buttonStyle(.plain)
     .help(helpText)
     .onHover { hovering = $0 }
+  }
+}
+
+extension MissionLiveStatusRibbon {
+  @MainActor
+  static func make(model: NativeWorkspace) -> MissionLiveStatusRibbon {
+    let pendingByBot = Dictionary(
+      model.bots.map { ($0.id, model.totalPendingDecisionCount(forBot: $0.id)) },
+      uniquingKeysWith: { first, _ in first }
+    )
+    let activeGoalsCount = model.globalActivityStore.cachedItems.filter {
+      $0.status == .running || $0.status == .waitingDecision
+    }.count
+    return MissionLiveStatusRibbon(
+      bots: model.bots,
+      selectedBotId: model.selectedBotId,
+      runningBotIds: model.runningBotIds,
+      pendingDecisionCountByBot: pendingByBot,
+      activeGoalsCount: activeGoalsCount,
+      onSelectBot: { botId in model.selectBot(botId) },
+      onOpenGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) },
+      onToggleBrowserTakeover: { ForgeWindowRouter.shared.send(.toggleBrowserSplit) },
+      onToggleInspector: { ForgeWindowRouter.shared.send(.toggleInspector) }
+    )
   }
 }
