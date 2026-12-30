@@ -517,7 +517,7 @@ export interface AutoStageTransitionResult {
 export function retireStaleRunsForStagePolicy(
   home: string,
   repoId: string,
-  targetDefaultBotId: string,
+  targetDefaultBotId: string | undefined,
   completionSummary: string,
   options?: {
     now?: Date;
@@ -535,9 +535,11 @@ export function retireStaleRunsForStagePolicy(
     // Preserve concurrent continuous read-only auditor runs (e.g. bug-hunter) across stage shifts.
     const runBot = getBotProfile(home, run.botId);
     if (runBot?.metadata?.collaborationRole === 'readonly-auditor') continue;
-    if (run.botId === targetDefaultBotId) {
-      const boundToPreviousRelease = Boolean(previousReleaseReqId) && run.activeRequirementId === previousReleaseReqId;
-      const unboundOnReleaseExit = leavingRelease && !run.activeRequirementId;
+    const boundToPreviousRelease = Boolean(previousReleaseReqId) && run.activeRequirementId === previousReleaseReqId;
+    const unboundOnReleaseExit = leavingRelease && !run.activeRequirementId;
+    if (!targetDefaultBotId) {
+      if (!boundToPreviousRelease && !unboundOnReleaseExit) continue;
+    } else if (run.botId === targetDefaultBotId) {
       if (!boundToPreviousRelease && !unboundOnReleaseExit) continue;
     }
     writeBotSessionRun(home, {

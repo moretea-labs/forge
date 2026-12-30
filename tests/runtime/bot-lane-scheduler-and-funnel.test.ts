@@ -1,3 +1,4 @@
+import { retireStaleRunsForStagePolicy } from '../../src/runtime/bots/stage';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -800,5 +801,55 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     });
     expect(autoSnap.orchestrationMode).toBe('model_owned_auto');
     expect(autoSnap.stage).toBeUndefined();
+  });
+
+  it('surfaces topOpenRequirements and requirement_missing in model_owned_auto and retires release runs when defaultBotId cleared', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_model_owned_facts';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: null,
+      defaultBotId: null,
+      stageDirective: '模型自主推进高优用户需求',
+    });
+
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-AUTO-USER-URGENT',
+        repoId,
+        title: 'Urgent user task',
+        outcomeStatement: 'Deliver core flow',
+        acceptanceCriteria: ['Done'],
+        priority: 'urgent',
+        origin: 'user',
+        triageStage: 'ready',
+      },
+    );
+    openBotSession(home, {
+      botId: 'product-builder',
+      repoId,
+      requirementId: 'REQ-ARCHIVED-OR-MISSING',
+      runId: 'botrun-missing-req',
+    });
+
+    const snap = buildOrchestrationSnapshot(home, repoId, {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(snap.orchestrationMode).toBe('model_owned_auto');
+    expect(snap.stageDirective).toBe('模型自主推进高优用户需求');
+    expect(snap.activeRuns.find((r) => r.runId === 'botrun-missing-req')?.staleReason).toBe('requirement_missing');
+    expect(snap.topOpenRequirements?.[0]?.requirementId).toBe('REQ-AUTO-USER-URGENT');
+
+    const closed = retireStaleRunsForStagePolicy(
+      home,
+      repoId,
+      undefined,
+      'leaving release into model_owned_auto',
+      { previousReleaseReqId: 'REQ-OLD-RELEASE', leavingRelease: true },
+    );
+    expect(closed).toEqual([]);
   });
 });

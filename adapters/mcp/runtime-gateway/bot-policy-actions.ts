@@ -123,20 +123,19 @@ export function executeBotRepoPolicyAction(
   });
   const stageOrBotChanged =
     previousPolicy?.stage !== policy.stage || previousPolicy?.defaultBotId !== policy.defaultBotId;
-  const closedRunIds =
-    stageOrBotChanged && policy.defaultBotId
-      ? retireStaleRunsForStagePolicy(
-          controllerHome,
-          repoId,
-          policy.defaultBotId,
-          `策略切换（${previousPolicy?.stage ?? 'unset'} -> ${policy.stage ?? 'unset'}，默认 Bot：${policy.defaultBotId}）：自动收口旧阶段活跃会话，避免继续空转。`,
-          {
-            now,
-            previousReleaseReqId: previousPolicy?.releaseRequirementId ?? null,
-            leavingRelease: previousPolicy?.stage === 'maintenance' || previousPolicy?.stage === 'release_converge',
-          },
-        )
-      : [];
+  const closedRunIds = stageOrBotChanged
+    ? retireStaleRunsForStagePolicy(
+        controllerHome,
+        repoId,
+        policy.defaultBotId,
+        `策略切换（${previousPolicy?.stage ?? 'unset'} -> ${policy.stage ?? 'model_owned_auto'}，默认 Bot：${policy.defaultBotId ?? 'model_owned'}）：自动收口旧阶段活跃会话，避免继续空转。`,
+        {
+          now,
+          previousReleaseReqId: previousPolicy?.releaseRequirementId ?? null,
+          leavingRelease: previousPolicy?.stage === 'maintenance' || previousPolicy?.stage === 'release_converge',
+        },
+      )
+    : [];
   return result({
     supportsRelease: true,
     supportsStage: true,

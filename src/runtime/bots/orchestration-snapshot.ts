@@ -7,6 +7,7 @@ import {
   type HostResourceSnapshot,
 } from './lane-scheduler';
 import { getBotRepoPolicy, listBotSessionRuns } from './store';
+import { effectiveRequirementOrigin, effectiveRequirementTriageStage } from './stage';
 import type { BotProjectStage, BotReleaseFacts } from './types';
 
 export interface BotOrchestrationRunView {
@@ -15,7 +16,17 @@ export interface BotOrchestrationRunView {
   activePhaseId: string | null;
   activeRequirementId: string | null;
   updatedAt: string;
-  staleReason?: 'requirement_closed' | 'requirement_awaiting_verification';
+  staleReason?: 'requirement_closed' | 'requirement_awaiting_verification' | 'requirement_missing';
+}
+
+export interface BotOrchestrationRequirementView {
+  requirementId: string;
+  title: string;
+  state: string;
+  priority: string;
+  origin: 'user' | 'bot_discovery' | 'acceptance_blocker';
+  triageStage: 'inbox' | 'ready';
+  verificationState?: string;
 }
 
 export interface BotOrchestrationSnapshot {
@@ -28,6 +39,7 @@ export interface BotOrchestrationSnapshot {
   policyStaleHints?: string[];
   hostPressure: HostResourceSnapshot;
   activeRuns: BotOrchestrationRunView[];
+  topOpenRequirements?: BotOrchestrationRequirementView[];
   recommendedNext: {
     lane: BotDispatchLane;
     resourceProfile: BotResourceProfile;
@@ -91,12 +103,15 @@ export function buildOrchestrationSnapshot(
   );
 
   const activeRuns: BotOrchestrationRunView[] = activeRunsRaw.map((run) => {
-    let staleReason: 'requirement_closed' | 'requirement_awaiting_verification' | undefined;
+    let staleReason: 'requirement_closed' | 'requirement_awaiting_verification' | 'requirement_missing' | undefined;
     if (run.activeRequirementId) {
       const bound = reqById.get(run.activeRequirementId);
-      if (bound) {
-        if (isClosedState(bound.state)) staleReason = 'requirement_closed';
-        else if (bound.verificationState === 'awaiting_verification') staleReason = 'requirement_awaiting_verification';
+      if (!bound) {
+        staleReason = 'requirement_missing';
+      } else if (isClosedState(bound.state)) {
+        staleReason = 'requirement_closed';
+      } else if (bound.verificationState === 'awaiting_verification') {
+        staleReason = 'requirement_awaiting_verification';
       }
     }
     return {
@@ -108,6 +123,33 @@ export function buildOrchestrationSnapshot(
       ...(staleReason ? { staleReason } : {}),
     };
   });
+
+  const originWeight = (origin: 'user' | 'bot_discovery' | 'acceptance_blocker'): number =>
+    origin === 'acceptance_blocker' ? 3 : origin === 'user' ? 2 : 1;
+  const prioWeight = (prio?: string): number =>
+    prio === 'urgent' ? 4 : prio === 'high' ? 3 : prio === 'normal' ? 2 : prio === 'low' ? 1 : 2;
+  const topOpenRequirements: BotOrchestrationRequirementView[] = [...reqById.values()]
+    .filter((r) => r.repoId === cleanRepoId && !isClosedState(r.state))
+    .sort((a, b) => {
+      const oDiff = originWeight(effectiveRequirementOrigin(b)) - originWeight(effectiveRequirementOrigin(a));
+      if (oDiff !== 0) return oDiff;
+      const aActive = a.state === 'active' && a.verificationState !== 'awaiting_verification' ? 1 : 0;
+      const bActive = b.state === 'active' && b.verificationState !== 'awaiting_verification' ? 1 : 0;
+      if (bActive !== aActive) return bActive - aActive;
+      const pDiff = prioWeight(b.priority) - prioWeight(a.priority);
+      if (pDiff !== 0) return pDiff;
+      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+    })
+    .slice(0, 5)
+    .map((r) => ({
+      requirementId: r.requirementId,
+      title: r.title,
+      state: r.state,
+      priority: r.priority ?? 'normal',
+      origin: effectiveRequirementOrigin(r),
+      triageStage: effectiveRequirementTriageStage(r),
+      ...(r.verificationState ? { verificationState: r.verificationState } : {}),
+    }));
 
   const decision = resolveNextBotLaneDispatch(controllerHome, cleanRepoId, cleanRepoId, {
     now: options.now,
@@ -125,6 +167,7 @@ export function buildOrchestrationSnapshot(
     ...(policyStaleHints.length > 0 ? { policyStaleHints } : {}),
     hostPressure,
     activeRuns,
+    ...(topOpenRequirements.length > 0 ? { topOpenRequirements } : {}),
     recommendedNext: decision
       ? {
           lane: decision.lane,
