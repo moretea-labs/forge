@@ -332,4 +332,76 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertFalse(hasNext)
     XCTAssertEqual(store.tabs.first(where: { $0.id == tab1.id })?.controlState, ForgeBrowserControlState.idle)
   }
+
+  func testUpdatingHintsAfterVaultUnlockFlipsStripToAutofillReady() {
+    let lockedHints = ForgeBrowserAuthHints(
+      detectedAuthPage: true,
+      origin: "https://accounts.example.com",
+      browserProvider: "forge-client-webview",
+      localVaultAttached: true,
+      localVaultUnlocked: false,
+      matchingGrants: [
+        ForgeBrowserAuthHintGrant(
+          provider: "forge_local_vault",
+          accountBound: true,
+          account: "ops@example.com",
+          expiresAt: "2026-12-31T00:00:00.000Z"
+        )
+      ],
+      recommendedAction: "unlock_local_vault_or_use_saved_password",
+      requiresHumanSubmitConfirmation: true,
+      handoffRecommended: true,
+      guidance: "Unlock the local vault."
+    )
+
+    let unlockedHints = BrowserAuthHintsPresentation.updatingHints(
+      lockedHints,
+      vaultAttached: true,
+      vaultUnlocked: true
+    )
+    XCTAssertTrue(unlockedHints.localVaultUnlocked)
+    XCTAssertEqual(unlockedHints.recommendedAction, "autofill_forge_vault_password")
+    XCTAssertFalse(unlockedHints.handoffRecommended)
+
+    let model = BrowserAuthHintsPresentation(hints: unlockedHints)
+    XCTAssertEqual(model.iconSystemName, "lock.open.fill")
+    XCTAssertEqual(model.statusLabel, L10n.t("browser.authHints.status.savedVaultUnlocked", "1"))
+    XCTAssertEqual(model.recommendedActionLabel, L10n.t("browser.authHints.action.vaultAutofillReady"))
+    XCTAssertFalse(model.showHandoffAction)
+  }
+
+  func testUpdatingHintsAfterAuthorizedCredentialSaveAddsGrantAndDeduplicates() {
+    let initialHints = ForgeBrowserAuthHints(
+      detectedAuthPage: true,
+      origin: "https://login.example.com",
+      browserProvider: "forge-client-webview",
+      localVaultAttached: true,
+      localVaultUnlocked: true,
+      matchingGrants: [],
+      recommendedAction: "enroll_or_authorize_credential",
+      requiresHumanSubmitConfirmation: true,
+      handoffRecommended: true,
+      guidance: "Authorize a credential."
+    )
+
+    let updated = BrowserAuthHintsPresentation.updatingHints(
+      initialHints,
+      vaultAttached: true,
+      vaultUnlocked: true,
+      authorizedAccount: "  alice@example.com  "
+    )
+    XCTAssertEqual(updated.matchingGrants.count, 1)
+    XCTAssertEqual(updated.matchingGrants.first?.provider, "forge_local_vault")
+    XCTAssertEqual(updated.matchingGrants.first?.account, "alice@example.com")
+    XCTAssertEqual(updated.recommendedAction, "autofill_forge_vault_password")
+    XCTAssertFalse(updated.handoffRecommended)
+
+    let deduped = BrowserAuthHintsPresentation.updatingHints(
+      updated,
+      vaultAttached: true,
+      vaultUnlocked: true,
+      authorizedAccount: "ALICE@example.com"
+    )
+    XCTAssertEqual(deduped.matchingGrants.count, 1)
+  }
 }

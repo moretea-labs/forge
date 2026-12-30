@@ -80,6 +80,18 @@ struct BrowserAuthHintsSection: View {
           onFillAccount: { account in
             (try? await store.fillAccountInput(tabId: tab.id, account: account)) ?? false
           },
+          onVaultStateChanged: { status, authorizedAccount in
+            guard let currentHints = tab.authHints else { return }
+            let updated = BrowserAuthHintsPresentation.updatingHints(
+              currentHints,
+              vaultAttached: status.nativeOwnerAttached,
+              vaultUnlocked: status.unlocked,
+              authorizedAccount: authorizedAccount
+            )
+            if updated != currentHints {
+              _ = try? store.setAuthHints(tabId: tab.id, authHints: updated)
+            }
+          },
           onOpenSettings: onOpenSettings,
           onDismiss: {
             inlineVaultPopoverAction = nil
@@ -200,6 +212,7 @@ struct BrowserInlineVaultPopoverView: View {
   let origin: String
   let initialAction: BrowserAuthHintsCredentialsAction
   var onFillAccount: ((String) async -> Bool)? = nil
+  var onVaultStateChanged: ((LocalVaultStatusSnapshot, String?) -> Void)? = nil
   let onOpenSettings: () -> Void
   let onDismiss: () -> Void
   @Environment(\.forgeTheme) private var theme
@@ -455,6 +468,7 @@ struct BrowserInlineVaultPopoverView: View {
       vaultStatus = parsed.status
       entries = parsed.entries
       errorMessage = nil
+      onVaultStateChanged?(parsed.status, nil)
     } catch {
       errorMessage = L10n.t(
         "credential.vault.readStatusFailed",
@@ -476,6 +490,7 @@ struct BrowserInlineVaultPopoverView: View {
       vaultStatus = parsed.status
       entries = parsed.entries
       errorMessage = nil
+      onVaultStateChanged?(parsed.status, nil)
       notice = L10n.t("credential.vault.unlocked")
     } catch {
       errorMessage = L10n.t(
@@ -507,6 +522,10 @@ struct BrowserInlineVaultPopoverView: View {
       secretInput = ""
       showAddForm = false
       errorMessage = nil
+      onVaultStateChanged?(
+        parsed.status,
+        authorizeOnSave ? accountInput.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+      )
       notice = L10n.t("credential.vault.savedToLocal")
     } catch {
       errorMessage = L10n.t(

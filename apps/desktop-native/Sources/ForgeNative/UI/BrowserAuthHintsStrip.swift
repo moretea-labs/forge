@@ -119,6 +119,66 @@ struct BrowserAuthHintsPresentation: Equatable {
     L10n.t("browser.authHints.defaultHandoffReason", hints.originHost)
   }
 
+  /// Returns an updated non-secret `ForgeBrowserAuthHints` snapshot after inline
+  /// vault unlock or credential authorization so the parent strip updates live
+  /// without waiting for a page reload.
+  static func updatingHints(
+    _ hints: ForgeBrowserAuthHints,
+    vaultAttached: Bool,
+    vaultUnlocked: Bool,
+    authorizedAccount: String? = nil
+  ) -> ForgeBrowserAuthHints {
+    var grants = hints.matchingGrants
+    if let rawAccount = authorizedAccount?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !rawAccount.isEmpty
+    {
+      let alreadyPresent = grants.contains {
+        $0.provider == "forge_local_vault"
+          && ($0.account?.caseInsensitiveCompare(rawAccount) == .orderedSame)
+      }
+      if !alreadyPresent {
+        grants.append(
+          ForgeBrowserAuthHintGrant(
+            provider: "forge_local_vault",
+            accountBound: true,
+            account: rawAccount,
+            expiresAt: ForgeBrowserISO8601.nowString()
+          )
+        )
+      }
+    }
+
+    let hasVaultGrant = grants.contains { $0.provider == "forge_local_vault" }
+    let hasBrowserPasswordGrant = grants.contains { $0.provider == "browser_password_manager" }
+    let nextRecommendedAction: String
+    if hasVaultGrant {
+      nextRecommendedAction =
+        vaultUnlocked
+        ? "autofill_forge_vault_password"
+        : "unlock_local_vault_or_use_saved_password"
+    } else if hasBrowserPasswordGrant {
+      nextRecommendedAction = "autofill_saved_password"
+    } else {
+      nextRecommendedAction = hints.recommendedAction
+    }
+
+    let nextHandoffRecommended =
+      hasVaultGrant && vaultUnlocked ? false : hints.handoffRecommended
+
+    return ForgeBrowserAuthHints(
+      detectedAuthPage: hints.detectedAuthPage,
+      origin: hints.origin,
+      browserProvider: hints.browserProvider,
+      localVaultAttached: vaultAttached,
+      localVaultUnlocked: vaultUnlocked,
+      matchingGrants: grants,
+      recommendedAction: nextRecommendedAction,
+      requiresHumanSubmitConfirmation: hints.requiresHumanSubmitConfirmation,
+      handoffRecommended: nextHandoffRecommended,
+      guidance: hints.guidance
+    )
+  }
+
   static func credentialsAction(forRecommendedAction action: String) -> BrowserAuthHintsCredentialsAction? {
     switch action {
     case "unlock_local_vault_or_use_saved_password":
