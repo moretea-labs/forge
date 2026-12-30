@@ -404,4 +404,10 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     )
     XCTAssertEqual(deduped.matchingGrants.count, 1)
   }
+
+  func testAllStripCredentialActionsStayInlineInPopover() {
+    XCTAssertTrue(BrowserAuthHintsRouting.shouldOpenInlinePopover(for: .unlockVault))
+    XCTAssertTrue(BrowserAuthHintsRouting.shouldOpenInlinePopover(for: .authorizeCredential))
+    XCTAssertTrue(BrowserAuthHintsRouting.shouldOpenInlinePopover(for: .manageCredentials))
+  }
 }

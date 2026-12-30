@@ -9,6 +9,17 @@ enum BrowserAuthHintsDismissalState {
   }
 }
 
+enum BrowserAuthHintsRouting {
+  /// All strip credential actions keep the user inside the inline login-wall
+  /// popover; Settings -> Credentials remains reachable via the popover footer.
+  static func shouldOpenInlinePopover(for action: BrowserAuthHintsCredentialsAction) -> Bool {
+    switch action {
+    case .unlockVault, .authorizeCredential, .manageCredentials:
+      return true
+    }
+  }
+}
+
 struct BrowserAuthHintsSection: View {
   @ObservedObject var store: ForgeBrowserStore
   let tab: ForgeBrowserTabSnapshot
@@ -44,11 +55,10 @@ struct BrowserAuthHintsSection: View {
         onCredentialsAction: { action in
           onError(nil)
           onInfo(nil)
-          switch action {
-          case .unlockVault, .authorizeCredential:
+          if BrowserAuthHintsRouting.shouldOpenInlinePopover(for: action) {
             inlineVaultPopoverOrigin = hints.origin
             inlineVaultPopoverAction = action
-          case .manageCredentials:
+          } else {
             onOpenSettings()
           }
         },
@@ -516,15 +526,17 @@ struct BrowserInlineVaultPopoverView: View {
           "authorize": authorizeOnSave,
         ]
       )
+      let savedAccount = accountInput.trimmingCharacters(in: .whitespacesAndNewlines)
       let parsed = NativeWorkspace.localVaultState(dict)
       vaultStatus = parsed.status
       entries = parsed.entries
+      accountInput = ""
       secretInput = ""
       showAddForm = false
       errorMessage = nil
       onVaultStateChanged?(
         parsed.status,
-        authorizeOnSave ? accountInput.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        authorizeOnSave && !savedAccount.isEmpty ? savedAccount : nil
       )
       notice = L10n.t("credential.vault.savedToLocal")
     } catch {
