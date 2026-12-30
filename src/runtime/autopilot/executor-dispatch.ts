@@ -19,11 +19,7 @@ export type {
   DispatchLease,
   DispatchProject,
 } from './executor-dispatch-lanes';
-import type {
-  DispatchExecutorType,
-  DispatchLease,
-  DispatchProject,
-} from './executor-dispatch-lanes';
+import type { DispatchExecutorType, DispatchLease, DispatchProject } from './executor-dispatch-lanes';
 import { releaseAllows, releaseScope } from '../bots/release';
 import { listRepositories } from '../repositories/registry';
 import {
@@ -37,7 +33,7 @@ import {
 export const FORGE_DISPATCH_PROTOCOL_VERSION = '1.0';
 export const DEFAULT_DISPATCH_LEASE_TTL_MS = 10 * 60 * 1000;
 export const DEFAULT_MAX_CONCURRENT_PER_ACCOUNT = 2;
-export const DEFAULT_MAX_ACCOUNTS_PER_PROJECT = 1;
+export const DEFAULT_MAX_ACCOUNTS_PER_PROJECT = 2;
 export const DEFAULT_FAIRNESS_FRESHNESS_MS = 90_000;
 
 export type DispatchWorkerStatus = 'idle' | 'busy' | 'quota_cooldown' | 'security_paused' | 'paused';

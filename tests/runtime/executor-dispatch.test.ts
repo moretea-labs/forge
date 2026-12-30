@@ -281,6 +281,8 @@ describe('ForgeExecutorDispatcher', () => {
 
       const res = dispatcher.sync({
         executorId: 'chrome_single_profile_all_accounts',
+        maxAccountsPerProject: 1,
+        updateSharedConfig: true,
         workers: [
           {
             workerId: 'google:a@gmail.com',
@@ -318,6 +320,7 @@ describe('ForgeExecutorDispatcher', () => {
 
       const res2 = dispatcher.sync({
         executorId: 'chrome_other_profile',
+        maxAccountsPerProject: 1,
         workers: [
           {
             workerId: 'google:d@gmail.com',
@@ -700,10 +703,11 @@ describe('ForgeExecutorDispatcher multi-account same-project concurrency', () =>
     });
     assert.equal(res.assignments.length, 3);
     assert.equal(res.leases.length, 3);
-    assert.deepEqual(
-      res.assignments.map((a) => a.accountId).sort(),
-      ['google:acct-a', 'google:acct-b', 'google:acct-c'],
-    );
+    assert.deepEqual(res.assignments.map((a) => a.accountId).sort(), [
+      'google:acct-a',
+      'google:acct-b',
+      'google:acct-c',
+    ]);
     assert.equal(new Set(res.assignments.map((a) => a.leaseId)).size, 3);
     assert.match(res.assignments[1]?.prompt || '', /并发协同提示/);
     assert.match(res.assignments[2]?.prompt || '', /并发协同提示/);

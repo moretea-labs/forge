@@ -129,7 +129,8 @@ function requireScore(value: number, label: string): void {
 }
 
 function uniqueStrings(values: readonly string[], label: string, maxItems: number, pattern?: RegExp): void {
-  if (!Array.isArray(values) || values.length > maxItems || new Set(values).size !== values.length) throw new Error(`COGNITION_${label}_INVALID`);
+  if (!Array.isArray(values) || values.length > maxItems || new Set(values).size !== values.length)
+    throw new Error(`COGNITION_${label}_INVALID`);
   for (const value of values) {
     requireText(value, label, 512);
     if (pattern && !pattern.test(value)) throw new Error(`COGNITION_${label}_INVALID`);
@@ -158,7 +159,8 @@ export function memoryAddressKey(address: MemoryAddress): string {
 export function parseMemoryAddressKey(value: string): MemoryAddress | undefined {
   try {
     const parsed = JSON.parse(value) as unknown;
-    if (!Array.isArray(parsed) || parsed.length !== 3 || parsed.some(item => typeof item !== 'string')) return undefined;
+    if (!Array.isArray(parsed) || parsed.length !== 3 || parsed.some((item) => typeof item !== 'string'))
+      return undefined;
     const [kind, scopeId, id] = parsed as [ScopeRef['kind'], string, string];
     if (!VALID_SCOPE_KINDS.includes(kind) || !scopeId.trim() || !id.trim()) return undefined;
     const address = { scope: { schemaVersion: 1 as const, kind, id: scopeId }, id };
@@ -179,7 +181,8 @@ export function memoryAddressLabel(address: MemoryAddress): string {
 }
 
 export function validateMemoryUnit(unit: MemoryUnit): MemoryUnit {
-  if (unit.schemaVersion !== 1 || !Number.isSafeInteger(unit.revision) || unit.revision < 1) throw new Error('COGNITION_MEMORY_VERSION_INVALID');
+  if (unit.schemaVersion !== 1 || !Number.isSafeInteger(unit.revision) || unit.revision < 1)
+    throw new Error('COGNITION_MEMORY_VERSION_INVALID');
   validateCognitiveScope(unit.scope);
   requireText(unit.id, 'MEMORY_ID', 512);
   requireText(unit.canonicalText, 'CANONICAL_TEXT', 8_192);
@@ -224,8 +227,80 @@ export function validateMemoryEdge(edge: MemoryEdge): MemoryEdge {
 }
 
 const COGNITIVE_ENGLISH_FUNCTION_WORDS = new Set([
-  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'by', 'for', 'from', 'in', 'into', 'is', 'it',
-  'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'were', 'with',
+  'a',
+  'an',
+  'and',
+  'are',
+  'as',
+  'at',
+  'be',
+  'been',
+  'by',
+  'for',
+  'from',
+  'in',
+  'into',
+  'is',
+  'it',
+  'of',
+  'on',
+  'or',
+  'that',
+  'the',
+  'this',
+  'to',
+  'was',
+  'were',
+  'with',
+]);
+
+// High-frequency Chinese grammatical/function bigrams that add inverted-index
+// bloat and false lexical hits without carrying domain semantics.
+const COGNITIVE_HAN_STOP_BIGRAMS = new Set([
+  '的是',
+  '可以',
+  '进行',
+  '一个',
+  '我们',
+  '你们',
+  '他们',
+  '这个',
+  '那个',
+  '什么',
+  '怎么',
+  '没有',
+  '因为',
+  '所以',
+  '如果',
+  '但是',
+  '然后',
+  '通过',
+  '使用',
+  '以及',
+  '关于',
+  '相关',
+  '或者',
+  '而且',
+  '并且',
+  '只是',
+  '已经',
+  '需要',
+  '应该',
+  '能够',
+  '不会',
+  '不是',
+  '就是',
+  '还是',
+  '也是',
+  '都是',
+  '之后',
+  '之前',
+  '同时',
+  '可能',
+  '目前',
+  '现在',
+  '里面',
+  '其中',
 ]);
 
 export function cognitiveTerms(text: string): Set<string> {
@@ -243,8 +318,14 @@ export function cognitiveTerms(text: string): Set<string> {
   }
   for (const run of text.match(/\p{Script=Han}+/gu) ?? []) {
     const chars = [...run];
-    if (chars.length === 1) terms.add(run);
-    for (let index = 0; index + 1 < chars.length; index++) terms.add(chars[index]! + chars[index + 1]!);
+    if (chars.length === 1) {
+      terms.add(run);
+      continue;
+    }
+    for (let index = 0; index + 1 < chars.length; index++) {
+      const bigram = chars[index]! + chars[index + 1]!;
+      if (!COGNITIVE_HAN_STOP_BIGRAMS.has(bigram)) terms.add(bigram);
+    }
   }
   return terms;
 }

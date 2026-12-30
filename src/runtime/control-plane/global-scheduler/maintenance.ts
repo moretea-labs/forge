@@ -13,6 +13,9 @@ import { assertRuntimeMayWrite } from '../../root/write-fence';
 import { cleanupPersistedCheckResults } from '../../execution/process-runtime/check-result-retention';
 import { cleanupRetiredExecutionJobs } from '../../execution/jobs/store';
 import { cleanupExpiredResourceTasks } from '../../resources/leases/task-scheduler';
+import { auditCognitiveMemory, pruneExpiredCognitiveMemoryIndexes } from '../persistence/cognition-store';
+import { pruneOldKeywordRankSnapshots } from '../persistence/growth-metrics-store';
+import { runMaintenanceConsolidationSweep } from '../../context/automatic-learning';
 import {
   deriveForgeActionableFailureCode,
   maybeRegisterFailedReleaseSessionRepairs,
@@ -302,5 +305,75 @@ export async function runSchedulerPeriodicCleanup(input: {
     }
   } catch (error) {
     console.error(`[forge cleanup] retired ExecutionJob retention failed for ${repo.repoId}:`, error);
+  }
+  try {
+    const nowIso = new Date(input.nowMs).toISOString();
+    const pruned = pruneExpiredCognitiveMemoryIndexes(input.controllerHome, nowIso, 64);
+    const rankCutoffDate = new Date(input.nowMs - 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const prunedSnapshots = pruneOldKeywordRankSnapshots(input.controllerHome, rankCutoffDate, 500);
+    const projectScope = { schemaVersion: 1 as const, kind: 'project' as const, id: repo.repoId };
+    const projectAudit = auditCognitiveMemory(input.controllerHome, {
+      scopes: [projectScope],
+      includeRetracted: false,
+      collapseDerived: true,
+      limit: 32,
+      offset: 0,
+    });
+    const projectSweep =
+      projectAudit.items.length >= 2
+        ? runMaintenanceConsolidationSweep({
+            controllerHome: input.controllerHome,
+            scope: projectScope,
+            memories: projectAudit.items.map((entry) => entry.memory),
+            now: nowIso,
+            maxBatch: 32,
+          })
+        : null;
+    // Also consolidate portable workspace-scope learnings (cross-project patterns).
+    const workspaceAudit = auditCognitiveMemory(input.controllerHome, {
+      scopes: [],
+      allScopes: true,
+      includeRetracted: false,
+      collapseDerived: true,
+      limit: 32,
+      offset: 0,
+    });
+    const workspaceGroups = new Map<string, typeof workspaceAudit.items>();
+    for (const item of workspaceAudit.items) {
+      if (item.memory.scope.kind !== 'workspace') continue;
+      const list = workspaceGroups.get(item.memory.scope.id) ?? [];
+      list.push(item);
+      workspaceGroups.set(item.memory.scope.id, list);
+    }
+    let workspaceAssociated = 0;
+    let workspaceConsolidated = 0;
+    for (const [workspaceId, items] of workspaceGroups) {
+      if (items.length < 2) continue;
+      const sweep = runMaintenanceConsolidationSweep({
+        controllerHome: input.controllerHome,
+        scope: { schemaVersion: 1 as const, kind: 'workspace', id: workspaceId },
+        memories: items.map((entry) => entry.memory),
+        now: nowIso,
+        maxBatch: 32,
+      });
+      workspaceAssociated += sweep.associatedEdgeCount;
+      workspaceConsolidated += sweep.consolidatedMemoryIds.length;
+    }
+    const associatedEdges = (projectSweep?.associatedEdgeCount ?? 0) + workspaceAssociated;
+    const consolidatedCount = (projectSweep?.consolidatedMemoryIds.length ?? 0) + workspaceConsolidated;
+    if (pruned.retractedCount > 0 || prunedSnapshots.deletedCount > 0 || associatedEdges > 0 || consolidatedCount > 0) {
+      console.info(
+        `[forge cleanup] cognition maintenance ${JSON.stringify({
+          repoId: repo.repoId,
+          retractedExpired: pruned.retractedCount,
+          prunedIndexEntries: pruned.prunedIndexEntries,
+          prunedRankSnapshots: prunedSnapshots.deletedCount,
+          associatedEdges,
+          consolidatedCount,
+        })}`,
+      );
+    }
+  } catch (error) {
+    console.error(`[forge cleanup] cognition maintenance failed for ${repo.repoId}:`, error);
   }
 }

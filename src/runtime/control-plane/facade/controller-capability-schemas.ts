@@ -613,6 +613,115 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             },
           },
         },
+        growth_mode: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              requested_mode: { type: 'string', enum: ['learn', 'act', 'evaluate'] },
+              has_due_evaluation: { type: 'boolean' },
+              allow_external_action: { type: 'boolean' },
+            },
+          },
+        },
+        growth_keywords_upsert: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['scope_id', 'keywords'],
+            properties: {
+              scope_id: { type: 'string', minLength: 1, maxLength: 128 },
+              keywords: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 200,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['keyword', 'storefront'],
+                  properties: {
+                    keyword: { type: 'string', minLength: 1, maxLength: 160 },
+                    storefront: { type: 'string', minLength: 2, maxLength: 16 },
+                    locale: { type: 'string', maxLength: 32 },
+                    cluster: { type: 'string', maxLength: 64 },
+                    status: { type: 'string', enum: ['active', 'paused'] },
+                  },
+                },
+              },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        growth_ranks_record: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['scope_id', 'snapshots'],
+            properties: {
+              scope_id: { type: 'string', minLength: 1, maxLength: 128 },
+              snapshots: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 500,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['keyword', 'storefront', 'observed_date', 'app_id', 'rank'],
+                  properties: {
+                    keyword: { type: 'string', minLength: 1, maxLength: 160 },
+                    storefront: { type: 'string', minLength: 2, maxLength: 16 },
+                    observed_date: { type: 'string', minLength: 10, maxLength: 32 },
+                    app_id: { type: 'string', minLength: 1, maxLength: 128 },
+                    rank: { type: 'integer', minimum: 1, maximum: 500 },
+                    is_own_app: { type: 'boolean' },
+                    source: { type: 'string', maxLength: 64 },
+                    title_snippet: { type: 'string', maxLength: 160 },
+                  },
+                },
+              },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        growth_rank_history: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['scope_id', 'storefront', 'keyword'],
+            properties: {
+              scope_id: { type: 'string', minLength: 1, maxLength: 128 },
+              storefront: { type: 'string', minLength: 2, maxLength: 16 },
+              keyword: { type: 'string', minLength: 1, maxLength: 160 },
+              limit_days: { type: 'integer', minimum: 1, maximum: 365 },
+            },
+          },
+        },
+        growth_competitor_keywords: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['scope_id', 'storefront'],
+            properties: {
+              scope_id: { type: 'string', minLength: 1, maxLength: 128 },
+              storefront: { type: 'string', minLength: 2, maxLength: 16 },
+              competitor_app_id: { type: 'string', minLength: 1, maxLength: 128 },
+              since_date: { type: 'string', minLength: 10, maxLength: 32 },
+              top_rank_cutoff: { type: 'integer', minimum: 1, maximum: 200 },
+              limit_competitors: { type: 'integer', minimum: 1, maximum: 50 },
+              limit_keywords: { type: 'integer', minimum: 1, maximum: 100 },
+            },
+          },
+        },
       },
     };
   }

@@ -149,3 +149,22 @@ export {
   type BotWorkflowMemoryRecord,
   type BotWorkflowReplayAction,
 } from './workflow-memory';
+
+export {
+  analyzeCompetitorKeywordGaps,
+  buildGrowthLearningSignalDraft,
+  GROWTH_EVALUATION_ACTIVITIES,
+  GROWTH_LEARNING_ACTIVITIES,
+  GROWTH_MUTATION_ACTIVITIES,
+  isGrowthMutationActivity,
+  resolveGrowthWorkMode,
+  type BuildGrowthLearningSignalInput,
+  type CompetitorKeywordGap,
+  type GrowthActivityKind,
+  type GrowthChannel,
+  type GrowthKnowledgeStage,
+  type GrowthWorkMode,
+  type GrowthWorkModeDecision,
+  type KeywordRankSnapshot,
+  type ResolveGrowthWorkModeInput,
+} from './growth-learning';

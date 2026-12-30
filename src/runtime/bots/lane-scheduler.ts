@@ -80,7 +80,9 @@ export interface BotLaneDispatchDecision {
 }
 
 const DEFAULT_MAX_PROMPT_LENGTH = 760;
-const DEFAULT_MAX_SESSION_ROUNDS = 6;
+const DEFAULT_MAX_SESSION_ROUNDS = 8;
+const MAX_PARALLEL_DISCOVER_LANES = 2;
+const DEFAULT_MAX_PARALLEL_BACKFILLS = 2;
 
 const DARWIN_MEM_CACHE_TTL_MS = 5_000;
 let darwinAvailableMemCache: { value: number; sampledAt: number } | null = null;
@@ -136,8 +138,8 @@ export function sampleHostResourceSnapshot(overrides?: Partial<HostResourceSnaps
   const totalMem = os.totalmem?.() || 1;
   const availableMem = sampleAvailableMemoryBytes(totalMem);
   const freeMemoryRatio = Number((availableMem / totalMem).toFixed(3));
-  const autoHeavyBusy = loadPerCore >= 0.85 || freeMemoryRatio < 0.08;
-  const autoWriteHigh = loadPerCore >= 1.25 || freeMemoryRatio < 0.04;
+  const autoHeavyBusy = loadPerCore >= 1.05 || freeMemoryRatio < 0.08;
+  const autoWriteHigh = loadPerCore >= 1.5 || freeMemoryRatio < 0.04;
   const heavyLocalBusy = overrides?.heavyLocalBusy ?? autoHeavyBusy;
   const writePressureHigh = overrides?.writePressureHigh ?? autoWriteHigh;
   const reasons: string[] = [];
@@ -259,10 +261,7 @@ function buildLanePrompt(input: {
     peerAccountCount > 0 ? `并发分工：另有${peerAccountCount}个账号在其他轨道推进，专注本轨道勿冲突。` : '';
 
   const isPolishOnlyStage =
-    stage === 'harden' ||
-    stage === 'beta_hardening' ||
-    stage === 'release_converge' ||
-    stage === 'maintenance';
+    stage === 'harden' || stage === 'beta_hardening' || stage === 'release_converge' || stage === 'maintenance';
   let body = '';
   if (candidate.lane === 'release') {
     const streak = funnel.releaseCleanAuditStreak ?? 0;
@@ -321,8 +320,12 @@ export function resolveNextBotLaneDispatch(
   const nowMs = now.getTime();
   const maxLength = options.maxPromptLength ?? DEFAULT_MAX_PROMPT_LENGTH;
   const maxSessionRounds = options.maxSessionRounds ?? DEFAULT_MAX_SESSION_ROUNDS;
-  const peerLanes = new Set<BotDispatchLane>(options.peerLanes ?? []);
-  const peerAccountCount = options.peerAccountCount ?? peerLanes.size;
+  const peerLaneCounts = new Map<BotDispatchLane, number>();
+  for (const lane of options.peerLanes ?? []) {
+    peerLaneCounts.set(lane, (peerLaneCounts.get(lane) ?? 0) + 1);
+  }
+  const peerLanes = new Set<BotDispatchLane>(peerLaneCounts.keys());
+  const peerAccountCount = options.peerAccountCount ?? options.peerLanes?.length ?? 0;
 
   const hostPressure = sampleHostResourceSnapshot({
     ...options.hostPressure,
@@ -390,7 +393,7 @@ export function resolveNextBotLaneDispatch(
   const discoveryBacklogCap = policy?.discoveryBacklogCap ?? DEFAULT_DISCOVERY_BACKLOG_CAP;
   const discoveryBackpressureActive = botDiscoveryOpenCount >= discoveryBacklogCap || readyReqs.length >= 10;
 
-  const PLANNER_TRIAGE_COOLDOWN_MS = 30 * 60 * 1000;
+  const PLANNER_TRIAGE_COOLDOWN_MS = 10 * 60 * 1000;
   const completedRuns = listBotSessionRuns(controllerHome, { repoId: cleanRepoId, status: 'completed', limit: 30 });
   const recentlyTriagedReqIds = new Set<string>();
   for (const r of completedRuns) {
@@ -496,10 +499,10 @@ export function resolveNextBotLaneDispatch(
     plannerBotId &&
     !peerLanes.has('triage') &&
     (userInboxReqs.length > 0 ||
-      eligibleInboxReqs.length >= 3 ||
+      eligibleInboxReqs.length >= 2 ||
       (eligibleInboxReqs.length > 0 && readyReqs.length === 0))
   ) {
-    const score = userInboxReqs.length > 0 ? 100 : eligibleInboxReqs.length >= 3 ? 86 : 79;
+    const score = userInboxReqs.length > 0 ? 100 : eligibleInboxReqs.length >= 2 ? 86 : 79;
     candidates.push({
       lane: 'triage',
       resourceProfile: 'zero_build_readonly',
@@ -575,7 +578,13 @@ export function resolveNextBotLaneDispatch(
 
   // 5. P2: Coverage-guided clustered global discovery (zero_build_readonly)
   const stageBlocksDiscovery = stageView?.stage === 'release_converge' || stageView?.stage === 'maintenance';
-  if (discovererBotId && !discoveryBackpressureActive && !stageBlocksDiscovery && !peerLanes.has('discover')) {
+  const peerDiscoverCount = peerLaneCounts.get('discover') ?? 0;
+  if (
+    discovererBotId &&
+    !discoveryBackpressureActive &&
+    !stageBlocksDiscovery &&
+    peerDiscoverCount < MAX_PARALLEL_DISCOVER_LANES
+  ) {
     const emptyPipeline =
       readyReqs.length === 0 &&
       activeWritableReqs.length === 0 &&
@@ -621,7 +630,7 @@ export function resolveNextBotLaneDispatch(
       try {
         const spawned = ensureReadonlyBackfillForBlockedRuns(controllerHome, {
           repoId: cleanRepoId,
-          maxParallelBackfills: 1,
+          maxParallelBackfills: DEFAULT_MAX_PARALLEL_BACKFILLS,
           now,
         });
         if (spawned.spawned[0]?.specialistId) {

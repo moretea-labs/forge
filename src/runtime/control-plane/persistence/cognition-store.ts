@@ -213,18 +213,34 @@ function readByIds(database: SqliteDatabase, scopes: readonly ScopeRef[], ids: r
   return readAddresses(database, addresses);
 }
 
-function replaceDerivedIndexes(database: SqliteDatabase, memory: MemoryUnit): void {
-  const [kind, id] = scopeKey(memory.scope);
-  statement(
+function deleteDerivedIndexesForMemory(
+  database: SqliteDatabase,
+  scopeKind: string,
+  scopeId: string,
+  memoryId: string,
+): number {
+  const conceptDeleted = statement(
     database,
     `DELETE FROM cognition_concept_index WHERE scope_kind = ? AND scope_id = ? AND memory_id = ?`,
-    (prepared) => prepared.run(kind, id, memory.id),
+    (prepared) => prepared.run(scopeKind, scopeId, memoryId) as { changes?: number },
   );
-  statement(
+  const termDeleted = statement(
     database,
     `DELETE FROM cognition_term_index WHERE scope_kind = ? AND scope_id = ? AND memory_id = ?`,
-    (prepared) => prepared.run(kind, id, memory.id),
+    (prepared) => prepared.run(scopeKind, scopeId, memoryId) as { changes?: number },
   );
+  return (conceptDeleted?.changes ?? 0) + (termDeleted?.changes ?? 0);
+}
+
+function replaceDerivedIndexes(database: SqliteDatabase, memory: MemoryUnit): void {
+  const [kind, id] = scopeKey(memory.scope);
+  deleteDerivedIndexesForMemory(database, kind, id, memory.id);
+  // Retracted units stay auditable in cognition_memory_units but must not bloat active lookup indexes.
+  if (memory.retractedAt) return;
+  // When a newer memory supersedes an older one, drop the superseded entry from active lookup indexes.
+  if (memory.supersedesId) {
+    deleteDerivedIndexesForMemory(database, kind, id, memory.supersedesId);
+  }
 
   const concepts = database.prepare(
     `INSERT OR IGNORE INTO cognition_concept_index (scope_kind, scope_id, concept_id, memory_id) VALUES (?, ?, ?, ?)`,
@@ -584,6 +600,11 @@ function readPortForDatabase(database: SqliteDatabase): CognitiveReadPort {
             SELECT 1 FROM cognition_memory_units m
             WHERE m.scope_kind = c.scope_kind AND m.scope_id = c.scope_id AND m.memory_id = c.memory_id
               AND m.retracted_at IS NULL AND m.valid_from <= ? AND (m.expires_at IS NULL OR m.expires_at > ?)
+              AND NOT EXISTS (
+                SELECT 1 FROM cognition_memory_units s
+                WHERE s.scope_kind = m.scope_kind AND s.scope_id = m.scope_id
+                  AND s.supersedes_id = m.memory_id AND s.retracted_at IS NULL
+              )
           )
         GROUP BY scope_kind, scope_id, memory_id
         ORDER BY hits DESC, scope_kind ASC, scope_id ASC, memory_id ASC
@@ -615,6 +636,11 @@ function readPortForDatabase(database: SqliteDatabase): CognitiveReadPort {
             SELECT 1 FROM cognition_memory_units m
             WHERE m.scope_kind = t.scope_kind AND m.scope_id = t.scope_id AND m.memory_id = t.memory_id
               AND m.retracted_at IS NULL AND m.valid_from <= ? AND (m.expires_at IS NULL OR m.expires_at > ?)
+              AND NOT EXISTS (
+                SELECT 1 FROM cognition_memory_units s
+                WHERE s.scope_kind = m.scope_kind AND s.scope_id = m.scope_id
+                  AND s.supersedes_id = m.memory_id AND s.retracted_at IS NULL
+              )
           )
         GROUP BY scope_kind, scope_id, memory_id
         ORDER BY hits DESC, scope_kind ASC, scope_id ASC, memory_id ASC
@@ -998,6 +1024,48 @@ export function rebuildCognitionDerivedIndexes(controllerHome: string): number {
       replaceDerivedIndexes(database, rowToMemory(row, refs.evidence, refs.counter));
     }
     return rows.length;
+  });
+}
+
+/**
+ * Soft-retracts expired cognitive memory units and removes their derived concept/term
+ * index entries so active lookup indexes stay compact without losing provenance.
+ */
+export function pruneExpiredCognitiveMemoryIndexes(
+  controllerHome: string,
+  nowIso: string = new Date().toISOString(),
+  maxRows = 64,
+): { retractedCount: number; prunedIndexEntries: number } {
+  const limit = Math.max(1, Math.min(256, Math.trunc(maxRows)));
+  return withControlPlaneTransaction(controllerHome, (database) => {
+    if (!canonicalSchemaAvailable(database)) {
+      return { retractedCount: 0, prunedIndexEntries: 0 };
+    }
+    const expired = statement(
+      database,
+      `SELECT scope_kind, scope_id, memory_id
+       FROM cognition_memory_units
+       WHERE retracted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?
+       ORDER BY expires_at ASC
+       LIMIT ?`,
+      (prepared) => prepared.all(nowIso, limit) as Array<{ scope_kind: string; scope_id: string; memory_id: string }>,
+    );
+    if (expired.length === 0) {
+      return { retractedCount: 0, prunedIndexEntries: 0 };
+    }
+    let prunedIndexEntries = 0;
+    for (const row of expired) {
+      statement(
+        database,
+        `UPDATE cognition_memory_units
+         SET retracted_at = ?, retraction_reason = 'expired', revision = revision + 1
+         WHERE scope_kind = ? AND scope_id = ? AND memory_id = ? AND retracted_at IS NULL`,
+        (prepared) => prepared.run(nowIso, row.scope_kind, row.scope_id, row.memory_id),
+      );
+      const pruned = deleteDerivedIndexesForMemory(database, row.scope_kind, row.scope_id, row.memory_id);
+      prunedIndexEntries += pruned;
+    }
+    return { retractedCount: expired.length, prunedIndexEntries };
   });
 }
 

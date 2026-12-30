@@ -27,6 +27,7 @@ import {
   recordBotSessionSteeringNote,
   recordBotMutationReceipt,
   resolveBoundWorkflowSummary,
+  resolveGrowthWorkMode,
   rollbackBotProfile,
   setBotGovernance,
   shiftBotSessionPhase,
@@ -40,7 +41,14 @@ import {
   type BotProjectStage,
   type BotShiftReason,
   type BotTier,
+  type GrowthWorkMode,
 } from '../../../src/runtime/bots';
+import {
+  readKeywordRankHistory,
+  recordKeywordRankSnapshots,
+  reverseEngineerCompetitorKeywords,
+  upsertTrackedKeywords,
+} from '../../../src/runtime/control-plane/persistence/growth-metrics-store';
 import { result } from './result-adapter';
 import { tryAutoBroadcastBotOutcome, type AutoBroadcastStatus } from './bot-broadcast';
 import {
@@ -716,6 +724,89 @@ export function executeBotControlAction(
   if (action === 'get_repo_policy' || action === 'set_repo_policy' || action === 'reconcile_stage') {
     const repoId = requiredString(input, 'repo_id');
     return executeBotRepoPolicyAction(controllerHome, action, input, repoId);
+  }
+
+  if (action === 'growth_mode') {
+    const requestedMode = optionalString(input, 'requested_mode') as GrowthWorkMode | undefined;
+    return result({
+      ...resolveGrowthWorkMode({
+        requestedMode,
+        hasDueEvaluation: input.has_due_evaluation === true,
+        allowExternalAction: input.allow_external_action === true,
+      }),
+    });
+  }
+
+  if (action === 'growth_keywords_upsert') {
+    const scopeId = requiredString(input, 'scope_id');
+    const rawKeywords = Array.isArray(input.keywords) ? input.keywords : [];
+    const nowIso = optionalDate(input.now)?.toISOString() ?? new Date().toISOString();
+    const count = upsertTrackedKeywords(
+      controllerHome,
+      scopeId,
+      rawKeywords.map((item) => {
+        const row = (item ?? {}) as Record<string, unknown>;
+        return {
+          keyword: typeof row.keyword === 'string' ? row.keyword : '',
+          storefront: typeof row.storefront === 'string' ? row.storefront : '',
+          locale: typeof row.locale === 'string' ? row.locale : undefined,
+          cluster: typeof row.cluster === 'string' ? row.cluster : undefined,
+          status: row.status === 'paused' ? 'paused' : 'active',
+        };
+      }),
+      nowIso,
+    );
+    return result({ scopeId, upsertedCount: count });
+  }
+
+  if (action === 'growth_ranks_record') {
+    const scopeId = requiredString(input, 'scope_id');
+    const rawSnapshots = Array.isArray(input.snapshots) ? input.snapshots : [];
+    const nowIso = optionalDate(input.now)?.toISOString() ?? new Date().toISOString();
+    const count = recordKeywordRankSnapshots(
+      controllerHome,
+      scopeId,
+      rawSnapshots.map((item) => {
+        const row = (item ?? {}) as Record<string, unknown>;
+        return {
+          keyword: typeof row.keyword === 'string' ? row.keyword : '',
+          storefront: typeof row.storefront === 'string' ? row.storefront : '',
+          observedDate: typeof row.observed_date === 'string' ? row.observed_date : '',
+          appId: typeof row.app_id === 'string' ? row.app_id : '',
+          rank: typeof row.rank === 'number' ? row.rank : 0,
+          isOwnApp: row.is_own_app === true,
+          source: typeof row.source === 'string' ? row.source : undefined,
+          titleSnippet: typeof row.title_snippet === 'string' ? row.title_snippet : undefined,
+        };
+      }),
+      nowIso,
+    );
+    return result({ scopeId, recordedCount: count });
+  }
+
+  if (action === 'growth_rank_history') {
+    return result({
+      history: readKeywordRankHistory(controllerHome, {
+        scopeId: requiredString(input, 'scope_id'),
+        storefront: requiredString(input, 'storefront'),
+        keyword: requiredString(input, 'keyword'),
+        limitDays: optionalNumber(input, 'limit_days'),
+      }),
+    });
+  }
+
+  if (action === 'growth_competitor_keywords') {
+    return result({
+      competitors: reverseEngineerCompetitorKeywords(controllerHome, {
+        scopeId: requiredString(input, 'scope_id'),
+        storefront: requiredString(input, 'storefront'),
+        competitorAppId: optionalString(input, 'competitor_app_id'),
+        sinceDate: optionalString(input, 'since_date'),
+        topRankCutoff: optionalNumber(input, 'top_rank_cutoff'),
+        limitCompetitors: optionalNumber(input, 'limit_competitors'),
+        limitKeywords: optionalNumber(input, 'limit_keywords'),
+      }),
+    });
   }
 
   return result(
