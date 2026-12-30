@@ -108,6 +108,27 @@ struct MacOSPermissionSnapshot: Equatable, Sendable {
     return result
   }
 
+  var totalCount: Int {
+    MacOSPermissionKind.allCases.count
+  }
+
+  var grantedCount: Int {
+    MacOSPermissionKind.allCases.reduce(0) { $0 + (isGranted($1) ? 1 : 0) }
+  }
+
+  var missingPermissionsOrdered: [MacOSPermissionKind] {
+    MacOSPermissionKind.allCases.filter { !isGranted($0) }
+  }
+
+  var hasMissingDragCapablePermission: Bool {
+    missingPermissionsOrdered.contains { $0.supportsDragToSettings }
+  }
+
+  /// Prioritizes Computer Use permissions (Accessibility, Screen Recording) before Voice.
+  var nextMissingPermission: MacOSPermissionKind? {
+    missingPermissionsOrdered.first
+  }
+
   func satisfies(_ required: Set<MacOSPermissionKind>) -> Bool {
     required.allSatisfy { isGranted($0) }
   }
@@ -272,6 +293,14 @@ final class MacOSPermissionMonitor: ObservableObject {
       openURL(url)
     }
     startPollingIfNeeded()
+  }
+
+  @discardableResult
+  func openNextMissingSettings() -> MacOSPermissionKind? {
+    _ = refresh()
+    guard let next = snapshot.nextMissingPermission else { return nil }
+    openSystemSettings(for: next)
+    return next
   }
 
   func startPollingIfNeeded() {

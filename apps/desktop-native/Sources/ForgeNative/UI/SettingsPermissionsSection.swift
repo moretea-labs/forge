@@ -26,6 +26,7 @@ struct SettingsPermissionsSection: View {
         L10n.t("settings.permissions.macos.title"),
         subtitle: L10n.t("settings.permissions.macos.subtitle")
       ) {
+        macOSPermissionsSummaryBar
         ForgeListContainer {
           ForEach(Array(MacOSPermissionKind.allCases.enumerated()), id: \.element) { idx, kind in
             macOSPermissionRow(
@@ -261,6 +262,50 @@ struct SettingsPermissionsSection: View {
               }
             }
           }
+        }
+      }
+    }
+  }
+
+  private var macOSPermissionsSummaryBar: some View {
+    let snap = permissionMonitor.snapshot
+    return HStack(spacing: 8) {
+      ForgeMetaBadge(
+        text: snap.allGranted
+          ? L10n.t("settings.permissions.macos.allReady")
+          : String(format: L10n.t("settings.permissions.macos.readinessCount"), snap.grantedCount, snap.totalCount),
+        tone: snap.allGranted ? .positive : .caution,
+        showDot: true
+      )
+      .accessibilityIdentifier("settings.permissions.macos.readinessBadge")
+
+      Button {
+        refreshMacOSPermissions()
+      } label: {
+        ForgeIcon(.rotateCw, size: 11)
+          .foregroundStyle(theme.ink.secondary.color)
+          .frame(width: 22, height: 22)
+          .forgeHoverFill(cornerRadius: 6)
+      }
+      .buttonStyle(.plain)
+      .help(L10n.t("settings.permissions.macos.refreshHelp"))
+      .accessibilityIdentifier("settings.permissions.macos.refresh")
+
+      Spacer(minLength: 4)
+
+      if !snap.allGranted {
+        if snap.hasMissingDragCapablePermission && permissionMonitor.isRunningFromAppBundle {
+          ForgeAppDragPill(
+            permissionMonitor: permissionMonitor,
+            accessibilityId: "settings.permissions.macos.drag.summary"
+          )
+        }
+        if let next = snap.nextMissingPermission {
+          Button(L10n.t("settings.permissions.macos.openNextMissing", L10n.t(next.titleKey))) {
+            _ = permissionMonitor.openNextMissingSettings()
+          }
+          .buttonStyle(.forgeSecondary)
+          .accessibilityIdentifier("settings.permissions.macos.openNext")
         }
       }
     }

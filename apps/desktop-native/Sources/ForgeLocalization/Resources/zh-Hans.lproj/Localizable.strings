@@ -2337,6 +2337,11 @@
 "settings.permissions.macos.waitingBadge" = "等待中";
 "settings.permissions.macos.waitingNotice" = "正在等待权限以自动恢复：%@";
 "settings.permissions.macos.cancelWaiting" = "取消等待";
+"settings.permissions.macos.readinessCount" = "%d/%d 已授权";
+"settings.permissions.macos.allReady" = "全部就绪";
+"settings.permissions.macos.openNextMissing" = "前往开启%@";
+"settings.permissions.macos.refreshHelp" = "重新检测 macOS 权限状态";
+"settings.permissions.macos.dragStepHint" = "1. 打开系统设置  2. 将 Forge 图标拖入对应权限列表";
 "palette.action.openKnowledge" = "打开知识库与记忆";
 "palette.action.openWorkflows" = "打开工作流";
 "palette.action.openExtensions" = "打开扩展";

@@ -2337,6 +2337,11 @@
 "settings.permissions.macos.waitingBadge" = "Waiting";
 "settings.permissions.macos.waitingNotice" = "Waiting for permission to resume: %@";
 "settings.permissions.macos.cancelWaiting" = "Cancel";
+"settings.permissions.macos.readinessCount" = "%d/%d Ready";
+"settings.permissions.macos.allReady" = "All Ready";
+"settings.permissions.macos.openNextMissing" = "Enable %@";
+"settings.permissions.macos.refreshHelp" = "Re-check macOS permission status";
+"settings.permissions.macos.dragStepHint" = "1. Open Settings  2. Drag the Forge icon into the permission list";
 "palette.action.openKnowledge" = "Open Knowledge & Memory";
 "palette.action.openWorkflows" = "Open Workflows";
 "palette.action.openExtensions" = "Open Extensions";

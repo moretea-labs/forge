@@ -183,6 +183,64 @@ final class MacOSPermissionMonitorTests: XCTestCase {
     XCTAssertFalse(MacOSPermissionMonitor.isAppBundleURL(URL(fileURLWithPath: "/tmp/ForgeNativeTests")))
     XCTAssertFalse(MacOSPermissionMonitor.isAppBundleURL(URL(fileURLWithPath: "/usr/bin/swift")))
   }
+
+  func testSnapshotCountsOrderingAndNextMissingPermission() {
+    let partial = MacOSPermissionSnapshot(
+      accessibilityGranted: true,
+      screenRecordingGranted: false,
+      microphoneGranted: false,
+      speechRecognitionGranted: true
+    )
+    XCTAssertEqual(partial.totalCount, 4)
+    XCTAssertEqual(partial.grantedCount, 2)
+    XCTAssertEqual(partial.missingPermissionsOrdered, [.screenRecording, .microphone])
+    XCTAssertEqual(partial.nextMissingPermission, .screenRecording)
+    XCTAssertTrue(partial.hasMissingDragCapablePermission)
+
+    let voiceOnly = MacOSPermissionSnapshot(
+      accessibilityGranted: true,
+      screenRecordingGranted: true,
+      microphoneGranted: false,
+      speechRecognitionGranted: true
+    )
+    XCTAssertEqual(voiceOnly.grantedCount, 3)
+    XCTAssertEqual(voiceOnly.nextMissingPermission, .microphone)
+    XCTAssertFalse(voiceOnly.hasMissingDragCapablePermission)
+
+    let full = MacOSPermissionSnapshot(
+      accessibilityGranted: true,
+      screenRecordingGranted: true,
+      microphoneGranted: true,
+      speechRecognitionGranted: true
+    )
+    XCTAssertEqual(full.grantedCount, 4)
+    XCTAssertNil(full.nextMissingPermission)
+    XCTAssertTrue(full.missingPermissionsOrdered.isEmpty)
+  }
+
+  func testOpenNextMissingSettingsPrioritizesComputerUse() {
+    var opened: [URL] = []
+    let ax = LockedFlag(false)
+    let sr = LockedFlag(false)
+    let monitor = MacOSPermissionMonitor(
+      checkAccessibility: { ax.value },
+      checkScreenRecording: { sr.value },
+      checkMicrophone: { false },
+      checkSpeechRecognition: { true },
+      openURL: { opened.append($0) },
+      pollIntervalNanoseconds: 60_000_000_000
+    )
+    defer { monitor.stopPolling() }
+
+    XCTAssertEqual(monitor.openNextMissingSettings(), .accessibility)
+    ax.value = true
+    XCTAssertEqual(monitor.openNextMissingSettings(), .screenRecording)
+    XCTAssertTrue(monitor.needsScreenRecordingRelaunchHint)
+    sr.value = true
+    XCTAssertEqual(monitor.openNextMissingSettings(), .microphone)
+    XCTAssertFalse(monitor.needsScreenRecordingRelaunchHint)
+    XCTAssertEqual(opened.count, 3)
+  }
 }
 
 private final class LockedFlag: @unchecked Sendable {
