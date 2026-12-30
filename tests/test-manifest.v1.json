@@ -630,6 +630,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/bot-closed-requirement-unbind.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/bot-control.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -637,6 +641,10 @@
     "tests/runtime/bot-deterministic-dispatch-743.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/bot-dispatch-hint.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/bot-evolution.test.ts": {
       "module": "controller",
@@ -646,7 +654,15 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/bot-growth-learning.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/bot-hierarchy-v2.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-lane-scheduler-and-funnel.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
     },
@@ -683,6 +699,10 @@
       "resource": "controller-home-isolated"
     },
     "tests/runtime/bot-stage.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/bot-workflow-memory.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
     },
@@ -765,6 +785,14 @@
     "tests/runtime/capability-recovery.test.ts": {
       "module": "workflow",
       "resource": "process-tree"
+    },
+    "tests/runtime/catalog-trust-port-boundary.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/cdp-and-local-health-url-boundary.test.ts": {
+      "module": "browser",
+      "resource": "pure"
     },
     "tests/runtime/chatgpt-browser-bridge-extension.test.ts": {
       "module": "browser",
@@ -894,6 +922,10 @@
       "module": "controller",
       "resource": "pure"
     },
+    "tests/runtime/credential-and-vault-origin-boundary.test.ts": {
+      "module": "controller",
+      "resource": "pure"
+    },
     "tests/runtime/credential-authorization.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
@@ -905,6 +937,10 @@
     "tests/runtime/cross-project-requirement-dispatch.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/curl-resource-claims-url-boundary.test.ts": {
+      "module": "process-runtime",
+      "resource": "pure"
     },
     "tests/runtime/database-maintenance-742.test.ts": {
       "module": "controller",
@@ -1050,6 +1086,10 @@
       "module": "controller",
       "resource": "temp-isolated"
     },
+    "tests/runtime/external-mcp-url-boundary.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/external-plugin-adapter.test.ts": {
       "module": "controller",
       "resource": "pure"
@@ -1068,6 +1108,10 @@
     },
     "tests/runtime/external-url-host-boundary.test.ts": {
       "module": "core",
+      "resource": "pure"
+    },
+    "tests/runtime/external-url-port-and-endpoint-boundary.test.ts": {
+      "module": "routing",
       "resource": "pure"
     },
     "tests/runtime/facade-contracts.test.ts": {
@@ -1310,6 +1354,10 @@
       "module": "runner",
       "resource": "temp-isolated"
     },
+    "tests/runtime/oauth-cdp-provider-url-boundary.test.ts": {
+      "module": "browser",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/operation-digest-i18n.test.ts": {
       "module": "core",
       "resource": "pure"
@@ -1409,6 +1457,10 @@
     "tests/runtime/provider-mcp-bootstrap.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/recovery-cli-url-boundary.test.ts": {
+      "module": "release",
+      "resource": "pure"
     },
     "tests/runtime/recovery-watchdog-health.test.ts": {
       "module": "process-runtime",
@@ -1550,6 +1602,10 @@
       "module": "process-runtime",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/selected-path-stage-unstage.test.ts": {
+      "module": "repository",
+      "resource": "git-worktree"
+    },
     "tests/runtime/semantic-authority-guardrail.test.ts": {
       "module": "architecture",
       "resource": "pure"
@@ -1574,9 +1630,25 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/standalone-recovery-core-health-url-boundary.test.ts": {
+      "module": "release",
+      "resource": "pure"
+    },
+    "tests/runtime/standalone-recovery-gateway-health-and-installer-url-boundary.test.ts": {
+      "module": "release",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/standalone-recovery-probe-url-boundary.test.ts": {
+      "module": "release",
+      "resource": "pure"
+    },
     "tests/runtime/standalone-recovery-tunnel-observation.test.ts": {
       "module": "process-runtime",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/standalone-recovery-url-boundary.test.ts": {
+      "module": "release",
+      "resource": "pure"
     },
     "tests/runtime/standalone-recovery.test.ts": {
       "module": "process-runtime",
@@ -1626,6 +1698,10 @@
     "tests/runtime/uu-remote-rescue-registration.test.ts": {
       "module": "controller",
       "resource": "pure"
+    },
+    "tests/runtime/vault-and-provider-url-boundary.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
     },
     "tests/runtime/windows-computer-observation.test.ts": {
       "module": "browser",
