@@ -33,7 +33,7 @@ struct WorkflowConfigSheet: View {
       }
 
       if let errorNotice, !errorNotice.isEmpty {
-        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorNotice).message)
+        Text(errorNotice)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.semantic.decision.color)
       }
@@ -342,7 +342,9 @@ struct WorkflowConfigSheet: View {
     if ok {
       dismiss()
     } else {
-      errorNotice = model.workflowGovernanceError ?? L10n.t("workflow.sheets.saveFailed")
+      errorNotice = model.workflowGovernanceError.map {
+        ForgeBridgeErrorLocalizer.presentableNotice($0).message
+      } ?? L10n.t("workflow.sheets.saveFailed")
     }
   }
 }
@@ -380,7 +382,7 @@ struct InstallWorkflowPackageSheet: View {
         )
 
       if let errorMessage, !errorMessage.isEmpty {
-        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorMessage).message)
+        Text(errorMessage)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.semantic.decision.color)
       }
@@ -414,7 +416,9 @@ struct InstallWorkflowPackageSheet: View {
     if ok {
       dismiss()
     } else {
-      errorMessage = model.workflowGovernanceError ?? L10n.t("workflow.sheets.installFailed")
+      errorMessage = model.workflowGovernanceError.map {
+        ForgeBridgeErrorLocalizer.presentableNotice($0).message
+      } ?? L10n.t("workflow.sheets.installFailed")
     }
   }
 }

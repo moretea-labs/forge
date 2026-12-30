@@ -212,4 +212,51 @@ final class SettingsRuntimeErrorLocalizationTests: XCTestCase {
       try ForgeMcpModePreferenceStore.write(enabled: true, to: invalidURL, fileManager: fm)
     )
   }
+
+  func testHistoryCleanupActionWordIsTruthfulForAllPolicies() {
+    XCTAssertEqual(
+      HistoryCleanupSheet.cleanupActionWord(for: "delete", language: .en),
+      L10n.t("historyCleanup.delete", language: .en)
+    )
+    XCTAssertEqual(
+      HistoryCleanupSheet.cleanupActionWord(for: "none", language: .en),
+      L10n.t("historyCleanup.keepUntouched", language: .en)
+    )
+    XCTAssertEqual(
+      HistoryCleanupSheet.cleanupActionWord(for: "archive", language: .en),
+      L10n.t("historyCleanup.archive", language: .en)
+    )
+    XCTAssertEqual(
+      HistoryCleanupSheet.cleanupActionWord(for: "none", language: .zhHans),
+      L10n.t("historyCleanup.keepUntouched", language: .zhHans)
+    )
+  }
+
+  func testNoFrozenLocalizedStoredArraysInNativeUI() throws {
+    let uiDir = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+    let files = try FileManager.default.contentsOfDirectory(
+      at: uiDir,
+      includingPropertiesForKeys: nil
+    ).filter { $0.pathExtension == "swift" }
+    let pattern = try NSRegularExpression(
+      pattern: #"private let [A-Za-z0-9_]+[^=]*=\s*\[[^\]]*L10n\.t\("#,
+      options: [.dotMatchesLineSeparators]
+    )
+    var offenders: [String] = []
+    for file in files {
+      let text = try String(contentsOf: file, encoding: .utf8)
+      let range = NSRange(text.startIndex..<text.endIndex, in: text)
+      if pattern.firstMatch(in: text, options: [], range: range) != nil {
+        offenders.append(file.lastPathComponent)
+      }
+    }
+    XCTAssertTrue(
+      offenders.isEmpty,
+      "Found frozen stored L10n.t(...) arrays that won't react to language switches: \(offenders.sorted().joined(separator: ", "))"
+    )
+  }
 }

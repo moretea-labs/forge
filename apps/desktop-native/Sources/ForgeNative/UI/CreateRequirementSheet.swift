@@ -39,12 +39,14 @@ struct CreateRequirementSheet: View {
   @FocusState private var titleFocused: Bool
   @Environment(\.forgeTheme) private var theme
 
-  private let priorities: [(id: String, label: String)] = [
-    ("urgent", L10n.t("createRequirement.priorityUrgent")),
-    ("high", L10n.t("createRequirement.priorityHigh")),
-    ("normal", L10n.t("createRequirement.priorityMedium")),
-    ("low", L10n.t("createRequirement.priorityLow")),
-  ]
+  private var priorities: [(id: String, label: String)] {
+    [
+      ("urgent", L10n.t("createRequirement.priorityUrgent")),
+      ("high", L10n.t("createRequirement.priorityHigh")),
+      ("normal", L10n.t("createRequirement.priorityMedium")),
+      ("low", L10n.t("createRequirement.priorityLow")),
+    ]
+  }
 
   init(
     projectOptions: [ProjectOption],
@@ -198,7 +200,7 @@ struct CreateRequirementSheet: View {
       }
 
       if let createError, !createError.isEmpty {
-        Text(ForgeBridgeErrorLocalizer.presentableNotice(createError).message)
+        Text(createError)
           .font(.system(size: 12))
           .foregroundStyle(theme.semantic.decision.color)
       }
@@ -259,7 +261,7 @@ struct CreateRequirementSheet: View {
         projectId, repoId, trimmedTitle, resolvedOutcome, criteria, reqPriority, reqId)
       creating = false
       if let errorMsg {
-        createError = errorMsg
+        createError = ForgeBridgeErrorLocalizer.presentableNotice(errorMsg).message
       } else {
         onDismiss()
       }

@@ -109,7 +109,7 @@ struct SettingsLocalVaultSection: View {
     }
 
     if let err = settingsStore.localVaultError, !err.isEmpty {
-      Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
+      Text(err)
         .font(.system(size: 11.5))
         .foregroundStyle(theme.semantic.decision.color)
     }
@@ -161,6 +161,7 @@ struct SettingsLocalVaultSection: View {
             vaultAccount = entry.account
             vaultKind = entry.kind
             vaultSecret = ""
+            vaultSecretVisible = false
             vaultAuthorize = true
             vaultEditingExisting = true
             showVaultForm = true

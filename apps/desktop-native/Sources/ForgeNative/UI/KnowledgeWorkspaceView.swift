@@ -428,7 +428,7 @@ struct KnowledgeWorkspaceView: View {
               HStack(spacing: 8) {
                 ForgeIcon(systemName: "exclamationmark.triangle", size: 11.5)
                   .foregroundStyle(theme.semantic.decision.color)
-                Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
+                Text(err)
                   .font(.system(size: 11.5)).foregroundStyle(theme.ink.secondary.color).lineLimit(2)
                 Spacer()
                 Button(L10n.t("botComposerRouting.close")) { knowledgeError = nil }.buttonStyle(.forgeGhost)

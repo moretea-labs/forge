@@ -20,22 +20,26 @@ struct SettingsConnectionsSection: View {
   @State private var enrollMfaRequired = true
   @State private var pendingRevokeCredentialRef: String?
 
-  private let availableProtocols: [(id: String, label: String)] = [
-    ("browser_session", L10n.t("credential.vault.browserSession")),
-    ("oauth2", "OAuth 2.0"),
-    ("api_key", "API Key"),
-    ("imap_smtp", "IMAP / SMTP"),
-    ("local_vault", L10n.t("credential.vault.localVault")),
-    ("totp", L10n.t("credential.vault.totp2fa")),
-  ]
+  private var availableProtocols: [(id: String, label: String)] {
+    [
+      ("browser_session", L10n.t("credential.vault.browserSession")),
+      ("oauth2", "OAuth 2.0"),
+      ("api_key", "API Key"),
+      ("imap_smtp", "IMAP / SMTP"),
+      ("local_vault", L10n.t("credential.vault.localVault")),
+      ("totp", L10n.t("credential.vault.totp2fa")),
+    ]
+  }
 
-  private let availableScopes: [(id: String, label: String)] = [
-    ("read", L10n.t("settings.connections.read")),
-    ("draft", L10n.t("settings.connections.draft")),
-    ("publish", L10n.t("settings.connections.publish")),
-    ("delete", L10n.t("historyCleanup.delete")),
-    ("payment", L10n.t("settings.connections.payment")),
-  ]
+  private var availableScopes: [(id: String, label: String)] {
+    [
+      ("read", L10n.t("settings.connections.read")),
+      ("draft", L10n.t("settings.connections.draft")),
+      ("publish", L10n.t("settings.connections.publish")),
+      ("delete", L10n.t("historyCleanup.delete")),
+      ("payment", L10n.t("settings.connections.payment")),
+    ]
+  }
 
   private var enrollHasHighRisk: Bool {
     enrollScopes.contains("publish") || enrollScopes.contains("delete")
@@ -60,7 +64,7 @@ struct SettingsConnectionsSection: View {
         }
 
         if let err = settingsStore.brokeredCredentialsError, !err.isEmpty {
-          Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
+          Text(err)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
         }

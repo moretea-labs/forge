@@ -9,12 +9,14 @@ struct RequirementDetailEditForm: View {
 
   @Environment(\.forgeTheme) private var theme
 
-  private let priorities: [(id: String, label: String)] = [
-    ("urgent", L10n.t("createRequirement.priorityUrgent")),
-    ("high", L10n.t("createRequirement.priorityHigh")),
-    ("normal", L10n.t("createRequirement.priorityMedium")),
-    ("low", L10n.t("createRequirement.priorityLow")),
-  ]
+  private var priorities: [(id: String, label: String)] {
+    [
+      ("urgent", L10n.t("createRequirement.priorityUrgent")),
+      ("high", L10n.t("createRequirement.priorityHigh")),
+      ("normal", L10n.t("createRequirement.priorityMedium")),
+      ("low", L10n.t("createRequirement.priorityLow")),
+    ]
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {

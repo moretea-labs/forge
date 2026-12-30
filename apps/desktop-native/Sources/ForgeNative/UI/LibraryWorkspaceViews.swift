@@ -196,7 +196,7 @@ struct ExtensionsWorkspaceView: View {
           HStack(spacing: 8) {
             ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5)
               .foregroundStyle(theme.semantic.decision.color)
-            Text(ForgeBridgeErrorLocalizer.presentableNotice(err).message)
+            Text(err)
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.secondary.color)
               .lineLimit(2)

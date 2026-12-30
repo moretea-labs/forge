@@ -23,12 +23,14 @@ struct HistoryCleanupSheet: View {
   @State private var resultSummary: String?
   @State private var showDeleteConfirm = false
 
-  private let dayOptions: [(days: Int, label: String)] = [
-    (7, L10n.t("historyCleanup.range7Days")),
-    (30, L10n.t("historyCleanup.range30Days")),
-    (90, L10n.t("historyCleanup.range90Days")),
-    (180, L10n.t("historyCleanup.range180Days")),
-  ]
+  private var dayOptions: [(days: Int, label: String)] {
+    [
+      (7, L10n.t("historyCleanup.range7Days")),
+      (30, L10n.t("historyCleanup.range30Days")),
+      (90, L10n.t("historyCleanup.range90Days")),
+      (180, L10n.t("historyCleanup.range180Days")),
+    ]
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -134,7 +136,7 @@ struct HistoryCleanupSheet: View {
       )
 
       if let errorMessage, !errorMessage.isEmpty {
-        Text(ForgeBridgeErrorLocalizer.presentableNotice(errorMessage).message)
+        Text(errorMessage)
           .font(.system(size: 12))
           .foregroundStyle(theme.semantic.decision.color)
       }
@@ -247,9 +249,7 @@ struct HistoryCleanupSheet: View {
       let deletedRuntime = raw["deletedRuntimeRows"] as? Int ?? 0
       let reclaimed = (raw["reclaimedBytes"] as? NSNumber)?.int64Value ?? 0
       let reclaimedStr = ByteCountFormatter.string(fromByteCount: reclaimed, countStyle: .file)
-      let actionWord =
-        requirementAction == "delete"
-        ? L10n.t("historyCleanup.delete") : L10n.t("historyCleanup.archive")
+      let actionWord = Self.cleanupActionWord(for: requirementAction)
       resultSummary =
         L10n.t(
           "historyCleanup.cleanupComplete", "\(actionWord)", "\(affectedReqs)", "\(deletedRuntime)",
@@ -263,6 +263,20 @@ struct HistoryCleanupSheet: View {
       )
     }
   }
+  static func cleanupActionWord(
+    for requirementAction: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    switch requirementAction {
+    case "delete":
+      return L10n.t("historyCleanup.delete", language: language)
+    case "none":
+      return L10n.t("historyCleanup.keepUntouched", language: language)
+    default:
+      return L10n.t("historyCleanup.archive", language: language)
+    }
+  }
+
   @ViewBuilder
   private func optionChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View
   {
