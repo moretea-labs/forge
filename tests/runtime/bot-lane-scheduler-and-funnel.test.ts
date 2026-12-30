@@ -788,5 +788,17 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
       hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
     });
     expect(clearedSnap.releaseFacts).toBeUndefined();
+    expect(clearedSnap.orchestrationMode).toBe('configured_stage');
+
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: null,
+    });
+    const autoSnap = buildOrchestrationSnapshot(home, repoId, {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(autoSnap.orchestrationMode).toBe('model_owned_auto');
+    expect(autoSnap.stage).toBeUndefined();
   });
 });

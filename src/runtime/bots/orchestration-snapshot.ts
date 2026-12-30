@@ -20,6 +20,7 @@ export interface BotOrchestrationRunView {
 
 export interface BotOrchestrationSnapshot {
   repoId: string;
+  orchestrationMode: 'model_owned_auto' | 'configured_stage';
   stage?: BotProjectStage;
   stageDirective?: string;
   defaultBotId?: string;
@@ -116,6 +117,7 @@ export function buildOrchestrationSnapshot(
   const policyStaleHints = computePolicyStaleHints(policy?.stage, policy?.releaseFacts);
   return {
     repoId: cleanRepoId,
+    orchestrationMode: policy?.stage ? 'configured_stage' : 'model_owned_auto',
     ...(policy?.stage ? { stage: policy.stage } : {}),
     ...(policy?.stageDirective ? { stageDirective: policy.stageDirective } : {}),
     ...(policy?.defaultBotId ? { defaultBotId: policy.defaultBotId } : {}),
