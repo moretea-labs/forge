@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { parseDarwinAvailableMemoryBytes } from '../../src/runtime/bots/lane-scheduler';
 import { ForgeExecutorDispatcher } from '../../src/runtime/autopilot/executor-dispatch';
 import {
+  buildOrchestrationSnapshot,
   completeBotSessionRun,
   openBotSession,
   projectStagePolicy,
@@ -734,6 +735,14 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     expect(decision?.lane).toBe('implement');
     expect(decision?.targetRequirementId).toBe('REQ-USER-URGENT');
     expect(decision?.reason).toBe('user_ready_implementation');
-    expect(decision?.runId).not.toBe('botrun-stale-awaiting');
+    expect(decision?.botRunId).not.toBe('botrun-stale-awaiting');
+
+    const snapshot = buildOrchestrationSnapshot(home, repoId, {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(snapshot.activeRuns.find((r) => r.runId === 'botrun-stale-awaiting')?.staleReason).toBe(
+      'requirement_awaiting_verification',
+    );
+    expect(snapshot.recommendedNext?.targetRequirementId).toBe('REQ-USER-URGENT');
   });
 });

@@ -5,6 +5,7 @@ import {
   projectStagePolicy,
   retireStaleRunsForStagePolicy,
 } from '../../../src/runtime/bots/stage';
+import { buildOrchestrationSnapshot } from '../../../src/runtime/bots/orchestration-snapshot';
 import { reconcileReleaseManagerHandoff } from '../../../src/runtime/bots/orchestration';
 import { getBotRepoPolicy } from '../../../src/runtime/bots/store';
 import type { BotEnforcementMode, BotProjectStage, BotReleaseSubmitPolicy } from '../../../src/runtime/bots/types';
@@ -33,6 +34,7 @@ export function executeBotRepoPolicyAction(
       policy: getBotRepoPolicy(controllerHome, repoId),
       release: releaseScope(controllerHome, repoId),
       stagePolicy: projectStagePolicy(controllerHome, repoId),
+      orchestrationSnapshot: buildOrchestrationSnapshot(controllerHome, repoId),
     });
   }
 

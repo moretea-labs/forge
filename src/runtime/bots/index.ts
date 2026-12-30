@@ -130,6 +130,12 @@ export {
 } from './lane-scheduler';
 
 export {
+  buildOrchestrationSnapshot,
+  type BotOrchestrationRunView,
+  type BotOrchestrationSnapshot,
+} from './orchestration-snapshot';
+
+export {
   ensureReadonlyBackfillForBlockedRuns,
   listBlockedRunsNeedingReadonlyBackfill,
   READONLY_BACKFILL_PHASE_ID,
