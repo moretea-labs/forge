@@ -50,18 +50,7 @@ struct KnowledgeWorkspaceDetailPane: View {
   static func promotedWorkflowsByMemoryId(
     from catalog: [WorkflowCatalogItem]
   ) -> [String: [WorkflowCatalogItem]] {
-    var result: [String: [WorkflowCatalogItem]] = [:]
-    var seen: [String: Set<String>] = [:]
-    for item in catalog {
-      guard let rawOrigin = item.originMemoryId?.trimmingCharacters(in: .whitespacesAndNewlines),
-        !rawOrigin.isEmpty
-      else { continue }
-      let key = rawOrigin.lowercased()
-      if seen[key, default: []].insert(item.workflowId).inserted {
-        result[key, default: []].append(item)
-      }
-    }
-    return result
+    WorkflowMemoryPromotionLookup.promotedWorkflowsByMemoryId(from: catalog)
   }
 
   private var resolvedPromotedWorkflows: [WorkflowCatalogItem] {

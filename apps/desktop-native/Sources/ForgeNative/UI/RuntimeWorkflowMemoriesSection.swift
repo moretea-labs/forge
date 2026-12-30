@@ -4,22 +4,35 @@ import SwiftUI
 /// with one-click Replay / Refine action cards (never re-attaching a closed `requirement_id`).
 struct RuntimeWorkflowMemoriesSection: View {
   @ObservedObject var store: RuntimeBotControlStore
+  var catalog: [WorkflowCatalogItem] = []
   var onOpenBotRun: ((_ botId: String?, _ runId: String) -> Void)? = nil
   var onPromoteToCatalog: ((RuntimeBotWorkflowMemoryItem) -> Void)? = nil
+  var onOpenPromotedWorkflow: ((WorkflowCatalogItem) -> Void)? = nil
+  var onRunPromotedWorkflow: ((WorkflowCatalogItem) -> Void)? = nil
   @State private var isExpanded: Bool
   @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @Environment(\.forgeTheme) private var theme
 
   init(
     store: RuntimeBotControlStore,
+    catalog: [WorkflowCatalogItem] = [],
     defaultExpanded: Bool = false,
     onOpenBotRun: ((_ botId: String?, _ runId: String) -> Void)? = nil,
-    onPromoteToCatalog: ((RuntimeBotWorkflowMemoryItem) -> Void)? = nil
+    onPromoteToCatalog: ((RuntimeBotWorkflowMemoryItem) -> Void)? = nil,
+    onOpenPromotedWorkflow: ((WorkflowCatalogItem) -> Void)? = nil,
+    onRunPromotedWorkflow: ((WorkflowCatalogItem) -> Void)? = nil
   ) {
     self.store = store
+    self.catalog = catalog
     self._isExpanded = State(initialValue: defaultExpanded)
     self.onOpenBotRun = onOpenBotRun
     self.onPromoteToCatalog = onPromoteToCatalog
+    self.onOpenPromotedWorkflow = onOpenPromotedWorkflow
+    self.onRunPromotedWorkflow = onRunPromotedWorkflow
+  }
+
+  private var promotedByMemoryId: [String: [WorkflowCatalogItem]] {
+    WorkflowMemoryPromotionLookup.promotedWorkflowsByMemoryId(from: catalog)
   }
 
   private var otherWorkflowMemories: [RuntimeBotWorkflowMemoryItem] {
@@ -216,6 +229,7 @@ struct RuntimeWorkflowMemoriesSection: View {
     showDivider: Bool
   ) -> some View {
     let memory = item.memory
+    let promoted = promotedByMemoryId[memory.memoryId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? []
     let isReplaying = store.activeWorkflowMemoryAction == .init(memoryId: memory.memoryId, mode: .replay)
     let isRefining = store.activeWorkflowMemoryAction == .init(memoryId: memory.memoryId, mode: .refine)
     return ForgeListRow(showDivider: showDivider) {
@@ -235,6 +249,13 @@ struct RuntimeWorkflowMemoriesSection: View {
 
             if isRecalled, let score = item.score {
               ForgeMetaBadge(text: String(format: "%.0f%%", min(100, max(0, score * 100))), tone: .positive, showDot: true)
+            }
+
+            if !promoted.isEmpty {
+              KnowledgeWorkspaceDetailPane.promotedWorkflowBadge(
+                count: promoted.count,
+                theme: theme
+              )
             }
           }
 
@@ -309,7 +330,46 @@ struct RuntimeWorkflowMemoriesSection: View {
           .help(L10n.t("settings.workflowMemories.refineHelp"))
           .accessibilityIdentifier("settings.bot.workflowMemories.refine.\(memory.memoryId)")
 
-          if let onPromoteToCatalog {
+          if let primaryWorkflow = promoted.first {
+            if primaryWorkflow.isActive, let onRunPromotedWorkflow {
+              Button {
+                onRunPromotedWorkflow(primaryWorkflow)
+              } label: {
+                HStack(spacing: 4) {
+                  ForgeIcon(systemName: "play.fill", size: 9.5)
+                  Text(L10n.t("workflow.flowPane.run"))
+                    .font(.system(size: 11.5, weight: .medium))
+                }
+              }
+              .buttonStyle(.forgeGhost)
+              .help(L10n.t("workflow.memoryPicker.runPromotedHelp"))
+              .accessibilityIdentifier("settings.bot.workflowMemories.runPromoted.\(memory.memoryId)")
+            }
+            if let onOpenPromotedWorkflow {
+              Button {
+                onOpenPromotedWorkflow(primaryWorkflow)
+              } label: {
+                HStack(spacing: 4) {
+                  ForgeIcon(systemName: "point.3.connected.trianglepath.dotted", size: 10)
+                  Text(L10n.t("workflow.memoryPicker.openCanvas"))
+                    .font(.system(size: 11.5, weight: .medium))
+                }
+              }
+              .buttonStyle(.forgeGhost)
+              .help(L10n.t("workflow.catalog.viewFlowInCanvas"))
+              .accessibilityIdentifier("settings.bot.workflowMemories.openPromoted.\(memory.memoryId)")
+            }
+            if let onPromoteToCatalog {
+              ForgeFlatIconButton(
+                systemName: "arrow.triangle.2.circlepath",
+                helpText: L10n.t("workflow.memoryPicker.updateWorkflowHelp")
+              ) {
+                onPromoteToCatalog(item)
+              }
+              .disabled(store.isMutating)
+              .accessibilityIdentifier("settings.bot.workflowMemories.promote.\(memory.memoryId)")
+            }
+          } else if let onPromoteToCatalog {
             Button {
               onPromoteToCatalog(item)
             } label: {

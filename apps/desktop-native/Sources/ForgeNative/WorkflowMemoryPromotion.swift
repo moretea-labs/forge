@@ -406,3 +406,110 @@ struct WorkflowPromotionDraft: Identifiable, Equatable, Sendable {
     return (memoryId, runId)
   }
 }
+
+/// Shared indexing, ordering, and filtering helpers linking Runtime Workflow Memories
+/// and Cognitive Knowledge Memories to promoted Workflow Catalog items via `originMemoryId`.
+enum WorkflowMemoryPromotionLookup {
+  struct Candidate: Identifiable, Equatable, Sendable {
+    let item: RuntimeBotWorkflowMemoryItem
+    let isRecalled: Bool
+    let promotedWorkflows: [WorkflowCatalogItem]
+
+    var id: String { item.id }
+    var isPromoted: Bool { !promotedWorkflows.isEmpty }
+    var primaryPromotedWorkflow: WorkflowCatalogItem? { promotedWorkflows.first }
+  }
+
+  /// Indexes catalog workflows by lowercased, trimmed `originMemoryId`, deduplicating by `workflowId`.
+  static func promotedWorkflowsByMemoryId(
+    from catalog: [WorkflowCatalogItem]
+  ) -> [String: [WorkflowCatalogItem]] {
+    var result: [String: [WorkflowCatalogItem]] = [:]
+    var seen: [String: Set<String>] = [:]
+    for item in catalog {
+      guard let rawOrigin = item.originMemoryId?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !rawOrigin.isEmpty
+      else { continue }
+      let key = rawOrigin.lowercased()
+      if seen[key, default: []].insert(item.workflowId).inserted {
+        result[key, default: []].append(item)
+      }
+    }
+    return result
+  }
+
+  static func promotedWorkflows(
+    for memoryId: String,
+    in catalog: [WorkflowCatalogItem]
+  ) -> [WorkflowCatalogItem] {
+    let key = memoryId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !key.isEmpty else { return [] }
+    return promotedWorkflowsByMemoryId(from: catalog)[key] ?? []
+  }
+
+  /// Deduplicates recalled and recorded workflow memories and prioritizes:
+  /// unpromoted recalled -> unpromoted other -> promoted recalled -> promoted other.
+  static func deduplicatedCandidates(
+    recalled: [RuntimeBotWorkflowMemoryItem],
+    all: [RuntimeBotWorkflowMemoryItem],
+    catalog: [WorkflowCatalogItem]
+  ) -> [Candidate] {
+    let promotedMap = promotedWorkflowsByMemoryId(from: catalog)
+    var seen = Set<String>()
+    var raw: [Candidate] = []
+
+    func appendItems(_ items: [RuntimeBotWorkflowMemoryItem], isRecalled: Bool) {
+      for item in items {
+        let key = item.memory.memoryId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty, seen.insert(key).inserted else { continue }
+        raw.append(
+          Candidate(
+            item: item,
+            isRecalled: isRecalled,
+            promotedWorkflows: promotedMap[key] ?? []
+          )
+        )
+      }
+    }
+
+    appendItems(recalled, isRecalled: true)
+    appendItems(all, isRecalled: false)
+
+    return raw.enumerated().sorted { lhs, rhs in
+      let a = lhs.element
+      let b = rhs.element
+      if a.isPromoted != b.isPromoted { return !a.isPromoted }
+      if a.isRecalled != b.isRecalled { return a.isRecalled }
+      if a.isRecalled, let sa = a.item.score, let sb = b.item.score, sa != sb {
+        return sa > sb
+      }
+      return lhs.offset < rhs.offset
+    }.map(\.element)
+  }
+
+  static func filterCandidates(
+    _ candidates: [Candidate],
+    query: String
+  ) -> [Candidate] {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return candidates }
+    return candidates.filter { candidate in
+      let mem = candidate.item.memory
+      if mem.displayTitle.localizedCaseInsensitiveContains(q) { return true }
+      if mem.memoryId.localizedCaseInsensitiveContains(q) { return true }
+      if mem.botId.localizedCaseInsensitiveContains(q) { return true }
+      if let stage = mem.stage, stage.localizedCaseInsensitiveContains(q) { return true }
+      if let summary = mem.displaySummary, summary.localizedCaseInsensitiveContains(q) { return true }
+      if mem.allowedPaths.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return true }
+      if mem.triggerKeywords.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return true }
+      if candidate.item.matchReasons.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return true }
+      if candidate.promotedWorkflows.contains(where: {
+        $0.displayTitle.localizedCaseInsensitiveContains(q)
+          || $0.workflowId.localizedCaseInsensitiveContains(q)
+      }) {
+        return true
+      }
+      return false
+    }
+  }
+}

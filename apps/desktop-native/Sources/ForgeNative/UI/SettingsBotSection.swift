@@ -271,11 +271,15 @@ struct SettingsBotSection: View {
 
       RuntimeWorkflowMemoriesSection(
         store: model.runtimeBotControlStore,
+        catalog: model.workflowCatalog,
         onOpenBotRun: { botId, runId in
           model.openLaunchedBotRun(botId: botId, runId: runId)
         },
         onPromoteToCatalog: { item in
           promotingWorkflowDraft = .fromWorkflowMemory(item)
+        },
+        onOpenPromotedWorkflow: { wf in
+          ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: wf.workflowId)
         }
       )
 

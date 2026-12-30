@@ -247,5 +247,146 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     )
     XCTAssertTrue(settingsBot.contains("store: model.runtimeBotControlStore"))
     XCTAssertTrue(settingsBot.contains("model.openLaunchedBotRun("))
+    XCTAssertTrue(settingsBot.contains("model.openLaunchedBotRun("))
+    XCTAssertTrue(workflowsView.contains("WorkflowMemoryPickerSheet("))
+    XCTAssertFalse(
+      workflowsView.contains("recalledWorkflowMemories.first"),
+      "WorkflowsWorkspaceView must open WorkflowMemoryPickerSheet instead of blindly promoting .first"
+    )
+    let knowledgeDetail = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/KnowledgeWorkspaceDetailPane.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(knowledgeDetail.contains("WorkflowMemoryPromotionLookup.promotedWorkflowsByMemoryId"))
+  }
+
+  private func makeWorkflowMemory(
+    id: String,
+    botId: String = "product-builder",
+    workflowId: String? = nil,
+    summary: String? = nil,
+    allowedPaths: [String] = [],
+    score: Double? = nil,
+    matchReasons: [String] = []
+  ) -> RuntimeBotWorkflowMemoryItem {
+    let record = RuntimeBotWorkflowMemoryRecord(
+      memoryId: id,
+      botId: botId,
+      repoId: "repo_test",
+      workflowId: workflowId,
+      stage: "build",
+      focusScopes: [],
+      triggerKeywords: [],
+      checkpointSummaries: [],
+      lastRunId: "run-\(id)",
+      lastRequirementId: nil,
+      lastSummary: summary,
+      allowedPaths: allowedPaths,
+      successCount: 2,
+      firstSucceededAt: "2026-12-20T00:00:00Z",
+      lastSucceededAt: "2026-12-29T00:00:00Z"
+    )
+    let action = RuntimeBotWorkflowReplayAction(
+      capabilityId: "bot.control",
+      action: "session_open",
+      mode: .replay,
+      label: "Replay",
+      botId: botId,
+      repoId: "repo_test",
+      allowedPaths: allowedPaths,
+      newRun: true
+    )
+    return RuntimeBotWorkflowMemoryItem(
+      memory: record,
+      score: score,
+      matchReasons: matchReasons,
+      replayAction: action,
+      refineAction: action
+    )
+  }
+
+  func testPromotionLookupDeduplicatesSortsUnpromotedFirstAndFilters() {
+    let rawCatalog: [String: Any] = [
+      "workflows": [
+        [
+          "status": "active",
+          "descriptor": [
+            "workflowId": "wf.promoted-a",
+            "version": "1.0.0",
+            "title": "Promoted Alpha",
+            "origin": ["memoryId": "  MEM-PROMOTED-1  "],
+          ],
+        ],
+        [
+          "status": "active",
+          "descriptor": [
+            "workflowId": "wf.promoted-a",
+            "version": "1.0.0",
+            "title": "Promoted Alpha Duplicate",
+            "origin": ["memoryId": "mem-promoted-1"],
+          ],
+        ],
+      ]
+    ]
+    let catalog = WorkflowGovernanceStore.workflowCatalogItems(rawCatalog)
+
+    let promotedRecalled = makeWorkflowMemory(
+      id: "mem-promoted-1",
+      workflowId: "promoted.alpha",
+      summary: "Already promoted memory",
+      score: 0.99
+    )
+    let unpromotedLow = makeWorkflowMemory(
+      id: "mem-new-low",
+      workflowId: "ui.audit",
+      summary: "Audit header chrome",
+      allowedPaths: ["apps/desktop-native/UI/"],
+      score: 0.65,
+      matchReasons: ["header"]
+    )
+    let unpromotedHigh = makeWorkflowMemory(
+      id: "mem-new-high",
+      workflowId: "release.preflight",
+      summary: "Run full swift test",
+      score: 0.92
+    )
+    let unpromotedOther = makeWorkflowMemory(
+      id: "mem-other",
+      botId: "qa-hardener",
+      workflowId: "qa.sweep",
+      summary: "Defensive hardening"
+    )
+
+    let candidates = WorkflowMemoryPromotionLookup.deduplicatedCandidates(
+      recalled: [promotedRecalled, unpromotedLow, unpromotedHigh],
+      all: [unpromotedHigh, unpromotedOther, promotedRecalled],
+      catalog: catalog
+    )
+
+    XCTAssertEqual(
+      candidates.map(\.id),
+      ["mem-new-high", "mem-new-low", "mem-other", "mem-promoted-1"],
+      "Unpromoted recalled (by score) must precede unpromoted other, then promoted memories"
+    )
+    XCTAssertTrue(candidates.last?.isPromoted == true)
+    XCTAssertEqual(candidates.last?.promotedWorkflows.count, 1)
+
+    // Filter matches promoted workflow title, path, and matchReasons
+    XCTAssertEqual(
+      WorkflowMemoryPromotionLookup.filterCandidates(candidates, query: "Promoted Alpha").map(\.id),
+      ["mem-promoted-1"]
+    )
+    XCTAssertEqual(
+      WorkflowMemoryPromotionLookup.filterCandidates(candidates, query: "desktop-native/UI").map(\.id),
+      ["mem-new-low"]
+    )
+    XCTAssertEqual(
+      WorkflowMemoryPromotionLookup.filterCandidates(candidates, query: "header").map(\.id),
+      ["mem-new-low"]
+    )
+    XCTAssertEqual(
+      WorkflowMemoryPromotionLookup.filterCandidates(candidates, query: "   ").count,
+      4
+    )
   }
 }

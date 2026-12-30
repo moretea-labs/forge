@@ -3078,3 +3078,11 @@
 "requirementEdit.completeHintMissingEvidence" = "Add at least one acceptance evidence reference to confirm completion.";
 "requirementEdit.completeHintConfirmRemaining" = "Confirm all remaining work is resolved to complete this task.";
 "requirementEdit.completeHintBoth" = "Add acceptance evidence and confirm remaining work is resolved to complete.";
+
+"workflow.memoryPicker.title" = "Create Workflow from Memory";
+"workflow.memoryPicker.summaryCounts" = "%@ ready · %@ promoted";
+"workflow.memoryPicker.searchPlaceholder" = "Search memories, bots, paths, or workflows…";
+"workflow.memoryPicker.askBotInstead" = "Ask Bot instead";
+"workflow.memoryPicker.openCanvas" = "Canvas";
+"workflow.memoryPicker.updateWorkflowHelp" = "Update promoted workflow from this memory";
+"workflow.memoryPicker.runPromotedHelp" = "Run promoted workflow";

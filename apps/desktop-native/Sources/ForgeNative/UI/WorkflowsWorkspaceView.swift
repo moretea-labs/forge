@@ -42,6 +42,7 @@ struct WorkflowsWorkspaceView: View {
   @State private var pendingUninstallWorkflow: WorkflowCatalogItem?
   @State private var showInstallSheet = false
   @State private var showAddPopover = false
+  @State private var showMemoryPickerSheet = false
   @SceneStorage("forge.v4.workflowViewMode") private var viewModeRaw: String = WorkflowViewMode.list
     .rawValue
   private var viewMode: WorkflowViewMode {
@@ -137,11 +138,11 @@ struct WorkflowsWorkspaceView: View {
                   title: L10n.t("workflow.workspace.createFromMemory")
                 ) {
                   showAddPopover = false
-                  let topMemory =
-                    botControlStore.recalledWorkflowMemories.first
-                    ?? botControlStore.workflowMemories.first
-                  if let topMemory {
-                    promotingDraft = .fromWorkflowMemory(topMemory)
+                  let hasAnyMemory =
+                    !botControlStore.recalledWorkflowMemories.isEmpty
+                    || !botControlStore.workflowMemories.isEmpty
+                  if hasAnyMemory {
+                    showMemoryPickerSheet = true
                   } else {
                     onContinueInBot(L10n.t("workflow.workspace.createFromMemoryPrompt"))
                   }
@@ -258,12 +259,22 @@ struct WorkflowsWorkspaceView: View {
             if viewMode == .list {
               RuntimeWorkflowMemoriesSection(
                 store: botControlStore,
+                catalog: catalog,
                 defaultExpanded: true,
                 onOpenBotRun: { botId, runId in
                   model.openLaunchedBotRun(botId: botId, runId: runId)
                 },
                 onPromoteToCatalog: { item in
                   promotingDraft = .fromWorkflowMemory(item)
+                },
+                onOpenPromotedWorkflow: { wf in
+                  canvasWorkflowId = wf.workflowId
+                  withAnimation(ForgeTheme.interactiveSpring) {
+                    viewMode = .canvas
+                  }
+                },
+                onRunPromotedWorkflow: { wf in
+                  runningWorkflow = wf
                 }
               )
             }
@@ -330,6 +341,32 @@ struct WorkflowsWorkspaceView: View {
           promotingDraft = nil
           canvasWorkflowId = wfId
           viewMode = .canvas
+        }
+      )
+    }
+    .sheet(isPresented: $showMemoryPickerSheet) {
+      WorkflowMemoryPickerSheet(
+        recalledMemories: botControlStore.recalledWorkflowMemories,
+        allMemories: botControlStore.workflowMemories,
+        catalog: catalog,
+        onSelectToPromote: { item in
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            promotingDraft = .fromWorkflowMemory(item)
+          }
+        },
+        onOpenWorkflowCanvas: { wf in
+          canvasWorkflowId = wf.workflowId
+          withAnimation(ForgeTheme.interactiveSpring) {
+            viewMode = .canvas
+          }
+        },
+        onRunWorkflow: { wf in
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            runningWorkflow = wf
+          }
+        },
+        onCreateWithBot: {
+          onContinueInBot(L10n.t("workflow.workspace.createFromMemoryPrompt"))
         }
       )
     }

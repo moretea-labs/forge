@@ -363,6 +363,17 @@ struct WorkflowsCatalogSection: View {
       badge: wf.hasMissingDependencies ? (L10n.t("workflow.catalog.bindingRequired"), .caution) : nil
     ) {
       HStack(spacing: 2) {
+        if let originMemoryId = wf.originMemoryId, !originMemoryId.isEmpty,
+          let onOpenOriginMemory
+        {
+          ForgeFlatIconButton(
+            systemName: "clock.arrow.circlepath",
+            helpText: L10n.t("workflow.catalog.viewSourceMemory")
+          ) {
+            onOpenOriginMemory(originMemoryId)
+          }
+          .accessibilityIdentifier("workflow.catalog.originMemory.\(wf.workflowId)")
+        }
         ForgeFlatIconButton(
           systemName: "point.3.connected.trianglepath.dotted", helpText: L10n.t("workflow.catalog.viewFlowInCanvas")
         ) {
