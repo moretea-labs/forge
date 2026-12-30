@@ -1,13 +1,27 @@
 import SwiftUI
 
+private struct WorkflowPromotionReceipt: Equatable {
+  let workflowId: String
+  let title: String
+  let activated: Bool
+  let activationWarning: String?
+  let scheduleAttached: Bool
+  let scheduleNote: String?
+}
+
 /// Compact promotion sheet turning a Cognitive Knowledge memory or verified
-/// Runtime Workflow memory into a parameterized, schedulable Workflow Catalog item
+/// Runtime Workflow memory into a persisted, active, schedulable Workflow Catalog item
 /// while preserving bidirectional `originMemoryId` / `originRunId` lineage.
 struct WorkflowPromotionSheet: View {
   let model: NativeWorkspace
   @State private var draft: WorkflowPromotionDraft
   let onPromoteInBot: (String) -> Void
   let onOpenExistingCanvas: ((String) -> Void)?
+  let onPromoted: ((String, Bool) -> Void)?
+
+  @State private var submitting = false
+  @State private var errorMessage: String?
+  @State private var receipt: WorkflowPromotionReceipt?
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
@@ -23,12 +37,14 @@ struct WorkflowPromotionSheet: View {
     model: NativeWorkspace,
     draft: WorkflowPromotionDraft,
     onPromoteInBot: @escaping (String) -> Void,
-    onOpenExistingCanvas: ((String) -> Void)? = nil
+    onOpenExistingCanvas: ((String) -> Void)? = nil,
+    onPromoted: ((String, Bool) -> Void)? = nil
   ) {
     self.model = model
     self._draft = State(initialValue: draft)
     self.onPromoteInBot = onPromoteInBot
     self.onOpenExistingCanvas = onOpenExistingCanvas
+    self.onPromoted = onPromoted
   }
 
   private var matchingCatalogItem: WorkflowCatalogItem? {
@@ -39,12 +55,17 @@ struct WorkflowPromotionSheet: View {
     }
   }
 
+  private var formInvalid: Bool {
+    draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || draft.workflowId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 8) {
-        ForgeIcon(.sparkles, size: 13)
-          .foregroundStyle(theme.semantic.accent.color)
-        Text(L10n.t("workflow.promotion.sheetTitle"))
+        ForgeIcon(receipt != nil ? .checkCircle : .sparkles, size: 13)
+          .foregroundStyle(receipt != nil ? theme.semantic.delivered.color : theme.semantic.accent.color)
+        Text(receipt != nil ? L10n.t("workflow.promotion.successTitle") : L10n.t("workflow.promotion.sheetTitle"))
           .font(.system(size: 14.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
@@ -61,6 +82,19 @@ struct WorkflowPromotionSheet: View {
         .help(L10n.t("workflow.runSheet.closeShortcut"))
       }
 
+      if let receipt {
+        receiptView(receipt)
+      } else {
+        editorBody
+      }
+    }
+    .padding(18)
+    .frame(width: 520)
+    .background(theme.surfaces.warmCanvas.color)
+  }
+
+  private var editorBody: some View {
+    VStack(alignment: .leading, spacing: 14) {
       if draft.originMemoryId != nil || draft.originRunId != nil || draft.originBotId != nil {
         HStack(spacing: 6) {
           if let memoryId = draft.originMemoryId, !memoryId.isEmpty {
@@ -183,45 +217,208 @@ struct WorkflowPromotionSheet: View {
       }
       .frame(maxHeight: 360)
 
+      if let errorMessage, !errorMessage.isEmpty {
+        HStack(alignment: .top, spacing: 6) {
+          ForgeIcon(.alertTriangle, size: 11.5)
+            .foregroundStyle(theme.semantic.decision.color)
+            .padding(.top, 1)
+          Text(errorMessage)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.semantic.decision.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+
       HStack(spacing: 8) {
         if let existing = matchingCatalogItem {
           Button(L10n.t("workflow.promotion.openExistingCanvas")) {
-            let wfId = existing.workflowId
-            dismiss()
-            if let onOpenExistingCanvas {
-              onOpenExistingCanvas(wfId)
-            } else {
-              ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: wfId)
-            }
+            openCanvas(existing.workflowId)
           }
           .buttonStyle(.forgeGhost)
         }
+
+        Button(L10n.t("workflow.promotion.refineInBot")) {
+          let prompt = draft.buildBotPromotionPrompt()
+          dismiss()
+          onPromoteInBot(prompt)
+        }
+        .buttonStyle(.forgeGhost)
+        .disabled(submitting || formInvalid)
 
         Spacer()
 
         Button(L10n.t("browser.tab.cancel")) { dismiss() }
           .buttonStyle(.forgeSecondary)
+          .disabled(submitting)
 
         Button(
-          matchingCatalogItem != nil
-            ? L10n.t("workflow.promotion.confirmUpdateExisting")
-            : L10n.t("workflow.promotion.confirmPromote")
+          submitting
+            ? L10n.t("workflow.promotion.activating")
+            : L10n.t("workflow.promotion.confirmPromoteAndActivate")
         ) {
-          let prompt = draft.buildBotPromotionPrompt()
-          dismiss()
-          onPromoteInBot(prompt)
+          Task { await promoteAndActivate() }
         }
         .buttonStyle(.forgePrimary)
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(
-          draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || draft.workflowId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        )
+        .disabled(submitting || formInvalid)
       }
     }
-    .padding(18)
-    .frame(width: 510)
-    .background(theme.surfaces.warmCanvas.color)
+  }
+
+  private func receiptView(_ receipt: WorkflowPromotionReceipt) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
+
+      HStack(spacing: 8) {
+        Text(receipt.title)
+          .font(.system(size: 13.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        ForgeMetaBadge(text: receipt.workflowId, tone: .neutral)
+      }
+
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 6) {
+          ForgeIcon(receipt.activated ? .checkCircle : .alertTriangle, size: 12)
+            .foregroundStyle(receipt.activated ? theme.semantic.delivered.color : theme.semantic.decision.color)
+          Text(
+            receipt.activated
+              ? L10n.t("workflow.promotion.successActivated")
+              : (receipt.activationWarning ?? L10n.t("workflow.promotion.activateFailed"))
+          )
+          .font(.system(size: 12))
+          .foregroundStyle(theme.ink.primary.color)
+        }
+
+        if let scheduleNote = receipt.scheduleNote {
+          HStack(spacing: 6) {
+            ForgeIcon(receipt.scheduleAttached ? .clock : .info, size: 12)
+              .foregroundStyle(receipt.scheduleAttached ? theme.semantic.accent.color : theme.ink.secondary.color)
+            Text(scheduleNote)
+              .font(.system(size: 12))
+              .foregroundStyle(theme.ink.secondary.color)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+      }
+      .padding(12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        theme.surfaces.input.color,
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+      )
+
+      HStack(spacing: 8) {
+        Spacer()
+        Button(L10n.t("workflow.promotion.done")) {
+          dismiss()
+        }
+        .buttonStyle(.forgeSecondary)
+
+        Button(L10n.t("workflow.promotion.openExistingCanvas")) {
+          openCanvas(receipt.workflowId)
+        }
+        .buttonStyle(.forgePrimary)
+        .keyboardShortcut(.return, modifiers: .command)
+      }
+    }
+  }
+
+  private func openCanvas(_ workflowId: String) {
+    dismiss()
+    if let onOpenExistingCanvas {
+      onOpenExistingCanvas(workflowId)
+    } else {
+      ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: workflowId)
+    }
+  }
+
+  @MainActor
+  private func promoteAndActivate() async {
+    submitting = true
+    errorMessage = nil
+    defer { submitting = false }
+
+    let wfId = draft.workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let bundle = draft.buildInstallBundle()
+
+    let installed = await model.installWorkflowPackage(bundle: bundle)
+    if !installed {
+      errorMessage = model.workflowGovernanceError.map {
+        ForgeBridgeErrorLocalizer.presentableNotice($0).message
+      } ?? L10n.t("workflow.promotion.installFailed")
+      return
+    }
+
+    var catalogItem = model.workflowCatalog.first {
+      $0.workflowId.caseInsensitiveCompare(wfId) == .orderedSame
+    }
+    var activated = catalogItem?.status == "active"
+    var activationWarning: String?
+    if !activated {
+      await model.setWorkflowLifecycle(
+        workflowId: wfId,
+        action: "activate",
+        expectedRevision: catalogItem?.revision
+      )
+      catalogItem = model.workflowCatalog.first {
+        $0.workflowId.caseInsensitiveCompare(wfId) == .orderedSame
+      }
+      activated = catalogItem?.status == "active"
+      if !activated {
+        activationWarning = model.workflowGovernanceError.map {
+          ForgeBridgeErrorLocalizer.presentableNotice($0).message
+        } ?? L10n.t("workflow.promotion.activateFailed")
+      }
+    }
+
+    var scheduleAttached = false
+    var scheduleNote: String?
+    if let spec = draft.resolvedScheduleSpec() {
+      let targetRepoId = model.repoId?.trimmingCharacters(in: .whitespacesAndNewlines)
+      if let targetRepoId, !targetRepoId.isEmpty {
+        var args: [String: Any] = [
+          "repoId": targetRepoId,
+          "name": cleanTitle,
+          "workflowId": wfId,
+          "triggerType": spec.triggerType,
+          "enabled": true,
+        ]
+        if let projectId = model.project?.id, !projectId.isEmpty {
+          args["projectId"] = projectId
+        }
+        if let everyMinutes = spec.everyMinutes, everyMinutes > 0 {
+          args["everyMinutes"] = everyMinutes
+        }
+        if let cronExpression = spec.cronExpression, !cronExpression.isEmpty {
+          args["cronExpression"] = cronExpression
+        }
+        do {
+          _ = try await ForgeBridge.request("create_project_schedule", args)
+          scheduleAttached = true
+          scheduleNote = L10n.t("workflow.promotion.successScheduled", draft.scheduleCadence)
+        } catch {
+          let msg = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          scheduleNote = L10n.t("workflow.promotion.successScheduleWarning", msg)
+        }
+      } else {
+        scheduleNote = L10n.t("workflow.promotion.successScheduleSkippedNoRepo")
+      }
+    }
+
+    onPromoted?(wfId, scheduleAttached)
+    receipt = WorkflowPromotionReceipt(
+      workflowId: wfId,
+      title: cleanTitle,
+      activated: activated,
+      activationWarning: activationWarning,
+      scheduleAttached: scheduleAttached,
+      scheduleNote: scheduleNote
+    )
   }
 
   private func fieldBlock<Content: View>(

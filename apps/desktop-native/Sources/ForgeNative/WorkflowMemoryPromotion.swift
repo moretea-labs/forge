@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Structured result of `execute_workflow`, preserving `runId` and `status` alongside
@@ -304,6 +305,249 @@ struct WorkflowPromotionDraft: Identifiable, Equatable, Sendable {
       concepts: mem.triggerKeywords,
       allowedPaths: mem.allowedPaths
     )
+  }
+
+  struct ScheduleSpec: Equatable, Sendable {
+    let triggerType: String
+    let everyMinutes: Int?
+    let cronExpression: String?
+  }
+
+  /// Maps UI schedule preset values (`""`, `"hourly"`, `"daily 09:00"`,
+  /// `"weekly mon 09:00"`) into structured `create_project_schedule` trigger specs.
+  func resolvedScheduleSpec() -> ScheduleSpec? {
+    switch scheduleCadence.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "hourly":
+      return ScheduleSpec(triggerType: "interval", everyMinutes: 60, cronExpression: nil)
+    case "daily 09:00", "daily":
+      return ScheduleSpec(triggerType: "cron", everyMinutes: nil, cronExpression: "0 9 * * *")
+    case "weekly mon 09:00", "weekly":
+      return ScheduleSpec(triggerType: "cron", everyMinutes: nil, cronExpression: "0 9 * * 1")
+    default:
+      return nil
+    }
+  }
+
+  /// Parses `parameterSummary` (comma, semicolon, or whitespace separated names)
+  /// into valid `WorkflowInputContract` entries.
+  func parseInputContract() -> [String: [String: Any]] {
+    let separators = CharacterSet(charactersIn: ",;\n\t ")
+    let rawTokens = parameterSummary
+      .components(separatedBy: separators)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    var seen = Set<String>()
+    var contract: [String: [String: Any]] = [:]
+    for raw in rawTokens {
+      let cleaned = Self.sanitizeWorkflowKey(raw, maxLength: 64)
+      guard !cleaned.isEmpty, seen.insert(cleaned).inserted else { continue }
+      contract[cleaned] = [
+        "type": "string",
+        "required": false,
+        "title": raw,
+      ]
+      if contract.count >= 32 { break }
+    }
+    return contract
+  }
+
+  /// Produces manifest tags matching `/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/`
+  /// while carrying sanitized `origin-memory.*` / `origin-run.*` lineage tags.
+  func buildLineageTags() -> [String] {
+    var tags = Set<String>()
+    func addTag(_ prefix: String, _ raw: String?) {
+      guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+      let maxSuffix = max(1, 63 - prefix.count - 1)
+      let suffix = Self.sanitizeWorkflowKey(raw, maxLength: maxSuffix)
+      guard !suffix.isEmpty else { return }
+      tags.insert("\(prefix).\(suffix)")
+    }
+    addTag("origin-memory", originMemoryId)
+    addTag("origin-run", originRunId)
+    addTag("origin-bot", originBotId)
+    tags.insert("promoted-from-memory")
+    return Array(tags.prefix(32)).sorted()
+  }
+
+  /// Preserves exact un-truncated lineage identifiers inside `asset.resources`.
+  func buildLineageResources() -> [String: String] {
+    var resources: [String: String] = [:]
+    if let originMemoryId, !originMemoryId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      resources["origin.memoryId"] = originMemoryId.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if let originRunId, !originRunId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      resources["origin.runId"] = originRunId.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if let originBotId, !originBotId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      resources["origin.botId"] = originBotId.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return resources
+  }
+
+  /// Builds a schema-valid `WorkflowPackageBundleV1` (`engine: sequence_v1`)
+  /// with SHA-256 `contentDigest`, `inputContractDigest`, and `packageDigest`
+  /// matching `packages/workflow-runtime/domain/workflow-package.ts`.
+  func buildInstallBundle(version: String = "1.0.0") -> [String: Any] {
+    let cleanWorkflowId = workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanDescriptionRaw = description.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanDescription = cleanDescriptionRaw.isEmpty ? nil : String(cleanDescriptionRaw.prefix(4000))
+    let inputContract = parseInputContract()
+    let tags = buildLineageTags()
+    let resources = buildLineageResources()
+
+    var assetDraft: [String: Any] = [
+      "schemaVersion": 1,
+      "workflowId": cleanWorkflowId,
+      "version": version,
+      "inputContract": inputContract,
+      "scripts": [
+        "run_procedure": [
+          "runtime": "shell",
+          "deterministic": true,
+          "outputFormat": "text",
+          "body": "printf '%s\\n' \"$FORGE_WORKFLOW_ID\"",
+        ]
+      ],
+      "steps": [
+        [
+          "stepId": "step-1",
+          "kind": "script",
+          "scriptRef": "run_procedure",
+        ]
+      ],
+    ]
+    if !cleanTitle.isEmpty {
+      assetDraft["title"] = String(cleanTitle.prefix(256))
+    }
+    if let cleanDescription {
+      assetDraft["description"] = cleanDescription
+      assetDraft["prompts"] = ["procedure": cleanDescription]
+    }
+    if !resources.isEmpty {
+      assetDraft["resources"] = resources
+    }
+
+    let contentDigest = Self.canonicalSHA256Digest(assetDraft)
+    var asset = assetDraft
+    asset["contentDigest"] = contentDigest
+
+    let inputContractDigest = Self.canonicalSHA256Digest(inputContract)
+    var manifestDraft: [String: Any] = [
+      "schemaVersion": 1,
+      "workflowId": cleanWorkflowId,
+      "workflowVersion": version,
+      "contentDigest": contentDigest,
+      "engine": "sequence_v1",
+      "tags": tags,
+      "runtimeCompatibility": [String: Any](),
+      "inputContractDigest": inputContractDigest,
+      "requiredCapabilities": [String](),
+      "requiredWorkflows": [[String: Any]](),
+      "risk": [
+        "level": "read",
+        "requiresApproval": false,
+      ],
+      "publisher": [
+        "kind": "user",
+        "id": "forge-client",
+      ],
+    ]
+    if !cleanTitle.isEmpty {
+      manifestDraft["title"] = String(cleanTitle.prefix(256))
+    }
+    if let cleanDescription {
+      manifestDraft["description"] = cleanDescription
+    }
+
+    let packageDigest = Self.canonicalSHA256Digest(manifestDraft)
+    var manifest = manifestDraft
+    manifest["packageDigest"] = packageDigest
+
+    return [
+      "schemaVersion": 1,
+      "manifest": manifest,
+      "asset": asset,
+    ]
+  }
+
+  static func sanitizeWorkflowKey(_ raw: String, maxLength: Int) -> String {
+    var result: [Character] = []
+    var lastWasDash = false
+    for ch in raw.lowercased() {
+      let isAsciiAlphaNum = ch.isASCII && (ch.isLetter || ch.isNumber)
+      if isAsciiAlphaNum {
+        result.append(ch)
+        lastWasDash = false
+      } else if (ch == "." || ch == "-" || ch == "_") && !result.isEmpty && !lastWasDash {
+        result.append(ch)
+        lastWasDash = true
+      } else if !result.isEmpty && !lastWasDash {
+        result.append("-")
+        lastWasDash = true
+      }
+      if result.count >= maxLength { break }
+    }
+    while let last = result.last, last == "-" || last == "." || last == "_" {
+      result.removeLast()
+    }
+    return String(result)
+  }
+
+  static func canonicalSHA256Digest(_ value: Any) -> String {
+    let json = canonicalJSONString(value)
+    let digest = SHA256.hash(data: Data(json.utf8))
+    let hex = digest.map { String(format: "%02x", $0) }.joined()
+    return "sha256:\(hex)"
+  }
+
+  static func canonicalJSONString(_ value: Any) -> String {
+    if value is NSNull { return "null" }
+    if let boolVal = value as? Bool { return boolVal ? "true" : "false" }
+    if let numVal = value as? NSNumber {
+      // Distinguish booleans encoded as NSNumber on Apple platforms.
+      if CFGetTypeID(numVal) == CFBooleanGetTypeID() {
+        return numVal.boolValue ? "true" : "false"
+      }
+      return numVal.stringValue
+    }
+    if let strVal = value as? String {
+      return escapeJSONString(strVal)
+    }
+    if let arr = value as? [Any] {
+      return "[" + arr.map(canonicalJSONString).joined(separator: ",") + "]"
+    }
+    if let dict = value as? [String: Any] {
+      let sortedKeys = dict.keys.sorted { $0.localizedCompare($1) == .orderedAscending }
+      let pairs = sortedKeys.compactMap { key -> String? in
+        guard let entry = dict[key], !(entry is NSNull && false) else { return nil }
+        return "\(escapeJSONString(key)):\(canonicalJSONString(entry))"
+      }
+      return "{" + pairs.joined(separator: ",") + "}"
+    }
+    return escapeJSONString(String(describing: value))
+  }
+
+  private static func escapeJSONString(_ value: String) -> String {
+    var out = "\""
+    out.reserveCapacity(value.count + 2)
+    for scalar in value.unicodeScalars {
+      switch scalar.value {
+      case 0x22: out += "\\\""
+      case 0x5C: out += "\\\\"
+      case 0x08: out += "\\b"
+      case 0x0C: out += "\\f"
+      case 0x0A: out += "\\n"
+      case 0x0D: out += "\\r"
+      case 0x09: out += "\\t"
+      case 0x00...0x1F:
+        out += String(format: "\\u%04x", scalar.value)
+      default:
+        out.unicodeScalars.append(scalar)
+      }
+    }
+    out += "\""
+    return out
   }
 
   func buildBotPromotionPrompt() -> String {

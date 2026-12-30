@@ -3014,6 +3014,17 @@
 "knowledgeWorkspace.promotedBadge" = "Workflow";
 "knowledgeWorkspace.promotedBadgeCount" = "%@ Workflows";
 "knowledgeWorkspace.runWorkflow" = "Run Workflow";
+"workflow.promotion.confirmPromoteAndActivate" = "Promote & Activate";
+"workflow.promotion.activating" = "Activating…";
+"workflow.promotion.refineInBot" = "Refine in Bot";
+"workflow.promotion.done" = "Done";
+"workflow.promotion.successTitle" = "Workflow Ready";
+"workflow.promotion.successActivated" = "Installed and activated in Workflow Catalog.";
+"workflow.promotion.successScheduled" = "Schedule attached (%@).";
+"workflow.promotion.successScheduleSkippedNoRepo" = "Workflow activated. Select a repository to attach a schedule later.";
+"workflow.promotion.successScheduleWarning" = "Workflow activated, but schedule creation failed: %@";
+"workflow.promotion.installFailed" = "Failed to install workflow package.";
+"workflow.promotion.activateFailed" = "Workflow installed, but activation did not complete.";
 "workflow.promotion.botPromptHeader" = "Promote the following verified memory/procedure into a reusable Forge workflow package \"%@\" (`%@`) and register it in the Workflow Catalog with its origin lineage:";
 "workflow.runSheet.presets" = "Presets";
 "workflow.runSheet.presetsHelp" = "Load or save reusable input presets for this workflow";

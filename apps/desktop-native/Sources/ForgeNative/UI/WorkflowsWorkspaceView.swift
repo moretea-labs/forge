@@ -346,6 +346,11 @@ struct WorkflowsWorkspaceView: View {
           promotingDraft = nil
           canvasWorkflowId = wfId
           viewMode = .canvas
+        },
+        onPromoted: { _, scheduleAttached in
+          if scheduleAttached {
+            Task { await model.loadSchedulePage() }
+          }
         }
       )
     }

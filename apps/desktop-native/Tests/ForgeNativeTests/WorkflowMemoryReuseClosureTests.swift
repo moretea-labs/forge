@@ -389,4 +389,77 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
       4
     )
   }
+
+  func testPromotionDraftBuildInstallBundleProducesValidSchemaAndLineage() {
+    let draft = WorkflowPromotionDraft(
+      id: "promote-test-1",
+      sourceKind: .workflowMemory,
+      workflowId: "memory.release-verify",
+      title: "Release Pre-Flight",
+      description: "Verify tests and preview install at /apps/desktop-native.",
+      scheduleCadence: "daily 09:00",
+      parameterSummary: "targetBranch, dryRun; extra_flag",
+      originMemoryId: "mem:release/001",
+      originRunId: "botrun-product-builder-abc123",
+      originBotId: "product-builder",
+      concepts: ["release"],
+      allowedPaths: ["apps/desktop-native"]
+    )
+
+    let bundle = draft.buildInstallBundle(version: "1.0.0")
+    XCTAssertEqual(bundle["schemaVersion"] as? Int, 1)
+
+    let manifest = bundle["manifest"] as? [String: Any]
+    let asset = bundle["asset"] as? [String: Any]
+    XCTAssertNotNil(manifest)
+    XCTAssertNotNil(asset)
+
+    XCTAssertEqual(manifest?["workflowId"] as? String, "memory.release-verify")
+    XCTAssertEqual(manifest?["workflowVersion"] as? String, "1.0.0")
+    XCTAssertEqual(manifest?["engine"] as? String, "sequence_v1")
+    XCTAssertEqual(manifest?["contentDigest"] as? String, asset?["contentDigest"] as? String)
+    XCTAssertTrue((manifest?["contentDigest"] as? String ?? "").hasPrefix("sha256:"))
+    XCTAssertTrue((manifest?["inputContractDigest"] as? String ?? "").hasPrefix("sha256:"))
+    XCTAssertTrue((manifest?["packageDigest"] as? String ?? "").hasPrefix("sha256:"))
+
+    let tags = manifest?["tags"] as? [String] ?? []
+    XCTAssertTrue(tags.contains("promoted-from-memory"))
+    XCTAssertTrue(tags.contains("origin-memory.mem-release-001"))
+    XCTAssertTrue(tags.contains("origin-run.botrun-product-builder-abc123"))
+    XCTAssertTrue(tags.allSatisfy { !$0.contains(":") && $0.count <= 64 })
+
+    let resources = asset?["resources"] as? [String: String] ?? [:]
+    XCTAssertEqual(resources["origin.memoryId"], "mem:release/001")
+    XCTAssertEqual(resources["origin.runId"], "botrun-product-builder-abc123")
+    XCTAssertEqual(resources["origin.botId"], "product-builder")
+
+    let inputContract = asset?["inputContract"] as? [String: [String: Any]] ?? [:]
+    XCTAssertEqual(Set(inputContract.keys), Set(["targetbranch", "dryrun", "extra_flag"]))
+
+    let canon = WorkflowPromotionDraft.canonicalJSONString(["b": true, "a": "x/y", "c": 1])
+    XCTAssertEqual(canon, #"{"a":"x/y","b":true,"c":1}"#)
+  }
+
+  func testPromotionDraftResolvedScheduleSpec() {
+    func spec(for cadence: String) -> WorkflowPromotionDraft.ScheduleSpec? {
+      WorkflowPromotionDraft(
+        id: "p",
+        sourceKind: .knowledgeMemory,
+        workflowId: "memory.test",
+        title: "Test",
+        description: "Desc",
+        scheduleCadence: cadence,
+        parameterSummary: "",
+        originMemoryId: nil,
+        originRunId: nil,
+        originBotId: nil,
+        concepts: [],
+        allowedPaths: []
+      ).resolvedScheduleSpec()
+    }
+    XCTAssertNil(spec(for: ""))
+    XCTAssertEqual(spec(for: "hourly"), .init(triggerType: "interval", everyMinutes: 60, cronExpression: nil))
+    XCTAssertEqual(spec(for: "daily 09:00"), .init(triggerType: "cron", everyMinutes: nil, cronExpression: "0 9 * * *"))
+    XCTAssertEqual(spec(for: "weekly mon 09:00"), .init(triggerType: "cron", everyMinutes: nil, cronExpression: "0 9 * * 1"))
+  }
 }

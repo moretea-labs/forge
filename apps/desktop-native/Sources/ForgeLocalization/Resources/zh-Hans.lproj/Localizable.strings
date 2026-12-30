@@ -3014,6 +3014,17 @@
 "knowledgeWorkspace.promotedBadge" = "工作流";
 "knowledgeWorkspace.promotedBadgeCount" = "%@ 个工作流";
 "knowledgeWorkspace.runWorkflow" = "运行工作流";
+"workflow.promotion.confirmPromoteAndActivate" = "沉淀并激活";
+"workflow.promotion.activating" = "正在激活…";
+"workflow.promotion.refineInBot" = "交由 Bot 润色";
+"workflow.promotion.done" = "完成";
+"workflow.promotion.successTitle" = "工作流已就绪";
+"workflow.promotion.successActivated" = "已持久化并激活至工作流目录。";
+"workflow.promotion.successScheduled" = "已同步挂载定时调度（%@）。";
+"workflow.promotion.successScheduleSkippedNoRepo" = "工作流已激活；请选择仓库后再挂载定时调度。";
+"workflow.promotion.successScheduleWarning" = "工作流已激活，但创建定时调度失败：%@";
+"workflow.promotion.installFailed" = "安装工作流包失败。";
+"workflow.promotion.activateFailed" = "工作流已安装，但未能完成激活。";
 "workflow.promotion.botPromptHeader" = "请将以下已验证的记忆/流程沉淀为可复用的 Forge 工作流包「%@」（`%@`），注册到工作流目录并保留来源溯源标签：";
 "workflow.runSheet.presets" = "预设";
 "workflow.runSheet.presetsHelp" = "加载或保存此工作流的可复用输入预设";
