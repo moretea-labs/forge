@@ -34,9 +34,19 @@
 
 /* Navigation & App Menu */
 "nav.menu.title" = "Navigate";
-"nav.bot" = "Chat";
-"nav.requirements" = "Tasks";
-"nav.workflows" = "Automation";
+"nav.bot" = "Mission";
+"nav.requirements" = "Goals";
+"nav.workflows" = "Flywheel";
+"nav.toolsMenu" = "More Tools";
+"mission.takeoverPending" = "Takeover %@";
+"mission.takeoverTabs" = "Browser %@";
+"mission.takeoverReady" = "Takeover";
+"mission.takeoverHelp" = "Toggle contextual browser takeover drawer (⌘⇧B)";
+"mission.goalsActive" = "%@ active";
+"mission.goalsHelp" = "Open Goals & Delivery pipeline (⌘2)";
+"mission.flywheelHelp" = "Open Automation & Memory Flywheel (⌘3)";
+"mission.inspector" = "Inspector";
+"mission.inspectorHelp" = "Toggle on-demand execution & diff inspector (⌘⌥I)";
 "nav.project" = "Workspaces";
 "nav.browser" = "Browser";
 "nav.knowledge" = "Knowledge";

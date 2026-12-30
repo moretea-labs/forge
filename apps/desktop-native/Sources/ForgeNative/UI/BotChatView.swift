@@ -121,8 +121,29 @@ struct BotChatView: View {
                 && $0.hasMessages
                 && !$0.sidebarDisplayTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             })
-            VStack(spacing: 22) {
-              Spacer(minLength: 16)
+            let pendingByBot = Dictionary(
+              model.bots.map { ($0.id, model.totalPendingDecisionCount(forBot: $0.id)) },
+              uniquingKeysWith: { first, _ in first }
+            )
+            let activeGoalsCount = model.globalActivityStore.cachedItems.filter {
+              $0.status == .running || $0.status == .waitingDecision
+            }.count
+            VStack(spacing: 18) {
+              Spacer(minLength: 12)
+              MissionCommandStripView(
+                bots: model.bots,
+                selectedBotId: model.selectedBotId,
+                runningBotIds: model.runningBotIds,
+                pendingDecisionCountByBot: pendingByBot,
+                activeGoalsCount: activeGoalsCount,
+                onSelectBot: { botId in model.selectBot(botId) },
+                onOpenGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) },
+                onOpenFlywheel: { ForgeWindowRouter.shared.navigate(to: .workflows) },
+                onToggleBrowserTakeover: { ForgeWindowRouter.shared.send(.toggleBrowserSplit) },
+                onToggleInspector: { ForgeWindowRouter.shared.send(.toggleInspector) }
+              )
+              .frame(maxWidth: contentMaxWidth)
+              .padding(.horizontal, 24)
               BotEmptyHeroView(
                 activeContextName: model.semanticProject?.displayName ?? model.project?.displayName
                   ?? model.projects.first?.displayName,

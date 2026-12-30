@@ -85,11 +85,14 @@ final class ForgeDesignSystemTests: XCTestCase {
     }
   }
 
-  func testDetaillessNavigationPromotesLibraryOutOfSettings() {
+  func testThreeSpaceInformationArchitectureAndSecondaryConvergence() {
     XCTAssertEqual(
       DetaillessDestination.primaryCases, [.bot, .requirements, .workflows])
+    XCTAssertTrue(
+      DetaillessDestination.libraryCases.isEmpty,
+      "Primary sidebar must stay converged to 3 core spaces (Mission, Goals, Flywheel)")
     XCTAssertEqual(
-      DetaillessDestination.libraryCases, [.project, .browser, .knowledge, .plugins])
+      DetaillessDestination.secondaryCases, [.project, .browser, .knowledge, .plugins])
     XCTAssertEqual(DetaillessDestination.utilityCases, [.settings])
   }
 

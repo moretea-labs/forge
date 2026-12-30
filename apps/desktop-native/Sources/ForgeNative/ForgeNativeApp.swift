@@ -237,15 +237,17 @@ struct ForgeNativeApp: App {
         Button(L10n.t("nav.workflows")) {
           ForgeWindowRouter.shared.navigate(to: .workflows)
         }.keyboardShortcut("3")
-        Button(L10n.t("nav.project")) {
-          ForgeWindowRouter.shared.navigate(to: .project)
-        }.keyboardShortcut("4")
-        Button(L10n.t("nav.knowledge")) {
-          ForgeWindowRouter.shared.navigate(to: .knowledge)
-        }.keyboardShortcut("5")
-        Button(L10n.t("nav.plugins")) {
-          ForgeWindowRouter.shared.navigate(to: .plugins)
-        }.keyboardShortcut("6")
+        Menu(L10n.t("nav.toolsMenu")) {
+          Button(L10n.t("nav.project")) {
+            ForgeWindowRouter.shared.navigate(to: .project)
+          }
+          Button(L10n.t("nav.knowledge")) {
+            ForgeWindowRouter.shared.navigate(to: .knowledge)
+          }
+          Button(L10n.t("nav.plugins")) {
+            ForgeWindowRouter.shared.navigate(to: .plugins)
+          }
+        }
         Divider()
         Button(L10n.t("nav.liveActivity")) {
           ForgeWindowRouter.shared.openActivityPanel()

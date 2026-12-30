@@ -34,9 +34,19 @@
 
 /* Navigation & App Menu */
 "nav.menu.title" = "导航";
-"nav.bot" = "对话";
-"nav.requirements" = "任务";
-"nav.workflows" = "自动化";
+"nav.bot" = "指挥台";
+"nav.requirements" = "目标与交付";
+"nav.workflows" = "飞轮";
+"nav.toolsMenu" = "更多工具";
+"mission.takeoverPending" = "接管 %@";
+"mission.takeoverTabs" = "浏览器 %@";
+"mission.takeoverReady" = "浏览器接管";
+"mission.takeoverHelp" = "展开上下文浏览器接管抽屉 (⌘⇧B)";
+"mission.goalsActive" = "进行中 %@";
+"mission.goalsHelp" = "查看目标与交付流水线 (⌘2)";
+"mission.flywheelHelp" = "打开自动化与记忆飞轮 (⌘3)";
+"mission.inspector" = "检查栏";
+"mission.inspectorHelp" = "按需展开执行细节与改动检查栏 (⌘⌥I)";
 "nav.project" = "工作区";
 "nav.browser" = "浏览器";
 "nav.knowledge" = "知识";

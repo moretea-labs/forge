@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Single authoritative navigation model for Forge Desktop (#743).
-/// - 个人助手核心 (3): 对话 · 任务 · 自动化（待处理决策直接内嵌于 Bot 对话流与任务详情；实时活动收束为全局抽屉与任务详情内的执行观测）
-/// - 更多资源 (4): 工作区 · 浏览器 · 知识 · 扩展
+/// Single authoritative 3-space navigation model for Forge Desktop V4.
+/// - 核心空间 (3): 指挥台 (Mission/.bot) · 目标与交付 (Goals/.requirements) · 飞轮 (Flywheel/.workflows)
+/// - 上下文接管: 浏览器改为实时接管抽屉/独立窗（不占平铺一级导航）
+/// - 次级工具 (secondaryCases): 工作区 · 知识 · 扩展（收敛至 ⌘K 命令面板、工具子菜单与设置）
 /// - 系统 (1): 设置
 /// Primary client interaction mode (#649):
 /// - `bot`: global task management, full delegation, and result delivery (with global Activity drawer).
@@ -28,7 +29,10 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
   static let primaryCases: [DetaillessDestination] = [
     .bot, .requirements, .workflows,
   ]
-  static let libraryCases: [DetaillessDestination] = [
+  /// Kept empty so the primary sidebar stays focused on the 3 core spaces.
+  static let libraryCases: [DetaillessDestination] = []
+  /// Secondary destinations reached via ⌘K command palette, Tools submenu, contextual drawer, or Settings.
+  static let secondaryCases: [DetaillessDestination] = [
     .project, .browser, .knowledge, .plugins,
   ]
   static let utilityCases: [DetaillessDestination] = [.settings]

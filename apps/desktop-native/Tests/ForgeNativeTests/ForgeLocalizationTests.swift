@@ -69,8 +69,8 @@ final class ForgeLocalizationTests: XCTestCase {
     XCTAssertEqual(L10n.t("settings.backToApp", language: .zhHans), "返回应用")
     XCTAssertEqual(L10n.t("settings.backToApp", language: .en), "Back to App")
 
-    XCTAssertEqual(L10n.t("nav.bot", language: .zhHans), "对话")
-    XCTAssertEqual(L10n.t("nav.bot", language: .en), "Chat")
+    XCTAssertEqual(L10n.t("nav.bot", language: .zhHans), "指挥台")
+    XCTAssertEqual(L10n.t("nav.bot", language: .en), "Mission")
 
     XCTAssertEqual(L10n.t("sidebar.pinned", language: .zhHans), "已置顶")
     XCTAssertEqual(L10n.t("sidebar.pinned", language: .en), "Pinned")

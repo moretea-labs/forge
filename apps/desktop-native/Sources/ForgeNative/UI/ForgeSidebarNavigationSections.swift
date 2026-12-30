@@ -20,7 +20,6 @@ struct ForgeSidebarToolsSection: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    let showLibrary = libraryExpanded
     ForEach(DetaillessDestination.primaryCases) {
       item in
       DetaillessSidebarRow(
@@ -102,36 +101,8 @@ struct ForgeSidebarToolsSection: View {
       }
     }
 
-    Button {
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-        libraryExpanded.toggle()
-      }
-    } label: {
-      HStack(spacing: 5) {
-        Text(L10n.t("sidebar.moreResources"))
-          .font(.system(size: 11, weight: .semibold))
-          .foregroundStyle(theme.ink.tertiary.color)
-        ForgeIcon(showLibrary ? .chevronDown : .chevronRight, size: 9)
-          .foregroundStyle(theme.ink.tertiary.color.opacity(0.75))
-        Spacer()
-      }
-      .padding(.horizontal, 10)
-      .padding(.top, 10)
-      .padding(.bottom, 2)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-
-    if showLibrary {
-      ForEach(DetaillessDestination.libraryCases) { item in
-        DetaillessSidebarRow(
-          destination: item,
-          selected: activeSubsystemId == nil && destination == item
-        ) {
-          onSelectDestination(item)
-        }
-      }
-    }
+    // Secondary destinations (Workspaces, Knowledge, Extensions) are converged into ⌘K & Settings;
+    // Browser runs as a contextual live takeover drawer.
   }
 }
 

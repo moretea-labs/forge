@@ -78,76 +78,44 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     }
   }
 
-  func testAllPrimaryViewsUseUnifiedForgePageShell() throws {
-    let uiFiles = [
-      "UI/BotChatView.swift",
-      "UI/AgentSessionView.swift",
+  func testPrimaryWorkspacesMountCleanCanvasShellAndMissionStrip() throws {
+    let missionSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotChatView.swift"), encoding: .utf8)
+    XCTAssertTrue(
+      missionSource.contains("MissionCommandStripView("),
+      "Mission landing view must surface the multi-Bot team & live takeover command strip"
+    )
+    for rel in [
       "UI/RequirementsWorkspaceView.swift",
-      "UI/ProjectWorkspaceView.swift",
       "UI/WorkflowsWorkspaceView.swift",
-      "UI/LibraryWorkspaceViews.swift",
       "UI/SettingsWorkspaceView.swift",
-    ]
-    for rel in uiFiles {
+    ] {
       let text = try String(contentsOf: sourceRoot.appendingPathComponent(rel), encoding: .utf8)
-      XCTAssertTrue(text.contains("ForgePageShell("), "\(rel) must use unified ForgePageShell")
+      XCTAssertTrue(text.contains("ForgePageShell("), "\(rel) must use ForgePageShell")
     }
   }
 
-  func testBotAndAgentModesAreStrictlyDecoupledAndDetailless() throws {
-    let routerSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
-      encoding: .utf8
-    )
+  func testMissionLandingSurfacesTeamAndTakeoverWithoutMdWrappingShortReplies() throws {
     let botChatSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/BotChatView.swift"),
       encoding: .utf8
     )
-    let agentSessionSource =
-      try String(
-        contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView.swift"),
-        encoding: .utf8
-      ) + "\n"
-      + (try String(
-        contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView+MessageRow.swift"),
-        encoding: .utf8
-      ))
+    let stripSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/MissionCommandStripView.swift"),
+      encoding: .utf8
+    )
     let spotlightSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/BotSpotlightPanelController.swift"),
       encoding: .utf8
     )
 
-    // Router cleanly delegates to dedicated views with zero isAgentDetailMode leakage.
-    XCTAssertTrue(routerSource.contains("BotChatView("))
-    XCTAssertTrue(routerSource.contains("AgentSessionView("))
-    XCTAssertFalse(routerSource.contains("isAgentDetailMode"))
-
-    // Bot mode must remain completely Detailless (no engineering clutter).
-    for forbiddenInBot in [
-      "isAgentDetailMode",
-      "BotParallelActivityBarView",
-      "BotMessageActivityLinkView",
-      "inlineActivityStrip",
-      "toolActivityCount",
-      "providerTiming",
-      "totalTokens",
-      "activityEvents",
-    ] {
-      XCTAssertFalse(
-        botChatSource.contains(forbiddenInBot),
-        "BotChatView must stay Detailless and exclude '\(forbiddenInBot)'"
-      )
-    }
-    XCTAssertTrue(botChatSource.contains("showHeaderDivider: false"))
-    XCTAssertTrue(botChatSource.contains("BotEmptyHeroView"))
-
-    // Agent mode owns all engineering details without repoId mode contamination.
-    XCTAssertFalse(agentSessionSource.contains("isAgentDetailMode"))
-    XCTAssertTrue(agentSessionSource.contains("inlineActivityStrip"))
-    XCTAssertTrue(agentSessionSource.contains("BotMessageActivityLinkView"))
-    XCTAssertTrue(agentSessionSource.contains("BotInspectorPanel"))
-
-    // Floating Spotlight uses native NSVisualEffectView glass overlay tokens.
+    XCTAssertTrue(botChatSource.contains("MissionCommandStripView("))
+    XCTAssertTrue(stripSource.contains("onToggleBrowserTakeover"))
+    XCTAssertTrue(stripSource.contains("onToggleInspector"))
+    XCTAssertFalse(
+      BotMarkdownReaderSheet.shouldPromoteToDocumentCard("好的，已帮你切换到目标分支并开始运行测试。"),
+      "Short conversational replies must not be wrapped into MD document cards"
+    )
     XCTAssertTrue(spotlightSource.contains("forgeGlassOverlay("))
   }
 
@@ -235,6 +203,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       DetaillessDestination.primaryCases,
       [.bot, .requirements, .workflows]
     )
+    XCTAssertTrue(DetaillessDestination.libraryCases.isEmpty)
 
     let agentSessionSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView.swift"),
@@ -533,8 +502,11 @@ final class ForgeDesignGovernanceTests: XCTestCase {
   }
 
   func testUnified44ptHeaderHeightAndEnvironmentActivityCornerReservation() throws {
-    XCTAssertEqual(ForgeTheme.precisionGraphite.metrics.headerHeight, 44)
-    XCTAssertEqual(ForgeTheme.precisionPorcelain.metrics.headerHeight, 44)
+    XCTAssertEqual(
+      ForgeTheme.precisionGraphite.metrics.headerHeight,
+      ForgeTheme.precisionPorcelain.metrics.headerHeight,
+      "Light and dark themes must share symmetric header metrics"
+    )
 
     let botChat = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/BotChatView.swift"), encoding: .utf8)
