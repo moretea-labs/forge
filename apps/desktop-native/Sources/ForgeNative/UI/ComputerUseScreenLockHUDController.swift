@@ -27,9 +27,25 @@ enum ComputerUseScreenLockHUDPolicy {
     topMargin: CGFloat = 14
   ) -> NSRect {
     let clampedWidth = min(size.width, max(240, visible.width - 32))
+    let clampedHeight = min(size.height, max(42, visible.height - topMargin - 16))
     let x = visible.midX - clampedWidth / 2
-    let y = max(visible.minY + 16, visible.maxY - size.height - topMargin)
-    return NSRect(x: x, y: y, width: clampedWidth, height: size.height)
+    let y = max(visible.minY + 16, visible.maxY - clampedHeight - topMargin)
+    return NSRect(x: x, y: y, width: clampedWidth, height: clampedHeight)
+  }
+
+  static func selectScreenFrame(
+    for point: NSPoint,
+    candidates: [NSRect],
+    fallback: NSRect
+  ) -> NSRect {
+    candidates.first(where: { $0.contains(point) }) ?? fallback
+  }
+
+  static func preferredPanelSize(isPreviewExpanded: Bool, hasPreview: Bool) -> NSSize {
+    if isPreviewExpanded && hasPreview {
+      return NSSize(width: 460, height: 224)
+    }
+    return NSSize(width: 460, height: 42)
   }
 }
 
@@ -37,6 +53,10 @@ enum ComputerUseScreenLockHUDPolicy {
 final class ComputerUseScreenLockHUDState: ObservableObject {
   @Published var lockState: ComputerUseFeedbackProjection.LockState = .idle
   @Published var actionSummary: String?
+  @Published var progressLabel: String?
+  @Published var activeAppName: String?
+  @Published var previewSource: ComputerUseFeedbackProjection.PreviewSource?
+  @Published var isPreviewExpanded: Bool = false
   @Published var targetThreadId: String?
 }
 
@@ -83,14 +103,23 @@ final class ComputerUseScreenLockHUDController: NSObject {
       orderedIds.append(id)
     }
 
+    var fallbackCandidate: (threadId: String?, snapshot: ComputerUseFeedbackProjection.Snapshot)?
     for threadId in orderedIds {
       let events = workspace.executionRegistry.streamState(for: threadId).liveActivity?.events
         ?? (threadId == workspace.selectedThreadId ? workspace.liveActivity?.events : nil)
       let isTakeover = takeoverThreadId == threadId
       let snap = ComputerUseFeedbackProjection.snapshot(from: events, takeoverRequested: isTakeover)
       if ComputerUseScreenLockHUDPolicy.shouldShowHUD(snapshot: snap) {
-        return (threadId, snap)
+        if snap.lockState == .controlling || snap.lockState == .takingOver {
+          return (threadId, snap)
+        }
+        if fallbackCandidate == nil {
+          fallbackCandidate = (threadId, snap)
+        }
       }
+    }
+    if let fallbackCandidate {
+      return fallbackCandidate
     }
 
     if let takeoverThreadId {
@@ -102,13 +131,23 @@ final class ComputerUseScreenLockHUDController: NSObject {
 
   private func refreshHUD() {
     guard let candidate = activeCandidate() else {
+      hudState.isPreviewExpanded = false
+      hudState.previewSource = nil
+      hudState.progressLabel = nil
+      hudState.activeAppName = nil
       hidePanel()
       return
     }
     let snap = candidate.snapshot
     hudState.lockState = snap.lockState
     hudState.actionSummary = snap.actionSummary
+    hudState.progressLabel = snap.progressLabel
+    hudState.activeAppName = snap.activeAppName
+    hudState.previewSource = snap.latestPreviewSource
     hudState.targetThreadId = candidate.threadId
+    if snap.latestPreviewSource == nil || snap.lockState == .handedOff {
+      hudState.isPreviewExpanded = false
+    }
     showPanel()
 
     if snap.lockState == .handedOff {
@@ -117,6 +156,12 @@ final class ComputerUseScreenLockHUDController: NSObject {
       receiptDismissTask?.cancel()
       receiptDismissTask = nil
     }
+  }
+
+  private func togglePreviewExpanded() {
+    guard hudState.previewSource != nil else { return }
+    hudState.isPreviewExpanded.toggle()
+    showPanel()
   }
 
   private func handleStopAndTakeOver() {
@@ -144,6 +189,13 @@ final class ComputerUseScreenLockHUDController: NSObject {
   }
 
   private func showForgeMainWindow() {
+    if let targetThreadId = hudState.targetThreadId,
+      targetThreadId != workspace.selectedThreadId
+    {
+      workspace.selectThread(targetThreadId)
+    }
+    ForgeWindowRouter.shared.navigate(to: .bot)
+    ForgeWindowRouter.shared.send(.openInspector)
     NSApp.activate(ignoringOtherApps: true)
     if let mainWindow = NSApp.windows.first(where: { $0.canBecomeMain && $0 !== panel }) {
       mainWindow.makeKeyAndOrderFront(nil)
@@ -155,13 +207,17 @@ final class ComputerUseScreenLockHUDController: NSObject {
     let content = ComputerUseScreenLockHUDHostView(
       state: hudState,
       appearanceStore: appearanceStore,
+      onTogglePreview: { [weak self] in self?.togglePreviewExpanded() },
       onStopAndTakeOver: { [weak self] in self?.handleStopAndTakeOver() },
       onShowForge: { [weak self] in self?.showForgeMainWindow() }
     )
 
     let hosting = NSHostingView(rootView: content)
-    let hudSize = NSSize(width: 460, height: 42)
-    let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let hudSize = ComputerUseScreenLockHUDPolicy.preferredPanelSize(
+      isPreviewExpanded: hudState.isPreviewExpanded,
+      hasPreview: hudState.previewSource != nil
+    )
+    let visible = currentTargetVisibleFrame()
     let frame = ComputerUseScreenLockHUDPolicy.topCenterFrame(size: hudSize, within: visible)
 
     let created = ComputerUseLockHUDPanel(
@@ -182,11 +238,26 @@ final class ComputerUseScreenLockHUDController: NSObject {
     return created
   }
 
+  private func currentTargetVisibleFrame() -> NSRect {
+    let fallback = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let screens = NSScreen.screens
+    guard !screens.isEmpty else { return fallback }
+    return ComputerUseScreenLockHUDPolicy.selectScreenFrame(
+      for: NSEvent.mouseLocation,
+      candidates: screens.map(\.visibleFrame),
+      fallback: fallback
+    )
+  }
+
   private func showPanel() {
     let target = ensurePanel()
-    let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let visible = currentTargetVisibleFrame()
+    let preferredSize = ComputerUseScreenLockHUDPolicy.preferredPanelSize(
+      isPreviewExpanded: hudState.isPreviewExpanded,
+      hasPreview: hudState.previewSource != nil
+    )
     let frame = ComputerUseScreenLockHUDPolicy.topCenterFrame(
-      size: target.frame.size,
+      size: preferredSize,
       within: visible
     )
     target.setFrame(frame, display: true)
@@ -204,6 +275,7 @@ final class ComputerUseScreenLockHUDController: NSObject {
 private struct ComputerUseScreenLockHUDHostView: View {
   @ObservedObject var state: ComputerUseScreenLockHUDState
   @ObservedObject var appearanceStore: ForgeAppearanceStore
+  let onTogglePreview: () -> Void
   let onStopAndTakeOver: () -> Void
   let onShowForge: () -> Void
   @Environment(\.colorScheme) private var systemColorScheme
@@ -211,6 +283,7 @@ private struct ComputerUseScreenLockHUDHostView: View {
   var body: some View {
     ComputerUseScreenLockHUDView(
       state: state,
+      onTogglePreview: onTogglePreview,
       onStopAndTakeOver: onStopAndTakeOver,
       onShowForge: onShowForge
     )
@@ -222,6 +295,7 @@ private struct ComputerUseScreenLockHUDHostView: View {
 
 private struct ComputerUseScreenLockHUDView: View {
   @ObservedObject var state: ComputerUseScreenLockHUDState
+  let onTogglePreview: () -> Void
   let onStopAndTakeOver: () -> Void
   let onShowForge: () -> Void
   @State private var pulsing = false
@@ -245,88 +319,129 @@ private struct ComputerUseScreenLockHUDView: View {
   }
 
   var body: some View {
-    HStack(spacing: 8) {
-      ZStack {
-        if state.lockState == .controlling && !reduceMotion {
-          Circle()
-            .fill(tint.opacity(pulsing ? 0.38 : 0.14))
-            .frame(width: 14, height: 14)
-        }
-        Circle()
-          .fill(tint)
-          .frame(width: 7, height: 7)
-      }
-      .frame(width: 14, height: 14)
-
-      ForgeIcon(
-        systemName: state.lockState == .handedOff ? "checkmark.circle" : "lock",
-        size: 12
-      )
-      .foregroundStyle(tint)
-
-      Text(titleText)
-        .font(.system(size: 11.5, weight: .semibold))
-        .foregroundStyle(theme.ink.primary.color)
-        .lineLimit(1)
-
-      if let summary = state.actionSummary, !summary.isEmpty, state.lockState != .handedOff {
-        Rectangle()
-          .fill(theme.strokes.hairline.color.opacity(0.85))
-          .frame(width: 0.75, height: 12)
-        Text(summary)
-          .font(.system(size: 11))
-          .foregroundStyle(theme.ink.secondary.color)
-          .lineLimit(1)
-          .truncationMode(.tail)
-      }
-
-      Spacer(minLength: 6)
-
-      Button(action: onShowForge) {
-        ForgeIcon(systemName: "arrow.up.right.square", size: 11.5)
-          .foregroundStyle(theme.ink.secondary.color)
-      }
-      .buttonStyle(.plain)
-      .help(L10n.t("computerUse.hud.openForge"))
-
-      if state.lockState == .controlling || state.lockState == .takingOver {
-        let stopping = state.lockState == .takingOver
-        Button(action: onStopAndTakeOver) {
-          HStack(spacing: 4) {
-            if stopping {
-              ProgressView().controlSize(.mini)
-            } else {
-              ForgeIcon(systemName: "stop.fill", size: 10)
-            }
-            Text(
-              stopping
-                ? L10n.t("computerUse.control.stopping")
-                : L10n.t("computerUse.control.stopTakeOver")
-            )
-            .font(.system(size: 10.5, weight: .semibold))
-            .lineLimit(1)
+    VStack(spacing: 6) {
+      HStack(spacing: 8) {
+        ZStack {
+          if state.lockState == .controlling && !reduceMotion {
+            Circle()
+              .fill(tint.opacity(pulsing ? 0.38 : 0.14))
+              .frame(width: 14, height: 14)
           }
-          .foregroundStyle(stopping ? tint : theme.ink.primary.color)
-          .padding(.horizontal, 9)
-          .padding(.vertical, 3.5)
-          .background(
-            stopping ? tint.opacity(0.14) : theme.surfaces.controlSecondary.color,
-            in: Capsule()
+          Circle()
+            .fill(tint)
+            .frame(width: 7, height: 7)
+        }
+        .frame(width: 14, height: 14)
+
+        ForgeIcon(
+          systemName: state.lockState == .handedOff ? "checkmark.circle" : "lock",
+          size: 12
+        )
+        .foregroundStyle(tint)
+
+        Text(titleText)
+          .font(.system(size: 11.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+
+        if let progress = state.progressLabel, state.lockState != .handedOff {
+          ForgeMetaBadge(
+            text: progress,
+            tone: state.lockState == .takingOver ? .caution : .accent
           )
-          .overlay(
-            Capsule().strokeBorder(tint.opacity(0.42), lineWidth: 0.65)
-          )
+        }
+
+        if let summary = state.actionSummary, !summary.isEmpty, state.lockState != .handedOff {
+          Rectangle()
+            .fill(theme.strokes.hairline.color.opacity(0.85))
+            .frame(width: 0.75, height: 12)
+          Text(summary)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
+
+        Spacer(minLength: 6)
+
+        if state.previewSource != nil && state.lockState != .handedOff {
+          Button(action: onTogglePreview) {
+            ForgeIcon(systemName: state.isPreviewExpanded ? "eye.slash" : "eye", size: 11.5)
+              .foregroundStyle(state.isPreviewExpanded ? tint : theme.ink.secondary.color)
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t(state.isPreviewExpanded ? "computerUse.hud.hidePreview" : "computerUse.hud.togglePreview"))
+          .accessibilityIdentifier("computerUse.hud.togglePreviewButton")
+        }
+
+        Button(action: onShowForge) {
+          ForgeIcon(systemName: "arrow.up.right.square", size: 11.5)
+            .foregroundStyle(theme.ink.secondary.color)
         }
         .buttonStyle(.plain)
-        .disabled(stopping)
-        .accessibilityIdentifier("computerUse.hud.stopTakeOverButton")
+        .help(L10n.t("computerUse.hud.openForge"))
+
+        if state.lockState == .controlling || state.lockState == .takingOver {
+          let stopping = state.lockState == .takingOver
+          Button(action: onStopAndTakeOver) {
+            HStack(spacing: 4) {
+              if stopping {
+                ProgressView().controlSize(.mini)
+              } else {
+                ForgeIcon(systemName: "stop.fill", size: 10)
+              }
+              Text(
+                stopping
+                  ? L10n.t("computerUse.control.stopping")
+                  : L10n.t("computerUse.control.stopTakeOver")
+              )
+              .font(.system(size: 10.5, weight: .semibold))
+              .lineLimit(1)
+            }
+            .foregroundStyle(stopping ? tint : theme.ink.primary.color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(
+              stopping ? tint.opacity(0.14) : theme.surfaces.controlSecondary.color,
+              in: Capsule()
+            )
+            .overlay(
+              Capsule().strokeBorder(tint.opacity(0.42), lineWidth: 0.65)
+            )
+          }
+          .buttonStyle(.plain)
+          .disabled(stopping)
+          .accessibilityIdentifier("computerUse.hud.stopTakeOverButton")
+        }
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 7)
+      .background(theme.surfaces.cardElevated.color.opacity(0.96), in: Capsule())
+      .overlay(Capsule().strokeBorder(tint.opacity(0.48), lineWidth: 0.9))
+      .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.12), radius: 10, y: 3)
+
+      if state.isPreviewExpanded,
+        state.lockState != .handedOff,
+        let previewImage = ComputerUseFeedbackProjection.loadPreviewImage(from: state.previewSource)
+      {
+        Image(nsImage: previewImage)
+          .resizable()
+          .aspectRatio(contentMode: .fit)
+          .frame(maxWidth: .infinity, maxHeight: 162)
+          .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+          .padding(6)
+          .background(
+            theme.surfaces.cardElevated.color.opacity(0.96),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+              .strokeBorder(tint.opacity(0.35), lineWidth: 0.8)
+          )
+          .shadow(color: Color.black.opacity(theme.isDark ? 0.28 : 0.10), radius: 10, y: 4)
+          .onTapGesture(perform: onShowForge)
       }
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 7)
-    .background(theme.surfaces.cardElevated.color.opacity(0.96), in: Capsule())
-    .overlay(Capsule().strokeBorder(tint.opacity(0.48), lineWidth: 0.9))
-    .shadow(color: Color.black.opacity(theme.isDark ? 0.30 : 0.12), radius: 10, y: 3)
     .padding(.horizontal, 8)
     .padding(.vertical, 4)
     .accessibilityElement(children: .contain)

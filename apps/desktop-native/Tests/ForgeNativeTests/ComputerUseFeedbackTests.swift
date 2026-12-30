@@ -207,4 +207,60 @@ final class ComputerUseFeedbackTests: XCTestCase {
       )
     )
   }
+
+  func testDisplaySelectionPinningCoordinateLabelAndProgress() {
+    let png1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    let png2 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg=="
+    let step1 = makeEvent(
+      label: "desktop_press",
+      status: "completed",
+      output: #"{"appName":"Safari","x":250,"y":750,"width":1000,"height":1000,"screenshotDataUrl":"\#(png1)"}"#,
+      eventSeq: 1
+    )
+    let step2 = makeEvent(
+      label: "desktop_screenshot",
+      status: "running",
+      output: #"{"appName":"Safari","screenshotDataUrl":"\#(png2)"}"#,
+      eventSeq: 2
+    )
+    let snap = ComputerUseFeedbackProjection.snapshot(from: [step1, step2])
+    XCTAssertEqual(snap.progressLabel, "2/2")
+    XCTAssertEqual(snap.steps.first?.coordinateLabel, "25%, 75%")
+    XCTAssertNil(snap.steps.last?.coordinateLabel)
+
+    let liveSel = ComputerUseFeedbackProjection.resolveDisplaySelection(snapshot: snap, selectedStepId: nil)
+    XCTAssertFalse(liveSel.isPinnedHistorical)
+    XCTAssertEqual(liveSel.step?.id, step2.id)
+    XCTAssertEqual(liveSel.previewSource, .dataURL(png2))
+
+    let pinnedSel = ComputerUseFeedbackProjection.resolveDisplaySelection(snapshot: snap, selectedStepId: step1.id)
+    XCTAssertTrue(pinnedSel.isPinnedHistorical)
+    XCTAssertEqual(pinnedSel.step?.id, step1.id)
+    XCTAssertEqual(pinnedSel.previewSource, .dataURL(png1))
+
+    let missingSel = ComputerUseFeedbackProjection.resolveDisplaySelection(snapshot: snap, selectedStepId: "nonexistent")
+    XCTAssertFalse(missingSel.isPinnedHistorical)
+    XCTAssertEqual(missingSel.step?.id, step2.id)
+  }
+
+  func testHUDMultiMonitorSelectionAndExpandableSize() {
+    let left = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let right = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+    XCTAssertEqual(
+      ComputerUseScreenLockHUDPolicy.selectScreenFrame(for: NSPoint(x: 1800, y: 500), candidates: [left, right], fallback: left),
+      right
+    )
+    XCTAssertEqual(
+      ComputerUseScreenLockHUDPolicy.selectScreenFrame(for: NSPoint(x: -50, y: 500), candidates: [left, right], fallback: left),
+      left
+    )
+    XCTAssertEqual(
+      ComputerUseScreenLockHUDPolicy.preferredPanelSize(isPreviewExpanded: true, hasPreview: true).height,
+      224
+    )
+    XCTAssertEqual(
+      ComputerUseScreenLockHUDPolicy.preferredPanelSize(isPreviewExpanded: true, hasPreview: false).height,
+      42
+    )
+  }
 }

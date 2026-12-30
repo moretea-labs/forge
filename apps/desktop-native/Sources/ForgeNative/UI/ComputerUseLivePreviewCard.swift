@@ -14,6 +14,7 @@ struct ComputerUseLivePreviewCard: View {
   @State private var isExpanded: Bool = true
   @State private var showAllCompactSteps: Bool = false
   @State private var showFullPreview: Bool = false
+  @State private var selectedStepId: String? = nil
   @State private var pulsePhase: Bool = false
   @State private var localTakeoverRequested: Bool = false
   @Environment(\.forgeTheme) private var theme
@@ -57,6 +58,9 @@ struct ComputerUseLivePreviewCard: View {
       }
       .onChange(of: snapshot.isActive) { active in
         syncPulse(active: active)
+        if active {
+          selectedStepId = nil
+        }
         if !active && localTakeoverRequested && !isTakeoverRequested {
           // Keep handedOff receipt briefly visible, then reset local flag if new steps arrive later.
           Task { @MainActor in
@@ -237,14 +241,20 @@ struct ComputerUseLivePreviewCard: View {
 
   @ViewBuilder
   private func previewStage(snapshot: ComputerUseFeedbackProjection.Snapshot) -> some View {
-    let image = ComputerUseFeedbackProjection.loadPreviewImage(from: snapshot.latestPreviewSource)
+    let selection = ComputerUseFeedbackProjection.resolveDisplaySelection(
+      snapshot: snapshot,
+      selectedStepId: selectedStepId
+    )
+    let image = ComputerUseFeedbackProjection.loadPreviewImage(from: selection.previewSource)
+    let displayStep = selection.step
+    let reticleActive = snapshot.isActive && !selection.isPinnedHistorical
     ZStack(alignment: .topLeading) {
       RoundedRectangle(cornerRadius: 10, style: .continuous)
         .fill(theme.surfaces.card.color)
         .overlay(
           RoundedRectangle(cornerRadius: 10, style: .continuous)
             .strokeBorder(
-              snapshot.isActive
+              reticleActive
                 ? theme.semantic.accent.color.opacity(0.35)
                 : theme.strokes.hairline.color.opacity(0.8),
               lineWidth: 0.75
@@ -260,12 +270,12 @@ struct ComputerUseLivePreviewCard: View {
               .frame(width: geo.size.width, height: geo.size.height)
               .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            if let coord = snapshot.activeStep?.coordinate {
+            if let coord = displayStep?.coordinate {
               actionReticle(
                 in: geo.size,
                 imageSize: image.size,
                 point: coord,
-                isActive: snapshot.isActive
+                isActive: reticleActive
               )
             }
           }
@@ -284,7 +294,7 @@ struct ComputerUseLivePreviewCard: View {
               )
               .frame(width: 28, height: 28)
             ForgeIcon(
-              systemName: snapshot.activeStep?.kind.iconSystemName ?? "cpu",
+              systemName: displayStep?.kind.iconSystemName ?? "cpu",
               size: 13
             )
             .foregroundStyle(
@@ -293,7 +303,7 @@ struct ComputerUseLivePreviewCard: View {
           }
 
           VStack(alignment: .leading, spacing: 2) {
-            Text(snapshot.actionSummary ?? snapshot.activeStep?.title ?? L10n.t("computerUse.action.generic"))
+            Text(displayStep?.title ?? snapshot.actionSummary ?? L10n.t("computerUse.action.generic"))
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.primary.color)
               .lineLimit(1)
@@ -308,19 +318,36 @@ struct ComputerUseLivePreviewCard: View {
         .padding(.vertical, 10)
       }
 
-      if image != nil, let activeStep = snapshot.activeStep {
+      if image != nil, let displayStep {
         HStack(spacing: 6) {
           Circle()
             .fill(
-              activeStep.isRunning
+              displayStep.isRunning
                 ? (snapshot.lockState == .takingOver ? theme.semantic.decision.color : theme.semantic.accent.color)
-                : (activeStep.isFailed ? theme.semantic.decision.color : theme.semantic.delivered.color)
+                : (displayStep.isFailed ? theme.semantic.decision.color : theme.semantic.delivered.color)
             )
             .frame(width: 5.5, height: 5.5)
-          Text(snapshot.actionSummary ?? activeStep.title)
+          Text(
+            selection.isPinnedHistorical
+              ? L10n.t("computerUse.live.inspectingStep", displayStep.title)
+              : (snapshot.actionSummary ?? displayStep.title)
+          )
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(theme.ink.primary.color)
             .lineLimit(1)
+          if selection.isPinnedHistorical {
+            Button {
+              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                selectedStepId = nil
+              }
+            } label: {
+              Text(L10n.t("computerUse.live.backToLive"))
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(theme.semantic.accent.color)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("computerUse.live.backToLiveButton")
+          }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -329,6 +356,26 @@ struct ComputerUseLivePreviewCard: View {
           Capsule().strokeBorder(theme.strokes.hairline.color.opacity(0.65), lineWidth: 0.5)
         )
         .padding(8)
+      }
+
+      if image != nil, let coordLabel = displayStep?.coordinateLabel {
+        VStack {
+          Spacer()
+          HStack {
+            Spacer()
+            Text(coordLabel)
+              .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+              .foregroundStyle(theme.ink.secondary.color)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2.5)
+              .background(theme.surfaces.card.color.opacity(0.90), in: Capsule())
+              .overlay(
+                Capsule().strokeBorder(theme.strokes.hairline.color.opacity(0.55), lineWidth: 0.5)
+              )
+          }
+        }
+        .padding(8)
+        .allowsHitTesting(false)
       }
     }
   }
@@ -397,34 +444,57 @@ struct ComputerUseLivePreviewCard: View {
         .accessibilityIdentifier("computerUse.live.toggleEarlierSteps")
       }
       ForEach(displaySteps) { step in
-        HStack(spacing: 7) {
-          Circle()
-            .fill(
-              step.isCompleted
-                ? theme.semantic.delivered.color
-                : (step.isFailed ? theme.semantic.decision.color : theme.semantic.accent.color)
-            )
-            .frame(width: 5, height: 5)
-          ForgeIcon(systemName: step.kind.iconSystemName, size: 11)
-            .foregroundStyle(theme.ink.secondary.color)
-          Text(step.title)
-            .font(.system(size: 11, weight: step.isRunning ? .semibold : .medium))
-            .foregroundStyle(step.isRunning ? theme.ink.primary.color : theme.ink.secondary.color)
-            .lineLimit(1)
-          if let target = step.targetSummary, !target.isEmpty {
-            Text(target)
-              .font(.system(size: 10.5))
-              .foregroundStyle(theme.ink.tertiary.color)
+        let isSelected = selectedStepId == step.id
+        Button {
+          withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+            selectedStepId = (isSelected || step.id == snapshot.activeStep?.id) ? nil : step.id
+          }
+        } label: {
+          HStack(spacing: 7) {
+            Circle()
+              .fill(
+                step.isCompleted
+                  ? theme.semantic.delivered.color
+                  : (step.isFailed ? theme.semantic.decision.color : theme.semantic.accent.color)
+              )
+              .frame(width: 5, height: 5)
+            ForgeIcon(systemName: step.kind.iconSystemName, size: 11)
+              .foregroundStyle(isSelected ? theme.semantic.accent.color : theme.ink.secondary.color)
+            Text(step.title)
+              .font(.system(size: 11, weight: (step.isRunning || isSelected) ? .semibold : .medium))
+              .foregroundStyle((step.isRunning || isSelected) ? theme.ink.primary.color : theme.ink.secondary.color)
               .lineLimit(1)
-              .truncationMode(.middle)
+            if let target = step.targetSummary, !target.isEmpty {
+              Text(target)
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            }
+            if step.previewSource != nil {
+              ForgeIcon(systemName: "photo", size: 9.5)
+                .foregroundStyle(isSelected ? theme.semantic.accent.color : theme.ink.tertiary.color.opacity(0.75))
+            }
+            Spacer(minLength: 4)
+            if step.isRunning {
+              ProgressView().controlSize(.mini)
+            } else if let duration = step.durationLabel {
+              Text(duration)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
           }
-          Spacer(minLength: 4)
-          if let duration = step.durationLabel {
-            Text(duration)
-              .font(.system(size: 10, design: .monospaced))
-              .foregroundStyle(theme.ink.tertiary.color)
-          }
+          .padding(.horizontal, 6)
+          .padding(.vertical, 3)
+          .background(
+            isSelected
+              ? theme.semantic.accent.color.opacity(0.10)
+              : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+          )
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
       }
     }
     .padding(.horizontal, 2)
@@ -432,7 +502,12 @@ struct ComputerUseLivePreviewCard: View {
 
   @ViewBuilder
   private func fullPreviewSheet(snapshot: ComputerUseFeedbackProjection.Snapshot) -> some View {
-    let image = ComputerUseFeedbackProjection.loadPreviewImage(from: snapshot.latestPreviewSource)
+    let selection = ComputerUseFeedbackProjection.resolveDisplaySelection(
+      snapshot: snapshot,
+      selectedStepId: selectedStepId
+    )
+    let image = ComputerUseFeedbackProjection.loadPreviewImage(from: selection.previewSource)
+    let displayStep = selection.step
     VStack(spacing: 12) {
       HStack {
         ForgeIcon(systemName: "photo", size: 13)
@@ -440,13 +515,22 @@ struct ComputerUseLivePreviewCard: View {
         Text(L10n.t("computerUse.live.title"))
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
-        if let target = snapshot.activeAppName ?? snapshot.activeTarget {
+        if let target = displayStep?.targetSummary ?? snapshot.activeAppName ?? snapshot.activeTarget {
           Text("· \(target)")
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(1)
         }
+        if let coordLabel = displayStep?.coordinateLabel {
+          ForgeMetaBadge(text: coordLabel, tone: .neutral)
+        }
         Spacer()
+        if selection.isPinnedHistorical {
+          Button(L10n.t("computerUse.live.backToLive")) {
+            selectedStepId = nil
+          }
+          .buttonStyle(.forgeGhost)
+        }
         stopTakeOverButton(snapshot: snapshot)
         Button {
           showFullPreview = false
@@ -467,12 +551,12 @@ struct ComputerUseLivePreviewCard: View {
               .frame(width: geo.size.width, height: geo.size.height)
               .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            if let coord = snapshot.activeStep?.coordinate {
+            if let coord = displayStep?.coordinate {
               actionReticle(
                 in: geo.size,
                 imageSize: image.size,
                 point: coord,
-                isActive: snapshot.isActive
+                isActive: snapshot.isActive && !selection.isPinnedHistorical
               )
             }
           }

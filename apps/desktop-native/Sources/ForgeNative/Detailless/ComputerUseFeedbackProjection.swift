@@ -78,6 +78,13 @@ enum ComputerUseFeedbackProjection {
     var isFailed: Bool {
       status == "failed" || status == "unknown"
     }
+
+    var coordinateLabel: String? {
+      guard let coordinate else { return nil }
+      let pctX = Int((coordinate.clampedX * 100.0).rounded())
+      let pctY = Int((coordinate.clampedY * 100.0).rounded())
+      return "\(pctX)%, \(pctY)%"
+    }
   }
 
   enum LockState: Equatable {
@@ -109,6 +116,45 @@ enum ComputerUseFeedbackProjection {
     let takeoverRequested: Bool
 
     var hasSteps: Bool { !steps.isEmpty }
+
+    var progressLabel: String? {
+      guard totalCount > 0 else { return nil }
+      if isActive {
+        let current = min(totalCount, completedCount + failedCount + 1)
+        return "\(current)/\(totalCount)"
+      }
+      return "\(totalCount)"
+    }
+  }
+
+  struct DisplaySelection: Equatable {
+    let step: Step?
+    let previewSource: PreviewSource?
+    let isPinnedHistorical: Bool
+  }
+
+  /// Resolves which step and screenshot frame the preview stage should render.
+  /// When `selectedStepId` matches a step in `snapshot.steps` that differs from the
+  /// active step, the stage pins to that step's frame/coordinate for inspection.
+  static func resolveDisplaySelection(
+    snapshot: Snapshot,
+    selectedStepId: String?
+  ) -> DisplaySelection {
+    if let selectedStepId,
+      let pinned = snapshot.steps.first(where: { $0.id == selectedStepId }),
+      pinned.id != snapshot.activeStep?.id
+    {
+      return DisplaySelection(
+        step: pinned,
+        previewSource: pinned.previewSource ?? snapshot.latestPreviewSource,
+        isPinnedHistorical: true
+      )
+    }
+    return DisplaySelection(
+      step: snapshot.activeStep,
+      previewSource: snapshot.latestPreviewSource,
+      isPinnedHistorical: false
+    )
   }
 
   private static let maxDisplayedSteps = 6

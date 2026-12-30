@@ -2899,6 +2899,10 @@
 "computerUse.live.earlierStepsHidden" = "展开更早的 %@ 步";
 "computerUse.live.showRecentSteps" = "仅看最近 3 步";
 "computerUse.live.closePreview" = "关闭预览";
+"computerUse.live.backToLive" = "回到实时";
+"computerUse.live.inspectingStep" = "正在查看：%@";
+"computerUse.hud.togglePreview" = "查看实时画面";
+"computerUse.hud.hidePreview" = "收起画面";
 "settings.runtime.workerStderrEmptySubtitle" = "暂无最近 stderr 日志（环形缓冲上限 200 行）";
 "settings.runtime.workerStderrCountSubtitle" = "最近 %@ 行（上限 200 行）";
 "settings.runtime.workerStderrHide" = "收起日志";

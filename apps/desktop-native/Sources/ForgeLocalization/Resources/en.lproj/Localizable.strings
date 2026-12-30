@@ -2899,6 +2899,10 @@
 "computerUse.live.earlierStepsHidden" = "Show %@ earlier steps";
 "computerUse.live.showRecentSteps" = "Show recent 3 steps";
 "computerUse.live.closePreview" = "Close preview";
+"computerUse.live.backToLive" = "Live";
+"computerUse.live.inspectingStep" = "Step: %@";
+"computerUse.hud.togglePreview" = "Peek live frame";
+"computerUse.hud.hidePreview" = "Hide frame";
 "settings.runtime.workerStderrEmptySubtitle" = "No recent stderr logs (200-line ring buffer)";
 "settings.runtime.workerStderrCountSubtitle" = "Recent %@ lines (200-line cap)";
 "settings.runtime.workerStderrHide" = "Hide Logs";
