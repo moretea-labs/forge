@@ -46,6 +46,23 @@ describe('shared global iOS build CPU admission', () => {
     setHostBuildCpuProbeForTest(() => ({ cpus: 0, load: NaN }));
     expect(checkHostBuildCpu()).toEqual({ allowed: false, reason: 'probe_unavailable', ratio: null });
   });
+  test('critical non-preemptible work bypasses CPU loadavg pressure when memory has headroom', () => {
+    setHostBuildCpuProbeForTest(() => ({ cpus: 10, load: 61, memoryFreePercent: 68 }));
+    expect(checkHostBuildCpu()).toEqual({ allowed: false, reason: 'cpu_overloaded', ratio: 6.1 });
+    expect(checkHostBuildCpu({ priority: 'critical', preemptible: false })).toEqual({
+      allowed: true,
+      reason: 'critical_preempt',
+      ratio: 6.1,
+    });
+  });
+  test('memory pressure still blocks critical work to prevent host OOM', () => {
+    setHostBuildCpuProbeForTest(() => ({ cpus: 10, load: 61, memoryFreePercent: 8 }));
+    expect(checkHostBuildCpu({ priority: 'critical', preemptible: false, bypassCpuPressure: true })).toEqual({
+      allowed: false,
+      reason: 'memory_pressure',
+      ratio: 6.1,
+    });
+  });
 
   test('canonical lease acquisition blocks overloaded native build but not independent work', () => {
     const home = mkdtempSync(join(tmpdir(), 'forge-host-cpu-admission-'));

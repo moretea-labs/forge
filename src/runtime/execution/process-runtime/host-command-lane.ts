@@ -53,6 +53,9 @@ export interface HostCommandRequest {
     destinationUDID?: string;
     dedupKey?: string;
     supersedeExisting?: boolean;
+    priority?: 'critical' | 'high' | 'normal' | 'low';
+    preemptible?: boolean;
+    bypassCpuPressure?: boolean;
   };
 }
 
@@ -146,11 +149,16 @@ export async function executeHostCommand(request: HostCommandRequest): Promise<H
         destinationUDID: request.resourceSchedule.destinationUDID ?? inferred?.destinationUDID,
         dedupKey: request.resourceSchedule.dedupKey ?? inferred?.dedupKey,
         supersedeExisting: request.resourceSchedule.supersedeExisting ?? true,
+        urgent: request.resourceSchedule.priority === 'critical',
         waitForSlotMs: request.resourceSchedule.waitForSlotMs ?? 120_000,
         signal: request.signal,
       });
     } else {
-      assertHostWorkCapacity();
+      assertHostWorkCapacity({
+        priority: request.resourceSchedule?.priority,
+        preemptible: request.resourceSchedule?.preemptible,
+        bypassCpuPressure: request.resourceSchedule?.bypassCpuPressure,
+      });
     }
   }
   const interactiveWaitMs = boundedNumber(

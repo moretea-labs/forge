@@ -7,7 +7,15 @@ let testProbe: (() => Sample) | undefined;
 export function setHostBuildCpuProbeForTest(probe?: () => Sample): void {
   testProbe = probe;
 }
-export function checkHostBuildCpu(): { allowed: boolean; reason: string; ratio: number | null } {
+export type HostCapacityOptions = {
+  priority?: 'critical' | 'high' | 'normal' | 'low';
+  preemptible?: boolean;
+  bypassCpuPressure?: boolean;
+};
+
+export function checkHostBuildCpu(
+  options?: HostCapacityOptions,
+): { allowed: boolean; reason: string; ratio: number | null } {
   if (process.platform !== 'darwin' && !testProbe) return { allowed: true, reason: 'non_macos', ratio: null };
   try {
     const sample = testProbe?.() ?? { cpus: cpus().length, load: loadavg()[0] ?? NaN };
@@ -15,11 +23,18 @@ export function checkHostBuildCpu(): { allowed: boolean; reason: string; ratio: 
       return { allowed: false, reason: 'probe_unavailable', ratio: null };
     const ratio = sample.load / sample.cpus;
     const measuredRatio = Number(ratio.toFixed(3));
+    const isCriticalPreempt =
+      options?.priority === 'critical' && (options.bypassCpuPressure ?? options.preemptible === false);
     // Admission is host-wide, independent of repository or Writer identity.
-    if (ratio >= 0.8) return { allowed: false, reason: 'cpu_overloaded', ratio: measuredRatio };
+    if (ratio >= 0.8 && !isCriticalPreempt) return { allowed: false, reason: 'cpu_overloaded', ratio: measuredRatio };
     const memory = testProbe ? (sample.memoryFreePercent ?? 100) : readHostMemoryFreePercent();
     if (memory === undefined) return { allowed: false, reason: 'probe_unavailable', ratio: measuredRatio };
-    return { allowed: memory >= 12, reason: memory >= 12 ? 'headroom' : 'memory_pressure', ratio: measuredRatio };
+    if (memory < 12) return { allowed: false, reason: 'memory_pressure', ratio: measuredRatio };
+    return {
+      allowed: true,
+      reason: ratio >= 0.8 && isCriticalPreempt ? 'critical_preempt' : 'headroom',
+      ratio: measuredRatio,
+    };
   } catch {
     return { allowed: false, reason: 'probe_unavailable', ratio: null };
   }
@@ -36,8 +51,8 @@ function readHostMemoryFreePercent(): number | undefined {
   return result.status === 0 && Number.isFinite(value) && value >= 0 && value <= 100 ? value : undefined;
 }
 
-export function assertHostWorkCapacity(): void {
-  const capacity = checkHostBuildCpu();
+export function assertHostWorkCapacity(options?: HostCapacityOptions): void {
+  const capacity = checkHostBuildCpu(options);
   if (!capacity.allowed) {
     throw new Error(`HOST_RESOURCE_PRESSURE: ${capacity.reason}; defer heavy work until host headroom recovers`);
   }
