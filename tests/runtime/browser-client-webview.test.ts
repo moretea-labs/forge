@@ -66,6 +66,13 @@ describe('browser-client-webview runtime bridge', () => {
           if (body.method === 'tab.open') {
             return Response.json({ jsonrpc: '2.0', id: body.id, result: { id: 'tab_001', url: body.params.url } });
           }
+          if (body.method === 'tab.list') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: [{ id: 'tab_001', url: 'https://github.com/login', controlState: 'agent_running' }],
+            });
+          }
           if (body.method === 'page.eval') {
             return Response.json({ jsonrpc: '2.0', id: body.id, result: { value: 'Hello Forge Browser' } });
           }
@@ -322,6 +329,22 @@ describe('browser-client-webview runtime bridge', () => {
       expect(receipt?.resumeAfterHandoff).toBe(true);
       expect(receipt?.resumeAction).toBe('publish_growth_post');
 
+      const manualHandoffWithHints = await executeClientWebViewAction({
+        actionId: 'request_human_handoff',
+        args: { tab_id: 'tab_001', reason: '请手动登录 GitHub' },
+        controllerHome: dir,
+        manifestPath,
+      });
+      expect((manualHandoffWithHints.tab as { controlState: string }).controlState).toBe('awaiting_handoff');
+      const lastHandoffCall = calls.at(-1);
+      expect(lastHandoffCall?.method).toBe('handoff.request');
+      expect((lastHandoffCall?.params.authHints as { origin?: string; detectedAuthPage?: boolean })?.origin).toBe(
+        'https://github.com',
+      );
+      expect(
+        (lastHandoffCall?.params.authHints as { origin?: string; detectedAuthPage?: boolean })?.detectedAuthPage,
+      ).toBe(true);
+
       expect(calls.map((c) => c.method)).toEqual([
         'tab.open',
         'page.eval',
@@ -341,6 +364,8 @@ describe('browser-client-webview runtime bridge', () => {
         'page.navigate',
         'tab.set_auth_hints',
         'page.navigate',
+        'handoff.request',
+        'tab.list',
         'handoff.request',
       ]);
     } finally {

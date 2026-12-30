@@ -396,7 +396,21 @@ export async function executeClientWebViewAction(input: ClientWebViewActionInput
       const reason = typeof args.reason === 'string' ? args.reason : '需要人工完成登录或验证';
       const resumeAction =
         typeof args.resume_action === 'string' && args.resume_action.trim() ? args.resume_action.trim() : undefined;
-      const tab = await rpc<Record<string, unknown>>('handoff.request', { tabId, reason });
+      let authHints: BrowserAuthHints | undefined;
+      if (input.controllerHome) {
+        try {
+          const tabs = await rpc<Array<Record<string, unknown>>>('tab.list', {});
+          const currentTab = Array.isArray(tabs) ? tabs.find((entry) => entry?.id === tabId) : undefined;
+          authHints = resolveTabAuthHints(input.controllerHome, currentTab);
+        } catch {
+          authHints = undefined;
+        }
+      }
+      const tab = await rpc<Record<string, unknown>>('handoff.request', {
+        tabId,
+        reason,
+        ...(authHints ? { authHints: toPublicAuthHintsPayload(authHints) } : {}),
+      });
       return {
         ok: true,
         provider: 'forge-client-webview',
