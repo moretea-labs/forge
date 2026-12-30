@@ -1,4 +1,5 @@
 import { resolveAssistantLaneDispatch } from '../bots/assistant-lane';
+import { listBotProfiles } from '../bots/store';
 import {
   resolveNextBotLaneDispatch,
   type BotDispatchLane,
@@ -197,6 +198,7 @@ function mergeDispatchProjects(a: DispatchProject, b: DispatchProject): Dispatch
     ...(primary.repositoryId || secondary.repositoryId
       ? { repositoryId: primary.repositoryId || secondary.repositoryId }
       : {}),
+    ...(primary.botId || secondary.botId ? { botId: primary.botId || secondary.botId } : {}),
     ...(primary.rootPath || secondary.rootPath ? { rootPath: primary.rootPath || secondary.rootPath } : {}),
     ...(latestSummary !== undefined ? { lastSummary: latestSummary } : {}),
     ...(latestUpdatedAt !== undefined ? { lastUpdatedAt: latestUpdatedAt } : {}),
@@ -226,6 +228,53 @@ export function canonicalizeProjectCatalog(discovered: DispatchProject[]): Dispa
     merged.push(...nextMerged);
   }
   return merged;
+}
+
+const REPO_SCOPED_BUILTIN_BOT_IDS = new Set([
+  'mocha',
+  'product-builder',
+  'qa-hardener',
+  'product-planner',
+  'product-discoverer',
+  'release-manager',
+  'feature-builder',
+  'product-dev',
+  'bug-hunter',
+  'forge-core-dev',
+]);
+
+/**
+ * Discovers repo-less standalone assistant tasks (such as `growth-operator` and
+ * future personal/operations assistants) so ForgeExecutorDispatcher can schedule
+ * them alongside repository projects without binding them to a Git repository.
+ */
+export function discoverStandaloneAssistantProjects(controllerHome?: string): DispatchProject[] {
+  if (!controllerHome) return [];
+  try {
+    const out: DispatchProject[] = [];
+    for (const profile of listBotProfiles(controllerHome)) {
+      if (!profile || profile.lifecycle === 'archived') continue;
+      if (profile.tier !== 'assistant') continue;
+      if (REPO_SCOPED_BUILTIN_BOT_IDS.has(profile.botId)) continue;
+      if (profile.defaultRepoId) continue;
+      if ((profile.boundWorkspaceIds ?? []).length > 0) continue;
+      const id = normalizeProjectKeyHelper(profile.botId);
+      if (!id) continue;
+      const aliases = normalizeStringListHelper([profile.botId, `assistant-${profile.botId}`, profile.name]);
+      out.push({
+        id,
+        name: profile.name || profile.botId,
+        ...(aliases.length > 0 ? { aliases } : {}),
+        connectorName: 'Forge MCP',
+        status: 'ready',
+        priority: profile.botId === 'growth-operator' ? 15 : 10,
+        botId: profile.botId,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export function resolveLaneForAssignment(input: {

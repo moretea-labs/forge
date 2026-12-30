@@ -73,7 +73,7 @@ export function resolveAssistantLaneDispatch(
     peerAccountCount > 0 ? `并发分工：另有${peerAccountCount}个账号在其他轨道推进，专注本轨道勿冲突。` : '';
   const body =
     lane === 'growth'
-      ? `${peerNote}跨产品推广与ASO持续学习轨道（不依赖单一代码仓库，默认只读learn，不强制每轮发帖）：先调 rh_context 关联推广/ASO记忆并在结束时提交 learning_feedback 持续训练排序头；用 growth_mode 确认本轮模式，用 growth_ranks_record 记录关键词搜索排名、用 growth_competitor_keywords 反查竞品高排名词，按 hypothesis/validated/refuted 沉淀记忆；到期回采切 evaluate，冷却期满足且过敏感词/去AI味检查时低频直发非微信渠道（微信需人工审批、抖音不发、V2EX禁用、ASC关键词仅提提案）。`
+      ? `${peerNote}无仓库独立推广与ASO助手轨道：先读 ledger/growth-assistant-tasks.json 与 growth-ledger.json 并调 rh_context 关联记忆，结束时提交 learning_feedback 持续训练排序头；用 growth_mode 决定 learn/evaluate/act，定期用 growth_ranks_record 与 growth_competitor_keywords 做ASO分析，主动逐项尝试已记录推广方式与积压草稿，自主安排夜间录制TempoVela节拍器洞箫视频发布（内置曲库录完后探索导入更多曲谱继续录）；微信需逐篇审批、抖音不发、V2EX禁用、ASC关键词仅提提案。`
       : `${peerNote}独立助手任务轨道（不依赖单一代码仓库）：先调 rh_context 检索跨项目与个人记忆上下文，按当前助手指令(${directive?.writePolicy ?? 'readonly'})推进任务；结束时回传 learning_feedback 持续训练认知排序头，并将可复用经验沉淀为记忆。`;
   const footer =
     '请先调 Forge MCP 同步 BotRun 状态；本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。';

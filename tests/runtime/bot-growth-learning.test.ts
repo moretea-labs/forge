@@ -12,6 +12,7 @@ import {
   setBotRepoPolicy,
   upsertBotProfile,
 } from '../../src/runtime/bots';
+import { discoverStandaloneAssistantProjects } from '../../src/runtime/autopilot/executor-dispatch-lanes';
 import { cognitiveTerms, recordCognitiveMemory } from '../../packages/kernel/cognition/api/index';
 import {
   auditCognitiveMemory,
@@ -519,8 +520,7 @@ describe('Structured ASO keyword rank time-series store', () => {
       upsertBotProfile(home, {
         botId: 'growth-operator',
         name: 'Growth Operator',
-        tier: 'specialist',
-        parentBotId: 'mocha',
+        tier: 'assistant',
         lifecycle: 'pinned',
         roleSummary: 'Cross-product growth assistant',
         systemInstructions: 'Learn and promote across all published products.',
@@ -545,6 +545,12 @@ describe('Structured ASO keyword rank time-series store', () => {
       expect(general?.resourceProfile).toBe('zero_build_readonly');
       expect(general?.reason).toBe('standalone_assistant_task');
       expect(general?.prompt).toContain('rh_context');
+
+      // Standalone repo-less assistant discovery excludes repo-bound/dev bots and includes repo-less assistants
+      const discovered = discoverStandaloneAssistantProjects(home);
+      expect(discovered.map((p) => p.botId).sort()).toEqual(['growth-operator', 'research-assistant']);
+      expect(discovered.find((p) => p.botId === 'growth-operator')?.repositoryId).toBeUndefined();
+      expect(discovered.find((p) => p.botId === 'growth-operator')?.priority).toBe(15);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

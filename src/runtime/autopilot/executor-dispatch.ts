@@ -3,8 +3,7 @@ import { dirname, join } from 'node:path';
 import { listAllProjectIdentities } from '../control-plane/workspace/workspace-store';
 import type { BotDispatchLane, BotResourceProfile, HostResourceSnapshot } from '../bots/lane-scheduler';
 import {
-  canonicalizeProjectCatalog,
-  collectProjectLookupKeys,
+  canonicalizeProjectCatalog, collectProjectLookupKeys, discoverStandaloneAssistantProjects,
   evaluateLeaseFollowUp,
   hasHostPressureSignal,
   HEAVY_LOCAL_DEFER_MS,
@@ -294,7 +293,7 @@ function defaultLoadForgeProjects(controllerHome?: string): DispatchProject[] {
     // Graceful degradation when no Forge repository registry exists yet
   }
 
-  return canonicalizeProjectCatalog(discovered);
+  return canonicalizeProjectCatalog(controllerHome ? [...discovered, ...discoverStandaloneAssistantProjects(controllerHome)] : discovered);
 }
 
 function buildAssignmentPrompt(
