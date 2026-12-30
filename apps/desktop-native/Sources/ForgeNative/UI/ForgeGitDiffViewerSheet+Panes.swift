@@ -25,6 +25,7 @@ extension ForgeGitDiffViewerSheet {
           fileHeaderBar(
             path: path,
             section: section,
+            preview: preview,
             isUntracked: isUntracked,
             canRevert: canRevert,
             hunkTargets: hunkTargets,
@@ -98,9 +99,35 @@ extension ForgeGitDiffViewerSheet {
     }
   }
 
+  private func resolvedFileURL(for relativePath: String) -> URL? {
+    guard let root = gitContextStore.checkoutRoot else { return nil }
+    let rootURL = root.standardizedFileURL
+    let candidate = rootURL.appendingPathComponent(relativePath).standardizedFileURL
+    let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+    guard candidate.path == rootURL.path || candidate.path.hasPrefix(rootPath) else { return nil }
+    guard FileManager.default.fileExists(atPath: candidate.path) else { return nil }
+    return candidate
+  }
+
+  private func copyablePatchText(
+    section: BotInspectorPanel.FileDiffSection?,
+    preview: BotInspectorPanel.UntrackedFilePreview?,
+    isUntracked: Bool
+  ) -> String? {
+    if isUntracked {
+      if case .text(let lines, _, _) = preview, !lines.isEmpty {
+        return lines.joined(separator: "\n")
+      }
+      return nil
+    }
+    guard let section, !section.lines.isEmpty else { return nil }
+    return section.lines.joined(separator: "\n")
+  }
+
   private func fileHeaderBar(
     path: String,
     section: BotInspectorPanel.FileDiffSection?,
+    preview: BotInspectorPanel.UntrackedFilePreview?,
     isUntracked: Bool,
     canRevert: Bool,
     hunkTargets: [Int],
@@ -153,6 +180,38 @@ extension ForgeGitDiffViewerSheet {
             onJumpToHunk(clampedHunk + 1)
           }
           .disabled(clampedHunk >= hunkTargets.count - 1)
+        }
+      }
+
+      if let patchText = copyablePatchText(section: section, preview: preview, isUntracked: isUntracked) {
+        Button {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(patchText, forType: .string)
+          copiedPatchPath = path
+          Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            if copiedPatchPath == path { copiedPatchPath = nil }
+          }
+        } label: {
+          HStack(spacing: 4) {
+            ForgeIcon(copiedPatchPath == path ? .check : .copy, size: 10.5)
+            Text(
+              copiedPatchPath == path
+                ? L10n.t("diffViewer.copiedPatch")
+                : L10n.t("diffViewer.copyPatch")
+            )
+            .font(.system(size: 11))
+          }
+        }
+        .buttonStyle(.forgeGhost)
+      }
+
+      if let fileURL = resolvedFileURL(for: path) {
+        ForgeFlatIconButton(
+          systemName: "folder",
+          helpText: L10n.t("diffViewer.revealInFinder")
+        ) {
+          NSWorkspace.shared.activateFileViewerSelecting([fileURL])
         }
       }
 
@@ -408,6 +467,7 @@ extension ForgeGitDiffViewerSheet {
       }
       .buttonStyle(.forgeGhost)
       .keyboardShortcut("[", modifiers: .command)
+      .help("\(L10n.t("diffViewer.prevFile")) (⌘[)")
       .disabled(idx <= 0)
 
       Spacer()
@@ -431,6 +491,7 @@ extension ForgeGitDiffViewerSheet {
       }
       .buttonStyle(.forgeGhost)
       .keyboardShortcut("]", modifiers: .command)
+      .help("\(L10n.t("diffViewer.nextFile")) (⌘])")
       .disabled(idx >= filteredPaths.count - 1)
     }
     .padding(.horizontal, 12)

@@ -4,7 +4,7 @@ import SwiftUI
 
 struct ForgeGitDiffViewerSheet: View {
   let model: NativeWorkspace
-  @ObservedObject private var gitContextStore: GitContextStore
+  @ObservedObject var gitContextStore: GitContextStore
   @Binding var showStagedChanges: Bool
   @Binding var pendingRevertTarget: AgentGitDiff?
   let initialPath: String?
@@ -24,6 +24,7 @@ struct ForgeGitDiffViewerSheet: View {
   @State var loadErrors: [String: String] = [:]
   @State var untrackedPreviews: [String: BotInspectorPanel.UntrackedFilePreview] = [:]
   @State var copiedPath: String?
+  @State var copiedPatchPath: String?
   @State var showCommitBar = false
   @State var commitMessage = ""
   @State var isCommitting = false
@@ -386,6 +387,21 @@ struct ForgeGitDiffViewerSheet: View {
           }
           .buttonStyle(.plain)
         }
+        if !allPaths.isEmpty {
+          let countText = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "\(allPaths.count)"
+            : "\(filteredPaths.count)/\(allPaths.count)"
+          Text(countText)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(
+              theme.surfaces.controlSecondary.color.opacity(0.65),
+              in: Capsule()
+            )
+            .help(String(format: L10n.t("diffViewer.filesCount"), allPaths.count))
+        }
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 7)
@@ -409,13 +425,22 @@ struct ForgeGitDiffViewerSheet: View {
           Spacer()
         }
       } else {
-        ForgeScrollView {
-          LazyVStack(alignment: .leading, spacing: 2) {
-            ForEach(filteredPaths, id: \.self) { path in
-              sidebarRow(path: path)
+        ScrollViewReader { sidebarProxy in
+          ForgeScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+              ForEach(filteredPaths, id: \.self) { path in
+                sidebarRow(path: path)
+                  .id(path)
+              }
+            }
+            .padding(6)
+          }
+          .onChange(of: currentSelectedPath) { next in
+            guard let next else { return }
+            withAnimation(.easeInOut(duration: 0.14)) {
+              sidebarProxy.scrollTo(next, anchor: .center)
             }
           }
-          .padding(6)
         }
       }
     }

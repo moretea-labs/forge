@@ -13,6 +13,7 @@ final class ForgeClientSettingsRpcController {
 
   private weak var workspace: NativeWorkspace?
   private let appearanceStore: ForgeAppearanceStore
+  private let userDefaults: UserDefaults
   private let readIsolationPolicy: IsolationPolicyReader
   private let updateIsolationPolicy: IsolationPolicyUpdater
   private let updateAccessMode: AccessModeUpdater
@@ -20,12 +21,14 @@ final class ForgeClientSettingsRpcController {
   init(
     workspace: NativeWorkspace?,
     appearanceStore: ForgeAppearanceStore,
+    userDefaults: UserDefaults = .standard,
     readIsolationPolicy: IsolationPolicyReader? = nil,
     updateIsolationPolicy: IsolationPolicyUpdater? = nil,
     updateAccessMode: AccessModeUpdater? = nil
   ) {
     self.workspace = workspace
     self.appearanceStore = appearanceStore
+    self.userDefaults = userDefaults
     self.readIsolationPolicy = readIsolationPolicy ?? { repoId in
       guard
         let repoPayload = try? await ForgeBridge.request(
@@ -85,9 +88,9 @@ final class ForgeClientSettingsRpcController {
 
   func readAllSettings() async -> [String: Any] {
     let clientMode =
-      UserDefaults.standard.string(forKey: "forge.v3.clientMode") ?? ForgeClientMode.bot.rawValue
-    let showProjectsInSidebar = UserDefaults.standard.bool(forKey: "forge.v4.showProjectsInSidebar")
-    let preferEmbeddedBrowser = UserDefaults.standard.bool(forKey: "forge.browser.preferClientWebView")
+      userDefaults.string(forKey: "forge.v3.clientMode") ?? ForgeClientMode.bot.rawValue
+    let showProjectsInSidebar = userDefaults.bool(forKey: "forge.v4.showProjectsInSidebar")
+    let preferEmbeddedBrowser = userDefaults.bool(forKey: "forge.browser.preferClientWebView")
     let mascotStyle = ForgeMascotStore.shared.style.rawValue
     let routing = DetaillessRoutingPolicyStore.shared.policy
 
@@ -382,7 +385,7 @@ final class ForgeClientSettingsRpcController {
     var updated: [String] = []
 
     if let mode = validatedClientMode {
-      UserDefaults.standard.set(mode.rawValue, forKey: "forge.v3.clientMode")
+      userDefaults.set(mode.rawValue, forKey: "forge.v3.clientMode")
       updated.append("clientMode")
     }
 
@@ -402,12 +405,12 @@ final class ForgeClientSettingsRpcController {
     }
 
     if let showProjects = validatedShowProjects {
-      UserDefaults.standard.set(showProjects, forKey: "forge.v4.showProjectsInSidebar")
+      userDefaults.set(showProjects, forKey: "forge.v4.showProjectsInSidebar")
       updated.append("showProjectsInSidebar")
     }
 
     if let preferEmbedded = validatedPreferEmbedded {
-      UserDefaults.standard.set(preferEmbedded, forKey: "forge.browser.preferClientWebView")
+      userDefaults.set(preferEmbedded, forKey: "forge.browser.preferClientWebView")
       Self.persistEmbeddedBrowserPreference(preferEmbedded)
       updated.append("preferEmbeddedBrowser")
     }

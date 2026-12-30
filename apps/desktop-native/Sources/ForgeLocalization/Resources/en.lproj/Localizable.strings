@@ -2928,6 +2928,10 @@
 "diffViewer.commitDisabledUnavailable" = "No committable tracked changes in this view.";
 "diffViewer.prevHunk" = "Previous hunk";
 "diffViewer.nextHunk" = "Next hunk";
+"diffViewer.copyPatch" = "Copy patch";
+"diffViewer.copiedPatch" = "Patch copied";
+"diffViewer.revealInFinder" = "Reveal in Finder";
+"diffViewer.filesCount" = "%d changed file(s)";
 
 "workflow.workspace.createFromMemory" = "Create from Workflow Memory…";
 "workflow.workspace.createFromMemoryPrompt" = "Review my recent successful Bot runs and verified workflow memories, and package the best repeatable procedure into a reusable Forge workflow.";

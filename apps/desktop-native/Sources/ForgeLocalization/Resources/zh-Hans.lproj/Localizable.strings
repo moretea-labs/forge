@@ -2928,6 +2928,10 @@
 "diffViewer.commitDisabledUnavailable" = "当前视图没有可提交的已跟踪改动。";
 "diffViewer.prevHunk" = "上一处变更";
 "diffViewer.nextHunk" = "下一处变更";
+"diffViewer.copyPatch" = "复制补丁";
+"diffViewer.copiedPatch" = "已复制补丁";
+"diffViewer.revealInFinder" = "在 Finder 中显示";
+"diffViewer.filesCount" = "%d 个改动文件";
 
 "workflow.workspace.createFromMemory" = "从流程记忆创建…";
 "workflow.workspace.createFromMemoryPrompt" = "请回顾我最近成功的 Bot 运行与已验证流程记忆，将最适合复用的步骤沉淀为可参数化、可调度的 Forge 工作流。";

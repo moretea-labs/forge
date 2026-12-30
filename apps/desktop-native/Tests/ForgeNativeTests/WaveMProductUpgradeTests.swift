@@ -8,9 +8,9 @@ import XCTest
 final class WaveMProductUpgradeTests: XCTestCase {
   @MainActor
   func testClientSettingsRpcReadUpdateAndNavigate() async throws {
-    let defaults = UserDefaults.standard
-    let origClientMode = defaults.object(forKey: "forge.v3.clientMode")
-    let origShowProjects = defaults.object(forKey: "forge.v4.showProjectsInSidebar")
+    let suiteName = "com.moretea.forge.tests.wavem.readupdate.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
     let appearanceStore = ForgeAppearanceStore()
     let origAppearance = appearanceStore.mode
     let origPreset = appearanceStore.buttonColorPreset
@@ -18,16 +18,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
     let origPolicy = DetaillessRoutingPolicyStore.shared.policy
 
     defer {
-      if let origClientMode {
-        defaults.set(origClientMode, forKey: "forge.v3.clientMode")
-      } else {
-        defaults.removeObject(forKey: "forge.v3.clientMode")
-      }
-      if let origShowProjects {
-        defaults.set(origShowProjects, forKey: "forge.v4.showProjectsInSidebar")
-      } else {
-        defaults.removeObject(forKey: "forge.v4.showProjectsInSidebar")
-      }
+      defaults.removePersistentDomain(forName: suiteName)
       appearanceStore.mode = origAppearance
       appearanceStore.buttonColorPreset = origPreset
       ForgeLanguageStore.shared.language = origLang
@@ -37,7 +28,8 @@ final class WaveMProductUpgradeTests: XCTestCase {
     let workspace = NativeWorkspace()
     let controller = ForgeClientSettingsRpcController(
       workspace: workspace,
-      appearanceStore: appearanceStore
+      appearanceStore: appearanceStore,
+      userDefaults: defaults
     )
 
     let initial = try await controller.handle(method: "settings.get_all", params: [:]) as? [String: Any]
@@ -147,10 +139,9 @@ final class WaveMProductUpgradeTests: XCTestCase {
 
   @MainActor
   func testClientSettingsRpcFailsClosedOnWrongTypesWhitespaceProviderAndRemoteErrors() async throws {
-    let defaults = UserDefaults.standard
-    let origClientMode = defaults.object(forKey: "forge.v3.clientMode")
-    let origShowProjects = defaults.object(forKey: "forge.v4.showProjectsInSidebar")
-    let origPreferEmbedded = defaults.object(forKey: "forge.browser.preferClientWebView")
+    let suiteName = "com.moretea.forge.tests.wavem.failclosed.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
     let appearanceStore = ForgeAppearanceStore()
     let origAppearance = appearanceStore.mode
     let origPreset = appearanceStore.buttonColorPreset
@@ -158,21 +149,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
     let origPolicy = DetaillessRoutingPolicyStore.shared.policy
 
     defer {
-      if let origClientMode {
-        defaults.set(origClientMode, forKey: "forge.v3.clientMode")
-      } else {
-        defaults.removeObject(forKey: "forge.v3.clientMode")
-      }
-      if let origShowProjects {
-        defaults.set(origShowProjects, forKey: "forge.v4.showProjectsInSidebar")
-      } else {
-        defaults.removeObject(forKey: "forge.v4.showProjectsInSidebar")
-      }
-      if let origPreferEmbedded {
-        defaults.set(origPreferEmbedded, forKey: "forge.browser.preferClientWebView")
-      } else {
-        defaults.removeObject(forKey: "forge.browser.preferClientWebView")
-      }
+      defaults.removePersistentDomain(forName: suiteName)
       appearanceStore.mode = origAppearance
       appearanceStore.buttonColorPreset = origPreset
       ForgeLanguageStore.shared.language = origLang
@@ -185,7 +162,8 @@ final class WaveMProductUpgradeTests: XCTestCase {
     let workspace = NativeWorkspace()
     let controller = ForgeClientSettingsRpcController(
       workspace: workspace,
-      appearanceStore: appearanceStore
+      appearanceStore: appearanceStore,
+      userDefaults: defaults
     )
 
     // 1. Non-String / non-Bool payloads must fail closed rather than being silently ignored.
@@ -288,6 +266,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
     let atomicController = ForgeClientSettingsRpcController(
       workspace: workspace,
       appearanceStore: appearanceStore,
+      userDefaults: defaults,
       readIsolationPolicy: { _ in "current" },
       updateIsolationPolicy: { repoId, checkoutId, policy in
         isolationCalls.append((repoId, checkoutId, policy))
