@@ -197,15 +197,16 @@ function hasSymlinkAncestor(root: string, path: string): boolean {
   }
 }
 
+function runRetentionCommandSync(cmd: string, args: string[], timeout: number, maxBuffer?: number, stdio?: 'ignore' | ['ignore', 'pipe', 'ignore']): string {
+  const result = execFileSync(cmd, args, { encoding: 'utf8', timeout, ...(maxBuffer !== undefined ? { maxBuffer } : {}), ...(stdio !== undefined ? { stdio } : {}) });
+  return typeof result === 'string' ? result : '';
+}
+
 function containsTrackedFiles(repoRoot: string, path: string): boolean {
   const rel = relative(resolve(repoRoot), resolve(path));
   if (!rel || rel === '..' || rel.startsWith(`..${sep}`)) return true;
   try {
-    const output = execFileSync('git', ['-C', repoRoot, 'ls-files', '--', rel], {
-      encoding: 'utf8',
-      timeout: 2_000,
-      maxBuffer: 256 * 1024,
-    });
+    const output = runRetentionCommandSync('git', ['-C', repoRoot, 'ls-files', '--', rel], 2_000, 256 * 1024);
     return output.trim().length > 0;
   } catch {
     // If repository identity cannot be proven, fail closed.
@@ -442,28 +443,10 @@ function registeredCheckoutIdentityMatches(
       !lstatSync(root).isDirectory()
     )
       return false;
-    const topLevel = realpathSync(
-      execFileSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], {
-        encoding: 'utf8',
-        timeout: 2_000,
-        maxBuffer: 8 * 1024,
-      }).trim(),
-    );
+    const topLevel = realpathSync(runRetentionCommandSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], 2_000, 8 * 1024).trim());
     if (topLevel !== canonicalRoot) return false;
-    const checkoutCommon = realpathSync(
-      execFileSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
-        encoding: 'utf8',
-        timeout: 2_000,
-        maxBuffer: 8 * 1024,
-      }).trim(),
-    );
-    const repositoryCommon = realpathSync(
-      execFileSync('git', ['-C', repository.canonicalRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
-        encoding: 'utf8',
-        timeout: 2_000,
-        maxBuffer: 8 * 1024,
-      }).trim(),
-    );
+    const checkoutCommon = realpathSync(runRetentionCommandSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], 2_000, 8 * 1024).trim());
+    const repositoryCommon = realpathSync(runRetentionCommandSync('git', ['-C', repository.canonicalRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'], 2_000, 8 * 1024).trim());
     return checkoutCommon === repositoryCommon;
   } catch {
     return false;
@@ -506,21 +489,10 @@ function ownedWorktreeIdentityMatches(
 
 function cleanIntegratedWorktree(root: string, canonicalRoot: string): boolean {
   try {
-    const status = execFileSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=normal'], {
-      encoding: 'utf8',
-      timeout: 2_000,
-      maxBuffer: 128 * 1024,
-    });
+    const status = runRetentionCommandSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=normal'], 2_000, 128 * 1024);
     if (status.trim() !== '') return false;
-    const head = execFileSync('git', ['-C', canonicalRoot, 'rev-parse', 'HEAD'], {
-      encoding: 'utf8',
-      timeout: 2_000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    execFileSync('git', ['-C', root, 'merge-base', '--is-ancestor', 'HEAD', head], {
-      stdio: 'ignore',
-      timeout: 2_000,
-    });
+    const head = runRetentionCommandSync('git', ['-C', canonicalRoot, 'rev-parse', 'HEAD'], 2_000, undefined, ['ignore', 'pipe', 'ignore']).trim();
+    runRetentionCommandSync('git', ['-C', root, 'merge-base', '--is-ancestor', 'HEAD', head], 2_000, undefined, 'ignore');
     return true;
   } catch {
     return false;
@@ -1788,18 +1760,14 @@ export function cleanupIdleXCTestDevices(controllerHome: string): XCTestDeviceCl
     return { attempted: false, removedDevices: 0, skippedReason: 'active_xcode_process' };
   }
   try {
-    const listed = execFileSync('xcrun', ['simctl', '--set', deviceSet, 'list', 'devices', '--json'], {
-      encoding: 'utf8',
-      timeout: 10_000,
-      maxBuffer: 2 * 1024 * 1024,
-    });
+    const listed = runRetentionCommandSync('xcrun', ['simctl', '--set', deviceSet, 'list', 'devices', '--json'], 10_000, 2 * 1024 * 1024);
     const parsed = JSON.parse(listed) as { devices?: Record<string, Array<{ state?: string }>> };
     const devices = Object.values(parsed.devices ?? {}).flat();
     if (devices.some((device) => device.state === 'Booted')) {
       return { attempted: false, removedDevices: 0, skippedReason: 'booted_xctest_device' };
     }
-    execFileSync('xcrun', ['simctl', '--set', deviceSet, 'shutdown', 'all'], { timeout: 15_000, stdio: 'ignore' });
-    execFileSync('xcrun', ['simctl', '--set', deviceSet, 'delete', 'all'], { timeout: 30_000, stdio: 'ignore' });
+    runRetentionCommandSync('xcrun', ['simctl', '--set', deviceSet, 'shutdown', 'all'], 15_000, undefined, 'ignore');
+    runRetentionCommandSync('xcrun', ['simctl', '--set', deviceSet, 'delete', 'all'], 30_000, undefined, 'ignore');
     return { attempted: true, removedDevices: devices.length };
   } catch (error) {
     return { attempted: true, removedDevices: 0, error: error instanceof Error ? error.message : String(error) };

@@ -7,7 +7,7 @@
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/bots/gate-telemetry.ts": {
-      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/context/direct-controller-learning.ts": {
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
@@ -19,7 +19,7 @@
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/control-plane/execution/repository-lifecycle-audit.ts": {
-      "SYNC_CHILD_PROCESS_IN_RUNTIME": 3
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/control-plane/execution/verification-evidence.ts": {
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
@@ -28,16 +28,16 @@
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/control-plane/generated-cache-retention.ts": {
-      "SYNC_CHILD_PROCESS_IN_RUNTIME": 10
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/control-plane/launcher/thin-launcher.ts": {
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/control-plane/runtime-cleanup.ts": {
-      "SYNC_CHILD_PROCESS_IN_RUNTIME": 6
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/control-plane/runtime-generation.ts": {
-      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/control-plane/workspace/project-data-store.ts": {
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
@@ -167,7 +167,7 @@
     "GIANT_WORKSPACE_OBSERVE": 0,
     "MAIN_THREAD_BLOCKING_CALL": 0,
     "NON_PRIVATE_VIEW_STATE": 0,
-    "SYNC_CHILD_PROCESS_IN_RUNTIME": 87,
+    "SYNC_CHILD_PROCESS_IN_RUNTIME": 69,
     "UNBOUNDED_ANIMATION_MODIFIER": 0,
     "UNSTRUCTURED_TASK_IN_BODY": 0
   }

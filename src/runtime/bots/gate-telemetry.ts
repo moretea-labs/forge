@@ -50,18 +50,22 @@ export function matchPathPattern(targetPath: string, rawPattern: string): boolea
   return targetLower.includes(patternLower);
 }
 
+function runGitTelemetrySync(repoRoot: string, args: string[], timeout: number): string {
+  return execFileSync('git', args, {
+    cwd: repoRoot,
+    timeout,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+}
+
 export function sampleGitDirtyMtimes(
   repoRoot: string | undefined,
   allowedPaths?: string[],
 ): Record<string, number> | null {
   if (!repoRoot || !existsSync(repoRoot)) return null;
   try {
-    const output = execFileSync('git', ['--no-optional-locks', 'status', '--porcelain', '-z', '-uall'], {
-      cwd: repoRoot,
-      timeout: 2000,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    const output = runGitTelemetrySync(repoRoot, ['--no-optional-locks', 'status', '--porcelain', '-z', '-uall'], 2000);
     const hasScope = Array.isArray(allowedPaths) && allowedPaths.length > 0;
     const mtimes: Record<string, number> = {};
     let count = 0;
@@ -150,11 +154,7 @@ export function verifyEvidenceRefs(
         continue;
       }
       try {
-        execFileSync('git', ['rev-parse', '--verify', `${sha}^{commit}`], {
-          cwd: repoRoot,
-          timeout: 1500,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        });
+        runGitTelemetrySync(repoRoot, ['rev-parse', '--verify', `${sha}^{commit}`], 1500);
         verifiedRefs.push(ref);
       } catch {
         unverifiedRefs.push(ref);
