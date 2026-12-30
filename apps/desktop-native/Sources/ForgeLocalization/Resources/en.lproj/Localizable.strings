@@ -2592,6 +2592,9 @@
 "workflow.catalog.builtin.xObserveMetrics.desc" = "Read-only engagement metrics for a specific X account or post.";
 "workflow.catalog.builtin.xPublishPost.title" = "Publish Approved X Post";
 "workflow.catalog.builtin.xPublishPost.desc" = "Publish your approved copy once to a verified X account.";
+"workflow.catalog.builtin.xReplyToComment.title" = "Reply to Verified X Comment";
+"workflow.catalog.builtin.xReplyToComment.desc" = "Post an approved reply once to an exact parent post and comment URL.";
+"workflow.runSheet.remoteWriteSafetyHint" = "Remote write action: confirm the account and exact copy before running. If submission status is uncertain, reconcile the existing run instead of re-submitting.";
 "knowledgeWorkspace.allTags" = "All Tags";
 "knowledgeWorkspace.reviseWithBot" = "Revise with Assistant";
 "knowledgeWorkspace.revisePrompt" = "Please review and revise this knowledge entry (update it if anything is outdated or incomplete):\n\n%@";

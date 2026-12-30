@@ -216,6 +216,8 @@ struct WorkflowCatalogItem: Identifiable, Equatable {
       return L10n.t("workflow.catalog.builtin.xObserveMetrics.title")
     case "x.publish-post":
       return L10n.t("workflow.catalog.builtin.xPublishPost.title")
+    case "x.reply-to-comment":
+      return L10n.t("workflow.catalog.builtin.xReplyToComment.title")
     default:
       if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         return title
@@ -234,6 +236,8 @@ struct WorkflowCatalogItem: Identifiable, Equatable {
       return L10n.t("workflow.catalog.builtin.xObserveMetrics.desc")
     case "x.publish-post":
       return L10n.t("workflow.catalog.builtin.xPublishPost.desc")
+    case "x.reply-to-comment":
+      return L10n.t("workflow.catalog.builtin.xReplyToComment.desc")
     default:
       if let desc = description?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
         return desc
@@ -244,6 +248,17 @@ struct WorkflowCatalogItem: Identifiable, Equatable {
 
   var isActive: Bool {
     status.lowercased() == "active"
+  }
+
+  /// First-party workflows that perform irreversible remote social writes and must
+  /// be reconciled rather than re-submitted when an outcome is uncertain.
+  var isRemoteWriteEffectWorkflow: Bool {
+    switch workflowId.lowercased() {
+    case "x.publish-post", "x.reply-to-comment":
+      return true
+    default:
+      return false
+    }
   }
 
   var hasMissingDependencies: Bool {

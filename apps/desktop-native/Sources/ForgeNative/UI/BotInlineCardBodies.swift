@@ -169,7 +169,7 @@ struct BotInlineWorkflowBody: View {
                 Text(
                   subCount > 0
                     ? L10n.t("botInlineCard.subWorkflowsHint", "\(subCount)")
-                    : (wf.description ?? wf.workflowId)
+                    : (wf.localizedDescription ?? wf.workflowId)
                 )
                 .font(.system(size: 11))
                 .foregroundStyle(theme.ink.tertiary.color)

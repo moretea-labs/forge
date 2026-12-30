@@ -212,4 +212,26 @@ final class WorkflowGovernanceStoreTests: XCTestCase {
     XCTAssertEqual(merged.map(\.workflowId), ["wf.a", "wf.b", "wf.c"])
     XCTAssertEqual(merged[1].status, "project_override")
   }
+
+  func testBuiltinReleaseGrowthWorkflowsExposeLocalizedMetadataAndEffectFlags() {
+    let items = WorkflowGovernanceStore.workflowCatalogItems([
+      "workflows": [
+        ["workflowId": "agentmail.mail-watch-event", "status": "active"],
+        ["workflowId": "appstore.observe-release", "status": "active"],
+        ["workflowId": "x.observe-post-metrics", "status": "active"],
+        ["workflowId": "x.publish-post", "status": "active"],
+        ["workflowId": "x.reply-to-comment", "status": "active"],
+      ]
+    ])
+    XCTAssertEqual(items.count, 5)
+    for item in items {
+      XCTAssertNotEqual(item.displayTitle, item.workflowId, "Missing displayTitle for \(item.workflowId)")
+      XCTAssertFalse(item.displayTitle.hasPrefix("workflow.catalog.builtin."))
+      let desc = item.localizedDescription ?? ""
+      XCTAssertFalse(desc.isEmpty, "Missing localizedDescription for \(item.workflowId)")
+      XCTAssertFalse(desc.hasPrefix("workflow.catalog.builtin."))
+    }
+    let effectIds = items.filter(\.isRemoteWriteEffectWorkflow).map(\.workflowId)
+    XCTAssertEqual(effectIds, ["x.publish-post", "x.reply-to-comment"])
+  }
 }

@@ -71,6 +71,7 @@ struct WorkflowsWorkspaceView: View {
       guard !q.isEmpty else { return true }
       return wf.displayTitle.localizedCaseInsensitiveContains(q)
         || wf.workflowId.localizedCaseInsensitiveContains(q)
+        || (wf.localizedDescription?.localizedCaseInsensitiveContains(q) ?? false)
         || (wf.description?.localizedCaseInsensitiveContains(q) ?? false)
         || wf.tags.contains(where: { $0.localizedCaseInsensitiveContains(q) })
     }

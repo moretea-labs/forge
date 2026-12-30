@@ -2592,6 +2592,9 @@
 "workflow.catalog.builtin.xObserveMetrics.desc" = "只读获取指定账号或帖子的阅读与互动指标。";
 "workflow.catalog.builtin.xPublishPost.title" = "发布已确认的 X 帖子";
 "workflow.catalog.builtin.xPublishPost.desc" = "按你确认的文案向指定账号发布一条内容。";
+"workflow.catalog.builtin.xReplyToComment.title" = "回复指定 X 评论";
+"workflow.catalog.builtin.xReplyToComment.desc" = "校验原帖与评论链接后，按确认文案单次发布回复。";
+"workflow.runSheet.remoteWriteSafetyHint" = "远程写入操作：运行前请核对账号与精确文案；若提交结果不确定，请先对账（reconcile）原运行记录，勿重复提交。";
 "knowledgeWorkspace.allTags" = "全部标签";
 "knowledgeWorkspace.reviseWithBot" = "让助手修订";
 "knowledgeWorkspace.revisePrompt" = "请帮我核对并修订这条知识记录（如有过时或可补充之处请直接更新）：\n\n%@";

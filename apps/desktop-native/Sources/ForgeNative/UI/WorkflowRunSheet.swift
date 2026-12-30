@@ -62,11 +62,31 @@ struct WorkflowRunSheet: View {
         .help(L10n.t("workflow.runSheet.closeShortcut"))
       }
 
-      if let desc = workflow.description, !desc.isEmpty {
+      if let desc = workflow.localizedDescription, !desc.isEmpty {
         Text(desc)
           .font(.system(size: 12))
           .foregroundStyle(theme.ink.secondary.color)
           .fixedSize(horizontal: false, vertical: true)
+      }
+
+      if workflow.isRemoteWriteEffectWorkflow {
+        HStack(alignment: .top, spacing: 7) {
+          ForgeIcon(.alertTriangle, size: 11.5)
+            .foregroundStyle(theme.semantic.decision.color)
+            .padding(.top, 1.5)
+          Text(L10n.t("workflow.runSheet.remoteWriteSafetyHint"))
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.primary.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          theme.semantic.decision.color.opacity(theme.isDark ? 0.12 : 0.08),
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .accessibilityIdentifier("workflow.runSheet.remoteWriteSafetyHint")
       }
 
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
