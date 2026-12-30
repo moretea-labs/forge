@@ -335,6 +335,9 @@ export function projectStagePolicy(
   const scopeText = focusScopes.length > 0 ? `焦点模块（${focusScopes.join(', ')}）` : '当前核心模块';
 
   const parts: string[] = [];
+  if (stageDirective && !directiveStale) {
+    parts.push(`用户指令（最高优先级，由模型据此自主编排阶段与优先级）：${stageDirective}`);
+  }
   if (effectiveStage === 'build') {
     parts.push(
       discoveryBackpressureActive
@@ -354,8 +357,8 @@ export function projectStagePolicy(
     if (wipCap !== undefined) {
       parts.push(
         wipCapReached
-          ? `当前活跃开发需求 ${activeRequirementCount}/${wipCap} 已达上限，优先消化闭环，新发现登记入 inbox（用户需求不限流）。`
-          : `活跃开发需求上限 ${activeRequirementCount}/${wipCap}。`,
+          ? `参考活跃计数 ${activeRequirementCount}/${wipCap}（已达软参考值，非硬拦截；由模型结合用户意图决定是否继续并行或先收口）。`
+          : `参考活跃计数 ${activeRequirementCount}/${wipCap}。`,
       );
     }
   } else if (effectiveStage === 'harden') {
@@ -365,8 +368,8 @@ export function projectStagePolicy(
     if (wipCap !== undefined) {
       parts.push(
         wipCapReached
-          ? `当前活跃缺陷/需求 ${activeRequirementCount}/${wipCap} 已达上限，优先清零 P0/P1 闭环。`
-          : `活跃缺陷/需求上限 ${activeRequirementCount}/${wipCap}。`,
+          ? `参考活跃计数 ${activeRequirementCount}/${wipCap}（已达软参考值，非硬拦截；由模型结合用户意图决定是否继续并行或先收口）。`
+          : `参考活跃计数 ${activeRequirementCount}/${wipCap}。`,
       );
     }
   } else if (effectiveStage === 'discovery') {
@@ -380,8 +383,8 @@ export function projectStagePolicy(
     if (wipCap !== undefined) {
       parts.push(
         wipCapReached
-          ? `当前活跃需求 ${activeRequirementCount}/${wipCap} 已达上限，禁止继续扩项，优先消化闭环。`
-          : `活跃需求上限 ${activeRequirementCount}/${wipCap}。`,
+          ? `参考活跃计数 ${activeRequirementCount}/${wipCap}（已达软参考值，非硬拦截；由模型结合用户意图决定是否继续并行或先收口）。`
+          : `参考活跃计数 ${activeRequirementCount}/${wipCap}。`,
       );
     }
     parts.push('禁止无需求支撑的机械拆代码。');
@@ -404,9 +407,6 @@ export function projectStagePolicy(
     parts.push(release?.guidance ?? '阶段[maintenance]：停止主动开发与拆代码，仅响应明确缺陷或用户新指令。');
   }
 
-  if (stageDirective && !directiveStale) {
-    parts.push(`补充指令：${stageDirective}`);
-  }
   if (staleFocusScopes.length > 0) {
     parts.push(`（已自动忽略已关单焦点：${staleFocusScopes.join(', ')}）`);
   }

@@ -662,4 +662,78 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
     expect(decision?.prompt).toContain('当前主写轨已由其他账号占用');
     expect(decision?.prompt).not.toContain('当前本机重构建/写轨受限');
   });
+
+  it('prioritizes urgent user requirement over non-urgent acceptance_blocker and skips stale awaiting_verification runs', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_user_urgent_priority';
+    seedStandardBots(home, repoId);
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      defaultBotId: 'product-builder',
+    });
+
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-BLOCKER-HIGH',
+        repoId,
+        title: 'Old acceptance blocker',
+        outcomeStatement: 'Fix minor blocker',
+        acceptanceCriteria: ['Fixed'],
+        priority: 'high',
+        origin: 'acceptance_blocker',
+        triageStage: 'ready',
+      },
+    );
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-USER-URGENT',
+        repoId,
+        title: 'Urgent user re-architecture',
+        outcomeStatement: 'Re-architect client',
+        acceptanceCriteria: ['Done'],
+        priority: 'urgent',
+        origin: 'user',
+        triageStage: 'ready',
+      },
+    );
+
+    // Open a stale run bound to an already-delivered awaiting_verification blocker
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-BLOCKER-WAITING',
+        repoId,
+        title: 'Already fixed blocker awaiting verification',
+        outcomeStatement: 'Wait for QA',
+        acceptanceCriteria: ['Verified'],
+        priority: 'urgent',
+        origin: 'acceptance_blocker',
+        triageStage: 'ready',
+      },
+    );
+    const waitingReq = readRequirement({ controllerHome: home }, 'REQ-BLOCKER-WAITING')!;
+    reviseRequirementSemantic({ controllerHome: home }, 'REQ-BLOCKER-WAITING', {
+      expectedRevision: waitingReq.revision,
+      status: 'active',
+      verificationState: 'awaiting_verification',
+    });
+    openBotSession(home, {
+      botId: 'product-builder',
+      repoId,
+      requirementId: 'REQ-BLOCKER-WAITING',
+      runId: 'botrun-stale-awaiting',
+    });
+
+    const decision = resolveNextBotLaneDispatch(home, repoId, 'ForgeTest', {
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(decision?.lane).toBe('implement');
+    expect(decision?.targetRequirementId).toBe('REQ-USER-URGENT');
+    expect(decision?.reason).toBe('user_ready_implementation');
+    expect(decision?.runId).not.toBe('botrun-stale-awaiting');
+  });
 });

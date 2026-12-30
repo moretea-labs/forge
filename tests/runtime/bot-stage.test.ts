@@ -83,7 +83,7 @@ test('beta_hardening enforces focusScopes and wipCap advisory guidance', () => {
 
   const ctx = resolveRepoBotGovernanceContext(home, repoId);
   expect(ctx?.guidance).toContain('Features/Score/, Audio/');
-  expect(ctx?.guidance).toContain('2/2 已达上限');
+  expect(ctx?.guidance).toContain('参考活跃计数 2/2');
 
   // Clear stage fields with null
   executeBotControlAction(home, 'set_repo_policy', {
@@ -477,7 +477,7 @@ test('projectStagePolicy keeps stageDirective when it references at least one op
   expect(view?.stageDirective).toBe('REQ-DONE-REF 已关单，切入 REQ-OPEN-REF 闭环。');
   expect(view?.staleFocusScopes).toBeUndefined();
   expect(view?.nextPlannedRequirementId).toBe('REQ-OPEN-REF');
-  expect(view?.guidance).toContain('补充指令：REQ-DONE-REF 已关单，切入 REQ-OPEN-REF 闭环。');
+  expect(view?.guidance).toContain('用户指令（最高优先级，由模型据此自主编排阶段与优先级）：REQ-DONE-REF 已关单，切入 REQ-OPEN-REF 闭环。');
 });
 
 test('reconcile_stage clears stale release stageDirective and prunes closed focusScopes on maintenance -> build exit', () => {

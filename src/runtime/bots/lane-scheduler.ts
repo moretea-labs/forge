@@ -177,13 +177,13 @@ function sortRequirementsByUrgency(list: Requirement[], reqById: Map<string, Req
   return [...list].sort((a, b) => {
     const depDiff = Number(hasOpenDependency(a, reqById)) - Number(hasOpenDependency(b, reqById));
     if (depDiff !== 0) return depDiff;
-    const origA = effectiveRequirementOrigin(a);
-    const origB = effectiveRequirementOrigin(b);
-    const origRank = (o: string) => (o === 'acceptance_blocker' ? 3 : o === 'user' ? 2 : 1);
-    const origDiff = origRank(origB) - origRank(origA);
-    if (origDiff !== 0) return origDiff;
     const prioDiff = priorityScore(b.priority) - priorityScore(a.priority);
     if (prioDiff !== 0) return prioDiff;
+    const origA = effectiveRequirementOrigin(a);
+    const origB = effectiveRequirementOrigin(b);
+    const origRank = (o: string) => (o === 'user' ? 3 : o === 'acceptance_blocker' ? 2 : 1);
+    const origDiff = origRank(origB) - origRank(origA);
+    if (origDiff !== 0) return origDiff;
     return (b.updatedAt || '').localeCompare(a.updatedAt || '');
   });
 }
@@ -200,9 +200,22 @@ function pickActiveProfileId(
   return undefined;
 }
 
-function findBestRunForBot(activeRuns: BotSessionRun[], botId: string): BotSessionRun | undefined {
+function findBestRunForBot(
+  activeRuns: BotSessionRun[],
+  botId: string,
+  reqById?: Map<string, Requirement>,
+): BotSessionRun | undefined {
   const matches = activeRuns
-    .filter((r) => r.botId === botId)
+    .filter((r) => {
+      if (r.botId !== botId) return false;
+      if (reqById && r.activeRequirementId) {
+        const bound = reqById.get(r.activeRequirementId);
+        if (bound && (isClosedState(bound.state) || bound.verificationState === 'awaiting_verification')) {
+          return false;
+        }
+      }
+      return true;
+    })
     .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   return matches[0];
 }
@@ -386,6 +399,7 @@ export function resolveNextBotLaneDispatch(
     openReqs.filter(
       (r) =>
         effectiveRequirementOrigin(r) === 'acceptance_blocker' &&
+        r.verificationState !== 'awaiting_verification' &&
         !isRequirementDeferred(r, nowMs) &&
         !hasOpenDependency(r, globalReqById),
     ),
@@ -498,7 +512,7 @@ export function resolveNextBotLaneDispatch(
     return null;
   }
 
-  const builderRun = builderBotId ? findBestRunForBot(activeRuns, builderBotId) : undefined;
+  const builderRun = builderBotId ? findBestRunForBot(activeRuns, builderBotId, globalReqById) : undefined;
   const builderRunBlocked = Boolean(builderRun?.blockedReason);
   const blockedPlan = listBlockedRunsNeedingReadonlyBackfill(controllerHome, cleanRepoId, now);
   const candidates: LaneCandidate[] = [];
@@ -522,19 +536,21 @@ export function resolveNextBotLaneDispatch(
     });
   }
 
-  // 2. P0: Acceptance blocker regression fix (light_write)
+  // 2. P0/P1: Acceptance blocker regression fix (light_write) — only outranks ready user work when itself urgent
+  const topBlocker = acceptanceBlockerReqs[0];
   if (
-    acceptanceBlockerReqs.length > 0 &&
+    topBlocker &&
     !hostPressure.writePressureHigh &&
     !peerLanes.has('implement') &&
     (builderBotId || verifierBotId)
   ) {
+    const blockerScore = topBlocker.priority === 'urgent' ? 96 : 87;
     candidates.push({
       lane: 'implement',
       resourceProfile: 'light_write',
       botId: (stageView?.stage === 'harden' ? verifierBotId : builderBotId) ?? builderBotId ?? verifierBotId!,
-      targetRequirementId: acceptanceBlockerReqs[0]!.requirementId,
-      score: 96,
+      targetRequirementId: topBlocker.requirementId,
+      score: blockerScore,
       reason: 'acceptance_blocker_fix',
     });
   }
@@ -693,7 +709,7 @@ export function resolveNextBotLaneDispatch(
 
   candidates.sort((a, b) => b.score - a.score);
   const chosen = candidates[0]!;
-  const chosenRun = findBestRunForBot(activeRuns, chosen.botId);
+  const chosenRun = findBestRunForBot(activeRuns, chosen.botId, globalReqById);
   const chosenProfile = getBotProfile(controllerHome, chosen.botId);
   const directive = chosenProfile && chosenRun ? projectDirective(controllerHome, chosenProfile, chosenRun, now) : null;
   const resetCheck = evaluateSessionReset(
