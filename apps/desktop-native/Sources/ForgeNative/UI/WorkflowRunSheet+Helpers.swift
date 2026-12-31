@@ -152,6 +152,24 @@ extension WorkflowRunSheet {
     onReceiptChanged?()
   }
 
+  func triggerReconcile(runId: String) async {
+    guard let onReconcile else { return }
+    reconciling = true
+    defer { reconciling = false }
+
+    let outcome = await onReconcile(runId)
+    restoredFromPendingReconcile = false
+    showUnlockReconcileConfirm = false
+    resultBanner = outcome
+    latestReceipt = WorkflowRunReceiptStore.record(
+      workflowId: workflow.workflowId,
+      outcome: outcome,
+      inputsSummary: lastExecutedInputsSummary ?? latestReceipt?.inputsSummary,
+      handoffInputs: latestReceipt?.handoffInputs
+    )
+    onReceiptChanged?()
+  }
+
   func followUpButtonTitle(for handoff: WorkflowFollowUpHandoff) -> String {
     if handoff.targetWorkflowId == "x.observe-post-metrics" {
       return L10n.t("workflow.runSheet.openObserveMetrics")

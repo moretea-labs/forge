@@ -401,6 +401,31 @@ extension WorkflowGovernanceStore {
     }
   }
 
+  func reconcileWorkflow(
+    _ workflow: WorkflowCatalogItem,
+    runId: String
+  ) async -> WorkflowExecutionOutcome {
+    var args: [String: Any] = [
+      "workflowId": workflow.workflowId,
+      "runId": runId,
+    ]
+    if workflow.scopeKind == "project", let pid = workflow.scopeProjectId, !pid.isEmpty {
+      args["projectId"] = pid
+    }
+    do {
+      let dict = try await ForgeBridge.request("reconcile_workflow", args)
+      return WorkflowExecutionOutcome.parse(from: dict)
+    } catch {
+      return WorkflowExecutionOutcome(
+        ok: false,
+        summary: Self.localizedOperationError(error, templateKey: "workflow.governance.reconcileFailed"),
+        runId: runId,
+        status: "reconcile_required",
+        requiresReconciliation: true
+      )
+    }
+  }
+
   func saveWorkflowConfig(
     workflowId: String,
     values: [String: Any]?,

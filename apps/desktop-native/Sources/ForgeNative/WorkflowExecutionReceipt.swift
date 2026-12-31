@@ -78,26 +78,45 @@ struct WorkflowExecutionOutcome: Equatable, Sendable {
   }
 
   static func parse(from dict: [String: Any]) -> WorkflowExecutionOutcome {
-    let run = dict["run"] as? [String: Any]
+    let data = dict["data"] as? [String: Any]
+    let workflow = (dict["workflow"] as? [String: Any]) ?? (data?["workflow"] as? [String: Any])
+    let workflowBinding = workflow?["binding"] as? [String: Any]
+    let workflowPublicationReceipt = workflow?["publicationReceipt"] as? [String: Any]
+    let run = (dict["run"] as? [String: Any]) ?? (data?["run"] as? [String: Any])
     let runReceipt = run?["receipt"] as? [String: Any]
-    let topReceipt = dict["receipt"] as? [String: Any]
-    let sources: [[String: Any]] = [runReceipt, topReceipt, run, dict].compactMap { $0 }
+    let topReceipt = (dict["receipt"] as? [String: Any]) ?? (data?["receipt"] as? [String: Any])
+    let sources: [[String: Any]] = [
+      workflowPublicationReceipt, runReceipt, topReceipt, workflow, run, data, dict,
+    ].compactMap { $0 }
 
-    let rawStatus = (run?["status"] as? String) ?? (dict["status"] as? String) ?? "completed"
+    let rawStatus =
+      (workflow?["status"] as? String)
+      ?? (run?["status"] as? String)
+      ?? (data?["status"] as? String)
+      ?? (dict["status"] as? String)
+      ?? "completed"
     let status = rawStatus.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalizedStatus = status.lowercased()
     let rawRunId =
-      (run?["runId"] as? String)
+      (workflowBinding?["runId"] as? String)
+      ?? (workflow?["runId"] as? String)
+      ?? (run?["runId"] as? String)
       ?? (run?["id"] as? String)
+      ?? (data?["runId"] as? String)
       ?? (dict["runId"] as? String)
       ?? ""
     let trimmedRunId = rawRunId.trimmingCharacters(in: .whitespacesAndNewlines)
     let explicitOk = dict["ok"] as? Bool
+    let reconcileStepId = (workflow?["reconcileStepId"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
     let explicitReconcile =
-      (run?["reconcileRequired"] as? Bool ?? false)
+      (workflow?["reconcileRequired"] as? Bool ?? false)
+      || (workflow?["outcomeUnknown"] as? Bool ?? false)
+      || (run?["reconcileRequired"] as? Bool ?? false)
       || (dict["reconcileRequired"] as? Bool ?? false)
       || (run?["outcomeUnknown"] as? Bool ?? false)
       || (dict["outcomeUnknown"] as? Bool ?? false)
+      || (reconcileStepId?.isEmpty == false && reconcileStatuses.contains(normalizedStatus))
     let needsReconcile = explicitReconcile || reconcileStatuses.contains(normalizedStatus)
     let isFailure = failureStatuses.contains(normalizedStatus)
     let isOk = (explicitOk ?? true) && !needsReconcile && !isFailure

@@ -720,4 +720,101 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertNil(handoff?.dueAt)
     XCTAssertEqual(handoff?.prefillValues["post_url"]?.stringValue, "https://x.com/moretealab/status/555")
   }
+
+  func testExecutionOutcomeParsesCanonicalWorkflowControlPayloadsAndReconcileSettlement() {
+    let publishPayload: [String: Any] = [
+      "workflow": [
+        "workflowId": "x.publish-post",
+        "status": "succeeded",
+        "binding": [
+          "scopeId": "repository:repo_1:checkout:c1:workflow:x.publish-post",
+          "runId": "wf-run-canonical-001",
+        ],
+        "publicationReceipt": [
+          "receiptId": "rcpt-1",
+          "postId": "1999111222333",
+          "postUrl": "https://x.com/moretealab/status/1999111222333",
+          "account": "moretealab",
+        ],
+      ]
+    ]
+    let published = WorkflowExecutionOutcome.parse(from: publishPayload)
+    XCTAssertTrue(published.ok)
+    XCTAssertFalse(published.requiresReconciliation)
+    XCTAssertEqual(published.runId, "wf-run-canonical-001")
+    XCTAssertEqual(published.status, "succeeded")
+    XCTAssertEqual(published.externalId, "1999111222333")
+    XCTAssertEqual(published.externalUrl, "https://x.com/moretealab/status/1999111222333")
+
+    let uncertainPayload: [String: Any] = [
+      "workflow": [
+        "workflowId": "x.publish-post",
+        "status": "reconcile_required",
+        "reconcileStepId": "publish_post",
+        "binding": ["runId": "wf-run-canonical-002"],
+      ]
+    ]
+    let uncertain = WorkflowExecutionOutcome.parse(from: uncertainPayload)
+    XCTAssertFalse(uncertain.ok)
+    XCTAssertTrue(uncertain.requiresReconciliation)
+    XCTAssertEqual(uncertain.runId, "wf-run-canonical-002")
+    XCTAssertEqual(uncertain.status, "reconcile_required")
+
+    let t0 = Date(timeIntervalSince1970: 1_735_600_000)
+    WorkflowRunReceiptStore.record(
+      workflowId: "x.publish-post",
+      outcome: uncertain,
+      inputsSummary: "account=moretealab",
+      handoffInputs: ["account": "moretealab"],
+      defaults: defaults,
+      now: t0
+    )
+    XCTAssertNotNil(WorkflowRunReceiptStore.loadPendingReconcile(workflowId: "x.publish-post", defaults: defaults))
+
+    // A different run ID must not clear an unresolved reconcile lock.
+    WorkflowRunReceiptStore.record(
+      workflowId: "x.publish-post",
+      outcome: published,
+      inputsSummary: "account=moretealab",
+      handoffInputs: ["account": "moretealab"],
+      defaults: defaults,
+      now: t0.addingTimeInterval(15)
+    )
+    XCTAssertEqual(
+      WorkflowRunReceiptStore.loadPendingReconcile(workflowId: "x.publish-post", defaults: defaults)?.runId,
+      "wf-run-canonical-002"
+    )
+
+    // Settling the exact matching run ID clears the pending reconcile lock.
+    let settledSameRunPayload: [String: Any] = [
+      "workflow": [
+        "workflowId": "x.publish-post",
+        "status": "succeeded",
+        "binding": [
+          "scopeId": "repository:repo_1:checkout:c1:workflow:x.publish-post",
+          "runId": "wf-run-canonical-002",
+        ],
+        "publicationReceipt": [
+          "receiptId": "rcpt-2",
+          "postId": "1999111222333",
+          "postUrl": "https://x.com/moretealab/status/1999111222333",
+          "account": "moretealab",
+        ],
+      ]
+    ]
+    let settledOutcome = WorkflowExecutionOutcome.parse(from: settledSameRunPayload)
+    let settled = WorkflowRunReceiptStore.record(
+      workflowId: "x.publish-post",
+      outcome: settledOutcome,
+      inputsSummary: "account=moretealab",
+      handoffInputs: ["account": "moretealab"],
+      defaults: defaults,
+      now: t0.addingTimeInterval(30)
+    )
+    XCTAssertNil(WorkflowRunReceiptStore.loadPendingReconcile(workflowId: "x.publish-post", defaults: defaults))
+    let handoff = settled.flatMap { WorkflowFollowUpHandoff.from(receipt: $0) }
+    XCTAssertEqual(handoff?.targetWorkflowId, "x.observe-post-metrics")
+    XCTAssertEqual(handoff?.prefillValues["post_url"]?.stringValue, "https://x.com/moretealab/status/1999111222333")
+    XCTAssertEqual(handoff?.prefillValues["account"]?.stringValue, "moretealab")
+  }
 }

@@ -7,6 +7,7 @@ import SwiftUI
 struct WorkflowRunSheet: View {
   let workflow: WorkflowCatalogItem
   let onExecute: ([String: Any]) async -> WorkflowExecutionOutcome
+  var onReconcile: ((_ runId: String) async -> WorkflowExecutionOutcome)? = nil
   let onContinueInBot: (String) -> Void
   var onOpenRun: ((_ runId: String) -> Void)? = nil
   var onSaveOutcomeToMemory: ((_ summary: String, _ runId: String?, _ inputsSummary: String?) async -> Bool)? = nil
@@ -21,6 +22,7 @@ struct WorkflowRunSheet: View {
   @State var isSavingPreset = false
   @State var newPresetName = ""
   @State var running = false
+  @State var reconciling = false
   @State var resultBanner: WorkflowExecutionOutcome?
   @StateObject private var copyFeedback = ForgeCopyFeedbackController()
   @State private var savingOutcomeToMemory = false
@@ -377,6 +379,26 @@ struct WorkflowRunSheet: View {
               Spacer(minLength: 4)
 
               if banner.requiresReconciliation {
+                if let runId = banner.runId, !runId.isEmpty, onReconcile != nil {
+                  Button {
+                    Task { await triggerReconcile(runId: runId) }
+                  } label: {
+                    HStack(spacing: 4) {
+                      if reconciling {
+                        ProgressView().controlSize(.mini).frame(width: 10, height: 10)
+                      } else {
+                        ForgeIcon(systemName: "arrow.clockwise", size: 10)
+                      }
+                      Text(L10n.t("workflow.runSheet.reconcileNow"))
+                        .font(.system(size: 11, weight: .medium))
+                    }
+                  }
+                  .buttonStyle(.forgePrimary(size: .sm))
+                  .disabled(reconciling || running)
+                  .help(L10n.t("workflow.runSheet.reconcileNowHelp"))
+                  .accessibilityIdentifier("workflow.runSheet.reconcileNow")
+                }
+
                 Button {
                   showUnlockReconcileConfirm.toggle()
                 } label: {
@@ -384,6 +406,7 @@ struct WorkflowRunSheet: View {
                     .font(.system(size: 11, weight: .medium))
                 }
                 .buttonStyle(.forgeGhost)
+                .disabled(reconciling)
                 .accessibilityIdentifier("workflow.runSheet.unlockReconcile")
 
                 Button {
@@ -403,7 +426,7 @@ struct WorkflowRunSheet: View {
                       .font(.system(size: 11, weight: .medium))
                   }
                 }
-                .buttonStyle(.forgePrimary(size: .sm))
+                .buttonStyle(.forgeSecondary(size: .sm))
                 .help(L10n.t("workflow.runSheet.reconcileInBotHelp"))
                 .accessibilityIdentifier("workflow.runSheet.reconcileInBot")
               } else if !banner.ok {

@@ -314,6 +314,7 @@ struct WorkflowsWorkspaceView: View {
       WorkflowRunSheet(
         workflow: wf,
         onExecute: { inputs in await model.executeWorkflow(wf, inputs: inputs) },
+        onReconcile: { runId in await model.reconcileWorkflow(wf, runId: runId) },
         onContinueInBot: { prompt in
           runningWorkflow = nil
           onContinueInBot(prompt)

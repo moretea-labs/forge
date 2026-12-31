@@ -2167,6 +2167,7 @@
 "workflow.governance.uninstallFailed" = "卸载工作流失败：%@";
 "workflow.governance.installPackageFailed" = "安装工作流包失败：%@";
 "workflow.governance.executionFailed" = "执行失败：%@";
+"workflow.governance.reconcileFailed" = "对账失败：%@";
 "workflow.governance.loadConfigFailed" = "读取工作流配置失败：%@";
 "workflow.governance.runStatusSummary" = "运行 %@ · 状态：%@";
 "workflow.graph.nodeType.humanApproval" = "人工确认";
@@ -2600,6 +2601,8 @@
 "workflow.runSheet.reconcileBeforeRerunHelp" = "请先对账当前运行记录，避免重复提交";
 "workflow.runSheet.reconcileInBot" = "交给 Bot 对账";
 "workflow.runSheet.reconcileInBotHelp" = "带精确工作流与运行 ID 打开 Bot 进行对账，避免重复提交";
+"workflow.runSheet.reconcileNow" = "立即对账";
+"workflow.runSheet.reconcileNowHelp" = "从权威观测回执对账并收口本次运行，不会重复发起远程写入";
 "workflow.runSheet.diagnoseInBot" = "让 Bot 排查";
 "workflow.runSheet.diagnoseInBotHelp" = "带失败运行详情打开 Bot 排查原因";
 "workflow.runSheet.unlockReconcile" = "标记已对账";

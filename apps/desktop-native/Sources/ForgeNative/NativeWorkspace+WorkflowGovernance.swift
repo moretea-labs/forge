@@ -76,6 +76,14 @@ extension NativeWorkspace {
     await governanceStore.executeWorkflow(workflow, inputs: inputs)
   }
 
+  @MainActor
+  func reconcileWorkflow(
+    _ workflow: WorkflowCatalogItem,
+    runId: String
+  ) async -> WorkflowExecutionOutcome {
+    await governanceStore.reconcileWorkflow(workflow, runId: runId)
+  }
+
   /// Shared navigation handler for opening a launched Bot or Workflow run from
   /// WorkflowsWorkspaceView, WorkflowRunSheet, or SettingsBotSection.
   @MainActor
