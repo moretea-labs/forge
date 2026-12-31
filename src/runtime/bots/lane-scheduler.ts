@@ -169,19 +169,21 @@ function hasOpenDependency(req: Requirement, reqById: Map<string, Requirement>):
   });
 }
 
+export function compareRequirementsByUrgency(a: Requirement, b: Requirement, reqById: Map<string, Requirement>): number {
+  const depDiff = Number(hasOpenDependency(a, reqById)) - Number(hasOpenDependency(b, reqById));
+  if (depDiff !== 0) return depDiff;
+  const prioDiff = priorityScore(b.priority) - priorityScore(a.priority);
+  if (prioDiff !== 0) return prioDiff;
+  const origA = effectiveRequirementOrigin(a);
+  const origB = effectiveRequirementOrigin(b);
+  const origRank = (o: string) => (o === 'user' ? 3 : o === 'acceptance_blocker' ? 2 : 1);
+  const origDiff = origRank(origB) - origRank(origA);
+  if (origDiff !== 0) return origDiff;
+  return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+}
+
 function sortRequirementsByUrgency(list: Requirement[], reqById: Map<string, Requirement>): Requirement[] {
-  return [...list].sort((a, b) => {
-    const depDiff = Number(hasOpenDependency(a, reqById)) - Number(hasOpenDependency(b, reqById));
-    if (depDiff !== 0) return depDiff;
-    const prioDiff = priorityScore(b.priority) - priorityScore(a.priority);
-    if (prioDiff !== 0) return prioDiff;
-    const origA = effectiveRequirementOrigin(a);
-    const origB = effectiveRequirementOrigin(b);
-    const origRank = (o: string) => (o === 'user' ? 3 : o === 'acceptance_blocker' ? 2 : 1);
-    const origDiff = origRank(origB) - origRank(origA);
-    if (origDiff !== 0) return origDiff;
-    return (b.updatedAt || '').localeCompare(a.updatedAt || '');
-  });
+  return [...list].sort((a, b) => compareRequirementsByUrgency(a, b, reqById));
 }
 
 function pickActiveProfileId(

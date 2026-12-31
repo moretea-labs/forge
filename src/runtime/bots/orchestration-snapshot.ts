@@ -1,5 +1,6 @@
 import { listRequirements } from '../control-plane/persistence/requirement-store';
 import {
+  compareRequirementsByUrgency,
   resolveNextBotLaneDispatch,
   sampleHostResourceSnapshot,
   type BotDispatchLane,
@@ -124,21 +125,13 @@ export function buildOrchestrationSnapshot(
     };
   });
 
-  const originWeight = (origin: 'user' | 'bot_discovery' | 'acceptance_blocker'): number =>
-    origin === 'acceptance_blocker' ? 3 : origin === 'user' ? 2 : 1;
-  const prioWeight = (prio?: string): number =>
-    prio === 'urgent' ? 4 : prio === 'high' ? 3 : prio === 'normal' ? 2 : prio === 'low' ? 1 : 2;
   const topOpenRequirements: BotOrchestrationRequirementView[] = [...reqById.values()]
     .filter((r) => r.repoId === cleanRepoId && !isClosedState(r.state))
     .sort((a, b) => {
-      const oDiff = originWeight(effectiveRequirementOrigin(b)) - originWeight(effectiveRequirementOrigin(a));
-      if (oDiff !== 0) return oDiff;
       const aActive = a.state === 'active' && a.verificationState !== 'awaiting_verification' ? 1 : 0;
       const bActive = b.state === 'active' && b.verificationState !== 'awaiting_verification' ? 1 : 0;
       if (bActive !== aActive) return bActive - aActive;
-      const pDiff = prioWeight(b.priority) - prioWeight(a.priority);
-      if (pDiff !== 0) return pDiff;
-      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+      return compareRequirementsByUrgency(a, b, reqById);
     })
     .slice(0, 5)
     .map((r) => ({
