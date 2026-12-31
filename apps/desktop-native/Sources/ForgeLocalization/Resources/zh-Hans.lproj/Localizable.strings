@@ -3323,3 +3323,21 @@
 "subsystem.workspace.unpinAndDisable" = "取消固定并停用";
 "subsystem.workspace.unpinning" = "取消固定中…";
 "subsystem.workspace.unpinFailed" = "取消固定失败：%@";
+
+"automation.services.title" = "常驻 LaunchAgents";
+"automation.services.observedAt" = "观测于 %@";
+"automation.services.fresh" = "实时";
+"automation.services.stale" = "已过期";
+"automation.services.unknown" = "未知";
+"automation.services.empty" = "在 ~/Library/LaunchAgents 中未发现与 Forge 相关的常驻服务。";
+"automation.services.errorUnknown" = "无法读取 ~/Library/LaunchAgents，请检查本地权限后重试。";
+"automation.services.errorStale" = "无法读取实时 launchctl 状态，当前仅展示已安装的配置文件。";
+"automation.services.readOnlyOwnerHint" = "只读投影 · %@";
+"automation.services.owner.forgeCore" = "forge-core";
+"automation.services.owner.provider" = "外部提供方";
+"automation.services.owner.auxiliary" = "辅助服务";
+"automation.services.owner.retired" = "已退役";
+"automation.services.state.running" = "运行中 · PID %@";
+"automation.services.state.loaded" = "已加载";
+"automation.services.state.exitError" = "退出码 %@";
+"automation.services.state.idle" = "未加载";

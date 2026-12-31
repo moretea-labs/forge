@@ -127,8 +127,15 @@ struct AutomationSchedulesSection: View {
   @State private var editingSchedule: ProjectScheduleDetail?
   @Environment(\.forgeTheme) private var theme
 
-  @ViewBuilder
   var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      schedulesBody
+      PersistentServicesSection()
+    }
+  }
+
+  @ViewBuilder
+  private var schedulesBody: some View {
     if let owner = repoId {
       if store.schedulesRepoId != owner
         || ((store.schedulesReadLoading || store.schedulesActionLoading) && store.schedules.isEmpty)

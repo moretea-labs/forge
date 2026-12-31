@@ -3323,3 +3323,21 @@
 "subsystem.workspace.unpinAndDisable" = "Unpin & Disable";
 "subsystem.workspace.unpinning" = "Unpinning…";
 "subsystem.workspace.unpinFailed" = "Failed to unpin: %@";
+
+"automation.services.title" = "Persistent LaunchAgents";
+"automation.services.observedAt" = "Observed %@";
+"automation.services.fresh" = "Live";
+"automation.services.stale" = "Stale";
+"automation.services.unknown" = "Unknown";
+"automation.services.empty" = "No Forge-related LaunchAgents found in ~/Library/LaunchAgents.";
+"automation.services.errorUnknown" = "Unable to read ~/Library/LaunchAgents. Check local permissions and retry.";
+"automation.services.errorStale" = "Live launchctl state is unavailable; showing installed LaunchAgent files only.";
+"automation.services.readOnlyOwnerHint" = "Read-only · %@";
+"automation.services.owner.forgeCore" = "forge-core";
+"automation.services.owner.provider" = "provider";
+"automation.services.owner.auxiliary" = "auxiliary";
+"automation.services.owner.retired" = "retired";
+"automation.services.state.running" = "Running · PID %@";
+"automation.services.state.loaded" = "Loaded";
+"automation.services.state.exitError" = "Exit %@";
+"automation.services.state.idle" = "Not loaded";
