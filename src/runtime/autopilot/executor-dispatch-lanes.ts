@@ -1,4 +1,5 @@
 import { resolveAssistantLaneDispatch } from '../bots/assistant-lane';
+import { applyAutoStageTransition, retireIdleUnboundRuns } from '../bots/stage';
 import { listBotProfiles } from '../bots/store';
 import {
   resolveNextBotLaneDispatch,
@@ -277,6 +278,38 @@ export function discoverStandaloneAssistantProjects(controllerHome?: string): Di
   }
 }
 
+const AUTONOMOUS_RECONCILE_INTERVAL_MS = 5 * 60 * 1000;
+const lastAutonomousReconcileAt = new Map<string, number>();
+
+export function resetAutonomousReconcileThrottleForTests(): void {
+  lastAutonomousReconcileAt.clear();
+}
+
+/**
+ * Lightweight, throttled repo state hygiene executed on top-level autopilot ticks
+ * so post-submit release exits and idle/orphaned run cleanup stay fresh even
+ * without an active bot checkpoint.
+ */
+function reconcileRepoAutonomousState(controllerHome: string, repoId: string, nowMs: number): void {
+  const key = `${controllerHome}::${repoId}`;
+  const last = lastAutonomousReconcileAt.get(key);
+  if (last !== undefined && nowMs >= last && nowMs - last < AUTONOMOUS_RECONCILE_INTERVAL_MS) {
+    return;
+  }
+  lastAutonomousReconcileAt.set(key, nowMs);
+  const nowDate = new Date(nowMs);
+  try {
+    applyAutoStageTransition(controllerHome, repoId, nowDate);
+  } catch {
+    // Non-blocking: dispatch must proceed even if optional stage transition fails.
+  }
+  try {
+    retireIdleUnboundRuns(controllerHome, repoId, { now: nowDate });
+  } catch {
+    // Non-blocking: stale run cleanup must not interrupt scheduling.
+  }
+}
+
 export function resolveLaneForAssignment(input: {
   controllerHome?: string;
   project: DispatchProject;
@@ -302,6 +335,7 @@ export function resolveLaneForAssignment(input: {
       },
     );
   }
+  reconcileRepoAutonomousState(input.controllerHome, input.project.repositoryId, input.now);
   return resolveNextBotLaneDispatch(
     input.controllerHome,
     input.project.repositoryId,
@@ -408,6 +442,7 @@ export function evaluateLeaseFollowUp(input: {
     };
   }
 
+  reconcileRepoAutonomousState(controllerHome, project.repositoryId, now);
   const decision = resolveNextBotLaneDispatch(controllerHome, project.repositoryId, project.name || project.id, {
     peerLanes,
     peerAccountCount: peerLanes.length,

@@ -1,4 +1,13 @@
-import { retireStaleRunsForStagePolicy } from '../../src/runtime/bots/stage';
+import {
+  applyAutoStageTransition,
+  DEFAULT_IDLE_UNBOUND_RUN_TTL_MS,
+  retireIdleUnboundRuns,
+  retireStaleRunsForStagePolicy,
+} from '../../src/runtime/bots/stage';
+import {
+  resetAutonomousReconcileThrottleForTests,
+  resolveLaneForAssignment,
+} from '../../src/runtime/autopilot/executor-dispatch-lanes';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -851,5 +860,225 @@ describe('Bot funnel governance, coverage map, and resource-aware lane scheduler
       { previousReleaseReqId: 'REQ-OLD-RELEASE', leavingRelease: true },
     );
     expect(closed).toEqual([]);
+  });
+
+  it('guards build->harden against queued ready work, supports harden->build on user inbox, and auto-exits post-submit release_converge', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_llm_native_transitions';
+    seedStandardBots(home, repoId);
+
+    // 1. Done req + ready req in build => must NOT prematurely suggest harden
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-DONE-1',
+        repoId,
+        title: 'Completed feature',
+        status: 'active',
+        outcomeStatement: 'ok',
+        acceptanceCriteria: ['ok'],
+      },
+    );
+    reviseRequirementSemantic({ controllerHome: home }, 'REQ-DONE-1', {
+      expectedRevision: 1,
+      status: 'done',
+      remainingWork: [],
+      acceptedEvidenceRefs: ['check:ok'],
+    });
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-READY-NEXT',
+        repoId,
+        title: 'Queued v1.6 feature',
+        status: 'planned',
+        triageStage: 'ready',
+        origin: 'user',
+        outcomeStatement: 'ok',
+        acceptanceCriteria: ['ok'],
+      },
+    );
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'build',
+      autoTransition: true,
+    });
+    expect(projectStagePolicy(home, repoId)?.transitionSuggestion).toBeNull();
+
+    // 2. In harden, new user inbox requirement suggests re-entering build
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-USER-INBOX-NEW',
+        repoId,
+        title: 'New user feature during harden',
+        status: 'planned',
+        triageStage: 'inbox',
+        origin: 'user',
+        outcomeStatement: 'ok',
+        acceptanceCriteria: ['ok'],
+      },
+    );
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'harden',
+      autoTransition: true,
+    });
+    expect(projectStagePolicy(home, repoId)?.transitionSuggestion?.targetStage).toBe('build');
+
+    // 3. Post-submit ASC releaseFacts auto-exits release_converge -> build and clears releaseRequirementId
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-REL-V15',
+        repoId,
+        title: 'Release v1.5',
+        status: 'active',
+        outcomeStatement: 'ship',
+        acceptanceCriteria: ['ok'],
+      },
+    );
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: 'release_converge',
+      releaseRequirementId: 'REQ-REL-V15',
+      autoTransition: true,
+      releaseFacts: {
+        version: '1.5',
+        build: '211',
+        status: 'WAITING_FOR_REVIEW',
+        source: 'asc',
+      },
+    });
+    const autoExit = applyAutoStageTransition(home, repoId);
+    expect(autoExit.transitioned).toBe(true);
+    expect(autoExit.fromStage).toBe('release_converge');
+    expect(autoExit.toStage).toBe('build');
+    expect(autoExit.policy?.releaseRequirementId).toBeUndefined();
+  });
+
+  it('purifies World State snapshot (idle_unbound & stale directive) and retires orphans while preserving healthy parallel runs', () => {
+    const home = makeTempHome();
+    const repoId = 'repo_world_state_hygiene';
+    seedStandardBots(home, repoId);
+    upsertBotProfile(home, {
+      botId: 'bug-hunter',
+      name: 'bug-hunter',
+      tier: 'assistant',
+      metadata: { collaborationRole: 'readonly-auditor' },
+      cadencePolicy: {
+        schemaVersion: 2,
+        phases: [{ id: 'audit', title: 'audit', objective: 'audit', writePolicy: 'readonly' }],
+      },
+    });
+
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-CLOSED-OLD',
+        repoId,
+        title: 'Old closed req',
+        status: 'active',
+        outcomeStatement: 'ok',
+        acceptanceCriteria: ['ok'],
+      },
+    );
+    reviseRequirementSemantic({ controllerHome: home }, 'REQ-CLOSED-OLD', {
+      expectedRevision: 1,
+      status: 'done',
+      remainingWork: [],
+      acceptedEvidenceRefs: ['check:ok'],
+    });
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-LIVE-PARALLEL',
+        repoId,
+        title: 'Live parallel workstream',
+        status: 'active',
+        outcomeStatement: 'ok',
+        acceptanceCriteria: ['ok'],
+      },
+    );
+
+    setBotRepoPolicy(home, {
+      repoId,
+      enforcementMode: 'strict',
+      stage: null,
+      defaultBotId: null,
+      stageDirective: '聚焦 REQ-CLOSED-OLD 收尾',
+    });
+
+    const baseTime = new Date('2026-12-31T00:00:00.000Z');
+    const afterFiveHours = new Date(baseTime.getTime() + DEFAULT_IDLE_UNBOUND_RUN_TTL_MS + 60 * 60 * 1000);
+
+    openBotSession(home, {
+      botId: 'product-builder',
+      repoId,
+      runId: 'botrun-idle-orphan',
+      now: baseTime,
+    });
+    openBotSession(home, {
+      botId: 'product-planner',
+      repoId,
+      requirementId: 'REQ-LIVE-PARALLEL',
+      runId: 'botrun-live-parallel',
+      newRun: true,
+      now: baseTime,
+    });
+    openBotSession(home, {
+      botId: 'bug-hunter',
+      repoId,
+      runId: 'botrun-auditor-keep',
+      newRun: true,
+      now: baseTime,
+    });
+
+    const snap = buildOrchestrationSnapshot(home, repoId, {
+      now: afterFiveHours,
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(snap.stageDirective).toBeUndefined();
+    expect(snap.policyStaleHints?.some((h) => h.includes('stageDirective'))).toBe(true);
+    expect(snap.activeRuns.find((r) => r.runId === 'botrun-idle-orphan')?.staleReason).toBe('idle_unbound');
+    expect(snap.activeRuns.find((r) => r.runId === 'botrun-live-parallel')?.staleReason).toBeUndefined();
+
+    const retired = retireIdleUnboundRuns(home, repoId, { now: afterFiveHours });
+    expect(retired).toEqual(['botrun-idle-orphan']);
+
+    // Top-level autopilot lane assignment also runs throttled autonomous reconcile cleanly
+    resetAutonomousReconcileThrottleForTests();
+    openBotSession(home, {
+      botId: 'product-builder',
+      repoId,
+      runId: 'botrun-idle-orphan-2',
+      newRun: true,
+      now: baseTime,
+    });
+    resolveLaneForAssignment({
+      controllerHome: home,
+      project: {
+        id: 'hygiene-proj',
+        name: 'Hygiene',
+        status: 'ready',
+        priority: 10,
+        repositoryId: repoId,
+      },
+      peerLanes: [],
+      peerAccountCount: 0,
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+      heavyLocalDeferred: false,
+      now: afterFiveHours.getTime(),
+    });
+    const postTickSnap = buildOrchestrationSnapshot(home, repoId, {
+      now: afterFiveHours,
+      hostPressure: { heavyLocalBusy: false, writePressureHigh: false },
+    });
+    expect(postTickSnap.activeRuns.some((r) => r.runId === 'botrun-idle-orphan-2')).toBe(false);
+    expect(postTickSnap.activeRuns.some((r) => r.runId === 'botrun-live-parallel')).toBe(true);
+    expect(postTickSnap.activeRuns.some((r) => r.runId === 'botrun-auditor-keep')).toBe(true);
   });
 });

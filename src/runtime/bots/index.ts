@@ -107,12 +107,16 @@ export {
 
 export {
   DEFAULT_DISCOVERY_BACKLOG_CAP,
+  DEFAULT_IDLE_UNBOUND_RUN_TTL_MS,
+  directiveReferencesOnlyClosedReqs,
   effectiveRequirementOrigin,
   effectiveRequirementTriageStage,
+  isPostSubmitReleaseStatus,
   isRequirementDeferred,
   projectStagePolicy,
   recordJourneyCoverageAudit,
   resolveWorkflowMode,
+  retireIdleUnboundRuns,
   selectNextAuditJourney,
   type ProjectStagePolicyView,
 } from './stage';

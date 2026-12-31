@@ -12,6 +12,23 @@ import type {
 
 export const DEFAULT_DISCOVERY_BACKLOG_CAP = 6;
 export const DEFAULT_RELEASE_CLEAN_ROUNDS = 3;
+export const DEFAULT_IDLE_UNBOUND_RUN_TTL_MS = 4 * 60 * 60 * 1000;
+export const DEFAULT_STALE_BOUND_RUN_TTL_MS = 30 * 60 * 1000;
+
+export const POST_SUBMIT_RELEASE_STATUSES = new Set([
+  'WAITING_FOR_REVIEW',
+  'IN_REVIEW',
+  'PENDING_DEVELOPER_RELEASE',
+  'READY_FOR_SALE',
+  'READY_FOR_DISTRIBUTION',
+  'RELEASED',
+  'SUBMITTED',
+]);
+
+export function isPostSubmitReleaseStatus(status?: string): boolean {
+  const norm = status?.trim().toUpperCase();
+  return Boolean(norm && POST_SUBMIT_RELEASE_STATUSES.has(norm));
+}
 
 export interface ReleaseAuditConvergence {
   cleanAuditStreak: number;
@@ -164,7 +181,7 @@ function partitionFocusScopes(
   return { activeFocusScopes, staleFocusScopes };
 }
 
-function directiveReferencesOnlyClosedReqs(
+export function directiveReferencesOnlyClosedReqs(
   stageDirective: string | undefined,
   reqById: Map<string, Requirement>,
 ): boolean {
@@ -423,6 +440,7 @@ export function projectStagePolicy(
     );
   }
 
+  const postSubmitRelease = isPostSubmitReleaseStatus(policy?.releaseFacts?.status);
   let transitionSuggestion: BotStageTransitionSuggestion | null = null;
   if (release?.mode === 'maintenance') {
     transitionSuggestion = {
@@ -432,15 +450,32 @@ export function projectStagePolicy(
           ? '本版发布目标与子任务均已完成，建议解除发布锁并切回 build 产品建设闭环。'
           : '本版发布目标与子任务均已完成，建议解除发布锁并切换至下一版 discovery 设计探索期。',
     };
+  } else if ((effectiveStage === 'release_converge' || effectiveStage === 'maintenance') && postSubmitRelease) {
+    const normStatus = policy?.releaseFacts?.status?.trim().toUpperCase() ?? 'SUBMITTED';
+    const ver = [policy?.releaseFacts?.version, policy?.releaseFacts?.build ? `build ${policy.releaseFacts.build}` : '']
+      .filter(Boolean)
+      .join(' ');
+    transitionSuggestion = {
+      targetStage: 'build',
+      reason: `当前版本${ver ? `（${ver}）` : ''}已进入 ${normStatus}，建议解除发布锁并切回 build 推进下一阶段研发。`,
+    };
   } else if (
     effectiveStage === 'build' &&
     !requirementsTruncated &&
     activeRequirementCount === 0 &&
+    readyCount === 0 &&
+    acceptanceBlockerCount === 0 &&
+    awaitingVerificationCount === 0 &&
     doneRequirementCount > 0
   ) {
     transitionSuggestion = {
       targetStage: 'harden',
-      reason: `本轮产品建设活跃需求已清零（已完成 ${doneRequirementCount} 条），建议切入 harden 质量打磨闭环，集中深挖 Bug/体验缺陷并完成修复与测试验收。`,
+      reason: `本轮产品建设活跃与就绪需求均已清零（已完成 ${doneRequirementCount} 条），建议切入 harden 质量打磨闭环，集中深挖 Bug/体验缺陷并完成修复与测试验收。`,
+    };
+  } else if (effectiveStage === 'harden' && userInboxCount > 0) {
+    transitionSuggestion = {
+      targetStage: 'build',
+      reason: `检测到新增用户需求（inbox=${userInboxCount}），建议从 harden 回切至 build 推进产品建设。`,
     };
   } else if (
     effectiveStage === 'harden' &&
@@ -555,6 +590,73 @@ export function retireStaleRunsForStagePolicy(
   return closedRunIds;
 }
 
+/**
+ * Retires genuinely orphaned active runs (idle unbound runs past TTL, or runs still bound
+ * to missing/closed requirements past grace TTL) without touching healthy parallel workstreams
+ * or continuous readonly-auditor runs.
+ */
+export function retireIdleUnboundRuns(
+  home: string,
+  repoId: string,
+  options?: {
+    now?: Date;
+    maxIdleMs?: number;
+    staleBoundIdleMs?: number;
+  },
+): string[] {
+  const cleanRepoId = repoId.trim();
+  if (!cleanRepoId) return [];
+  const now = options?.now ?? new Date();
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+  const maxIdleMs = options?.maxIdleMs ?? DEFAULT_IDLE_UNBOUND_RUN_TTL_MS;
+  const staleBoundIdleMs = options?.staleBoundIdleMs ?? DEFAULT_STALE_BOUND_RUN_TTL_MS;
+
+  const activeRuns = listBotSessionRuns(home, { repoId: cleanRepoId, status: 'active', unbounded: true });
+  if (activeRuns.length === 0) return [];
+
+  const reqById = new Map<string, Requirement>(
+    listRequirements({ controllerHome: home }, 5000)
+      .map((rec) => rec.value)
+      .filter((req) => !req.archivedAt)
+      .map((req) => [req.requirementId, req]),
+  );
+
+  const closedRunIds: string[] = [];
+  for (const run of activeRuns) {
+    const runBot = getBotProfile(home, run.botId);
+    if (runBot?.metadata?.collaborationRole === 'readonly-auditor') continue;
+    const updatedMs = Date.parse(run.updatedAt || run.createdAt || '');
+    if (!Number.isFinite(updatedMs)) continue;
+    const idleMs = nowMs - updatedMs;
+    if (idleMs < 0) continue;
+
+    let completionSummary: string | null = null;
+    if (!run.activeRequirementId) {
+      if (idleMs >= maxIdleMs) {
+        completionSummary = `游离会话超时自动收口：无绑定需求且空闲 ${Math.round(idleMs / 60_000)} 分钟，清理历史噪声以保持 World State 准确。`;
+      }
+    } else {
+      const bound = reqById.get(run.activeRequirementId);
+      if ((!bound || isClosedRequirementState(bound.state)) && idleMs >= staleBoundIdleMs) {
+        completionSummary = `过期绑定会话自动收口：关联需求 ${run.activeRequirementId} 已${bound ? '关单' : '不存在或已归档'}且空闲 ${Math.round(idleMs / 60_000)} 分钟。`;
+      }
+    }
+
+    if (!completionSummary) continue;
+    writeBotSessionRun(home, {
+      ...run,
+      status: 'completed',
+      outcome: 'clean',
+      completedAt: nowIso,
+      updatedAt: nowIso,
+      completionSummary,
+    });
+    closedRunIds.push(run.runId);
+  }
+  return closedRunIds;
+}
+
 export function applyAutoStageTransition(home: string, repoId: string, now?: Date): AutoStageTransitionResult {
   const cleanRepoId = repoId.trim();
   const policy = getBotRepoPolicy(home, cleanRepoId);
@@ -600,10 +702,7 @@ export function applyAutoStageTransition(home: string, repoId: string, now?: Dat
     enforcementMode: policy.enforcementMode,
     stage: toStage,
     ...(targetDefaultBotId ? { defaultBotId: targetDefaultBotId } : {}),
-    ...(fromStage === 'maintenance' && (toStage === 'discovery' || toStage === 'build')
-      ? { releaseRequirementId: null }
-      : {}),
-    ...(exitingReleaseToDev ? { stageDirective: null } : {}),
+    ...(exitingReleaseToDev ? { releaseRequirementId: null, stageDirective: null } : {}),
     ...(prunedFocusScopes !== undefined ? { focusScopes: prunedFocusScopes } : {}),
     now,
   });

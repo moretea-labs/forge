@@ -3,6 +3,7 @@ import { configureRelease, releaseScope } from '../../../src/runtime/bots/releas
 import {
   applyAutoStageTransition,
   projectStagePolicy,
+  retireIdleUnboundRuns,
   retireStaleRunsForStagePolicy,
 } from '../../../src/runtime/bots/stage';
 import { buildOrchestrationSnapshot } from '../../../src/runtime/bots/orchestration-snapshot';
@@ -43,7 +44,7 @@ export function executeBotRepoPolicyAction(
     const transition = applyAutoStageTransition(controllerHome, repoId, now);
     const handoff = reconcileReleaseManagerHandoff(controllerHome, repoId, now);
     const currentPolicy = getBotRepoPolicy(controllerHome, repoId);
-    const closedRunIds = transition.transitioned
+    const stageClosedRunIds = transition.transitioned
       ? (transition.closedRunIds ?? [])
       : currentPolicy?.defaultBotId
         ? retireStaleRunsForStagePolicy(
@@ -54,6 +55,8 @@ export function executeBotRepoPolicyAction(
             { now },
           )
         : [];
+    const idleClosedRunIds = retireIdleUnboundRuns(controllerHome, repoId, { now });
+    const closedRunIds = Array.from(new Set([...stageClosedRunIds, ...idleClosedRunIds]));
     return result({
       repoId,
       transition,
@@ -62,6 +65,7 @@ export function executeBotRepoPolicyAction(
       policy: currentPolicy,
       release: releaseScope(controllerHome, repoId),
       stagePolicy: projectStagePolicy(controllerHome, repoId),
+      orchestrationSnapshot: buildOrchestrationSnapshot(controllerHome, repoId, { now }),
     });
   }
 

@@ -8,7 +8,13 @@ import {
   type HostResourceSnapshot,
 } from './lane-scheduler';
 import { getBotRepoPolicy, listBotSessionRuns } from './store';
-import { effectiveRequirementOrigin, effectiveRequirementTriageStage } from './stage';
+import {
+  DEFAULT_IDLE_UNBOUND_RUN_TTL_MS,
+  directiveReferencesOnlyClosedReqs,
+  effectiveRequirementOrigin,
+  effectiveRequirementTriageStage,
+  isPostSubmitReleaseStatus,
+} from './stage';
 import type { BotProjectStage, BotReleaseFacts } from './types';
 
 export interface BotOrchestrationRunView {
@@ -17,7 +23,7 @@ export interface BotOrchestrationRunView {
   activePhaseId: string | null;
   activeRequirementId: string | null;
   updatedAt: string;
-  staleReason?: 'requirement_closed' | 'requirement_awaiting_verification' | 'requirement_missing';
+  staleReason?: 'requirement_closed' | 'requirement_awaiting_verification' | 'requirement_missing' | 'idle_unbound';
 }
 
 export interface BotOrchestrationRequirementView {
@@ -50,16 +56,6 @@ export interface BotOrchestrationSnapshot {
   } | null;
 }
 
-const POST_SUBMIT_RELEASE_STATUSES = new Set([
-  'WAITING_FOR_REVIEW',
-  'IN_REVIEW',
-  'PENDING_DEVELOPER_RELEASE',
-  'READY_FOR_SALE',
-  'READY_FOR_DISTRIBUTION',
-  'RELEASED',
-  'SUBMITTED',
-]);
-
 function isClosedState(state: string): boolean {
   return state === 'done' || state === 'cancelled';
 }
@@ -67,18 +63,18 @@ function isClosedState(state: string): boolean {
 function computePolicyStaleHints(
   stage: BotProjectStage | undefined,
   releaseFacts: BotReleaseFacts | undefined,
+  directiveStale: boolean,
 ): string[] {
   const hints: string[] = [];
   const normStatus = releaseFacts?.status?.trim().toUpperCase();
-  if (
-    (stage === 'release_converge' || stage === 'maintenance') &&
-    normStatus &&
-    POST_SUBMIT_RELEASE_STATUSES.has(normStatus)
-  ) {
+  if ((stage === 'release_converge' || stage === 'maintenance') && isPostSubmitReleaseStatus(normStatus)) {
     const ver = [releaseFacts?.version, releaseFacts?.build ? `build ${releaseFacts.build}` : ''].filter(Boolean).join(' ');
     hints.push(
       `当前 stage=${stage}，但 releaseFacts 显示${ver ? ` ${ver}` : ''} 已处于 ${normStatus}；可由模型调用 bot.control(set_repo_policy) 切换至 build 并自动收口旧阶段 run。`,
     );
+  }
+  if (directiveStale) {
+    hints.push('原 stageDirective 引用的需求均已关单，已从快照过滤，避免过期文字误导决策。');
   }
   return hints;
 }
@@ -103,8 +99,14 @@ export function buildOrchestrationSnapshot(
       .map((r) => [r.requirementId, r]),
   );
 
+  const nowMs = (options.now ?? new Date()).getTime();
   const activeRuns: BotOrchestrationRunView[] = activeRunsRaw.map((run) => {
-    let staleReason: 'requirement_closed' | 'requirement_awaiting_verification' | 'requirement_missing' | undefined;
+    let staleReason:
+      | 'requirement_closed'
+      | 'requirement_awaiting_verification'
+      | 'requirement_missing'
+      | 'idle_unbound'
+      | undefined;
     if (run.activeRequirementId) {
       const bound = reqById.get(run.activeRequirementId);
       if (!bound) {
@@ -113,6 +115,11 @@ export function buildOrchestrationSnapshot(
         staleReason = 'requirement_closed';
       } else if (bound.verificationState === 'awaiting_verification') {
         staleReason = 'requirement_awaiting_verification';
+      }
+    } else {
+      const updatedMs = Date.parse(run.updatedAt || run.createdAt || '');
+      if (Number.isFinite(updatedMs) && nowMs - updatedMs >= DEFAULT_IDLE_UNBOUND_RUN_TTL_MS) {
+        staleReason = 'idle_unbound';
       }
     }
     return {
@@ -149,12 +156,13 @@ export function buildOrchestrationSnapshot(
     hostPressure: options.hostPressure,
   });
 
-  const policyStaleHints = computePolicyStaleHints(policy?.stage, policy?.releaseFacts);
+  const directiveStale = directiveReferencesOnlyClosedReqs(policy?.stageDirective, reqById);
+  const policyStaleHints = computePolicyStaleHints(policy?.stage, policy?.releaseFacts, directiveStale);
   return {
     repoId: cleanRepoId,
     orchestrationMode: policy?.stage ? 'configured_stage' : 'model_owned_auto',
     ...(policy?.stage ? { stage: policy.stage } : {}),
-    ...(policy?.stageDirective ? { stageDirective: policy.stageDirective } : {}),
+    ...(policy?.stageDirective && !directiveStale ? { stageDirective: policy.stageDirective } : {}),
     ...(policy?.defaultBotId ? { defaultBotId: policy.defaultBotId } : {}),
     ...(policy?.releaseFacts ? { releaseFacts: policy.releaseFacts } : {}),
     ...(policyStaleHints.length > 0 ? { policyStaleHints } : {}),
