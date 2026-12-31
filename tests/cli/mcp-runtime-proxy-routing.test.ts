@@ -479,6 +479,86 @@ describe('MCP text-channel response budget', () => {
     expect(dir.activeRequirementId).toBe('req_forge_migrated_gh_300');
   });
 
+  test('preserves compact rh_context capabilityLookup and capabilitySearch summaries when truncated', () => {
+    const lookupPayload = {
+      status: 'ok',
+      summary: 'Exact capability bot.control is available.',
+      data: {
+        capabilityLookup: {
+          requestedCapabilityId: 'bot.control',
+          found: true,
+          descriptor: {
+            capabilityId: 'bot.control',
+            title: 'Bot Control',
+            executeWith: 'capability_execute',
+            summary: 'Manage Bot runs and phase transitions.',
+          },
+          coreCapability: {
+            capabilityId: 'bot.control',
+            executeWith: 'capability_execute',
+            actions: [
+              {
+                action: 'session_open',
+                argumentsSchema: {
+                  type: 'object',
+                  required: ['bot_id', 'run_id'],
+                  properties: { bot_id: { type: 'string' }, run_id: { type: 'string' } },
+                },
+              },
+              {
+                action: 'advance_phase',
+                argumentsSchema: {
+                  type: 'object',
+                  required: ['run_id'],
+                  properties: { run_id: { type: 'string' }, summary: { type: 'string' } },
+                },
+              },
+            ],
+          },
+        },
+      },
+      padding: 'x'.repeat(20 * 1024),
+    };
+    const lookupMirror = JSON.parse(budgetMcpTextMirror(JSON.stringify(lookupPayload), lookupPayload)) as Record<string, unknown>;
+    expect(lookupMirror.truncatedTextChannel).toBe(true);
+    const lookup = lookupMirror.capabilityLookup as Record<string, unknown>;
+    expect(lookup.requestedCapabilityId).toBe('bot.control');
+    expect(lookup.found).toBe(true);
+    const core = lookup.coreCapability as { actions: Array<{ action: string; required?: string[] }> };
+    expect(core.actions.map((a) => a.action)).toEqual(['session_open', 'advance_phase']);
+    expect(core.actions[0].required).toEqual(['bot_id', 'run_id']);
+
+    const searchPayload = {
+      status: 'ok',
+      summary: 'Found 2 capability candidate(s)',
+      data: {
+        capabilitySearch: {
+          query: 'requirement close',
+          matches: [
+            { capabilityId: 'bot.control', title: 'Bot Control', executeWith: 'capability_execute', summary: 'Bot lifecycle' },
+            { capabilityId: 'project.semantics', title: 'Project Semantics', executeWith: 'capability_execute', summary: 'Requirements' },
+          ],
+        },
+      },
+      padding: 'y'.repeat(20 * 1024),
+    };
+    const searchMirror = JSON.parse(budgetMcpTextMirror(JSON.stringify(searchPayload), searchPayload)) as Record<string, unknown>;
+    expect(searchMirror.truncatedTextChannel).toBe(true);
+    const search = searchMirror.capabilitySearch as { matches: Array<{ capabilityId: string }>; matchCount: number };
+    expect(search.matchCount).toBe(2);
+    expect(search.matches.map((m) => m.capabilityId)).toEqual(['bot.control', 'project.semantics']);
+  });
+
+  test('keeps more of the tail for oversized stdout/stderr build logs', () => {
+    const stdout = `${'warning: noisy line\n'.repeat(1800)}** TEST FAILED **\nfinal error line`;
+    const payload = { repoId: 'repo-test', exitCode: 65, ok: false, stdout };
+    const mirror = JSON.parse(budgetMcpTextMirror(JSON.stringify(payload), payload, false, 4096)) as Record<string, unknown>;
+    expect(mirror.truncatedTextChannel).toBe(true);
+    expect(typeof mirror.stdoutPreview).toBe('string');
+    expect(mirror.stdoutPreview as string).toContain('** TEST FAILED **');
+    expect(mirror.stdoutPreview as string).toContain('final error line');
+  });
+
   test('keeps small successful mirrors and oversized error mirrors complete', () => {
     const small = { repoId: 'repo-test', status: 'ok' };
     expect(budgetMcpTextMirror(JSON.stringify(small), small)).toBe(JSON.stringify(small));

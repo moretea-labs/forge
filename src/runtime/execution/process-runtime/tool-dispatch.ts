@@ -37,7 +37,7 @@ const processAttachmentToolNames = new Set(['process_get', 'process_wait', 'proc
 // even though the underlying Process wait is asynchronous. Keep public waits
 // short and return a normal running snapshot; the Process continues unchanged
 // and callers can attach again only when the result is a real dependency.
-export const DEFAULT_PROCESS_WAIT_ATTACH_BUDGET_MS = 5_000;
+export const DEFAULT_PROCESS_WAIT_ATTACH_BUDGET_MS = 30_000;
 
 /**
  * Stable controller-facing continuation semantics for a returned Process.

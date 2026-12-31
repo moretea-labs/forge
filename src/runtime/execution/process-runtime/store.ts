@@ -479,7 +479,7 @@ export function claimProcessRequest(input: {
       normalizedClaimsFingerprint !== undefined &&
       existing.resourceClaimsFingerprint !== normalizedClaimsFingerprint)
   ) {
-    throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
+    throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId} (existingProcessId=${existing.processId})`);
   }
   return { status: existed ? 'existing' : 'claimed', binding: existing };
 }

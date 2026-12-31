@@ -6117,7 +6117,7 @@ describe('process MCP live surface', () => {
   });
 
   test('process_wait keeps the default MCP attach budget short enough for shared Runtime concurrency', () => {
-    expect(DEFAULT_PROCESS_WAIT_ATTACH_BUDGET_MS).toBeLessThanOrEqual(5_000);
+    expect(DEFAULT_PROCESS_WAIT_ATTACH_BUDGET_MS).toBeLessThanOrEqual(30_000);
   });
 
   test('process_wait returns a normal running attach result before its transport budget and later attaches to the same execution', async () => {

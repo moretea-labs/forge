@@ -41,7 +41,7 @@ function sliceUtf8Tail(text: string, maxBytes: number): string {
   return text.slice(high);
 }
 
-function excerptUtf8HeadTail(text: string, maxBytes: number): string {
+function excerptUtf8HeadTail(text: string, maxBytes: number, headRatio = 0.6): string {
   if (maxBytes <= 0) return '';
   const totalBytes = Buffer.byteLength(text, 'utf8');
   if (totalBytes <= maxBytes) return text;
@@ -51,7 +51,8 @@ function excerptUtf8HeadTail(text: string, maxBytes: number): string {
     return sliceUtf8Head(text, maxBytes);
   }
   const available = maxBytes - markerBytes;
-  const headBytes = Math.floor(available * 0.6);
+  const clampedRatio = Math.min(0.9, Math.max(0.1, headRatio));
+  const headBytes = Math.floor(available * clampedRatio);
   const tailBytes = available - headBytes;
   return `${sliceUtf8Head(text, headBytes)}${marker}${sliceUtf8Tail(text, tailBytes)}`;
 }
@@ -156,9 +157,11 @@ function compactBoundedTextProjection(
   if (present.length === 0) return undefined;
 
   const perFieldBudget = Math.max(256, Math.floor(maxExcerptBytes / present.length));
-  for (const { value, previewKey, bytesKey } of present) {
+  for (const { key, value, previewKey, bytesKey } of present) {
     projection[bytesKey] = Buffer.byteLength(value, 'utf8');
-    projection[previewKey] = excerptUtf8HeadTail(value, perFieldBudget);
+    // Build/test failures and summaries live at the end of stdout/stderr/output.
+    const headRatio = key === 'stdout' || key === 'stderr' || key === 'output' ? 0.3 : 0.6;
+    projection[previewKey] = excerptUtf8HeadTail(value, perFieldBudget, headRatio);
   }
   return projection;
 }
@@ -340,6 +343,134 @@ function compactBotControlProjection(structuredContent: Record<string, unknown>)
   return Object.keys(projection).length > 0 ? projection : undefined;
 }
 
+function compactActionSchemaSummary(entry: unknown): Record<string, unknown> | undefined {
+  const rec = asRecord(entry);
+  if (!rec) return undefined;
+  const name =
+    typeof rec.action === 'string'
+      ? rec.action
+      : typeof rec.name === 'string'
+        ? rec.name
+        : typeof rec.id === 'string'
+          ? rec.id
+          : undefined;
+  if (!name) return undefined;
+  const argsSchema = asRecord(rec.argumentsSchema ?? rec.inputSchema ?? rec.schema);
+  const required = Array.isArray(argsSchema?.required)
+    ? argsSchema.required.filter((item): item is string => typeof item === 'string').slice(0, 12)
+    : undefined;
+  const props = asRecord(argsSchema?.properties);
+  const propNames = props ? Object.keys(props).slice(0, 16) : undefined;
+  const summary =
+    typeof rec.summary === 'string'
+      ? excerptUtf8HeadTail(rec.summary, 160, 0.8)
+      : typeof rec.description === 'string'
+        ? excerptUtf8HeadTail(rec.description, 160, 0.8)
+        : undefined;
+  return {
+    action: name,
+    ...(required && required.length > 0 ? { required } : {}),
+    ...(propNames && propNames.length > 0 ? { parameters: propNames } : {}),
+    ...(summary ? { summary } : {}),
+  };
+}
+
+function compactExecutionSchema(value: unknown): Record<string, unknown> | undefined {
+  const schema = asRecord(value);
+  if (!schema) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const key of ['capabilityId', 'executeWith', 'pluginId', 'actionId', 'serverId', 'toolName', 'schemaLoading']) {
+    if (typeof schema[key] === 'string') out[key] = schema[key];
+  }
+  const actionsRaw = schema.actions;
+  if (Array.isArray(actionsRaw) && actionsRaw.length > 0) {
+    const actions = actionsRaw
+      .map((item) =>
+        typeof item === 'string' ? { action: item } : compactActionSchemaSummary(item),
+      )
+      .filter((item): item is Record<string, unknown> => Boolean(item))
+      .slice(0, 32);
+    if (actions.length > 0) {
+      out.actions = actions;
+      out.actionCount = actionsRaw.length;
+    }
+  } else {
+    const argsSchema = asRecord(schema.argumentsSchema ?? schema.inputSchema);
+    const required = Array.isArray(argsSchema?.required)
+      ? argsSchema.required.filter((item): item is string => typeof item === 'string').slice(0, 12)
+      : undefined;
+    const props = asRecord(argsSchema?.properties);
+    const propNames = props ? Object.keys(props).slice(0, 20) : undefined;
+    if (required && required.length > 0) out.required = required;
+    if (propNames && propNames.length > 0) out.parameters = propNames;
+    const actionEnum = asRecord(props?.action)?.enum;
+    if (Array.isArray(actionEnum) && actionEnum.length > 0) {
+      out.actions = actionEnum.filter((item): item is string => typeof item === 'string').slice(0, 32);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function compactRhContextProjection(structuredContent: Record<string, unknown>): Record<string, unknown> | undefined {
+  const data = asRecord(structuredContent.data);
+  if (!data) return undefined;
+  const lookup = asRecord(data.capabilityLookup);
+  if (lookup) {
+    const descriptor = asRecord(lookup.descriptor);
+    const coreCapability = compactExecutionSchema(lookup.coreCapability);
+    const pluginAction = compactExecutionSchema(lookup.pluginAction);
+    const externalConnector = compactExecutionSchema(lookup.externalConnector);
+    return {
+      capabilityLookup: {
+        ...(typeof lookup.requestedCapabilityId === 'string'
+          ? { requestedCapabilityId: lookup.requestedCapabilityId }
+          : {}),
+        ...(typeof lookup.found === 'boolean' ? { found: lookup.found } : {}),
+        ...(descriptor
+          ? {
+              descriptor: {
+                ...(typeof descriptor.capabilityId === 'string' ? { capabilityId: descriptor.capabilityId } : {}),
+                ...(typeof descriptor.title === 'string' ? { title: descriptor.title } : {}),
+                ...(typeof descriptor.executeWith === 'string' ? { executeWith: descriptor.executeWith } : {}),
+                ...(typeof descriptor.summary === 'string'
+                  ? { summary: excerptUtf8HeadTail(descriptor.summary, 200, 0.8) }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(coreCapability ? { coreCapability } : {}),
+        ...(pluginAction ? { pluginAction } : {}),
+        ...(externalConnector ? { externalConnector } : {}),
+      },
+    };
+  }
+  const search = asRecord(data.capabilitySearch);
+  if (search && Array.isArray(search.matches)) {
+    const matches = search.matches
+      .map((entry) => {
+        const m = asRecord(entry);
+        if (!m || typeof m.capabilityId !== 'string') return undefined;
+        const out: Record<string, unknown> = { capabilityId: m.capabilityId };
+        if (typeof m.title === 'string') out.title = m.title;
+        if (typeof m.executeWith === 'string') out.executeWith = m.executeWith;
+        if (typeof m.summary === 'string') out.summary = excerptUtf8HeadTail(m.summary, 140, 0.8);
+        return out;
+      })
+      .filter((item): item is Record<string, unknown> => Boolean(item))
+      .slice(0, 20);
+    if (matches.length > 0) {
+      return {
+        capabilitySearch: {
+          ...(typeof search.query === 'string' ? { query: search.query } : {}),
+          matches,
+          matchCount: search.matches.length,
+        },
+      };
+    }
+  }
+  return undefined;
+}
+
 function compactTruncatedProjection(
   structuredContent: Record<string, unknown>,
   maxExcerptBytes: number,
@@ -358,6 +489,8 @@ function compactTruncatedProjection(
   if (pluginInventory) return pluginInventory;
   const botControl = compactBotControlProjection(structuredContent);
   if (botControl) return botControl;
+  const rhContext = compactRhContextProjection(structuredContent);
+  if (rhContext) return rhContext;
   const boundedText = compactBoundedTextProjection(structuredContent, maxExcerptBytes);
   if (boundedText) return boundedText;
   return {};

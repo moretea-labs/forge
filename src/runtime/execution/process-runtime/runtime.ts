@@ -1303,7 +1303,11 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
         (existingBinding.resourceClaimsFingerprint !== undefined &&
           existingBinding.resourceClaimsFingerprint !== claimsKey)
       ) {
-        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
+        const existingForMsg = getProcessHandle(input.controllerHome, input.repoId, existingBinding.processId);
+        const detail = existingForMsg
+          ? ` (bound to processId=${existingBinding.processId}, status=${existingForMsg.status})`
+          : ` (bound to processId=${existingBinding.processId})`;
+        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}${detail}`);
       }
       const existing = getProcessHandle(input.controllerHome, input.repoId, existingBinding.processId);
       if (!existing) {
@@ -1319,7 +1323,7 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
             executionIdentityFingerprint(existingRecord.executionIdentity) !== identityKey) ||
           processClaimsFingerprint(existingRecord.resourceClaims) !== claimsKey)
       ) {
-        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
+        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId} (bound to processId=${existingBinding.processId}, status=${existing.status})`);
       }
       return { ...existing, deduplicated: true, requestId };
     }
@@ -1411,7 +1415,7 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
             executionIdentityFingerprint(existingRecord.executionIdentity) !== identityKey) ||
           processClaimsFingerprint(existingRecord.resourceClaims) !== claimsKey)
       ) {
-        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
+        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId} (bound to processId=${processId}, status=${existing.status})`);
       }
       return {
         ...existing,

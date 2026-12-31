@@ -155,7 +155,7 @@ async function startManagedPluginActionInScope(input: {
   const existingBinding = getProcessRequestBinding(input.controllerHome, scopeKey, checkoutId, input.request.requestId);
   if (existingBinding) {
     if ((existingBinding.principalId?.trim() || undefined) !== principalId) {
-      throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${input.request.requestId}`);
+      throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${input.request.requestId} (bound to processId=${existingBinding.processId})`);
     }
     assertRequestFileMatches();
     const existing = getProcessHandle(input.controllerHome, scopeKey, existingBinding.processId);
@@ -166,7 +166,7 @@ async function startManagedPluginActionInScope(input: {
     }
     const processRecord = getProcessRecord(input.controllerHome, scopeKey, existingBinding.processId);
     if (processRecord && (processRecord.principalId?.trim() || undefined) !== principalId) {
-      throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${input.request.requestId}`);
+      throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${input.request.requestId} (bound to processId=${existingBinding.processId}, status=${existing.status})`);
     }
     if (
       processRecord?.origin?.requestSemanticFingerprint &&
