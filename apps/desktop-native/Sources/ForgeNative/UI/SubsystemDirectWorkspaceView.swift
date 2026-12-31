@@ -12,6 +12,7 @@ struct SubsystemDirectWorkspaceView: View {
   @State private var htmlContent: String?
   @State private var loadedSubsystemId: String?
   @State private var loadingUI = false
+  @State private var isUnpinning = false
   @State private var statusText: String?
   @State private var showBotDock = false
   @State private var showInfoPopover = false
@@ -121,8 +122,14 @@ struct SubsystemDirectWorkspaceView: View {
               Button(role: .destructive) {
                 unpinSubsystem(manifest: manifest)
               } label: {
-                ForgeLabel(L10n.t("subsystem.workspace.unpinAndDisable"), icon: .x)
+                ForgeLabel(
+                  isUnpinning
+                    ? L10n.t("subsystem.workspace.unpinning")
+                    : L10n.t("subsystem.workspace.unpinAndDisable"),
+                  icon: .x
+                )
               }
+              .disabled(isUnpinning)
             }
             .popover(isPresented: $showInfoPopover, arrowEdge: .bottom) {
               VStack(alignment: .leading, spacing: 8) {
@@ -328,20 +335,26 @@ struct SubsystemDirectWorkspaceView: View {
   }
 
   private func unpinSubsystem(manifest: ForgeSubsystemManifest) {
+    guard !isUnpinning else { return }
+    isUnpinning = true
     statusText = L10n.t("subsystem.workspace.unpinning")
+    let targetId = manifest.id
     Task { @MainActor in
+      defer { isUnpinning = false }
       do {
         _ = try await ForgeBridge.request(
           "ext_mutate_def",
           [
             "action": "set_enabled",
             "kind": "subsystem",
-            "id": manifest.id,
+            "id": targetId,
             "enabled": false,
           ]
         )
         _ = await model.refreshExtensionCatalog()
-        onClose()
+        if subsystemId == targetId {
+          onClose()
+        }
       } catch {
         statusText = L10n.t(
           "subsystem.workspace.unpinFailed",

@@ -19,6 +19,7 @@ struct BotAssistantMessageRow: View {
   @State private var hovering = false
   @State private var copied = false
   @State private var pinningComponentId: String?
+  @State private var pinFeedbackBubbleIndex: Int?
   @State private var pinError: String?
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -78,6 +79,7 @@ struct BotAssistantMessageRow: View {
                 onComponentPinAsMicroApp: { componentId, title in
                   guard pinningComponentId == nil else { return }
                   pinningComponentId = componentId
+                  pinFeedbackBubbleIndex = index
                   pinError = nil
                   Task { @MainActor in
                     defer { pinningComponentId = nil }
@@ -91,6 +93,7 @@ struct BotAssistantMessageRow: View {
                         ]
                       )
                       await model.refreshExtensionCatalog()
+                      pinFeedbackBubbleIndex = nil
                       if let subId = (raw["entry"] as? [String: Any])?["id"] as? String,
                         !subId.isEmpty
                       {
@@ -105,7 +108,9 @@ struct BotAssistantMessageRow: View {
                 }
               )
 
-              if isLastBubble && (pinningComponentId != nil || (pinError?.isEmpty == false)) {
+              if (pinFeedbackBubbleIndex == index || (pinFeedbackBubbleIndex == nil && isLastBubble))
+                && (pinningComponentId != nil || (pinError?.isEmpty == false))
+              {
                 HStack(spacing: 6) {
                   if pinningComponentId != nil {
                     ProgressView()
@@ -123,6 +128,7 @@ struct BotAssistantMessageRow: View {
                     Spacer(minLength: 4)
                     Button {
                       self.pinError = nil
+                      self.pinFeedbackBubbleIndex = nil
                     } label: {
                       ForgeIcon(.x, size: 10)
                         .foregroundStyle(theme.ink.tertiary.color)

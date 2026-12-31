@@ -74,6 +74,7 @@ struct ForgeSidebarContextList: View {
   @State private var editingBotSheet: ForgeBotProfile?
   @State private var creatingBotSheet = false
   @State private var botSwitcherPresented = false
+  @State private var disablingSubsystemIds: Set<String> = []
   @FocusState private var renameInputFocused: Bool
 
   private func partitionThreads() -> (pinned: [ChatThread], recent: [ChatThread], archived: [ChatThread]) {
@@ -126,20 +127,25 @@ struct ForgeSidebarContextList: View {
           onSelectDestination: onSelectDestination,
           onSelectSubsystem: onSelectSubsystem,
           onOpenSubsystemsCatalog: onOpenSubsystemsCatalog,
+          disablingSubsystemIds: disablingSubsystemIds,
           onDisableSubsystem: { sub in
+            guard !disablingSubsystemIds.contains(sub.id) else { return }
+            disablingSubsystemIds.insert(sub.id)
+            let targetId = sub.id
             Task { @MainActor in
+              defer { disablingSubsystemIds.remove(targetId) }
               do {
                 _ = try await ForgeBridge.request(
                   "ext_mutate_def",
                   [
                     "action": "set_enabled",
                     "kind": sub.kind.rawValue,
-                    "id": sub.id,
+                    "id": targetId,
                     "enabled": false,
                   ]
                 )
                 _ = await model.refreshExtensionCatalog()
-                if activeSubsystemId == sub.id {
+                if activeSubsystemId == targetId {
                   onSelectDestination(.bot)
                 }
               } catch {

@@ -193,7 +193,7 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
       "ForgeNative/ForgeClientSettingsRpcController.swift": 685,
       "ForgeNative/RuntimeBotControlStore.swift": 895,
       "ForgeNative/UI/BotInlineCardBodies.swift": 680,
-      "ForgeNative/UI/BotInspectorPanel.swift": 1145,
+      "ForgeNative/UI/BotInspectorPanel.swift": 866,
       "ForgeNative/UI/BrowserWorkspaceView.swift": 745,
       "ForgeNative/WorkflowExecutionReceipt.swift": 696,
       "ForgeExtensionHost/ForgeContentRenderer.swift": 685,

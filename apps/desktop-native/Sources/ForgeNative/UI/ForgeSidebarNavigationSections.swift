@@ -53,6 +53,7 @@ struct ForgeSidebarToolsSection: View {
   let onSelectDestination: (DetaillessDestination) -> Void
   let onSelectSubsystem: (String) -> Void
   let onOpenSubsystemsCatalog: () -> Void
+  var disablingSubsystemIds: Set<String> = []
   var onDisableSubsystem: ((ForgeExtensionRegistryEntry) -> Void)? = nil
 
   @AppStorage("forge.v4.subsystemsExpanded") private var subsystemsExpanded = true
@@ -191,11 +192,18 @@ struct ForgeSidebarToolsSection: View {
             }
             if let onDisableSubsystem {
               Divider()
+              let isDisabling = disablingSubsystemIds.contains(sub.id)
               Button(role: .destructive) {
                 onDisableSubsystem(sub)
               } label: {
-                ForgeLabel(L10n.t("subsystem.workspace.unpinAndDisable"), icon: .x)
+                ForgeLabel(
+                  isDisabling
+                    ? L10n.t("subsystem.workspace.unpinning")
+                    : L10n.t("subsystem.workspace.unpinAndDisable"),
+                  icon: .x
+                )
               }
+              .disabled(isDisabling)
             }
           }
         }
