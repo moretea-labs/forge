@@ -817,4 +817,67 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertEqual(handoff?.prefillValues["post_url"]?.stringValue, "https://x.com/moretealab/status/1999111222333")
     XCTAssertEqual(handoff?.prefillValues["account"]?.stringValue, "moretealab")
   }
+
+  func testReconcilePreservesExistingExternalReceiptAndResolvesCatalogFollowUpBadges() {
+    let t0 = Date(timeIntervalSince1970: 1_735_600_000)
+    let pending = WorkflowRunReceiptStore.record(
+      workflowId: "x.publish-post",
+      outcome: WorkflowExecutionOutcome(
+        ok: false,
+        summary: "Outcome unknown after remote write",
+        runId: "wf-run-preserve-001",
+        status: "reconcile_required",
+        requiresReconciliation: true,
+        externalId: "1888000999111",
+        externalUrl: "https://x.com/moretealab/status/1888000999111"
+      ),
+      inputsSummary: "account=moretealab",
+      handoffInputs: ["account": "moretealab", "session_id": "sess-9"],
+      defaults: defaults,
+      now: t0
+    )
+    XCTAssertNotNil(pending)
+
+    // Reconcile settlement response omits externalId/externalUrl/inputsSummary.
+    let reconciled = WorkflowRunReceiptStore.recordReconciled(
+      workflowId: "x.publish-post",
+      outcome: WorkflowExecutionOutcome(
+        ok: true,
+        summary: "Settled succeeded",
+        runId: "wf-run-preserve-001",
+        status: "succeeded",
+        requiresReconciliation: false
+      ),
+      existing: pending,
+      defaults: defaults,
+      now: t0.addingTimeInterval(60)
+    )
+    XCTAssertNil(WorkflowRunReceiptStore.loadPendingReconcile(workflowId: "x.publish-post", defaults: defaults))
+    XCTAssertEqual(reconciled?.externalId, "1888000999111")
+    XCTAssertEqual(reconciled?.externalUrl, "https://x.com/moretealab/status/1888000999111")
+    XCTAssertEqual(reconciled?.inputsSummary, "account=moretealab")
+    XCTAssertEqual(reconciled?.handoffInputs?["account"], "moretealab")
+    XCTAssertEqual(reconciled?.handoffInputs?["session_id"], "sess-9")
+
+    // Countdown state before 12h elapses.
+    let countdownStates = WorkflowFollowUpHandoff.resolveCatalogStates(
+      for: ["x.publish-post", "x.observe-post-metrics", "x.reply-to-comment"],
+      defaults: defaults,
+      now: t0.addingTimeInterval(3600)
+    )
+    XCTAssertNil(countdownStates["x.publish-post"])
+    XCTAssertEqual(countdownStates["x.observe-post-metrics"]?.isCountdown, true)
+    XCTAssertEqual(countdownStates["x.observe-post-metrics"]?.isDue, false)
+    XCTAssertEqual(countdownStates["x.reply-to-comment"]?.isCountdown, false)
+    XCTAssertEqual(countdownStates["x.reply-to-comment"]?.isDue, false)
+
+    // Due state once 12h has elapsed.
+    let dueStates = WorkflowFollowUpHandoff.resolveCatalogStates(
+      for: ["x.observe-post-metrics"],
+      defaults: defaults,
+      now: t0.addingTimeInterval(12 * 3600 + 120)
+    )
+    XCTAssertEqual(dueStates["x.observe-post-metrics"]?.isDue, true)
+    XCTAssertEqual(dueStates["x.observe-post-metrics"]?.isCountdown, false)
+  }
 }

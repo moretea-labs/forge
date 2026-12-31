@@ -46,6 +46,7 @@ struct WorkflowsWorkspaceView: View {
   @State private var showMemoryPickerSheet = false
   @State private var scheduleEditorWorkflow: WorkflowCatalogItem?
   @State private var pendingReconcileWorkflowIds: Set<String> = []
+  @State private var followUpBadges: [String: WorkflowFollowUpBadgeState] = [:]
   @SceneStorage("forge.v4.workflowViewMode") private var viewModeRaw: String = WorkflowViewMode.list
     .rawValue
   private var viewMode: WorkflowViewMode {
@@ -256,6 +257,7 @@ struct WorkflowsWorkspaceView: View {
                 model.openLaunchedBotRun(botId: nil, runId: runId)
               },
               pendingReconcileWorkflowIds: pendingReconcileWorkflowIds,
+              followUpBadges: followUpBadges,
               onContinueInBot: onContinueInBot
             )
             if viewMode == .list {
@@ -332,7 +334,7 @@ struct WorkflowsWorkspaceView: View {
           )
         },
         onReceiptChanged: {
-          pendingReconcileWorkflowIds = WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds()
+          refreshReceiptStates()
         },
         initialDraftValues: runningWorkflowPrefill,
         onOpenFollowUpWorkflow: { targetWorkflowId, prefill in
@@ -457,12 +459,19 @@ struct WorkflowsWorkspaceView: View {
       async let governance: Void = model.loadWorkflowGovernance()
       async let globalActivity: Void = model.loadGlobalActivityIfNeeded()
       async let workflowMemories: Void = botControlStore.refreshWorkflowMemoriesAsync()
-      pendingReconcileWorkflowIds = WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds()
+      refreshReceiptStates()
       _ = await (governance, globalActivity, workflowMemories)
       guard !Task.isCancelled, tab == .workflows else { return }
+      refreshReceiptStates()
       await model.refreshSchedulesForBot()
       applyPendingCanvasDeepLink()
     }
+  }
+  private func refreshReceiptStates() {
+    pendingReconcileWorkflowIds = WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds()
+    followUpBadges = WorkflowFollowUpHandoff.resolveCatalogStates(
+      for: governanceStore.workflowCatalog.map(\.workflowId)
+    )
   }
   private func applyPendingCanvasDeepLink() {
     guard let pendingId = navigationStore.pendingCanvasWorkflowId, !pendingId.isEmpty else {

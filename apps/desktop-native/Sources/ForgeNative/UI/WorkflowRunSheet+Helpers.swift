@@ -161,11 +161,11 @@ extension WorkflowRunSheet {
     restoredFromPendingReconcile = false
     showUnlockReconcileConfirm = false
     resultBanner = outcome
-    latestReceipt = WorkflowRunReceiptStore.record(
+    latestReceipt = WorkflowRunReceiptStore.recordReconciled(
       workflowId: workflow.workflowId,
       outcome: outcome,
-      inputsSummary: lastExecutedInputsSummary ?? latestReceipt?.inputsSummary,
-      handoffInputs: latestReceipt?.handoffInputs
+      existing: latestReceipt,
+      inputsSummary: lastExecutedInputsSummary
     )
     onReceiptChanged?()
   }

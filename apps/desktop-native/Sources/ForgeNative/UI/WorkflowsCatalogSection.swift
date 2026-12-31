@@ -29,6 +29,7 @@ struct WorkflowsCatalogSection: View {
   var onOpenOriginMemory: ((String) -> Void)? = nil
   var onOpenOriginRun: ((String) -> Void)? = nil
   var pendingReconcileWorkflowIds: Set<String> = []
+  var followUpBadges: [String: WorkflowFollowUpBadgeState] = [:]
   let onContinueInBot: (String) -> Void
 
   @Environment(\.forgeTheme) private var theme
@@ -269,9 +270,11 @@ struct WorkflowsCatalogSection: View {
                           ? theme.semantic.decision.color
                           : (isSelected
                             ? theme.semantic.primaryButtonForeground.color.opacity(wf.isActive ? 0.95 : 0.5)
-                            : (wf.isActive
-                              ? theme.semantic.delivered.color
-                              : theme.ink.tertiary.color.opacity(0.45)))
+                            : (followUpBadges[wf.workflowId] != nil
+                              ? theme.semantic.accent.color
+                              : (wf.isActive
+                                ? theme.semantic.delivered.color
+                                : theme.ink.tertiary.color.opacity(0.45))))
                       )
                       .frame(width: 6, height: 6)
                     Text(wf.displayTitle)
@@ -361,10 +364,13 @@ struct WorkflowsCatalogSection: View {
       return wf.scopeLabel
     }()
     let needsReconcile = pendingReconcileWorkflowIds.contains(wf.workflowId)
+    let followUpBadge = followUpBadges[wf.workflowId]
     let rowBadge: (text: String, tone: ForgeNeutralTone)? =
       needsReconcile
       ? (L10n.t("workflow.catalog.reconcileRequired"), .caution)
-      : (wf.hasMissingDependencies ? (L10n.t("workflow.catalog.bindingRequired"), .caution) : nil)
+      : (wf.hasMissingDependencies
+        ? (L10n.t("workflow.catalog.bindingRequired"), .caution)
+        : followUpBadge.map { ($0.label, $0.isDue ? .positive : .accent) })
     return ForgeOpenGridItem(
       title: wf.displayTitle,
       subtitle: subtitleText,

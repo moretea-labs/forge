@@ -2623,6 +2623,7 @@
 "workflow.runSheet.inboundReceiptBanner" = "Use the latest verified post receipt for this workflow.";
 "workflow.runSheet.fillFromReceipt" = "Fill from Receipt";
 "workflow.catalog.reconcileRequired" = "Needs Reconcile";
+"workflow.catalog.receiptReady" = "Receipt Ready";
 "knowledgeWorkspace.allTags" = "All Tags";
 "knowledgeWorkspace.reviseWithBot" = "Revise with Assistant";
 "knowledgeWorkspace.revisePrompt" = "Please review and revise this knowledge entry (update it if anything is outdated or incomplete):\n\n%@";

@@ -357,6 +357,41 @@ enum WorkflowRunReceiptStore {
     return Set(valid)
   }
 
+  /// Records the outcome of a manual or automated reconciliation while preserving
+  /// previously persisted receipt metadata (`externalId`, `externalUrl`, `inputsSummary`,
+  /// `handoffInputs`) whenever the settlement payload omits them.
+  @discardableResult
+  static func recordReconciled(
+    workflowId: String,
+    outcome: WorkflowExecutionOutcome,
+    existing: WorkflowRunReceipt?,
+    inputsSummary: String? = nil,
+    handoffInputs: [String: String]? = nil,
+    defaults: UserDefaults = .standard,
+    now: Date = Date()
+  ) -> WorkflowRunReceipt? {
+    let mergedOutcome = WorkflowExecutionOutcome(
+      ok: outcome.ok,
+      summary: outcome.summary,
+      runId: outcome.runId ?? existing?.runId,
+      status: outcome.status ?? existing?.status,
+      requiresReconciliation: outcome.requiresReconciliation,
+      externalId: outcome.externalId ?? existing?.externalId,
+      externalUrl: outcome.externalUrl ?? existing?.externalUrl
+    )
+    let trimmedInputs = inputsSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let mergedInputs = (trimmedInputs?.isEmpty == false) ? trimmedInputs : existing?.inputsSummary
+    let mergedHandoff = handoffInputs ?? existing?.handoffInputs
+    return record(
+      workflowId: workflowId,
+      outcome: mergedOutcome,
+      inputsSummary: mergedInputs,
+      handoffInputs: mergedHandoff,
+      defaults: defaults,
+      now: now
+    )
+  }
+
   static func clearPendingReconcile(
     workflowId: String,
     defaults: UserDefaults = .standard
@@ -375,6 +410,15 @@ enum WorkflowRunReceiptStore {
 /// Deterministic handoff descriptor linking verified release-growth receipts to their
 /// downstream follow-up workflow (`x.publish-post` -> `x.observe-post-metrics` after 12h,
 /// and `x.observe-post-metrics` -> `x.reply-to-comment`).
+/// Catalog-level summary of an inbound release-growth follow-up handoff so users
+/// can see due/countdown/ready status before opening `WorkflowRunSheet`.
+struct WorkflowFollowUpBadgeState: Equatable, Sendable {
+  let isDue: Bool
+  let isCountdown: Bool
+  let label: String
+  let handoff: WorkflowFollowUpHandoff
+}
+
 struct WorkflowFollowUpHandoff: Equatable, Sendable {
   static let defaultObserveDelay: TimeInterval = 12 * 3600
   static let allowedHandoffInputKeys: Set<String> = ["account", "session_id", "post_url"]
@@ -477,6 +521,44 @@ struct WorkflowFollowUpHandoff: Equatable, Sendable {
       dueAt: dueAt,
       prefillValues: prefill
     )
+  }
+
+  static func resolveCatalogStates(
+    for workflowIds: [String],
+    defaults: UserDefaults = .standard,
+    now: Date = Date()
+  ) -> [String: WorkflowFollowUpBadgeState] {
+    var result: [String: WorkflowFollowUpBadgeState] = [:]
+    for workflowId in workflowIds {
+      guard let handoff = resolve(forTargetWorkflowId: workflowId, defaults: defaults) else {
+        continue
+      }
+      if handoff.dueAt != nil {
+        if handoff.isDue(now: now) {
+          result[workflowId] = WorkflowFollowUpBadgeState(
+            isDue: true,
+            isCountdown: false,
+            label: L10n.t("workflow.runSheet.followUpDueShort"),
+            handoff: handoff
+          )
+        } else {
+          result[workflowId] = WorkflowFollowUpBadgeState(
+            isDue: false,
+            isCountdown: true,
+            label: L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel(now: now)),
+            handoff: handoff
+          )
+        }
+      } else {
+        result[workflowId] = WorkflowFollowUpBadgeState(
+          isDue: false,
+          isCountdown: false,
+          label: L10n.t("workflow.catalog.receiptReady"),
+          handoff: handoff
+        )
+      }
+    }
+    return result
   }
 
   static func resolve(
