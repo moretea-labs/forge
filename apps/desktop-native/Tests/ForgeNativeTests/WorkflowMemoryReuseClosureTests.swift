@@ -910,4 +910,111 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertTrue(workflowsView.contains("openWorkflowRun(wf)"))
     XCTAssertTrue(workflowsView.contains("NSApplication.didBecomeActiveNotification"))
   }
+
+  func testReconcileMergesHandoffInputsAndFollowUpBadgeClearsAfterDownstreamCompletion() {
+    let t0 = Date(timeIntervalSince1970: 1_735_700_000)
+    let pending = WorkflowRunReceiptStore.record(
+      workflowId: "x.publish-post",
+      outcome: WorkflowExecutionOutcome(
+        ok: false,
+        summary: "Pending reconciliation",
+        runId: "wf-run-merge-001",
+        status: "reconcile_required",
+        requiresReconciliation: true,
+        externalId: "1999111222333",
+        externalUrl: "https://x.com/moretealab/status/1999111222333"
+      ),
+      inputsSummary: "account=moretealab",
+      handoffInputs: ["account": "moretealab", "session_id": "sess-42"],
+      defaults: defaults,
+      now: t0
+    )
+
+    // Partial incoming handoffInputs must merge without dropping account/session_id.
+    let settled = WorkflowRunReceiptStore.recordReconciled(
+      workflowId: "x.publish-post",
+      outcome: WorkflowExecutionOutcome(
+        ok: true,
+        summary: "Settled",
+        runId: "wf-run-merge-001",
+        status: "succeeded",
+        requiresReconciliation: false
+      ),
+      existing: pending,
+      handoffInputs: ["post_url": "https://x.com/moretealab/status/1999111222333/"],
+      defaults: defaults,
+      now: t0.addingTimeInterval(30)
+    )
+    XCTAssertEqual(settled?.handoffInputs?["account"], "moretealab")
+    XCTAssertEqual(settled?.handoffInputs?["session_id"], "sess-42")
+    XCTAssertEqual(settled?.handoffInputs?["post_url"], "https://x.com/moretealab/status/1999111222333/")
+
+    // Observe-metrics badge is active before downstream completion.
+    XCTAssertNotNil(
+      WorkflowFollowUpHandoff.resolve(forTargetWorkflowId: "x.observe-post-metrics", defaults: defaults)
+    )
+
+    // Once observe-metrics succeeds for the same post (trailing slash / query stripped),
+    // the observe-metrics badge clears automatically while reply-to-comment remains ready.
+    WorkflowRunReceiptStore.record(
+      workflowId: "x.observe-post-metrics",
+      outcome: WorkflowExecutionOutcome(
+        ok: true,
+        summary: "Metrics fetched",
+        runId: "wf-run-observe-001",
+        status: "succeeded",
+        requiresReconciliation: false
+      ),
+      inputsSummary: nil,
+      handoffInputs: ["post_url": "https://x.com/moretealab/status/1999111222333?s=20"],
+      defaults: defaults,
+      now: t0.addingTimeInterval(12 * 3600 + 60)
+    )
+    XCTAssertNil(
+      WorkflowFollowUpHandoff.resolve(forTargetWorkflowId: "x.observe-post-metrics", defaults: defaults)
+    )
+    XCTAssertNotNil(
+      WorkflowFollowUpHandoff.resolve(forTargetWorkflowId: "x.reply-to-comment", defaults: defaults)
+    )
+
+    // Once reply-to-comment succeeds for the same post, its badge also clears.
+    WorkflowRunReceiptStore.record(
+      workflowId: "x.reply-to-comment",
+      outcome: WorkflowExecutionOutcome(
+        ok: true,
+        summary: "Replied to top comment",
+        runId: "wf-run-reply-001",
+        status: "succeeded",
+        requiresReconciliation: false
+      ),
+      inputsSummary: nil,
+      handoffInputs: ["post_url": "https://X.COM/moretealab/status/1999111222333"],
+      defaults: defaults,
+      now: t0.addingTimeInterval(12 * 3600 + 180)
+    )
+    XCTAssertNil(
+      WorkflowFollowUpHandoff.resolve(forTargetWorkflowId: "x.reply-to-comment", defaults: defaults)
+    )
+
+    // A newer publish-post for a different post re-arms both follow-up badges cleanly.
+    WorkflowRunReceiptStore.record(
+      workflowId: "x.publish-post",
+      outcome: WorkflowExecutionOutcome(
+        ok: true,
+        summary: "Published TempoVela v1.5 launch",
+        runId: "wf-run-merge-002",
+        status: "succeeded",
+        requiresReconciliation: false,
+        externalId: "1999111222999",
+        externalUrl: "https://x.com/moretealab/status/1999111222999"
+      ),
+      inputsSummary: nil,
+      defaults: defaults,
+      now: t0.addingTimeInterval(13 * 3600)
+    )
+    XCTAssertEqual(
+      WorkflowFollowUpHandoff.resolve(forTargetWorkflowId: "x.observe-post-metrics", defaults: defaults)?.postId,
+      "1999111222999"
+    )
+  }
 }

@@ -381,7 +381,7 @@ enum WorkflowRunReceiptStore {
     )
     let trimmedInputs = inputsSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
     let mergedInputs = (trimmedInputs?.isEmpty == false) ? trimmedInputs : existing?.inputsSummary
-    let mergedHandoff = handoffInputs ?? existing?.handoffInputs
+    let mergedHandoff = Self.mergeHandoffInputs(existing: existing?.handoffInputs, incoming: handoffInputs)
     return record(
       workflowId: workflowId,
       outcome: mergedOutcome,
@@ -404,6 +404,18 @@ enum WorkflowRunReceiptStore {
     var ids = (defaults.stringArray(forKey: pendingReconcileIndexKey) ?? [])
     ids.removeAll { $0 == trimmedId }
     defaults.set(Array(Set(ids)).sorted(), forKey: pendingReconcileIndexKey)
+  }
+
+  /// Merges non-empty incoming handoff inputs over previously persisted values so
+  /// partial reconcile settlement payloads never drop `account` / `session_id`.
+  static func mergeHandoffInputs(
+    existing: [String: String]?,
+    incoming: [String: String]?
+  ) -> [String: String]? {
+    let base = WorkflowFollowUpHandoff.sanitizeHandoffInputs(existing) ?? [:]
+    let next = WorkflowFollowUpHandoff.sanitizeHandoffInputs(incoming) ?? [:]
+    let merged = base.merging(next) { _, new in new }
+    return merged.isEmpty ? nil : merged
   }
 }
 
@@ -566,22 +578,22 @@ struct WorkflowFollowUpHandoff: Equatable, Sendable {
     defaults: UserDefaults = .standard
   ) -> WorkflowFollowUpHandoff? {
     let target = targetWorkflowId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let candidate: WorkflowFollowUpHandoff?
     switch target {
     case "x.observe-post-metrics":
       guard let receipt = WorkflowRunReceiptStore.loadLatest(
         workflowId: "x.publish-post", defaults: defaults
       ) else { return nil }
-      return from(receipt: receipt)
+      candidate = from(receipt: receipt)
     case "x.reply-to-comment":
       if let observed = WorkflowRunReceiptStore.loadLatest(
         workflowId: "x.observe-post-metrics", defaults: defaults
       ), let handoff = from(receipt: observed) {
-        return handoff
-      }
-      if let published = WorkflowRunReceiptStore.loadLatest(
+        candidate = handoff
+      } else if let published = WorkflowRunReceiptStore.loadLatest(
         workflowId: "x.publish-post", defaults: defaults
       ), let handoff = from(receipt: published) {
-        return WorkflowFollowUpHandoff(
+        candidate = WorkflowFollowUpHandoff(
           sourceWorkflowId: handoff.sourceWorkflowId,
           targetWorkflowId: "x.reply-to-comment",
           postId: handoff.postId,
@@ -590,11 +602,81 @@ struct WorkflowFollowUpHandoff: Equatable, Sendable {
           dueAt: nil,
           prefillValues: handoff.prefillValues
         )
+      } else {
+        candidate = nil
       }
-      return nil
     default:
+      candidate = nil
+    }
+    guard let handoff = candidate else { return nil }
+    if hasCompletedDownstreamReceipt(for: handoff, defaults: defaults) {
       return nil
     }
+    return handoff
+  }
+
+  /// Returns `true` when the target workflow already recorded a verified, non-pending
+  /// receipt for the same post at or after the upstream handoff timestamp.
+  private static func hasCompletedDownstreamReceipt(
+    for handoff: WorkflowFollowUpHandoff,
+    defaults: UserDefaults
+  ) -> Bool {
+    guard let downstream = WorkflowRunReceiptStore.loadLatest(
+      workflowId: handoff.targetWorkflowId,
+      defaults: defaults
+    ),
+      downstream.ok,
+      !downstream.requiresReconciliation,
+      downstream.recordedAt >= handoff.recordedAt
+    else {
+      return false
+    }
+    return matchesSamePost(handoff: handoff, downstream: downstream)
+  }
+
+  private static func matchesSamePost(
+    handoff: WorkflowFollowUpHandoff,
+    downstream: WorkflowRunReceipt
+  ) -> Bool {
+    let upstreamUrl = normalizedPostURL(handoff.postUrl)
+    let downstreamUrl = normalizedPostURL(
+      downstream.handoffInputs?["post_url"] ?? downstream.externalUrl
+    )
+    if let upstreamUrl, let downstreamUrl, upstreamUrl == downstreamUrl {
+      return true
+    }
+    if let upstreamId = normalizedPostId(handoff.postId),
+      let downstreamId = normalizedPostId(downstream.externalId)
+    {
+      return upstreamId == downstreamId
+    }
+    if let upstreamId = normalizedPostId(handoff.postId),
+      let downstreamUrl,
+      downstreamUrl.hasSuffix("/status/\(upstreamId)")
+    {
+      return true
+    }
+    return false
+  }
+
+  private static func normalizedPostId(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
+  private static func normalizedPostURL(_ raw: String?) -> String? {
+    guard let valid = WorkflowExecutionOutcome.validatedHTTPURLString(raw) else { return nil }
+    guard var components = URLComponents(string: valid) else { return nil }
+    components.scheme = components.scheme?.lowercased()
+    components.host = components.host?.lowercased()
+    components.query = nil
+    components.fragment = nil
+    var normalized = components.string ?? valid
+    while normalized.hasSuffix("/") {
+      normalized.removeLast()
+    }
+    return normalized
   }
 }
 

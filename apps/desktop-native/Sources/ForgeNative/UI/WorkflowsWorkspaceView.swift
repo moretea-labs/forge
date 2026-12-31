@@ -437,6 +437,17 @@ struct WorkflowsWorkspaceView: View {
       Text(L10n.t("workflow.workspace.uninstallWarning"))
     }
     .accessibilityIdentifier("forge.unified.workflows.hub")
+    .task(id: hasCountdownFollowUpBadge) {
+      guard hasCountdownFollowUpBadge else { return }
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 60_000_000_000)
+        guard !Task.isCancelled else { return }
+        refreshReceiptStates()
+      }
+    }
+  }
+  private var hasCountdownFollowUpBadge: Bool {
+    followUpBadges.values.contains(where: \.isCountdown)
   }
   private func reload() async {
     if tab == .schedules {
