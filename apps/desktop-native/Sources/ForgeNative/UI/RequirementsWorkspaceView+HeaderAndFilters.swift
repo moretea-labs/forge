@@ -401,4 +401,18 @@ extension RequirementsWorkspaceView {
       onContinueInBot(prompt)
     }
   }
+
+  var availableAutopilotModelNames: [String] {
+    var seen = Set<String>()
+    var ordered: [String] = []
+    for profile in model.localApiSettings?.profiles ?? [] {
+      for candidate in [profile.model] + profile.availableModels {
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+          ordered.append(trimmed)
+        }
+      }
+    }
+    return ordered
+  }
 }

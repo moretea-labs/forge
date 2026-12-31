@@ -88,14 +88,23 @@ extension RequirementsWorkspaceView {
     journeyTagFilter: String = "all",
     query rawQuery: String
   ) -> TaskWorkspaceSnapshot {
-    Self.filterSnapshot(
+    let useGlobalFunnel: Bool = {
+      if case .project(_, let rid, _) = scope, let rid, model.repoId == rid, !model.records.isEmpty
+      {
+        return false
+      }
+      return !globalActivityStore.funnelCounts.isEmpty
+    }()
+    return Self.filterSnapshot(
       allItems: computeScopeItems(scope: scope),
       statusFilter: statusFilter,
       priorityFilter: priorityFilter,
       funnelFilter: funnelFilter,
       journeyTagFilter: journeyTagFilter,
       query: rawQuery,
-      selectedTaskId: selectedTaskId
+      selectedTaskId: selectedTaskId,
+      authoritativeFunnelCounts: useGlobalFunnel ? globalActivityStore.funnelCounts : nil,
+      authoritativeJourneyTags: useGlobalFunnel ? globalActivityStore.journeyTags : nil
     )
   }
 
@@ -106,7 +115,9 @@ extension RequirementsWorkspaceView {
     funnelFilter: RequirementFunnelFilter = .all,
     journeyTagFilter: String = "all",
     query rawQuery: String,
-    selectedTaskId: String? = nil
+    selectedTaskId: String? = nil,
+    authoritativeFunnelCounts: [RequirementFunnelFilter: Int]? = nil,
+    authoritativeJourneyTags: [String]? = nil
   ) -> TaskWorkspaceSnapshot {
     let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     var priorityPolicy = ProjectAutopilotPolicy()
@@ -122,26 +133,32 @@ extension RequirementsWorkspaceView {
     let now = Date()
 
     for item in allItems {
-      if let tag = item.record.journeyTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
-        journeyTagSet.insert(tag)
-      }
-      funnelCounts[.all, default: 0] += 1
-      if RequirementFunnelFilter.inbox.matches(item.record, now: now) {
-        funnelCounts[.inbox, default: 0] += 1
-      } else {
-        funnelCounts[.ready, default: 0] += 1
-      }
-      if RequirementFunnelFilter.awaitingVerification.matches(item.record, now: now) {
-        funnelCounts[.awaitingVerification, default: 0] += 1
-      }
-      if RequirementFunnelFilter.deferred.matches(item.record, now: now) {
-        funnelCounts[.deferred, default: 0] += 1
+      if RequirementFunnelFilter.isOpen(item.record) {
+        if let tag = item.record.journeyTag?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !tag.isEmpty
+        {
+          journeyTagSet.insert(tag)
+        }
+        funnelCounts[.all, default: 0] += 1
+        if RequirementFunnelFilter.inbox.matches(item.record, now: now) {
+          funnelCounts[.inbox, default: 0] += 1
+        } else {
+          funnelCounts[.ready, default: 0] += 1
+        }
+        if RequirementFunnelFilter.awaitingVerification.matches(item.record, now: now) {
+          funnelCounts[.awaitingVerification, default: 0] += 1
+        }
+        if RequirementFunnelFilter.deferred.matches(item.record, now: now) {
+          funnelCounts[.deferred, default: 0] += 1
+        }
       }
       if let selectedTaskId, item.id == selectedTaskId {
         selectedInAll = item
       }
       if funnelFilter != .all && !funnelFilter.matches(item.record, now: now) { continue }
-      if journeyTagFilter != "all" && (item.record.journeyTag ?? "") != journeyTagFilter { continue }
+      if journeyTagFilter != "all" && (item.record.journeyTag ?? "") != journeyTagFilter {
+        continue
+      }
       if filterByPriority {
         guard priorityPolicy.matchesPriority(item.record.priority)
         else { continue }
@@ -171,8 +188,10 @@ extension RequirementsWorkspaceView {
       allScopeItems: allItems,
       currentItems: filtered,
       filterCounts: counts,
-      funnelCounts: funnelCounts,
-      availableJourneyTags: journeyTagSet.sorted(),
+      funnelCounts: (authoritativeFunnelCounts?.isEmpty == false)
+        ? authoritativeFunnelCounts! : funnelCounts,
+      availableJourneyTags: (authoritativeJourneyTags?.isEmpty == false)
+        ? authoritativeJourneyTags! : journeyTagSet.sorted(),
       selectedItem: selectedInFiltered ?? selectedInAll
     )
   }
@@ -191,16 +210,20 @@ extension RequirementsWorkspaceView {
       depth: 0,
       requirementId: item.requirementId,
       parentPlanId: nil,
+      priority: item.priority,
       origin: item.origin,
       triageStage: item.triageStage,
       journeyTag: item.journeyTag,
       verificationState: item.verificationState,
       deferredUntil: item.deferredUntil,
       deferReason: item.deferReason,
+      assignee: item.assignee,
       projectId: item.projectId,
+      repositoryId: item.repositoryId,
       progressSummary: item.stageSummary.isEmpty ? item.blocker : item.stageSummary,
       observedUpdatedAt: item.updatedAt,
-      observedRunStatus: item.actuallyRunning ? "running" : nil
+      observedRunStatus: item.actuallyRunning ? "running" : nil,
+      reconcileRequired: item.reconcileRequired
     )
     return RequirementDisplayItem(
       id: item.requirementId, record: rec, activity: item,
@@ -212,6 +235,8 @@ extension RequirementsWorkspaceView {
     DetaillessActivityItem(
       id: item.id, taskRef: "req:\(item.id)", requirementId: item.id,
       title: item.record.title, projectId: item.record.projectId, projectName: nil,
+      repositoryId: item.record.repositoryId, priority: item.record.priority,
+      assignee: item.record.assignee, reconcileRequired: item.record.reconcileRequired,
       status: item.status,
       requirementActive: item.status != .delivered && item.status != .cancelled,
       actuallyRunning: item.status == .running, stageSummary: item.summaryText,
@@ -287,7 +312,10 @@ extension RequirementsWorkspaceView {
         }
       } catch {
         if selectedTaskId == requirementId {
-          detailError.wrappedValue = ForgeBridgeErrorLocalizer.contextualNotice(error.localizedDescription, fallbackKey: "bridge.error.generic").message
+          detailError.wrappedValue =
+            ForgeBridgeErrorLocalizer.contextualNotice(
+              error.localizedDescription, fallbackKey: "bridge.error.generic"
+            ).message
         }
       }
       if selectedTaskId == requirementId {
@@ -418,6 +446,7 @@ extension RequirementsWorkspaceView {
     item: RequirementDisplayItem, rev: Int, title: String, outcome: String,
     criteria: [String], priority: String?, remaining: [String]?,
     reconcileRequired: Bool? = nil,
+    governance: RequirementGovernanceRevisionPatch? = nil,
     scope: TaskScope,
     onRefreshScope: () -> Void
   ) async -> String? {
@@ -425,7 +454,13 @@ extension RequirementsWorkspaceView {
       let ok = await model.reviseStandaloneRequirement(
         id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome,
         acceptanceCriteria: criteria, priority: priority, remainingWork: remaining,
-        reconcileRequired: reconcileRequired
+        reconcileRequired: reconcileRequired,
+        triageStage: governance?.triageStage, journeyTag: governance?.journeyTag,
+        clearJourneyTag: governance?.clearJourneyTag ?? false,
+        verificationState: governance?.verificationState,
+        deferredUntil: governance?.deferredUntil,
+        clearDeferral: governance?.clearDeferral ?? false,
+        deferReason: governance?.deferReason
       )
       return ok ? nil : (model.error ?? L10n.t("requirements.action.updateFailed"))
     }
@@ -433,7 +468,13 @@ extension RequirementsWorkspaceView {
     let ok = await model.reviseRequirement(
       id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome,
       acceptanceCriteria: criteria, priority: priority, remainingWork: remaining,
-      reconcileRequired: reconcileRequired
+      reconcileRequired: reconcileRequired,
+      triageStage: governance?.triageStage, journeyTag: governance?.journeyTag,
+      clearJourneyTag: governance?.clearJourneyTag ?? false,
+      verificationState: governance?.verificationState,
+      deferredUntil: governance?.deferredUntil,
+      clearDeferral: governance?.clearDeferral ?? false,
+      deferReason: governance?.deferReason
     )
     if ok {
       onRefreshScope()
@@ -487,6 +528,9 @@ extension RequirementsWorkspaceView {
   func refreshCurrentScope(
     scope: TaskScope,
     statusFilter: TaskWorkspaceFilter,
+    priorityFilter: String = "all",
+    funnelFilter: RequirementFunnelFilter = .all,
+    journeyTagFilter: String = "all",
     debouncedSearchQuery: String
   ) {
     let filterKey = statusFilter.rawValue
@@ -494,13 +538,20 @@ extension RequirementsWorkspaceView {
     Task {
       switch scope {
       case .allTasks:
-        await model.loadGlobalActivity(statusFilter: filterKey, searchQuery: query)
+        await model.loadGlobalActivity(
+          statusFilter: filterKey, searchQuery: query,
+          priorityFilter: priorityFilter, funnelFilter: funnelFilter,
+          journeyTagFilter: journeyTagFilter)
       case .standalone:
         await model.loadGlobalActivity(
-          statusFilter: filterKey, standaloneOnly: true, searchQuery: query)
+          statusFilter: filterKey, standaloneOnly: true, searchQuery: query,
+          priorityFilter: priorityFilter, funnelFilter: funnelFilter,
+          journeyTagFilter: journeyTagFilter)
       case .project(let projectId, let repoId, _):
         await model.loadGlobalActivity(
-          statusFilter: filterKey, projectId: projectId, repoId: repoId, searchQuery: query
+          statusFilter: filterKey, projectId: projectId, repoId: repoId, searchQuery: query,
+          priorityFilter: priorityFilter, funnelFilter: funnelFilter,
+          journeyTagFilter: journeyTagFilter
         )
         if repoId != nil {
           await model.loadPage()

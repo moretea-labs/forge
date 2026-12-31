@@ -11,7 +11,8 @@ struct RequirementDetailSheet: View {
     (
       (
         _ expectedRevision: Int, _ title: String, _ outcome: String, _ criteria: [String],
-        _ priority: String?, _ remainingWork: [String]
+        _ priority: String?, _ remainingWork: [String],
+        _ governance: RequirementGovernanceRevisionPatch?
       ) async -> String?
     )? = nil
   var onTransition:
@@ -42,6 +43,10 @@ struct RequirementDetailSheet: View {
   @State private var editCriteriaText = ""
   @State private var editRemainingText = ""
   @State private var editPriority = "normal"
+  @State private var editTriageStage = "ready"
+  @State private var editJourneyTag = ""
+  @State private var editDeferredUntil = ""
+  @State private var editDeferReason = ""
 
   // Completion evidence prompt
   @State private var completingMode = false
@@ -61,7 +66,11 @@ struct RequirementDetailSheet: View {
               editOutcome: $editOutcome,
               editCriteriaText: $editCriteriaText,
               editRemainingText: $editRemainingText,
-              editPriority: $editPriority
+              editPriority: $editPriority,
+              editTriageStage: $editTriageStage,
+              editJourneyTag: $editJourneyTag,
+              editDeferredUntil: $editDeferredUntil,
+              editDeferReason: $editDeferReason
             )
           } else {
             readBody
@@ -128,6 +137,12 @@ struct RequirementDetailSheet: View {
       || editCriteriaText != detail.acceptanceCriteria.joined(separator: "\n")
       || editRemainingText != detail.remainingWork.joined(separator: "\n")
       || editPriority != basePriority
+      || editTriageStage != (detail.triageStage ?? "ready")
+      || editJourneyTag.trimmingCharacters(in: .whitespacesAndNewlines) != (detail.journeyTag ?? "")
+      || editDeferredUntil.trimmingCharacters(in: .whitespacesAndNewlines)
+        != (detail.deferredUntil ?? "")
+      || editDeferReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        != (detail.deferReason ?? "")
   }
 
   static func resolveCompletionRemainingWork(
@@ -249,6 +264,28 @@ struct RequirementDetailSheet: View {
             && !detail.acceptanceCriteria.isEmpty
         )
         .id(detail.requirementId)
+      }
+      if detail.state == "open", onRevise != nil,
+        (detail.triageStage ?? "ready") == "inbox"
+          || RequirementFunnelFilter.isDeferred(detail.deferredUntil)
+      {
+        HStack(spacing: 8) {
+          if (detail.triageStage ?? "ready") == "inbox" {
+            Button(L10n.t("requirementDetail.promoteToReady")) {
+              applyQuickGovernance(RequirementGovernanceRevisionPatch(triageStage: "ready"))
+            }
+            .buttonStyle(.forgePrimary(size: .sm))
+            .disabled(saving)
+          }
+          if RequirementFunnelFilter.isDeferred(detail.deferredUntil) {
+            Button(L10n.t("requirementDetail.clearDeferral")) {
+              applyQuickGovernance(RequirementGovernanceRevisionPatch(clearDeferral: true))
+            }
+            .buttonStyle(.forgeSecondary(size: .sm))
+            .disabled(saving)
+          }
+          Spacer()
+        }
       }
       if detail.reconcileRequired {
         let sourceDesc: String = {
@@ -486,6 +523,10 @@ struct RequirementDetailSheet: View {
     editRemainingText = detail.remainingWork.joined(separator: "\n")
     let rawPriority = (detail.priority ?? "normal").lowercased()
     editPriority = rawPriority == "medium" ? "normal" : rawPriority
+    editTriageStage = (detail.triageStage ?? "ready") == "inbox" ? "inbox" : "ready"
+    editJourneyTag = detail.journeyTag ?? ""
+    editDeferredUntil = detail.deferredUntil ?? ""
+    editDeferReason = detail.deferReason ?? ""
     actionError = nil
     completingMode = false
     isEditing = true
@@ -499,7 +540,10 @@ struct RequirementDetailSheet: View {
     do {
       detail = try await loadDetail()
     } catch {
-      detailError = ForgeBridgeErrorLocalizer.contextualNotice(error.localizedDescription, fallbackKey: "bridge.error.generic").message
+      detailError =
+        ForgeBridgeErrorLocalizer.contextualNotice(
+          error.localizedDescription, fallbackKey: "bridge.error.generic"
+        ).message
     }
   }
 
@@ -519,9 +563,20 @@ struct RequirementDetailSheet: View {
     saving = true
     actionError = nil
     let remaining = parsedLines(editRemainingText)
+    let trimmedTag = editJourneyTag.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedUntil = editDeferredUntil.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedReason = editDeferReason.trimmingCharacters(in: .whitespacesAndNewlines)
+    let patch = RequirementGovernanceRevisionPatch(
+      triageStage: editTriageStage,
+      journeyTag: trimmedTag.isEmpty ? nil : trimmedTag,
+      clearJourneyTag: trimmedTag.isEmpty && (detail.journeyTag?.isEmpty == false),
+      deferredUntil: trimmedUntil.isEmpty ? nil : trimmedUntil,
+      clearDeferral: trimmedUntil.isEmpty && (detail.deferredUntil?.isEmpty == false),
+      deferReason: trimmedUntil.isEmpty ? nil : (trimmedReason.isEmpty ? nil : trimmedReason)
+    )
     Task {
       let err = await onRevise(
-        detail.revision, editTitle, editOutcome, criteria, editPriority, remaining)
+        detail.revision, editTitle, editOutcome, criteria, editPriority, remaining, patch)
       saving = false
       if let err {
         actionError = err
@@ -529,6 +584,20 @@ struct RequirementDetailSheet: View {
         isEditing = false
         await refreshDetail()
       }
+    }
+  }
+
+  private func applyQuickGovernance(_ patch: RequirementGovernanceRevisionPatch) {
+    guard let detail, let onRevise else { return }
+    saving = true
+    actionError = nil
+    Task {
+      let err = await onRevise(
+        detail.revision, detail.title, detail.outcomeStatement, detail.acceptanceCriteria,
+        detail.priority, detail.remainingWork, patch
+      )
+      saving = false
+      if let err { actionError = err } else { await refreshDetail() }
     }
   }
 

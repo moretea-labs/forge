@@ -25,6 +25,18 @@ extension LocalControlPlaneStore {
     let searchQuery = (arguments["searchQuery"] as? String ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
+    let priorityFilter =
+      ((arguments["priority"] as? String) ?? (arguments["priorityFilter"] as? String) ?? "all")
+      .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let triageStageFilter = (arguments["triageStage"] as? String ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let journeyTagFilter = (arguments["journeyTag"] as? String ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let verificationStateFilter = (arguments["verificationState"] as? String ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let deferredFilter = (arguments["deferred"] as? String ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let nowDate = Date()
 
     // Load active autopilot runs map (usually <10 rows)
     var autopilotByReqId: [String: [String: Any]] = [:]
@@ -83,6 +95,10 @@ extension LocalControlPlaneStore {
       "all": 0, "needsMe": 0, "running": 0, "waiting": 0,
       "attentionOther": 0, "completed": 0, "archived": 0,
     ]
+    var funnelCounts: [String: Int] = [
+      "inbox": 0, "ready": 0, "awaitingVerification": 0, "deferred": 0,
+    ]
+    var journeyTagSet = Set<String>()
 
     while sqlite3_step(stmt) == SQLITE_ROW {
       let key = columnText(stmt, 0)
@@ -126,9 +142,11 @@ extension LocalControlPlaneStore {
       let needsAttention = (obj["needsAttention"] as? Bool) ?? false
       let reconcileRequired = (obj["reconcileRequired"] as? Bool) ?? false
       let isRunning = runStatus == "running" || runStatus == "active_run"
-      let isNeedsMe = needsAttention || reconcileRequired || rawStatus == "waiting_for_user"
+      let isNeedsMe =
+        needsAttention || reconcileRequired || rawStatus == "waiting_for_user"
         || runStatus == "waiting_decision" || runStatus == "waiting_approval"
-      let isAttentionOther = runStatus == "paused" || runStatus == "blocked" || runStatus == "failed"
+      let isAttentionOther =
+        runStatus == "paused" || runStatus == "blocked" || runStatus == "failed"
 
       if isArchived {
         archivedCount += 1
@@ -146,6 +164,52 @@ extension LocalControlPlaneStore {
         } else {
           statusCounts["waiting", default: 0] += 1
         }
+        if semState == "open" {
+          let triage = (obj["triageStage"] as? String) ?? "ready"
+          funnelCounts[triage == "inbox" ? "inbox" : "ready", default: 0] += 1
+          if (obj["verificationState"] as? String) == "awaiting_verification" {
+            funnelCounts["awaitingVerification", default: 0] += 1
+          }
+          if RequirementFunnelFilter.isDeferred(obj["deferredUntil"] as? String, now: nowDate) {
+            funnelCounts["deferred", default: 0] += 1
+          }
+          if let jTag = (obj["journeyTag"] as? String)?.trimmingCharacters(
+            in: .whitespacesAndNewlines), !jTag.isEmpty
+          {
+            journeyTagSet.insert(jTag)
+          }
+        }
+      }
+
+      // Funnel / priority / journey filters (aligned with rh-project-requirement-list.ts)
+      if !priorityFilter.isEmpty && priorityFilter != "all" {
+        let itemPriority = ((obj["priority"] as? String) ?? "normal").lowercased()
+        let okPriority: Bool = {
+          if priorityFilter == "urgent" { return itemPriority == "urgent" }
+          if priorityFilter == "high" { return itemPriority == "high" || itemPriority == "urgent" }
+          return itemPriority == priorityFilter
+        }()
+        if !okPriority { continue }
+      }
+      if !triageStageFilter.isEmpty && triageStageFilter != "all" {
+        guard semState == "open" else { continue }
+        let triage = ((obj["triageStage"] as? String) ?? "ready").lowercased()
+        if triage != triageStageFilter { continue }
+      }
+      if !journeyTagFilter.isEmpty && journeyTagFilter != "all" {
+        guard semState == "open" else { continue }
+        if (obj["journeyTag"] as? String ?? "") != journeyTagFilter { continue }
+      }
+      if !verificationStateFilter.isEmpty && verificationStateFilter != "all" {
+        guard semState == "open" else { continue }
+        let verif = ((obj["verificationState"] as? String) ?? "none").lowercased()
+        if verif != verificationStateFilter { continue }
+      }
+      if !deferredFilter.isEmpty && deferredFilter != "all" {
+        guard semState == "open" else { continue }
+        let isDef = RequirementFunnelFilter.isDeferred(
+          obj["deferredUntil"] as? String, now: nowDate)
+        if isDef != (deferredFilter == "deferred") { continue }
       }
 
       // Archive visibility filter
@@ -193,6 +257,16 @@ extension LocalControlPlaneStore {
         row["reconcileSourceSpecRevision"] = srcSpec
       }
       if let priority = obj["priority"] as? String { row["priority"] = priority }
+      if let origin = obj["origin"] as? String { row["origin"] = origin }
+      if let triageStage = obj["triageStage"] as? String { row["triageStage"] = triageStage }
+      if let journeyTag = obj["journeyTag"] as? String { row["journeyTag"] = journeyTag }
+      if let verificationState = obj["verificationState"] as? String {
+        row["verificationState"] = verificationState
+      }
+      if let deferredUntil = obj["deferredUntil"] as? String {
+        row["deferredUntil"] = deferredUntil
+      }
+      if let deferReason = obj["deferReason"] as? String { row["deferReason"] = deferReason }
       if let assignee = obj["assignee"] as? String { row["assignee"] = assignee }
       if let projectId { row["projectId"] = projectId }
       if let repoId { row["repoId"] = repoId }
@@ -229,6 +303,8 @@ extension LocalControlPlaneStore {
       "totalCount": totalCount,
       "archivedCount": archivedCount,
       "statusCounts": statusCounts,
+      "funnelCounts": funnelCounts,
+      "journeyTags": journeyTagSet.sorted(),
       "offset": start,
       "limit": limit,
       "hasMore": hasMore,

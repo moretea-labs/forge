@@ -69,7 +69,10 @@ extension NativeWorkspace {
     title: String, outcome: String, acceptanceCriteria: [String],
     taskStatus: String? = nil, priority: String? = nil, assignee: String? = nil,
     dependencyRequirementIds: [String]? = nil, remainingWork: [String]? = nil,
-    reconcileRequired: Bool? = nil
+    reconcileRequired: Bool? = nil,
+    triageStage: String? = nil, journeyTag: String? = nil, clearJourneyTag: Bool = false,
+    verificationState: String? = nil, deferredUntil: String? = nil,
+    clearDeferral: Bool = false, deferReason: String? = nil
   ) async -> Bool {
     guard let projectId = requireWritableSemanticProjectId() else { return false }
     guard expectedRevision > 0 else {
@@ -101,6 +104,20 @@ extension NativeWorkspace {
       }
       if let remainingWork { arguments["remainingWork"] = remainingWork }
       if let reconcileRequired { arguments["reconcileRequired"] = reconcileRequired }
+      if let triageStage { arguments["triageStage"] = triageStage }
+      if clearJourneyTag {
+        arguments["journeyTag"] = NSNull()
+      } else if let journeyTag {
+        arguments["journeyTag"] = journeyTag
+      }
+      if let verificationState { arguments["verificationState"] = verificationState }
+      if clearDeferral {
+        arguments["deferredUntil"] = NSNull()
+        arguments["deferReason"] = NSNull()
+      } else {
+        if let deferredUntil { arguments["deferredUntil"] = deferredUntil }
+        if let deferReason { arguments["deferReason"] = deferReason }
+      }
       let receipt = try await ForgeBridge.request("revise_requirement", arguments)
       guard let changed = receipt["requirement"] as? [String: Any],
         changed["requirementId"] as? String == id,

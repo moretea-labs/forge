@@ -149,6 +149,8 @@ final class GlobalActivityStore: ObservableObject {
   @Published var loadingMore: Bool = false
   @Published var nextOffset: Int = 0
   @Published var statusCounts: [String: Int] = [:]
+  @Published var funnelCounts: [RequirementFunnelFilter: Int] = [:]
+  @Published var journeyTags: [String] = []
   var activeQueryArguments: [String: Any] = [:]
   var revision: UInt64 = 0
   var cachedItemsKey: (UInt64, UInt64)?

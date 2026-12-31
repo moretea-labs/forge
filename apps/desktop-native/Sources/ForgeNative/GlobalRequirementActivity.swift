@@ -132,6 +132,9 @@ extension NativeWorkspace {
     repoId: String? = nil,
     standaloneOnly: Bool = false,
     searchQuery: String = "",
+    priorityFilter: String = "all",
+    funnelFilter: RequirementFunnelFilter = .all,
+    journeyTagFilter: String = "all",
     pageSize: Int = NativeWorkspace.defaultRequirementPageSize
   ) async {
     guard !globalActivityLoading else { return }
@@ -151,6 +154,15 @@ extension NativeWorkspace {
       if standaloneOnly { queryArgs["standaloneOnly"] = true }
       let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
       if !trimmedQuery.isEmpty { queryArgs["searchQuery"] = trimmedQuery }
+      if priorityFilter != "all" { queryArgs["priority"] = priorityFilter }
+      if journeyTagFilter != "all" { queryArgs["journeyTag"] = journeyTagFilter }
+      switch funnelFilter {
+      case .inbox: queryArgs["triageStage"] = "inbox"
+      case .ready: queryArgs["triageStage"] = "ready"
+      case .awaitingVerification: queryArgs["verificationState"] = "awaiting_verification"
+      case .deferred: queryArgs["deferred"] = "deferred"
+      case .all: break
+      }
 
       let firstResponse = try await ForgeBridge.request("read_global_requirements", queryArgs)
       let firstData = firstResponse["data"] as? [String: Any] ?? firstResponse
@@ -180,12 +192,25 @@ extension NativeWorkspace {
       if let counts = firstData["statusCounts"] as? [String: Int] {
         globalActivityStore.statusCounts = counts
       }
+      if let fc = firstData["funnelCounts"] as? [String: Int] {
+        let inbox = fc["inbox"] ?? 0
+        let ready = fc["ready"] ?? 0
+        globalActivityStore.funnelCounts = [
+          .all: inbox + ready, .inbox: inbox, .ready: ready,
+          .awaitingVerification: fc["awaitingVerification"] ?? 0,
+          .deferred: fc["deferred"] ?? 0,
+        ]
+      }
+      if let tags = firstData["journeyTags"] as? [String] {
+        globalActivityStore.journeyTags = tags
+      }
       globalActivityStore.activeQueryArguments = queryArgs
       await refreshStandaloneBotRuns()
     } catch is CancellationError {
       // Preserve last good snapshot on cancellation.
     } catch {
-      globalActivityError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      globalActivityError =
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 
@@ -259,7 +284,8 @@ extension NativeWorkspace {
     } catch is CancellationError {
       // Ignore cancellation.
     } catch {
-      globalActivityError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      globalActivityError =
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
     }
   }
 
@@ -454,7 +480,14 @@ extension NativeWorkspace {
     priority: String? = nil,
     acceptedEvidenceRefs: [String]? = nil,
     remainingWork: [String]? = nil,
-    reconcileRequired: Bool? = nil
+    reconcileRequired: Bool? = nil,
+    triageStage: String? = nil,
+    journeyTag: String? = nil,
+    clearJourneyTag: Bool = false,
+    verificationState: String? = nil,
+    deferredUntil: String? = nil,
+    clearDeferral: Bool = false,
+    deferReason: String? = nil
   ) async -> Bool {
     guard expectedRevision > 0 else {
       error = L10n.t("requirement.activity.versionUnconfirmed")
@@ -482,6 +515,20 @@ extension NativeWorkspace {
     if let acceptedEvidenceRefs { arguments["acceptedEvidenceRefs"] = acceptedEvidenceRefs }
     if let remainingWork { arguments["remainingWork"] = remainingWork }
     if let reconcileRequired { arguments["reconcileRequired"] = reconcileRequired }
+    if let triageStage { arguments["triageStage"] = triageStage }
+    if clearJourneyTag {
+      arguments["journeyTag"] = NSNull()
+    } else if let journeyTag {
+      arguments["journeyTag"] = journeyTag
+    }
+    if let verificationState { arguments["verificationState"] = verificationState }
+    if clearDeferral {
+      arguments["deferredUntil"] = NSNull()
+      arguments["deferReason"] = NSNull()
+    } else {
+      if let deferredUntil { arguments["deferredUntil"] = deferredUntil }
+      if let deferReason { arguments["deferReason"] = deferReason }
+    }
     do {
       _ = try await ForgeBridge.request("revise_global_requirement", arguments)
       error = nil

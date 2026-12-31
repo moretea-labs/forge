@@ -1,6 +1,9 @@
 use super::*;
 
-pub(crate) fn has_repository_or_project_scope(repo_id: Option<&String>, project_id: Option<&String>) -> bool {
+pub(crate) fn has_repository_or_project_scope(
+    repo_id: Option<&String>,
+    project_id: Option<&String>,
+) -> bool {
     repo_id.is_some_and(|value| !value.trim().is_empty())
         || project_id.is_some_and(|value| !value.trim().is_empty())
 }
@@ -47,43 +50,83 @@ pub(crate) fn requirement_create_receipt_error(
     expected_root_requirement_id: Option<&str>,
     is_project_root: bool,
 ) -> Option<&'static str> {
-    if data.pointer("/requirement/requirementId").and_then(Value::as_str) != Some(requirement_id) {
+    if data
+        .pointer("/requirement/requirementId")
+        .and_then(Value::as_str)
+        != Some(requirement_id)
+    {
         return Some("FORGE_DESKTOP_REQUIREMENT_CREATE_NOT_CONFIRMED: refresh before retrying");
     }
     if let Some(project_id) = project_id {
-        if data.pointer("/requirement/projectId").and_then(Value::as_str) != Some(project_id) {
-            return Some("FORGE_DESKTOP_REQUIREMENT_PROJECT_NOT_CONFIRMED: refresh before retrying");
+        if data
+            .pointer("/requirement/projectId")
+            .and_then(Value::as_str)
+            != Some(project_id)
+        {
+            return Some(
+                "FORGE_DESKTOP_REQUIREMENT_PROJECT_NOT_CONFIRMED: refresh before retrying",
+            );
         }
     }
     if let Some(status) = task_status {
         if data.pointer("/requirement/status").and_then(Value::as_str) != Some(status) {
-            return Some("FORGE_DESKTOP_REQUIREMENT_TASK_STATUS_NOT_CONFIRMED: refresh before retrying");
+            return Some(
+                "FORGE_DESKTOP_REQUIREMENT_TASK_STATUS_NOT_CONFIRMED: refresh before retrying",
+            );
         }
     }
     if let Some(priority) = priority {
-        if data.pointer("/requirement/priority").and_then(Value::as_str).unwrap_or("") != priority {
-            return Some("FORGE_DESKTOP_REQUIREMENT_PRIORITY_NOT_CONFIRMED: refresh before retrying");
+        if data
+            .pointer("/requirement/priority")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            != priority
+        {
+            return Some(
+                "FORGE_DESKTOP_REQUIREMENT_PRIORITY_NOT_CONFIRMED: refresh before retrying",
+            );
         }
     }
     if let Some(assignee) = assignee {
-        if data.pointer("/requirement/assignee").and_then(Value::as_str).unwrap_or("") != assignee.trim() {
-            return Some("FORGE_DESKTOP_REQUIREMENT_ASSIGNEE_NOT_CONFIRMED: refresh before retrying");
+        if data
+            .pointer("/requirement/assignee")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            != assignee.trim()
+        {
+            return Some(
+                "FORGE_DESKTOP_REQUIREMENT_ASSIGNEE_NOT_CONFIRMED: refresh before retrying",
+            );
         }
     }
     if let Some(expected) = dependencies {
-        let actual = data.pointer("/requirement/dependsOnRequirementIds").and_then(Value::as_array)
+        let actual = data
+            .pointer("/requirement/dependsOnRequirementIds")
+            .and_then(Value::as_array)
             .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
             .unwrap_or_default();
         if actual != expected.iter().map(String::as_str).collect::<Vec<_>>() {
-            return Some("FORGE_DESKTOP_REQUIREMENT_DEPENDENCIES_NOT_CONFIRMED: refresh before retrying");
+            return Some(
+                "FORGE_DESKTOP_REQUIREMENT_DEPENDENCIES_NOT_CONFIRMED: refresh before retrying",
+            );
         }
     }
     if is_project_root || parent_requirement_id.is_some() {
-        let parent = data.pointer("/requirement/parentRequirementId").and_then(Value::as_str);
-        let root = data.pointer("/requirement/rootRequirementId").and_then(Value::as_str);
-        let expected_root = if is_project_root { Some(requirement_id) } else { expected_root_requirement_id };
+        let parent = data
+            .pointer("/requirement/parentRequirementId")
+            .and_then(Value::as_str);
+        let root = data
+            .pointer("/requirement/rootRequirementId")
+            .and_then(Value::as_str);
+        let expected_root = if is_project_root {
+            Some(requirement_id)
+        } else {
+            expected_root_requirement_id
+        };
         if parent != parent_requirement_id || root != expected_root || root.is_none() {
-            return Some("FORGE_DESKTOP_REQUIREMENT_HIERARCHY_NOT_CONFIRMED: refresh before retrying");
+            return Some(
+                "FORGE_DESKTOP_REQUIREMENT_HIERARCHY_NOT_CONFIRMED: refresh before retrying",
+            );
         }
     }
     None
@@ -108,7 +151,8 @@ pub(crate) async fn read_requirement_detail(
         "requirement_id": requirement_id,
         "detail_level": "detail",
         "request_id": request_id("requirement-detail")
-    })).await?;
+    }))
+    .await?;
     Ok(semantic_facade_data(result))
 }
 
@@ -131,7 +175,8 @@ pub(crate) async fn read_plan_detail(
         "plan_id": plan_id,
         "detail_level": "detail",
         "request_id": request_id("plan-detail")
-    })).await?;
+    }))
+    .await?;
     Ok(semantic_facade_data(result))
 }
 
@@ -157,20 +202,35 @@ pub(crate) async fn create_requirement(
     if requirement_id.trim().is_empty() || title.trim().is_empty() || outcome.trim().is_empty() {
         return Err("FORGE_DESKTOP_REQUIREMENT_CREATE_ARGUMENT_REQUIRED".to_string());
     }
-    if task_status.as_deref().is_some_and(|value| !matches!(value, "planned" | "active" | "waiting_for_user"))
-        || priority.as_deref().is_some_and(|value| !matches!(value, "urgent" | "high" | "normal" | "low"))
-        || assignee.as_ref().is_some_and(|value| value.trim().encode_utf16().count() > 160)
+    if task_status
+        .as_deref()
+        .is_some_and(|value| !matches!(value, "planned" | "active" | "waiting_for_user"))
+        || priority
+            .as_deref()
+            .is_some_and(|value| !matches!(value, "urgent" | "high" | "normal" | "low"))
+        || assignee
+            .as_ref()
+            .is_some_and(|value| value.trim().encode_utf16().count() > 160)
         || acceptance_criteria.len() > 50
         || acceptance_criteria.iter().any(|item| item.len() > 500)
-        || dependencies.as_ref().is_some_and(|items| items.len() > 50 || items.iter().any(|id| id.len() > 160)) {
+        || dependencies
+            .as_ref()
+            .is_some_and(|items| items.len() > 50 || items.iter().any(|id| id.len() > 160))
+    {
         return Err("FORGE_DESKTOP_REQUIREMENT_CREATE_METADATA_INVALID".to_string());
     }
     let is_project_root = is_project_root.unwrap_or(false);
-    let invalid_id = |value: &String| value.trim().is_empty() || value.trim() != value || value.encode_utf16().count() > 160;
+    let invalid_id = |value: &String| {
+        value.trim().is_empty() || value.trim() != value || value.encode_utf16().count() > 160
+    };
     if parent_requirement_id.as_ref().is_some_and(invalid_id)
-        || expected_root_requirement_id.as_ref().is_some_and(invalid_id)
-        || (is_project_root && (parent_requirement_id.is_some() || expected_root_requirement_id.is_some()))
-        || (!is_project_root && parent_requirement_id.is_some() != expected_root_requirement_id.is_some())
+        || expected_root_requirement_id
+            .as_ref()
+            .is_some_and(invalid_id)
+        || (is_project_root
+            && (parent_requirement_id.is_some() || expected_root_requirement_id.is_some()))
+        || (!is_project_root
+            && parent_requirement_id.is_some() != expected_root_requirement_id.is_some())
         || parent_requirement_id.as_deref() == Some(requirement_id.as_str())
         || expected_root_requirement_id.as_deref() == Some(requirement_id.as_str())
         || ((is_project_root || parent_requirement_id.is_some()) && project_id.is_none())
@@ -192,7 +252,8 @@ pub(crate) async fn create_requirement(
         "requirement_parent_id": parent_requirement_id,
         "requirement_is_project_root": is_project_root,
         "request_id": request_id("requirement-create")
-    })).await?;
+    }))
+    .await?;
     let data = semantic_facade_data(result);
     if let Some(error) = requirement_create_receipt_error(
         &data,
@@ -211,6 +272,78 @@ pub(crate) async fn create_requirement(
     Ok(data)
 }
 
+#[derive(Default, Clone, Debug)]
+pub(crate) struct RequirementGovernanceRevision {
+    pub triage_stage: Option<String>,
+    pub journey_tag: Option<Option<String>>,
+    pub verification_state: Option<String>,
+    pub deferred_until: Option<Option<String>>,
+    pub defer_reason: Option<Option<String>>,
+}
+
+impl RequirementGovernanceRevision {
+    pub(crate) fn apply_to(
+        &self,
+        payload: &mut serde_json::Map<String, Value>,
+    ) -> Result<(), String> {
+        if let Some(triage) = self
+            .triage_stage
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !matches!(triage, "inbox" | "ready") {
+                return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".to_string());
+            }
+            payload.insert("requirement_triage_stage".to_string(), json!(triage));
+        }
+        if let Some(journey) = &self.journey_tag {
+            match journey.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                None => {
+                    payload.insert("requirement_journey_tag".to_string(), Value::Null);
+                }
+                Some(tag) if tag.encode_utf16().count() <= 120 => {
+                    payload.insert("requirement_journey_tag".to_string(), json!(tag));
+                }
+                _ => return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".to_string()),
+            }
+        }
+        if let Some(verif) = self
+            .verification_state
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !matches!(verif, "none" | "awaiting_verification" | "verified") {
+                return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".to_string());
+            }
+            payload.insert("requirement_verification_state".to_string(), json!(verif));
+        }
+        if let Some(until) = &self.deferred_until {
+            match until.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                None => {
+                    payload.insert("requirement_deferred_until".to_string(), Value::Null);
+                }
+                Some(iso) if iso.len() <= 64 => {
+                    payload.insert("requirement_deferred_until".to_string(), json!(iso));
+                }
+                _ => return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".to_string()),
+            }
+        }
+        if let Some(reason) = &self.defer_reason {
+            match reason.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                None => {
+                    payload.insert("requirement_defer_reason".to_string(), Value::Null);
+                }
+                Some(text) if text.encode_utf16().count() <= 500 => {
+                    payload.insert("requirement_defer_reason".to_string(), json!(text));
+                }
+                _ => return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".to_string()),
+            }
+        }
+        Ok(())
+    }
+}
 
 #[tauri::command]
 pub(crate) async fn revise_requirement(
@@ -230,23 +363,82 @@ pub(crate) async fn revise_requirement(
     assignee: Option<String>,
     reconcile_required: Option<bool>,
 ) -> Result<Value, String> {
+    revise_requirement_with_governance(
+        repo_id,
+        project_id,
+        requirement_id,
+        expected_revision,
+        title,
+        outcome,
+        acceptance_criteria,
+        state,
+        accepted_evidence_refs,
+        remaining_work,
+        dependencies,
+        task_status,
+        priority,
+        assignee,
+        reconcile_required,
+        RequirementGovernanceRevision::default(),
+    )
+    .await
+}
+
+pub(crate) async fn revise_requirement_with_governance(
+    repo_id: Option<String>,
+    project_id: Option<String>,
+    requirement_id: String,
+    expected_revision: u64,
+    title: String,
+    outcome: String,
+    acceptance_criteria: Vec<String>,
+    state: Option<String>,
+    accepted_evidence_refs: Option<Vec<String>>,
+    remaining_work: Option<Vec<String>>,
+    dependencies: Option<Vec<String>>,
+    task_status: Option<String>,
+    priority: Option<String>,
+    assignee: Option<String>,
+    reconcile_required: Option<bool>,
+    governance: RequirementGovernanceRevision,
+) -> Result<Value, String> {
     if !has_repository_or_project_scope(repo_id.as_ref(), project_id.as_ref()) {
         return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_SCOPE_REQUIRED".to_string());
     }
     if requirement_id.trim().is_empty()
-        || expected_revision == 0 || title.trim().is_empty() || outcome.trim().is_empty()
+        || expected_revision == 0
+        || title.trim().is_empty()
+        || outcome.trim().is_empty()
         || acceptance_criteria.len() > 50
         || acceptance_criteria.iter().any(|item| item.len() > 500)
-        || state.as_deref().is_some_and(|value| !matches!(value, "open" | "completed" | "cancelled"))
-        || task_status.as_deref().is_some_and(|value| !matches!(value, "planned" | "active" | "waiting_for_user" | "done" | "cancelled"))
-        || priority.as_deref().is_some_and(|value| !matches!(value, "urgent" | "high" | "normal" | "low"))
-        || assignee.as_ref().is_some_and(|value| value.trim().encode_utf16().count() > 160)
-        || remaining_work.as_ref().is_some_and(|items| items.len() > 50 || items.iter().any(|item| item.len() > 500))
-        || dependencies.as_ref().is_some_and(|items| items.len() > 50 || items.iter().any(|id| id.len() > 160))
-        || accepted_evidence_refs.as_ref().is_some_and(|refs| refs.len() > 100 || refs.iter().any(|reference| reference.len() > 512)) {
+        || state
+            .as_deref()
+            .is_some_and(|value| !matches!(value, "open" | "completed" | "cancelled"))
+        || task_status.as_deref().is_some_and(|value| {
+            !matches!(
+                value,
+                "planned" | "active" | "waiting_for_user" | "done" | "cancelled"
+            )
+        })
+        || priority
+            .as_deref()
+            .is_some_and(|value| !matches!(value, "urgent" | "high" | "normal" | "low"))
+        || assignee
+            .as_ref()
+            .is_some_and(|value| value.trim().encode_utf16().count() > 160)
+        || remaining_work
+            .as_ref()
+            .is_some_and(|items| items.len() > 50 || items.iter().any(|item| item.len() > 500))
+        || dependencies
+            .as_ref()
+            .is_some_and(|items| items.len() > 50 || items.iter().any(|id| id.len() > 160))
+        || accepted_evidence_refs.as_ref().is_some_and(|refs| {
+            refs.len() > 100 || refs.iter().any(|reference| reference.len() > 512)
+        })
+    {
         return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".to_string());
     }
-    let result = call_project_semantics_tool(json!({
+    let mut payload = json!({
         "repo_id": repo_id,
         "project_id": project_id,
         "operation": "requirement_revise",
@@ -264,48 +456,93 @@ pub(crate) async fn revise_requirement(
         "requirement_dependencies": dependencies,
         "requirement_reconcile_required": reconcile_required,
         "request_id": request_id("requirement-revise")
-    })).await?;
+    });
+    if let Some(obj) = payload.as_object_mut() {
+        governance.apply_to(obj)?;
+    }
+    let result = call_project_semantics_tool(payload).await?;
     let data = semantic_facade_data(result);
-    let revision = data.pointer("/requirement/revision").and_then(Value::as_u64);
+    let revision = data
+        .pointer("/requirement/revision")
+        .and_then(Value::as_u64);
     if revision != expected_revision.checked_add(1) {
-        return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_NOT_CONFIRMED: refresh before retrying".to_string());
+        return Err(
+            "FORGE_DESKTOP_REQUIREMENT_REVISE_NOT_CONFIRMED: refresh before retrying".to_string(),
+        );
     }
     if let Some(status) = task_status.as_deref() {
         if data.pointer("/requirement/status").and_then(Value::as_str) != Some(status) {
-            return Err("FORGE_DESKTOP_REQUIREMENT_TASK_STATUS_NOT_CONFIRMED: refresh before retrying".to_string());
+            return Err(
+                "FORGE_DESKTOP_REQUIREMENT_TASK_STATUS_NOT_CONFIRMED: refresh before retrying"
+                    .to_string(),
+            );
         }
     }
     if let Some(priority) = priority.as_deref() {
-        let actual = data.pointer("/requirement/priority").and_then(Value::as_str).unwrap_or("");
+        let actual = data
+            .pointer("/requirement/priority")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         if actual != priority {
-            return Err("FORGE_DESKTOP_REQUIREMENT_PRIORITY_NOT_CONFIRMED: refresh before retrying".to_string());
+            return Err(
+                "FORGE_DESKTOP_REQUIREMENT_PRIORITY_NOT_CONFIRMED: refresh before retrying"
+                    .to_string(),
+            );
         }
     }
     if let Some(assignee) = assignee.as_deref() {
-        let actual = data.pointer("/requirement/assignee").and_then(Value::as_str).unwrap_or("");
+        let actual = data
+            .pointer("/requirement/assignee")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         if actual != assignee.trim() {
-            return Err("FORGE_DESKTOP_REQUIREMENT_ASSIGNEE_NOT_CONFIRMED: refresh before retrying".to_string());
+            return Err(
+                "FORGE_DESKTOP_REQUIREMENT_ASSIGNEE_NOT_CONFIRMED: refresh before retrying"
+                    .to_string(),
+            );
         }
     }
     if let Some(project_id) = project_id.as_deref() {
-        if data.pointer("/requirement/projectId").and_then(Value::as_str) != Some(project_id) {
-            return Err("FORGE_DESKTOP_REQUIREMENT_PROJECT_NOT_CONFIRMED: refresh before retrying".to_string());
+        if data
+            .pointer("/requirement/projectId")
+            .and_then(Value::as_str)
+            != Some(project_id)
+        {
+            return Err(
+                "FORGE_DESKTOP_REQUIREMENT_PROJECT_NOT_CONFIRMED: refresh before retrying"
+                    .to_string(),
+            );
         }
     }
     if let Some(remaining_work) = remaining_work.as_ref() {
-        let actual = data.pointer("/requirement/remainingWork").and_then(Value::as_array)
+        let actual = data
+            .pointer("/requirement/remainingWork")
+            .and_then(Value::as_array)
             .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
             .unwrap_or_default();
-        if actual != remaining_work.iter().map(String::as_str).collect::<Vec<_>>() {
-            return Err("FORGE_DESKTOP_REQUIREMENT_REMAINING_WORK_NOT_CONFIRMED: refresh before retrying".to_string());
+        if actual
+            != remaining_work
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        {
+            return Err(
+                "FORGE_DESKTOP_REQUIREMENT_REMAINING_WORK_NOT_CONFIRMED: refresh before retrying"
+                    .to_string(),
+            );
         }
     }
     if let Some(dependencies) = dependencies.as_ref() {
-        let actual = data.pointer("/requirement/dependsOnRequirementIds").and_then(Value::as_array)
+        let actual = data
+            .pointer("/requirement/dependsOnRequirementIds")
+            .and_then(Value::as_array)
             .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
             .unwrap_or_default();
         if actual != dependencies.iter().map(String::as_str).collect::<Vec<_>>() {
-            return Err("FORGE_DESKTOP_REQUIREMENT_DEPENDENCIES_NOT_CONFIRMED: refresh before retrying".to_string());
+            return Err(
+                "FORGE_DESKTOP_REQUIREMENT_DEPENDENCIES_NOT_CONFIRMED: refresh before retrying"
+                    .to_string(),
+            );
         }
     }
     Ok(data)
@@ -324,17 +561,28 @@ pub(crate) async fn create_plan(
     if !has_repository_or_project_scope(repo_id.as_ref(), project_id.as_ref()) {
         return Err("FORGE_DESKTOP_PLAN_CREATE_SCOPE_REQUIRED".to_string());
     }
-    if project_id.as_deref().is_none_or(|value| value.trim().is_empty()) {
+    if project_id
+        .as_deref()
+        .is_none_or(|value| value.trim().is_empty())
+    {
         return Err("FORGE_NATIVE_BRIDGE_projectId_REQUIRED".to_string());
     }
     if plan_id.trim().is_empty() || objective.trim().is_empty() {
         return Err("FORGE_DESKTOP_PLAN_CREATE_ARGUMENT_REQUIRED".to_string());
     }
-    if project_id.is_some() && requirement_id.as_ref().is_none_or(|value| value.trim().is_empty()) {
+    if project_id.is_some()
+        && requirement_id
+            .as_ref()
+            .is_none_or(|value| value.trim().is_empty())
+    {
         return Err("FORGE_DESKTOP_PLAN_REQUIREMENT_REQUIRED".to_string());
     }
     if let Some(revision) = expected_requirement_revision {
-        if revision == 0 || requirement_id.as_ref().is_none_or(|value| value.trim().is_empty()) {
+        if revision == 0
+            || requirement_id
+                .as_ref()
+                .is_none_or(|value| value.trim().is_empty())
+        {
             return Err("FORGE_DESKTOP_PLAN_REQUIREMENT_REVISION_INVALID".to_string());
         }
     }
@@ -358,7 +606,6 @@ pub(crate) async fn create_plan(
     Ok(semantic_facade_data(result))
 }
 
-
 #[tauri::command]
 pub(crate) async fn revise_plan(
     repo_id: Option<String>,
@@ -370,7 +617,10 @@ pub(crate) async fn revise_plan(
     if !has_repository_or_project_scope(repo_id.as_ref(), project_id.as_ref()) {
         return Err("FORGE_DESKTOP_PLAN_REVISE_SCOPE_REQUIRED".to_string());
     }
-    if project_id.as_deref().is_none_or(|value| value.trim().is_empty()) {
+    if project_id
+        .as_deref()
+        .is_none_or(|value| value.trim().is_empty())
+    {
         return Err("FORGE_NATIVE_BRIDGE_projectId_REQUIRED".to_string());
     }
     if plan_id.trim().is_empty() || expected_revision == 0 || objective.trim().is_empty() {
@@ -384,7 +634,8 @@ pub(crate) async fn revise_plan(
         "expected_revision": expected_revision,
         "objective": objective,
         "request_id": request_id("plan-revise")
-    })).await?;
+    }))
+    .await?;
     let data = semantic_facade_data(result);
     let revision = data.pointer("/plan/revision").and_then(Value::as_u64);
     if revision != expected_revision.checked_add(1) {
@@ -398,8 +649,11 @@ pub(crate) async fn read_project_autopilot_statuses(
     checkout_id: String,
     requirement_ids: Vec<String>,
 ) -> Result<Value, String> {
-    if repo_id.trim().is_empty() || checkout_id.trim().is_empty()
-        || requirement_ids.is_empty() || requirement_ids.len() > 100 {
+    if repo_id.trim().is_empty()
+        || checkout_id.trim().is_empty()
+        || requirement_ids.is_empty()
+        || requirement_ids.len() > 100
+    {
         return Err("FORGE_DESKTOP_AUTOPILOT_STATUS_ARGUMENT_INVALID".to_string());
     }
     let mut unique_ids = Vec::with_capacity(requirement_ids.len());
@@ -451,7 +705,9 @@ pub(crate) async fn read_project_autopilot_statuses(
                 "requirement_id": requirement_id.clone(),
                 "operation": "autopilot_status",
                 "request_id": request_id("project-autopilot-status")
-            })).await {
+            }))
+            .await
+            {
                 Ok(value) => semantic_facade_data(value),
                 Err(error) => json!({ "error": error }),
             };
@@ -485,13 +741,21 @@ pub(crate) async fn autopilot_control(
     expires_in_minutes: Option<u64>,
     reason: Option<String>,
 ) -> Result<Value, String> {
-    if repo_id.trim().is_empty() || checkout_id.trim().is_empty() || requirement_id.trim().is_empty() {
+    if repo_id.trim().is_empty()
+        || checkout_id.trim().is_empty()
+        || requirement_id.trim().is_empty()
+    {
         return Err("FORGE_DESKTOP_AUTOPILOT_ARGUMENT_REQUIRED".to_string());
     }
-    if !matches!(operation.as_str(), "status" | "authorize" | "start" | "pause" | "resume" | "revoke") {
+    if !matches!(
+        operation.as_str(),
+        "status" | "authorize" | "start" | "pause" | "resume" | "revoke"
+    ) {
         return Err("FORGE_DESKTOP_AUTOPILOT_OPERATION_UNSUPPORTED".to_string());
     }
-    if operation == "authorize" && !expected_requirement_revision.is_some_and(|revision| revision > 0) {
+    if operation == "authorize"
+        && !expected_requirement_revision.is_some_and(|revision| revision > 0)
+    {
         return Err("FORGE_DESKTOP_AUTOPILOT_EXPECTED_REQUIREMENT_REVISION_REQUIRED".to_string());
     }
     let result = call_project_semantics_tool(json!({
@@ -511,7 +775,8 @@ pub(crate) async fn autopilot_control(
         "expires_in_minutes": expires_in_minutes,
         "reason": reason,
         "request_id": request_id("autopilot-control")
-    })).await?;
+    }))
+    .await?;
     Ok(semantic_facade_data(result))
 }
 
@@ -658,7 +923,11 @@ pub(crate) async fn read_memory_overview(
     });
     if let Some(repo_id) = normalized_repo {
         arguments["repo_id"] = json!(repo_id);
-        if let Some(checkout_id) = checkout_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        if let Some(checkout_id) = checkout_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             arguments["checkout_id"] = json!(checkout_id);
         }
     }

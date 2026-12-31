@@ -20,18 +20,21 @@ enum RequirementFunnelFilter: String, CaseIterable, Identifiable, Sendable {
     }
   }
 
+  static func isOpen(_ record: ForgeRecord) -> Bool {
+    DetaillessActivityProjectionEngine.isRequirementOpen(
+      state: record.state, taskStatus: record.taskStatus
+    )
+  }
+
   func matches(_ record: ForgeRecord, now: Date = Date()) -> Bool {
+    if self == .all { return true }
+    guard Self.isOpen(record) else { return false }
     switch self {
-    case .all:
-      return true
-    case .inbox:
-      return (record.triageStage ?? "ready") == "inbox"
-    case .ready:
-      return (record.triageStage ?? "ready") != "inbox"
-    case .awaitingVerification:
-      return record.verificationState == "awaiting_verification"
-    case .deferred:
-      return Self.isDeferred(record.deferredUntil, now: now)
+    case .all: return true
+    case .inbox: return (record.triageStage ?? "ready") == "inbox"
+    case .ready: return (record.triageStage ?? "ready") != "inbox"
+    case .awaitingVerification: return record.verificationState == "awaiting_verification"
+    case .deferred: return Self.isDeferred(record.deferredUntil, now: now)
     }
   }
 

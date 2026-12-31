@@ -11,7 +11,11 @@ use api_turn::SilentNativeApiHost;
 use api_turn::{native_tool_script_for_executable, parse_api_turn_request};
 use std::io::Read;
 
-pub(super) fn required_bounded(arguments: &Value, field: &str, max_len: usize) -> Result<String, String> {
+pub(super) fn required_bounded(
+    arguments: &Value,
+    field: &str,
+    max_len: usize,
+) -> Result<String, String> {
     let value = arguments
         .get(field)
         .and_then(Value::as_str)
@@ -286,7 +290,8 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                 optional_project_text(args, "name", 256)?.unwrap_or_default(),
                 required(args, "workflowId")?,
                 optional_project_text(args, "projectId", 256)?,
-                optional_project_text(args, "triggerType", 64)?.unwrap_or_else(|| "interval".to_string()),
+                optional_project_text(args, "triggerType", 64)?
+                    .unwrap_or_else(|| "interval".to_string()),
                 args.get("everyMinutes").and_then(Value::as_i64),
                 optional_project_text(args, "cronExpression", 128)?,
                 args.get("enabled").and_then(Value::as_bool),
@@ -437,7 +442,28 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             .await
         }
         "revise_requirement" => {
-            revise_requirement(
+            let parse_nullable_text = |key: &str| -> Result<Option<Option<String>>, String> {
+                match args.get(key) {
+                    None => Ok(None),
+                    Some(Value::Null) => Ok(Some(None)),
+                    Some(Value::String(s)) => Ok(Some(Some(s.clone()))),
+                    Some(_) => Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into()),
+                }
+            };
+            let governance = crate::semantic_projects::records::RequirementGovernanceRevision {
+                triage_stage: args
+                    .get("triageStage")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                journey_tag: parse_nullable_text("journeyTag")?,
+                verification_state: args
+                    .get("verificationState")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                deferred_until: parse_nullable_text("deferredUntil")?,
+                defer_reason: parse_nullable_text("deferReason")?,
+            };
+            crate::semantic_projects::records::revise_requirement_with_governance(
                 optional_project_text(args, "repoId", 256)?,
                 optional_project_text(args, "projectId", 512)?,
                 required_bounded(args, "requirementId", 160)?,
@@ -531,6 +557,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 args.get("reconcileRequired").and_then(Value::as_bool),
+                governance,
             )
             .await
         }
@@ -820,11 +847,9 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         | "stage_agent_git_files"
         | "unstage_agent_git_files"
         | "commit_agent_git_files"
-        | "restore_agent_git_files" => {
-            dispatch_native_git_bridge_command(operation, args)
-                .await
-                .unwrap_or_else(|| Err("FORGE_NATIVE_BRIDGE_METHOD_UNSUPPORTED".to_string()))
-        }
+        | "restore_agent_git_files" => dispatch_native_git_bridge_command(operation, args)
+            .await
+            .unwrap_or_else(|| Err("FORGE_NATIVE_BRIDGE_METHOD_UNSUPPORTED".to_string())),
         "read_local_api_settings" => tokio::task::spawn_blocking(read_local_api_settings)
             .await
             .map_err(|_| "FORGE_NATIVE_BRIDGE_BLOCKING_TASK_FAILED".to_string())?,

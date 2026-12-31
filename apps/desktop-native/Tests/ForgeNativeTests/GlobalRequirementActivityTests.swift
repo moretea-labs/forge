@@ -51,4 +51,34 @@ final class GlobalRequirementActivityTests: XCTestCase {
     XCTAssertFalse(state.actuallyRunning)
     XCTAssertNil(NativeWorkspace.globalActivityRecord(["title": "invalid"]))
   }
+
+  func testGlobalProjectionPreservesPriorityRepositoryAssigneeAndReconcileRequired() throws {
+    let highRec = try XCTUnwrap(
+      NativeWorkspace.globalActivityRecord([
+        "requirementId": "r-high", "title": "High task", "state": "open", "status": "planned",
+        "priority": "high", "repoId": "repo-1", "assignee": "product-builder",
+        "reconcileRequired": true,
+      ]))
+    let urgentRec = try XCTUnwrap(
+      NativeWorkspace.globalActivityRecord([
+        "requirementId": "r-urgent", "title": "Urgent task", "state": "open", "status": "active",
+        "priority": "urgent", "repoId": "repo-2",
+      ]))
+    let normalRec = try XCTUnwrap(
+      NativeWorkspace.globalActivityRecord([
+        "requirementId": "r-normal", "title": "Normal task", "state": "open", "status": "planned",
+        "priority": "normal",
+      ]))
+    let items = DetaillessActivityProjectionEngine.build(
+      records: [highRec, urgentRec, normalRec], autopilotStatuses: [:],
+      projectName: nil, projectNames: [:], repositoryNames: ["repo-1": "Forge", "repo-2": "Avela"]
+    )
+    let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.requirementId, $0) })
+    XCTAssertEqual(byID["r-high"]?.priority, "high")
+    XCTAssertEqual(byID["r-high"]?.repositoryId, "repo-1")
+    XCTAssertEqual(byID["r-high"]?.assignee, "product-builder")
+    XCTAssertEqual(byID["r-high"]?.reconcileRequired, true)
+    XCTAssertEqual(byID["r-urgent"]?.priority, "urgent")
+    XCTAssertEqual(byID["r-urgent"]?.repositoryId, "repo-2")
+  }
 }

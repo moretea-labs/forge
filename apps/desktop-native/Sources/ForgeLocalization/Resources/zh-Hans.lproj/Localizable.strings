@@ -3280,3 +3280,11 @@
 "mcp.probe.status.error" = "探测异常";
 "common.save" = "保存";
 "common.close" = "关闭";
+"requirementEdit.triageStageLabel" = "分拣阶段";
+"requirementEdit.journeyTagLabel" = "旅程标签";
+"requirementEdit.journeyTagPlaceholder" = "旅程标签（可选）";
+"requirementEdit.deferralLabel" = "延期";
+"requirementEdit.deferActive" = "正常";
+"requirementEdit.deferReasonPlaceholder" = "延期原因（可选）";
+"requirementDetail.promoteToReady" = "晋升 Ready";
+"requirementDetail.clearDeferral" = "取消延期";

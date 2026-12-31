@@ -3280,3 +3280,11 @@
 "mcp.probe.status.error" = "Probe error";
 "common.save" = "Save";
 "common.close" = "Close";
+"requirementEdit.triageStageLabel" = "Triage";
+"requirementEdit.journeyTagLabel" = "Journey Tag";
+"requirementEdit.journeyTagPlaceholder" = "Journey tag (optional)";
+"requirementEdit.deferralLabel" = "Defer";
+"requirementEdit.deferActive" = "Active";
+"requirementEdit.deferReasonPlaceholder" = "Defer reason (optional)";
+"requirementDetail.promoteToReady" = "Promote to Ready";
+"requirementDetail.clearDeferral" = "Clear Deferral";

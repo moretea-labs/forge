@@ -1,11 +1,25 @@
 import SwiftUI
 
+struct RequirementGovernanceRevisionPatch: Equatable, Sendable {
+  var triageStage: String? = nil
+  var journeyTag: String? = nil
+  var clearJourneyTag: Bool = false
+  var verificationState: String? = nil
+  var deferredUntil: String? = nil
+  var clearDeferral: Bool = false
+  var deferReason: String? = nil
+}
+
 struct RequirementDetailEditForm: View {
   @Binding var editTitle: String
   @Binding var editOutcome: String
   @Binding var editCriteriaText: String
   @Binding var editRemainingText: String
   @Binding var editPriority: String
+  @Binding var editTriageStage: String
+  @Binding var editJourneyTag: String
+  @Binding var editDeferredUntil: String
+  @Binding var editDeferReason: String
 
   @Environment(\.forgeTheme) private var theme
 
@@ -82,7 +96,105 @@ struct RequirementDetailEditForm: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(theme.surfaces.input.color))
         Spacer()
       }
+
+      HStack(spacing: 10) {
+        Text(L10n.t("requirementEdit.triageStageLabel"))
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+        HStack(spacing: 4) {
+          ForEach(
+            [("inbox", L10n.t("funnel.filter.inbox")), ("ready", L10n.t("funnel.filter.ready"))],
+            id: \.0
+          ) { entry in
+            let selected = editTriageStage == entry.0
+            Button {
+              editTriageStage = entry.0
+            } label: {
+              Text(entry.1)
+                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                  RoundedRectangle(cornerRadius: 6)
+                    .fill(selected ? theme.surfaces.sidebarSelection.color : Color.clear)
+                )
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 8).fill(theme.surfaces.input.color))
+
+        TextField(L10n.t("requirementEdit.journeyTagPlaceholder"), text: $editJourneyTag)
+          .textFieldStyle(.plain)
+          .font(.system(size: 12, design: .monospaced))
+          .padding(.horizontal, 8)
+          .padding(.vertical, 5)
+          .background(RoundedRectangle(cornerRadius: 7).fill(theme.surfaces.input.color))
+          .overlay(
+            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
+      }
+
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 10) {
+          Text(L10n.t("requirementEdit.deferralLabel"))
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+          HStack(spacing: 4) {
+            let isDeferred = !editDeferredUntil.trimmingCharacters(in: .whitespacesAndNewlines)
+              .isEmpty
+            deferPill(label: L10n.t("requirementEdit.deferActive"), selected: !isDeferred) {
+              editDeferredUntil = ""
+              editDeferReason = ""
+            }
+            ForEach([3, 7, 14], id: \.self) { days in
+              deferPill(label: "+\(days)d", selected: false) {
+                if let target = Calendar.current.date(byAdding: .day, value: days, to: Date()) {
+                  let fmt = ISO8601DateFormatter()
+                  fmt.formatOptions = [.withInternetDateTime]
+                  editDeferredUntil = fmt.string(from: target)
+                }
+              }
+            }
+          }
+          .padding(3)
+          .background(RoundedRectangle(cornerRadius: 8).fill(theme.surfaces.input.color))
+          if !editDeferredUntil.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Text(String(editDeferredUntil.prefix(10)))
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          Spacer()
+        }
+        if !editDeferredUntil.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          TextField(L10n.t("requirementEdit.deferReasonPlaceholder"), text: $editDeferReason)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(theme.surfaces.input.color))
+            .overlay(
+              RoundedRectangle(cornerRadius: 7).stroke(
+                theme.strokes.hairline.color, lineWidth: 0.75))
+        }
+      }
     }
+  }
+
+  private func deferPill(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(label)
+        .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+        .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(
+          RoundedRectangle(cornerRadius: 6)
+            .fill(selected ? theme.surfaces.sidebarSelection.color : Color.clear)
+        )
+    }
+    .buttonStyle(.plain)
   }
 
   private func fieldBlock<Content: View>(_ title: String, @ViewBuilder content: () -> Content)

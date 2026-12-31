@@ -80,7 +80,9 @@ struct RequirementsWorkspaceView: View {
 
   private func refreshScope() {
     refreshCurrentScope(
-      scope: scope, statusFilter: statusFilter, debouncedSearchQuery: debouncedSearchQuery)
+      scope: scope, statusFilter: statusFilter, priorityFilter: priorityFilter,
+      funnelFilter: funnelFilter, journeyTagFilter: journeyTagFilter,
+      debouncedSearchQuery: debouncedSearchQuery)
   }
 
   private func loadDetail(_ requirementId: String) {
@@ -143,19 +145,7 @@ struct RequirementsWorkspaceView: View {
               defaultRequirementPriority: model.semanticProjects.first(where: {
                 $0.projectId == projectId
               })?.defaultRequirementPriority,
-              availableModels: {
-                var seen = Set<String>()
-                var ordered: [String] = []
-                for profile in model.localApiSettings?.profiles ?? [] {
-                  for candidate in [profile.model] + profile.availableModels {
-                    let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty, seen.insert(trimmed).inserted {
-                      ordered.append(trimmed)
-                    }
-                  }
-                }
-                return ordered
-              }(),
+              availableModels: availableAutopilotModelNames,
               openRequirementItems: openItems,
               autopilotStatuses: model.planningAutopilotStatuses,
               onAdvanceRequirement: { reqId, override in
@@ -287,9 +277,10 @@ struct RequirementsWorkspaceView: View {
     .onChange(of: statusFilter) { _ in
       refreshScope()
     }
-    .onChange(of: debouncedSearchQuery) { _ in
-      refreshScope()
-    }
+    .onChange(of: debouncedSearchQuery) { _ in refreshScope() }
+    .onChange(of: priorityFilter) { _ in refreshScope() }
+    .onChange(of: funnelFilter) { _ in refreshScope() }
+    .onChange(of: journeyTagFilter) { _ in refreshScope() }
     .onChange(of: selectedTaskId) { nextId in
       if let nextId {
         loadDetail(nextId)
@@ -306,10 +297,11 @@ struct RequirementsWorkspaceView: View {
           summonBotForRequirement(target)
         },
         loadDetail: { try await model.readGlobalRequirementDetail(item.record.recordId) },
-        onRevise: { rev, title, outcome, criteria, priority, remaining in
+        onRevise: { rev, title, outcome, criteria, priority, remaining, governance in
           await submitRevision(
             item: item, rev: rev, title: title, outcome: outcome,
             criteria: criteria, priority: priority, remaining: remaining,
+            governance: governance,
             scope: scope,
             onRefreshScope: refreshScope
           )
@@ -569,19 +561,7 @@ struct RequirementsWorkspaceView: View {
       topologySnapshot: model.cachedActivityTopology(for: activity),
       autopilotStatus: model.planningAutopilotStatuses[activity.requirementId],
       autopilotOutcomeUnknown: model.autopilotOutcomeUnknown(for: activity.requirementId),
-      availableAutopilotModels: {
-        var seen = Set<String>()
-        var ordered: [String] = []
-        for profile in model.localApiSettings?.profiles ?? [] {
-          for candidate in [profile.model] + profile.availableModels {
-            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
-              ordered.append(trimmed)
-            }
-          }
-        }
-        return ordered
-      }(),
+      availableAutopilotModels: availableAutopilotModelNames,
       loadRuntimeObservation: {
         try await model.readGlobalTaskRuntimeObservation(activity.requirementId)
       },
@@ -640,9 +620,30 @@ struct RequirementsWorkspaceView: View {
         }
       },
       isArchived: item.record.archivedAt != nil || selectedDetail?.archivedAt != nil,
-      onArchive: { Task { if await model.archiveRequirement(item.id) { selectedTaskId = nil; refreshScope() } } },
-      onUnarchive: { Task { if await model.unarchiveRequirement(item.id) { selectedTaskId = nil; refreshScope() } } },
-      onDelete: { Task { if await model.deleteRequirement(item.id) { selectedTaskId = nil; refreshScope() } } }
+      onArchive: {
+        Task {
+          if await model.archiveRequirement(item.id) {
+            selectedTaskId = nil
+            refreshScope()
+          }
+        }
+      },
+      onUnarchive: {
+        Task {
+          if await model.unarchiveRequirement(item.id) {
+            selectedTaskId = nil
+            refreshScope()
+          }
+        }
+      },
+      onDelete: {
+        Task {
+          if await model.deleteRequirement(item.id) {
+            selectedTaskId = nil
+            refreshScope()
+          }
+        }
+      }
     )
   }
 }

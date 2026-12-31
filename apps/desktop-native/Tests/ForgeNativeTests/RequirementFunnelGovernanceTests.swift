@@ -322,4 +322,64 @@ final class RequirementFunnelGovernanceTests: XCTestCase {
       )
     )
   }
+
+  func testFunnelFilterExcludesTerminalStatesAndUsesAuthoritativeCounts() {
+    let now = ISO8601DateFormatter().date(from: "2026-12-28T12:00:00Z")!
+    let doneRec = ForgeRecord(
+      recordId: "r-done", title: "Done item", state: "completed", kind: .requirement,
+      depth: 0, requirementId: "r-done", parentPlanId: nil, taskStatus: "done",
+      priority: "high", triageStage: "ready", journeyTag: "old_journey",
+      verificationState: "awaiting_verification", deferredUntil: "2027-01-05T00:00:00Z"
+    )
+    let cancelledRec = ForgeRecord(
+      recordId: "r-cancel", title: "Cancelled item", state: "cancelled", kind: .requirement,
+      depth: 0, requirementId: "r-cancel", parentPlanId: nil, taskStatus: "cancelled"
+    )
+    let deliveredRec = ForgeRecord(
+      recordId: "r-deliv", title: "Delivered projected item", state: "delivered",
+      kind: .requirement,
+      depth: 0, requirementId: "r-deliv", parentPlanId: nil
+    )
+    let openHighRec = ForgeRecord(
+      recordId: "r-open-high", title: "Open high", state: "open", kind: .requirement,
+      depth: 0, requirementId: "r-open-high", parentPlanId: nil, taskStatus: "planned",
+      priority: "high", triageStage: "ready", journeyTag: "tasks"
+    )
+
+    XCTAssertFalse(RequirementFunnelFilter.ready.matches(doneRec, now: now))
+    XCTAssertFalse(RequirementFunnelFilter.awaitingVerification.matches(doneRec, now: now))
+    XCTAssertFalse(RequirementFunnelFilter.deferred.matches(doneRec, now: now))
+    XCTAssertFalse(RequirementFunnelFilter.ready.matches(cancelledRec, now: now))
+    XCTAssertFalse(RequirementFunnelFilter.ready.matches(deliveredRec, now: now))
+    XCTAssertTrue(RequirementFunnelFilter.ready.matches(openHighRec, now: now))
+
+    let items = [
+      RequirementDisplayItem(
+        id: "r-done", record: doneRec, activity: nil, status: .delivered, childCount: 0,
+        planCount: 0),
+      RequirementDisplayItem(
+        id: "r-cancel", record: cancelledRec, activity: nil, status: .cancelled, childCount: 0,
+        planCount: 0),
+      RequirementDisplayItem(
+        id: "r-open-high", record: openHighRec, activity: nil, status: .idleRequirement,
+        childCount: 0, planCount: 0),
+    ]
+    let snap = RequirementsWorkspaceView.filterSnapshot(
+      allItems: items, statusFilter: .all, priorityFilter: "high", funnelFilter: .ready, query: ""
+    )
+    XCTAssertEqual(snap.funnelCounts[.ready], 1)
+    XCTAssertEqual(snap.funnelCounts[.awaitingVerification], nil)
+    XCTAssertEqual(snap.availableJourneyTags, ["tasks"])
+    XCTAssertEqual(snap.currentItems.map(\.id), ["r-open-high"])
+
+    let authSnap = RequirementsWorkspaceView.filterSnapshot(
+      allItems: items, statusFilter: .all, query: "",
+      authoritativeFunnelCounts: [
+        .all: 42, .inbox: 5, .ready: 37, .awaitingVerification: 3, .deferred: 2,
+      ],
+      authoritativeJourneyTags: ["browser", "tasks"]
+    )
+    XCTAssertEqual(authSnap.funnelCounts[.ready], 37)
+    XCTAssertEqual(authSnap.availableJourneyTags, ["browser", "tasks"])
+  }
 }

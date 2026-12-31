@@ -8,15 +8,83 @@ pub(super) async fn read(operation: &str, args: &Value) -> Result<Value, String>
         "read_global_requirements" => {
             let limit = project_pagination_value(args, "limit", 100, 1, 100)?;
             let offset = project_pagination_value(args, "offset", 0, 0, 100000)?;
+            let mut list_args = json!({
+                "limit": limit, "offset": offset,
+                "sort_by": "updated_at", "sort_order": "desc"
+            });
+            if let Some(priority) = args
+                .get("priority")
+                .or_else(|| args.get("priorityFilter"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+            {
+                if !matches!(priority, "low" | "normal" | "high" | "urgent") {
+                    return Err("FORGE_DESKTOP_GLOBAL_REQUIREMENT_FILTER_INVALID".into());
+                }
+                list_args["requirement_priority"] = json!(priority);
+            }
+            if let Some(triage) = args
+                .get("triageStage")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+            {
+                if !matches!(triage, "inbox" | "ready") {
+                    return Err("FORGE_DESKTOP_GLOBAL_REQUIREMENT_FILTER_INVALID".into());
+                }
+                list_args["requirement_triage_stage"] = json!(triage);
+            }
+            if let Some(journey) = args
+                .get("journeyTag")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+            {
+                if journey.encode_utf16().count() > 120 {
+                    return Err("FORGE_DESKTOP_GLOBAL_REQUIREMENT_FILTER_INVALID".into());
+                }
+                list_args["requirement_journey_tag"] = json!(journey);
+            }
+            if let Some(verif) = args
+                .get("verificationState")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+            {
+                if !matches!(verif, "none" | "awaiting_verification" | "verified") {
+                    return Err("FORGE_DESKTOP_GLOBAL_REQUIREMENT_FILTER_INVALID".into());
+                }
+                list_args["requirement_verification_state"] = json!(verif);
+            }
+            if let Some(deferred) = args
+                .get("deferred")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+            {
+                if !matches!(deferred, "deferred" | "active") {
+                    return Err("FORGE_DESKTOP_GLOBAL_REQUIREMENT_FILTER_INVALID".into());
+                }
+                list_args["requirement_deferred"] = json!(deferred);
+            }
+            if let Some(query) = args
+                .get("searchQuery")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if query.encode_utf16().count() > 200 {
+                    return Err("FORGE_DESKTOP_GLOBAL_REQUIREMENT_FILTER_INVALID".into());
+                }
+                list_args["search_query"] = json!(query);
+            }
             let response = call_runtime_tool(
                 "capability_execute",
                 json!({
                     "capability_id": "controller.project_semantics",
                     "action": "requirement_list",
-                    "arguments": {
-                        "limit": limit, "offset": offset,
-                        "sort_by": "updated_at", "sort_order": "desc"
-                    },
+                    "arguments": list_args,
                     "request_id": request_id("global-requirements")
                 }),
             )
@@ -249,6 +317,76 @@ pub(super) async fn revise(args: &Value) -> Result<Value, String> {
     if let Some(reconcile_required) = args.get("reconcileRequired").and_then(Value::as_bool) {
         action_args["requirement_reconcile_required"] = json!(reconcile_required);
     }
+    if let Some(triage) = args
+        .get("triageStage")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !matches!(triage, "inbox" | "ready") {
+            return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
+        }
+        action_args["requirement_triage_stage"] = json!(triage);
+    }
+    if let Some(val) = args.get("journeyTag") {
+        if val.is_null() {
+            action_args["requirement_journey_tag"] = Value::Null;
+        } else if let Some(s) = val.as_str() {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                action_args["requirement_journey_tag"] = Value::Null;
+            } else if trimmed.encode_utf16().count() > 120 {
+                return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
+            } else {
+                action_args["requirement_journey_tag"] = json!(trimmed);
+            }
+        } else {
+            return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
+        }
+    }
+    if let Some(verif) = args
+        .get("verificationState")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !matches!(verif, "none" | "awaiting_verification" | "verified") {
+            return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
+        }
+        action_args["requirement_verification_state"] = json!(verif);
+    }
+    if let Some(val) = args.get("deferredUntil") {
+        if val.is_null() {
+            action_args["requirement_deferred_until"] = Value::Null;
+        } else if let Some(s) = val.as_str() {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                action_args["requirement_deferred_until"] = Value::Null;
+            } else if trimmed.len() > 64 {
+                return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
+            } else {
+                action_args["requirement_deferred_until"] = json!(trimmed);
+            }
+        } else {
+            return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
+        }
+    }
+    if let Some(val) = args.get("deferReason") {
+        if val.is_null() {
+            action_args["requirement_defer_reason"] = Value::Null;
+        } else if let Some(s) = val.as_str() {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                action_args["requirement_defer_reason"] = Value::Null;
+            } else if trimmed.encode_utf16().count() > 500 {
+                return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
+            } else {
+                action_args["requirement_defer_reason"] = json!(trimmed);
+            }
+        } else {
+            return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".into());
+        }
+    }
     let response = call_runtime_tool(
         "capability_execute",
         json!({
@@ -294,6 +432,50 @@ mod tests {
                     "FORGE_DESKTOP_GLOBAL_REQUIREMENT_SCOPE_CONFLICT"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn global_requirement_list_rejects_invalid_funnel_and_priority_filters() {
+        for bad_args in [
+            json!({"priority": "critical"}),
+            json!({"triageStage": "archived"}),
+            json!({"verificationState": "pending"}),
+            json!({"deferred": "maybe"}),
+        ] {
+            let res =
+                tauri::async_runtime::block_on(dispatch("read_global_requirements", &bad_args));
+            assert_eq!(
+                res.unwrap_err(),
+                "FORGE_DESKTOP_GLOBAL_REQUIREMENT_FILTER_INVALID"
+            );
+        }
+    }
+
+    #[test]
+    fn global_requirement_revise_validates_governance_fields() {
+        for extra in [
+            json!({"triageStage": "invalid"}),
+            json!({"verificationState": "invalid"}),
+            json!({"journeyTag": 123}),
+            json!({"deferredUntil": 123}),
+            json!({"deferReason": 123}),
+        ] {
+            let mut body = json!({
+                "requirementId": "REQ-STANDALONE-1",
+                "expectedRevision": 1,
+                "title": "Check",
+                "outcome": "Goal",
+                "acceptanceCriteria": []
+            });
+            for (k, v) in extra.as_object().unwrap() {
+                body[k] = v.clone();
+            }
+            let res = tauri::async_runtime::block_on(dispatch("revise_global_requirement", &body));
+            assert_eq!(
+                res.unwrap_err(),
+                "FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID"
+            );
         }
     }
 

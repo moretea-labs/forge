@@ -10,6 +10,10 @@ struct DetaillessActivityItem: Identifiable, Equatable, Sendable {
   let title: String
   let projectId: String?
   let projectName: String?
+  let repositoryId: String?
+  let priority: String?
+  let assignee: String?
+  let reconcileRequired: Bool
   let status: ForgeTaskStatus
   let requirementActive: Bool
   let actuallyRunning: Bool
@@ -36,6 +40,10 @@ struct DetaillessActivityItem: Identifiable, Equatable, Sendable {
     title: String,
     projectId: String? = nil,
     projectName: String?,
+    repositoryId: String? = nil,
+    priority: String? = nil,
+    assignee: String? = nil,
+    reconcileRequired: Bool = false,
     status: ForgeTaskStatus,
     requirementActive: Bool,
     actuallyRunning: Bool,
@@ -60,6 +68,10 @@ struct DetaillessActivityItem: Identifiable, Equatable, Sendable {
     self.title = title
     self.projectId = projectId
     self.projectName = projectName
+    self.repositoryId = repositoryId
+    self.priority = priority
+    self.assignee = assignee
+    self.reconcileRequired = reconcileRequired
     self.status = status
     self.requirementActive = requirementActive
     self.actuallyRunning = actuallyRunning
@@ -141,7 +153,8 @@ enum DetaillessActivityProjectionEngine {
 
   static func isRequirementOpen(state: String, taskStatus: String?) -> Bool {
     let raw = (taskStatus ?? state).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return !["done", "completed", "closed", "cancelled", "canceled", "archived"].contains(raw)
+    return !["done", "completed", "delivered", "closed", "cancelled", "canceled", "archived"]
+      .contains(raw)
   }
 
   static func deriveStatus(
@@ -230,8 +243,10 @@ enum DetaillessActivityProjectionEngine {
         case .running: stageSummary = L10n.t("projection.status.executing")
         case .paused: stageSummary = L10n.t("designSystem.status.paused")
         case .waitingDecision: stageSummary = L10n.t("projection.status.needsConfirmation")
-        case .blocked: stageSummary = autopilot?.stopReason ?? L10n.t("projection.status.blockingDependencies")
-        case .failed: stageSummary = autopilot?.stopReason ?? L10n.t("projection.status.executionFailedHint")
+        case .blocked:
+          stageSummary = autopilot?.stopReason ?? L10n.t("projection.status.blockingDependencies")
+        case .failed:
+          stageSummary = autopilot?.stopReason ?? L10n.t("projection.status.executionFailedHint")
         case .delivered: stageSummary = ""
         case .cancelled: stageSummary = ""
         case .unknown: stageSummary = L10n.t("projection.status.liveStateUnverified")
@@ -239,7 +254,8 @@ enum DetaillessActivityProjectionEngine {
         }
       }
       let blocker: String? =
-        (derived.status == .waitingDecision || derived.status == .blocked || derived.status == .failed)
+        (derived.status == .waitingDecision || derived.status == .blocked
+          || derived.status == .failed)
         ? autopilot?.stopReason
         : nil
 
@@ -278,6 +294,10 @@ enum DetaillessActivityProjectionEngine {
         title: record.title,
         projectId: record.projectId,
         projectName: resolvedProjectName,
+        repositoryId: record.repositoryId,
+        priority: record.priority,
+        assignee: record.assignee,
+        reconcileRequired: record.reconcileRequired,
         status: derived.status,
         requirementActive: derived.requirementActive,
         actuallyRunning: derived.actuallyRunning,
@@ -300,14 +320,16 @@ enum DetaillessActivityProjectionEngine {
 
     var combinedItems = items
     if !standaloneBotRuns.isEmpty {
-      var seenRunIds = Set(items.compactMap { item -> String? in
-        let trimmed = item.runId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? nil : trimmed
-      })
-      let existingRequirementIds = Set(items.compactMap { item -> String? in
-        let trimmed = item.requirementId.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-      })
+      var seenRunIds = Set(
+        items.compactMap { item -> String? in
+          let trimmed = item.runId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+          return trimmed.isEmpty ? nil : trimmed
+        })
+      let existingRequirementIds = Set(
+        items.compactMap { item -> String? in
+          let trimmed = item.requirementId.trimmingCharacters(in: .whitespacesAndNewlines)
+          return trimmed.isEmpty ? nil : trimmed
+        })
       for run in standaloneBotRuns {
         let runId = run.runId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !runId.isEmpty, !seenRunIds.contains(runId) else { continue }
@@ -318,8 +340,10 @@ enum DetaillessActivityProjectionEngine {
         }
         seenRunIds.insert(runId)
         let resolvedProjectName: String?
-        if let repoId = run.repoId?.trimmingCharacters(in: .whitespacesAndNewlines), !repoId.isEmpty,
-          let repoDisplay = repositoryNames[repoId]?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let repoId = run.repoId?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !repoId.isEmpty,
+          let repoDisplay = repositoryNames[repoId]?.trimmingCharacters(
+            in: .whitespacesAndNewlines),
           !repoDisplay.isEmpty, !TaskProjectNameSanitizer.looksLikeInternalId(repoDisplay)
         {
           resolvedProjectName = repoDisplay
@@ -335,9 +359,13 @@ enum DetaillessActivityProjectionEngine {
           botTitle = run.botId
         }
         let stageSummary: String
-        if let summary = run.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+        if let summary = run.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !summary.isEmpty
+        {
           stageSummary = summary
-        } else if let phase = run.activePhaseId?.trimmingCharacters(in: .whitespacesAndNewlines), !phase.isEmpty {
+        } else if let phase = run.activePhaseId?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !phase.isEmpty
+        {
           stageSummary = phase
         } else {
           stageSummary = run.isActive ? L10n.t("projection.status.executing") : ""
