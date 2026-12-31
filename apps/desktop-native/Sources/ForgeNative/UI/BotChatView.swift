@@ -52,6 +52,7 @@ struct BotChatView: View {
   @State private var creatingBotSheet = false
   @State private var editingBotSheet: ForgeBotProfile? = nil
   @State private var previewingComponent: ForgeExtensionRegistryEntry? = nil
+  @State private var promotingWorkflowDraft: WorkflowPromotionDraft? = nil
   @StateObject private var windowModel = ConversationWindowModel()
   @State private var botSwitcherHovering = false
   @ObservedObject private var botStreamStore = BotStreamStore.shared
@@ -150,50 +151,47 @@ struct BotChatView: View {
             )
             let allGlobalActivityItems = model.globalActivityItems
             let activeGoalsCount = allGlobalActivityItems.filter { $0.status == .running || $0.status == .waitingDecision }.count
-            let liveOutcomes = allGlobalActivityItems.filter { $0.status == .running || $0.status == .waitingDecision || $0.status == .delivered }
+            let pulseOutcomes = Array(allGlobalActivityItems.filter { $0.status == .running || $0.status == .waitingDecision || $0.status == .delivered }.prefix(3))
+            let dedupedHero = MissionLiveStatusRibbonLogic.deduplicateEmptyHero(
+              pulseItems: pulseOutcomes,
+              runningGoals: allGlobalActivityItems.filter { $0.status == .running },
+              waitingDecisionTasks: currentWaitingDecisionTasks
+            )
+            let pendingMemories = unpromotedWorkflowMemories
             VStack(spacing: 18) {
               Spacer(minLength: 12)
               MissionCommandStripView(
-                bots: model.bots,
-                selectedBotId: model.selectedBotId,
-                runningBotIds: model.runningBotIds,
-                pendingDecisionCountByBot: pendingByBot,
-                activeGoalsCount: activeGoalsCount,
-                onSelectBot: { botId in model.selectBot(botId) },
+                bots: model.bots, selectedBotId: model.selectedBotId,
+                runningBotIds: model.runningBotIds, pendingDecisionCountByBot: pendingByBot,
+                activeGoalsCount: activeGoalsCount, pendingFlywheelCount: pendingMemories.count,
+                desktopComputerUseState: executionRegistry.activeComputerUseLockState(),
+                onSelectBot: { model.selectBot($0) },
                 onOpenGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) },
                 onOpenFlywheel: { ForgeWindowRouter.shared.navigate(to: .workflows) },
                 onToggleBrowserTakeover: { ForgeWindowRouter.shared.send(.toggleBrowserSplit) },
+                onOpenDesktopTakeover: { ForgeWindowRouter.shared.openActivityPanel(itemId: nil) },
                 onToggleInspector: { ForgeWindowRouter.shared.send(.toggleInspector) }
               )
-              .frame(maxWidth: contentMaxWidth)
-              .padding(.horizontal, 24)
-              if !liveOutcomes.isEmpty {
+              .frame(maxWidth: contentMaxWidth).padding(.horizontal, 24)
+              if !pulseOutcomes.isEmpty {
                 MissionOutcomesPulseView(
-                  items: Array(liveOutcomes.prefix(3)),
-                  onOpenItem: { item in
-                    openOutcomeConversation(item.requirementId)
-                  },
+                  items: pulseOutcomes,
+                  onOpenItem: { openOutcomeConversation($0.requirementId) },
                   onViewAllGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) }
                 )
-                .frame(maxWidth: contentMaxWidth)
-                .padding(.horizontal, 24)
+                .frame(maxWidth: contentMaxWidth).padding(.horizontal, 24)
               }
-              let runningGoals = allGlobalActivityItems.filter { $0.status == .running }
               BotEmptyHeroView(
-                activeContextName: model.semanticProject?.displayName ?? model.project?.displayName
-                  ?? model.projects.first?.displayName,
-                recentThreadTitle: recentThread?.sidebarDisplayTitle,
-                recentThreadId: recentThread?.id,
+                activeContextName: model.semanticProject?.displayName ?? model.project?.displayName ?? model.projects.first?.displayName,
+                recentThreadTitle: recentThread?.sidebarDisplayTitle, recentThreadId: recentThread?.id,
                 isTyping: !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                mascotStyle: model.activeBotMascotStyle,
-                namespace: botStageNamespace,
+                mascotStyle: model.activeBotMascotStyle, namespace: botStageNamespace,
                 pendingDecisionCards: currentPendingDecisionCards,
-                waitingDecisionTasks: currentWaitingDecisionTasks,
+                waitingDecisionTasks: dedupedHero.waitingDecisionTasks,
                 browserHandoffTabs: browserStore.pendingHandoffTabs,
-                unpromotedWorkflowMemories: unpromotedWorkflowMemories,
-                runningGoals: runningGoals,
-                onSelectStarter: { model.draft = $0 },
-                onSendStarter: { sendPromptInBot($0) },
+                unpromotedWorkflowMemories: pendingMemories,
+                runningGoals: dedupedHero.runningGoals,
+                onSelectStarter: { model.draft = $0 }, onSendStarter: { sendPromptInBot($0) },
                 onQuoteDecisionCard: { card in
                   let req = card.primaryRequest
                   model.composerState.quoteDecision(BotQuotedDecision(
@@ -207,7 +205,7 @@ struct BotChatView: View {
                   ForgeBrowserStore.shared.selectTab(tabId)
                   ForgeWindowRouter.shared.send(.openBrowserPane(ForgeBrowserPaneRequest(action: .open)))
                 },
-                onOpenWorkflowMemory: { _ in ForgeWindowRouter.shared.navigate(to: .workflows) },
+                onOpenWorkflowMemory: { memory in promotingWorkflowDraft = .fromWorkflowMemory(memory) },
                 onOpenRunningGoal: { openOutcomeConversation($0.requirementId) }
               )
               .frame(maxWidth: contentMaxWidth)
@@ -552,23 +550,29 @@ struct BotChatView: View {
         .sheet(isPresented: $creatingBotSheet) {
           BotEditorSheet(
             input: BotEditorInput(
-              bots: model.bots,
-              apiProfiles: model.localApiSettings?.profiles ?? [],
-              codexSignedIn: model.codexChatgptStatus?.signedIn == true,
-              projects: model.projects
+              bots: model.bots, apiProfiles: model.localApiSettings?.profiles ?? [],
+              codexSignedIn: model.codexChatgptStatus?.signedIn == true, projects: model.projects
             ),
-            editingBot: nil,
-            onSave: { _ = model.createBot(from: $0) },
+            editingBot: nil, onSave: { _ = model.createBot(from: $0) },
             onDismiss: { creatingBotSheet = false }
           )
         }
         .sheet(item: $previewingComponent) { entry in
           ForgeInstalledComponentPreview(
-            entry: entry,
-            manifest: extensionHost.componentsByID[entry.id],
-            onAskBotRepair: { prompt in
-              previewingComponent = nil
-              sendPromptInBot(prompt)
+            entry: entry, manifest: extensionHost.componentsByID[entry.id],
+            onAskBotRepair: { prompt in previewingComponent = nil; sendPromptInBot(prompt) }
+          )
+        }
+        .sheet(item: $promotingWorkflowDraft) { draft in
+          WorkflowPromotionSheet(
+            model: model, draft: draft,
+            onPromoteInBot: { prompt in promotingWorkflowDraft = nil; sendPromptInBot(prompt) },
+            onOpenExistingCanvas: { _ in promotingWorkflowDraft = nil; ForgeWindowRouter.shared.navigate(to: .workflows) },
+            onPromoted: { _, scheduleAttached in
+              Task {
+                await botControlStore.refreshWorkflowMemoriesAsync()
+                if scheduleAttached { await model.loadSchedulePage() }
+              }
             }
           )
         }
@@ -576,15 +580,11 @@ struct BotChatView: View {
         .sheet(item: $editingBotSheet) { bot in
           BotEditorSheet(
             input: BotEditorInput(
-              bots: model.bots,
-              apiProfiles: model.localApiSettings?.profiles ?? [],
-              codexSignedIn: model.codexChatgptStatus?.signedIn == true,
-              projects: model.projects
+              bots: model.bots, apiProfiles: model.localApiSettings?.profiles ?? [],
+              codexSignedIn: model.codexChatgptStatus?.signedIn == true, projects: model.projects
             ),
-            editingBot: bot,
-            onSave: { model.updateBot(bot.id, from: $0) },
-            onDelete: { model.deleteBot(bot.id) },
-            onDismiss: { editingBotSheet = nil }
+            editingBot: bot, onSave: { model.updateBot(bot.id, from: $0) },
+            onDelete: { model.deleteBot(bot.id) }, onDismiss: { editingBotSheet = nil }
           )
         }
       }

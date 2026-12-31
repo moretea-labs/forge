@@ -10,10 +10,13 @@ struct MissionCommandStripView: View {
   let runningBotIds: Set<String>
   let pendingDecisionCountByBot: [String: Int]
   let activeGoalsCount: Int
+  var pendingFlywheelCount: Int = 0
+  var desktopComputerUseState: ComputerUseFeedbackProjection.LockState = .idle
   let onSelectBot: (String) -> Void
   let onOpenGoals: () -> Void
   let onOpenFlywheel: () -> Void
   let onToggleBrowserTakeover: () -> Void
+  var onOpenDesktopTakeover: (() -> Void)? = nil
   let onToggleInspector: () -> Void
 
   @ObservedObject private var browserStore = ForgeBrowserStore.shared
@@ -83,18 +86,18 @@ struct MissionCommandStripView: View {
 
       // Live Takeover & Core Spaces Quick Bar
       ForgeFlowLayout(alignment: .center, spacing: 6) {
-        let handoffCount = browserStore.pendingHandoffCount
-        let tabCount = browserStore.tabs.count
+        let signal = MissionTakeoverSignalResolver.resolve(
+          browserPendingHandoffCount: browserStore.pendingHandoffCount,
+          browserAgentRunningCount: browserStore.agentRunningCount,
+          browserTabCount: browserStore.tabs.count,
+          desktopLockState: desktopComputerUseState
+        )
         MissionQuickPill(
-          icon: .globe,
-          label: handoffCount > 0
-            ? L10n.t("mission.takeoverPending", "\(handoffCount)")
-            : (tabCount > 0
-              ? L10n.t("mission.takeoverTabs", "\(tabCount)")
-              : L10n.t("mission.takeoverReady")),
-          tint: handoffCount > 0 ? theme.semantic.decision.color : (tabCount > 0 ? theme.semantic.running.color : nil),
+          icon: signal.icon,
+          label: signal.compactLabel,
+          tint: signal.tint(theme: theme),
           helpText: L10n.t("mission.takeoverHelp"),
-          action: onToggleBrowserTakeover
+          action: signal.routesToDesktopActivity ? (onOpenDesktopTakeover ?? onToggleBrowserTakeover) : onToggleBrowserTakeover
         )
         .accessibilityIdentifier("mission.quick.takeover")
 
@@ -111,8 +114,10 @@ struct MissionCommandStripView: View {
 
         MissionQuickPill(
           icon: .zap,
-          label: L10n.t("nav.workflows"),
-          tint: nil,
+          label: pendingFlywheelCount > 0
+            ? "\(L10n.t("nav.workflows")) · \(pendingFlywheelCount)"
+            : L10n.t("nav.workflows"),
+          tint: pendingFlywheelCount > 0 ? theme.semantic.accent.color : nil,
           helpText: L10n.t("mission.flywheelHelp"),
           action: onOpenFlywheel
         )
@@ -133,25 +138,6 @@ struct MissionCommandStripView: View {
   }
 }
 
-/// Pure partitioning logic for `MissionLiveStatusRibbon` multi-Bot team cluster.
-enum MissionLiveStatusRibbonLogic {
-  static let maxVisibleBots = 5
-
-  static func partitionBots(
-    _ bots: [ForgeBotProfile],
-    maxVisible: Int = maxVisibleBots
-  ) -> (visible: [ForgeBotProfile], overflow: [ForgeBotProfile]) {
-    let clampedLimit = max(0, maxVisible)
-    guard bots.count > clampedLimit else {
-      return (visible: bots, overflow: [])
-    }
-    return (
-      visible: Array(bots.prefix(clampedLimit)),
-      overflow: Array(bots.dropFirst(clampedLimit))
-    )
-  }
-}
-
 /// Compact always-on Mission status ribbon rendered above active conversation streams.
 /// Preserves multi-Bot autonomous team presence, live browser/desktop takeover alerts,
 /// active goals count, Flywheel jump, and on-demand Inspector access without turning into a SaaS toolbar.
@@ -161,10 +147,14 @@ struct MissionLiveStatusRibbon: View {
   let runningBotIds: Set<String>
   let pendingDecisionCountByBot: [String: Int]
   let activeGoalsCount: Int
+  var pendingFlywheelCount: Int = 0
+  var desktopComputerUseState: ComputerUseFeedbackProjection.LockState = .idle
+  @ObservedObject var activeStreamState: AgentStreamState
   let onSelectBot: (String) -> Void
   let onOpenGoals: () -> Void
   let onOpenFlywheel: () -> Void
   let onToggleBrowserTakeover: () -> Void
+  var onOpenDesktopTakeover: (() -> Void)? = nil
   let onToggleInspector: () -> Void
 
   @ObservedObject private var browserStore = ForgeBrowserStore.shared
@@ -172,8 +162,17 @@ struct MissionLiveStatusRibbon: View {
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
-    let handoffCount = browserStore.pendingHandoffCount
-    let tabCount = browserStore.tabs.count
+    let liveStreamLockState = ComputerUseFeedbackProjection.snapshot(from: activeStreamState.liveActivity?.events).lockState
+    let effectiveDesktopState: ComputerUseFeedbackProjection.LockState =
+      (liveStreamLockState == .handedOff || liveStreamLockState == .takingOver || liveStreamLockState == .controlling)
+        ? liveStreamLockState
+        : desktopComputerUseState
+    let signal = MissionTakeoverSignalResolver.resolve(
+      browserPendingHandoffCount: browserStore.pendingHandoffCount,
+      browserAgentRunningCount: browserStore.agentRunningCount,
+      browserTabCount: browserStore.tabs.count,
+      desktopLockState: effectiveDesktopState
+    )
     let runningCount = runningBotIds.count
     let totalPending = pendingDecisionCountByBot.values.reduce(0, +)
     let partitionedBots = MissionLiveStatusRibbonLogic.partitionBots(bots)
@@ -317,18 +316,20 @@ struct MissionLiveStatusRibbon: View {
 
         Spacer(minLength: 6)
 
-        if handoffCount > 0 {
-          Button(action: onToggleBrowserTakeover) {
+        if signal.isUrgentTakeover {
+          Button(action: signal.routesToDesktopActivity ? (onOpenDesktopTakeover ?? onToggleBrowserTakeover) : onToggleBrowserTakeover) {
             HStack(spacing: 5) {
-              ForgeIcon(.globe, size: 11)
-              Text(L10n.t("mission.ribbon.handoffAlert", "\(handoffCount)"))
+              ForgeIcon(signal.icon, size: 11)
+              Text(signal.ribbonAlertLabel)
                 .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
-              Text(L10n.t("mission.ribbon.takeOverNow"))
-                .font(.system(size: 10.5, weight: .semibold))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(theme.semantic.decision.color.opacity(0.24), in: Capsule())
+              if !signal.routesToDesktopActivity {
+                Text(L10n.t("mission.ribbon.takeOverNow"))
+                  .font(.system(size: 10.5, weight: .semibold))
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 2)
+                  .background(theme.semantic.decision.color.opacity(0.24), in: Capsule())
+              }
             }
             .foregroundStyle(theme.semantic.decision.color)
             .padding(.horizontal, 8)
@@ -345,13 +346,11 @@ struct MissionLiveStatusRibbon: View {
           .accessibilityIdentifier("mission.ribbon.handoffAlert")
         } else {
           MissionQuickPill(
-            icon: .globe,
-            label: tabCount > 0
-              ? L10n.t("mission.takeoverTabs", "\(tabCount)")
-              : L10n.t("mission.takeoverReady"),
-            tint: tabCount > 0 ? theme.semantic.running.color : nil,
+            icon: signal.icon,
+            label: signal.compactLabel,
+            tint: signal.tint(theme: theme),
             helpText: L10n.t("mission.takeoverHelp"),
-            action: onToggleBrowserTakeover
+            action: signal.routesToDesktopActivity ? (onOpenDesktopTakeover ?? onToggleBrowserTakeover) : onToggleBrowserTakeover
           )
           .accessibilityIdentifier("mission.ribbon.takeover")
         }
@@ -369,8 +368,10 @@ struct MissionLiveStatusRibbon: View {
 
         MissionQuickPill(
           icon: .zap,
-          label: L10n.t("nav.workflows"),
-          tint: nil,
+          label: pendingFlywheelCount > 0
+            ? "\(L10n.t("nav.workflows")) · \(pendingFlywheelCount)"
+            : L10n.t("nav.workflows"),
+          tint: pendingFlywheelCount > 0 ? theme.semantic.accent.color : nil,
           helpText: L10n.t("mission.flywheelHelp"),
           action: onOpenFlywheel
         )
@@ -519,16 +520,29 @@ extension MissionLiveStatusRibbon {
     let activeGoalsCount = model.globalActivityStore.cachedItems.filter {
       $0.status == .running || $0.status == .waitingDecision
     }.count
+    let pendingFlywheelCount = MissionLiveStatusRibbonLogic.flywheelPendingCount(
+      recalled: model.runtimeBotControlStore.recalledWorkflowMemories,
+      all: model.runtimeBotControlStore.workflowMemories,
+      catalog: model.governanceStore.workflowCatalog
+    )
+    let activeStreamState = model.executionRegistry.streamState(for: model.selectedThreadId)
+    let desktopState = model.executionRegistry.activeComputerUseLockState(
+      additionalEvents: activeStreamState.liveActivity?.events
+    )
     return MissionLiveStatusRibbon(
       bots: model.bots,
       selectedBotId: model.selectedBotId,
       runningBotIds: model.runningBotIds,
       pendingDecisionCountByBot: pendingByBot,
       activeGoalsCount: activeGoalsCount,
+      pendingFlywheelCount: pendingFlywheelCount,
+      desktopComputerUseState: desktopState,
+      activeStreamState: activeStreamState,
       onSelectBot: { botId in model.selectBot(botId) },
       onOpenGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) },
       onOpenFlywheel: { ForgeWindowRouter.shared.navigate(to: .workflows) },
       onToggleBrowserTakeover: { ForgeWindowRouter.shared.send(.toggleBrowserSplit) },
+      onOpenDesktopTakeover: { ForgeWindowRouter.shared.openActivityPanel(itemId: nil) },
       onToggleInspector: { ForgeWindowRouter.shared.send(.toggleInspector) }
     )
   }

@@ -50,6 +50,42 @@ final class ExecutionSessionRegistry: ObservableObject {
 
   var hasAnyRunning: Bool { !runningThreadIds.isEmpty }
 
+  /// Aggregates desktop Computer Use lock state across all active sessions (and optional focused stream).
+  /// Precedence: `.handedOff` > `.takingOver` > `.controlling` > `.idle`.
+  func activeComputerUseLockState(
+    additionalEvents: [AgentLiveActivityEvent]? = nil,
+    additionalTakeoverRequested: Bool = false
+  ) -> ComputerUseFeedbackProjection.LockState {
+    var best: ComputerUseFeedbackProjection.LockState = .idle
+    func merge(_ events: [AgentLiveActivityEvent]?, takeoverRequested: Bool) {
+      let state = ComputerUseFeedbackProjection.snapshot(
+        from: events,
+        takeoverRequested: takeoverRequested
+      ).lockState
+      switch (best, state) {
+      case (.handedOff, _):
+        break
+      case (_, .handedOff):
+        best = .handedOff
+      case (.takingOver, _):
+        break
+      case (_, .takingOver):
+        best = .takingOver
+      case (.controlling, _):
+        break
+      case (_, .controlling):
+        best = .controlling
+      default:
+        break
+      }
+    }
+    for session in sessionsByThreadId.values {
+      merge(session.streamState.liveActivity?.events, takeoverRequested: session.cancelRequestedBeforeTurn)
+    }
+    merge(additionalEvents, takeoverRequested: additionalTakeoverRequested)
+    return best
+  }
+
   func isRunning(threadId: String?) -> Bool {
     guard let threadId else { return false }
     return runningThreadIds.contains(threadId)
