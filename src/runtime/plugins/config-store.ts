@@ -16,6 +16,7 @@ export type LegacyPluginConfigRepository = Pick<RepositoryRecord, 'repoId' | 'ca
 
 const CONTROLLER_PLUGIN_CONFIG_FILE_NAMES: Readonly<Record<string, string>> = Object.freeze({
   app_store_connect: 'app-store-connect.json',
+  apple_ads: 'apple-ads.json',
   browser: 'browser.json',
   gmail: 'gmail.json',
   google_calendar: 'google-calendar.json',

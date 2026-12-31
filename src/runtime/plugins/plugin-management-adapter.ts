@@ -15,6 +15,7 @@ import {
 } from './capability-authorization-grants';
 import {
   disableExternalPluginRegistration,
+  enableExternalPluginRegistration,
   getExternalPluginRegistration,
   installExternalPluginRegistration,
   listExternalPluginRegistrations,
@@ -174,13 +175,14 @@ function capabilities(): AssistantPluginCapability[] {
       capabilityId: 'external-plugin-registration-management',
       title: 'External Plugin Registration Management',
       description:
-        'Preview, install/update, inspect, disable, and remove external provider registrations through the canonical validation authority.',
+        'Preview, install/update, inspect, enable, disable, and remove external provider registrations through the canonical validation authority.',
       scopes: ['external-plugins.read', 'external-plugins.write', 'external-plugins.remove'],
       actions: [
         'list_registrations',
         'get_registration',
         'preview_registration',
         'install_registration',
+        'enable_registration',
         'disable_registration',
         'remove_registration',
       ],
@@ -367,6 +369,25 @@ function actions(): AssistantPluginActionDescriptor[] {
         type: 'object',
         properties: { registration: registrationProperty, expected_revision: { type: 'number' } },
         required: ['registration'],
+        additionalProperties: false,
+      },
+    },
+    {
+      actionId: 'enable_registration',
+      title: 'Enable external plugin registration',
+      description: 'Re-enable one installed registration while preserving its audited identity, permissions, and revision history.',
+      readOnly: false,
+      risk: 'workspace_write',
+      confirmation: 'authorization',
+      defaultTimeoutMs: 10_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['external-plugins.write'],
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
+      argumentsSchema: {
+        type: 'object',
+        properties: { plugin_id: { type: 'string' }, expected_revision: { type: 'number' } },
+        required: ['plugin_id'],
         additionalProperties: false,
       },
     },
@@ -852,6 +873,14 @@ export async function executePluginManagementAction(
           { expectedRevision: expectedRevision(input.args.expected_revision) },
         ),
       };
+    case 'enable_registration':
+      return {
+        registration: enableExternalPluginRegistration(
+          input.controllerHome,
+          requiredString(input.args.plugin_id, 'plugin_id'),
+          { expectedRevision: expectedRevision(input.args.expected_revision) },
+        ),
+      };
     case 'disable_registration':
       return {
         registration: disableExternalPluginRegistration(
@@ -914,7 +943,7 @@ function affectedPluginIdsAfterAction(actionId: string, result: Record<string, u
     const id = typeof result.pluginId === 'string' && result.pluginId.trim() ? result.pluginId.trim() : undefined;
     return id ? [id] : [];
   }
-  if (!['install_registration', 'disable_registration', 'remove_registration'].includes(actionId)) return [];
+  if (!['install_registration', 'enable_registration', 'disable_registration', 'remove_registration'].includes(actionId)) return [];
   const value = (result.registration ?? result.removed) as { pluginId?: unknown } | undefined;
   return typeof value?.pluginId === 'string' && value.pluginId.trim() ? [value.pluginId.trim()] : [];
 }

@@ -426,6 +426,16 @@ function registrationInputFromStored(
   };
 }
 
+export function enableExternalPluginRegistration(
+  controllerHome: string,
+  pluginId: string,
+  options: { expectedRevision?: number; now?: Date } = {},
+): ExternalPluginRegistration {
+  const existing = getExternalPluginRegistration(controllerHome, pluginId);
+  if (!existing) throw new Error(`EXTERNAL_PLUGIN_REGISTRATION_NOT_FOUND: ${pluginId}`);
+  return installExternalPluginRegistration(controllerHome, registrationInputFromStored(existing, { enabled: true }), options);
+}
+
 export function disableExternalPluginRegistration(
   controllerHome: string,
   pluginId: string,
