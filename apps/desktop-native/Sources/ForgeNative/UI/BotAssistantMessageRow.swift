@@ -72,7 +72,27 @@ struct BotAssistantMessageRow: View {
                 onComponentInvoke: {
                   try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
                 },
-                onComponentRepair: repairComponent
+                onComponentRepair: repairComponent,
+                onComponentPinAsMicroApp: { componentId, title in
+                  Task { @MainActor in
+                    guard let raw = try? await ForgeBridge.request(
+                      "ext_mutate_def",
+                      [
+                        "action": "pin_component_as_subsystem",
+                        "componentId": componentId,
+                        "title": title,
+                      ]
+                    ) else {
+                      return
+                    }
+                    await model.refreshExtensionCatalog()
+                    if let subId = (raw["entry"] as? [String: Any])?["id"] as? String,
+                      !subId.isEmpty
+                    {
+                      ForgeWindowRouter.shared.openSubsystem(subId)
+                    }
+                  }
+                }
               )
 
               if isLastBubble && message.incomplete != true {

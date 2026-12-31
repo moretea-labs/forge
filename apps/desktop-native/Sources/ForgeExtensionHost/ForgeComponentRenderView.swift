@@ -211,6 +211,7 @@ public struct ForgeComponentHostBlockView: View {
   public var onAction: ((String, Any?) -> Void)?
   public var onInvoke: ((String, Any?) async throws -> Any?)?
   public var onAskAgentRestyle: ((String) -> Void)?
+  public var onPinAsMicroApp: ((String, String) -> Void)?
   public var onRepairComponent: ((String, String) -> Void)?
   public var showHeader: Bool
   @State private var showSource = false
@@ -222,7 +223,8 @@ public struct ForgeComponentHostBlockView: View {
     onAction: ((String, Any?) -> Void)? = nil,
     onInvoke: ((String, Any?) async throws -> Any?)? = nil,
     onAskAgentRestyle: ((String) -> Void)? = nil,
-    onRepairComponent: ((String, String) -> Void)? = nil
+    onRepairComponent: ((String, String) -> Void)? = nil,
+    onPinAsMicroApp: ((String, String) -> Void)? = nil
   ) {
     self.payload = payload
     self.manifest = manifest
@@ -230,6 +232,7 @@ public struct ForgeComponentHostBlockView: View {
     self.onAction = onAction
     self.onInvoke = onInvoke
     self.onAskAgentRestyle = onAskAgentRestyle
+    self.onPinAsMicroApp = onPinAsMicroApp
     self.onRepairComponent = onRepairComponent
   }
 
@@ -415,6 +418,30 @@ public struct ForgeComponentHostBlockView: View {
           .background(Color.secondary.opacity(0.10), in: Capsule())
       }
       .buttonStyle(.plain)
+
+      if manifest != nil, let onPinAsMicroApp {
+        Button {
+          onPinAsMicroApp(payload.componentId, headerTitle(for: resolvedSDUIDocument))
+        } label: {
+          Group {
+            if compact {
+              Image(systemName: "pin")
+                .font(.system(size: 10.5, weight: .medium))
+            } else {
+              Label(L10n.t("extension.component.pinAsApp"), systemImage: "pin")
+                .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+            }
+          }
+          .fixedSize(horizontal: true, vertical: false)
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .background(Color.secondary.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("extension.component.pinAsApp"))
+      }
 
       if let onAskAgentRestyle {
         Button {

@@ -175,8 +175,22 @@ extension NativeWorkspace {
     return readPrefixes.contains(first)
   }
 
+  nonisolated static func resolveSubsystemActionReadOnly(
+    actionName: String,
+    manifest: ForgeSubsystemManifest?
+  ) -> Bool {
+    let normalized = actionName.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let explicit = manifest?.actions.first(where: { $0.name == normalized }) {
+      return explicit.readOnly
+    }
+    return isReadOnlySubsystemAction(actionName)
+  }
+
   func invokeSubsystemAction(id: String, actionName: String, params: Any?) async throws -> Any? {
-    let isReadOnly = Self.isReadOnlySubsystemAction(actionName)
+    let isReadOnly = Self.resolveSubsystemActionReadOnly(
+      actionName: actionName,
+      manifest: extensionHost.subsystemsByID[id]
+    )
     let paramsKey: String = {
       guard let params,
         JSONSerialization.isValidJSONObject(params),
@@ -197,6 +211,9 @@ extension NativeWorkspace {
       "id": id,
       "actionName": actionName,
     ]
+    if let repoId, !repoId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      args["repoId"] = repoId
+    }
     if let params {
       args["params"] = params
     }

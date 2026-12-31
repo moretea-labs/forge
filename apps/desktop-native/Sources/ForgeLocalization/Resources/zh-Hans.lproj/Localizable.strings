@@ -3287,3 +3287,7 @@
 "requirementEdit.deferReasonPlaceholder" = "延期原因（可选）";
 "requirementDetail.promoteToReady" = "晋升 Ready";
 "requirementDetail.clearDeferral" = "取消延期";
+
+"extensionsHub.importBlueprint" = "导入蓝图";
+"extensionsHub.action.blueprintImported" = "已导入蓝图 %@";
+"extension.component.pinAsApp" = "固定为应用";

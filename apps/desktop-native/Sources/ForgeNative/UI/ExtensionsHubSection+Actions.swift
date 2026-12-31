@@ -311,4 +311,39 @@ extension ForgeExtensionsGalleryView {
       )
     }
   }
+
+  func importBlueprint(
+    mutatingKeys: Binding<Set<String>>,
+    loading: Binding<Bool>,
+    catalogReadFailed: Binding<Bool>,
+    statusBanner: Binding<(text: String, isError: Bool)?>,
+    exportedBundlePath: Binding<String?>
+  ) async {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.prompt = L10n.t("extensionsHub.importBlueprint")
+    guard panel.runModal() == .OK, let bundleURL = panel.url else { return }
+
+    let key = "blueprint:import"
+    mutatingKeys.wrappedValue.insert(key)
+    defer { mutatingKeys.wrappedValue.remove(key) }
+    exportedBundlePath.wrappedValue = nil
+
+    do {
+      _ = try await ForgeBridge.request(
+        "ext_backup",
+        ["action": "import_backup", "bundleDir": bundleURL.path]
+      )
+      await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed, showSpinner: false)
+      statusBanner.wrappedValue = (
+        L10n.t("extensionsHub.action.blueprintImported", bundleURL.lastPathComponent), false
+      )
+    } catch {
+      statusBanner.wrappedValue = (
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message, true
+      )
+    }
+  }
 }

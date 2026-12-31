@@ -174,9 +174,27 @@ export async function invokeSubsystemActionAsync(
   });
 }
 
+function sanitizeTemplatePlaceholders(template: string, component: ComponentManifest): string {
+  const defaults: Record<string, string> = {
+    title: component.title,
+    description: component.description || component.title,
+    subtitle: component.description || component.title,
+    id: component.id,
+    componentid: component.id,
+    payload: '{}',
+  };
+  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, rawKey: string) => {
+    const key = rawKey.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(defaults, key)) {
+      return defaults[key];
+    }
+    return '';
+  });
+}
+
 function buildDefaultSubsystemTemplate(component: ComponentManifest): string {
   if (component.renderer === 'sandboxed_web') {
-    return component.template;
+    return sanitizeTemplatePlaceholders(component.template, component);
   }
   if (component.renderer === 'mermaid') {
     return JSON.stringify(
@@ -191,7 +209,7 @@ function buildDefaultSubsystemTemplate(component: ComponentManifest): string {
           },
           {
             type: 'text',
-            text: component.template,
+            text: sanitizeTemplatePlaceholders(component.template, component),
           },
         ],
       },
@@ -199,9 +217,13 @@ function buildDefaultSubsystemTemplate(component: ComponentManifest): string {
       2,
     );
   }
-  const trimmed = component.template.trim();
+  const trimmed = sanitizeTemplatePlaceholders(component.template.trim(), component);
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    return trimmed;
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      // Fall through to safe default SDUI layout if template was non-JSON after placeholder cleanup.
+    }
   }
   return JSON.stringify(
     {

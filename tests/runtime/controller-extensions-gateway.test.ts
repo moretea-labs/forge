@@ -3,6 +3,8 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeControllerExtensionsAction } from '../../adapters/mcp/runtime-gateway/controller-extensions';
+import { saveComponent } from '../../src/runtime/extensions/store';
+import { pinComponentAsSubsystem } from '../../src/runtime/extensions/micro-app';
 import { installInvestmentTrackerPreset } from '../../src/runtime/extensions/presets/investment-tracker';
 
 const tempDirs: string[] = [];
@@ -129,5 +131,34 @@ describe('controller.extensions gateway & investment-tracker preset', () => {
     });
     const uninstalled = JSON.parse((uninstalledRes.content[0] as { text: string }).text) as { removed: boolean };
     expect(uninstalled.removed).toBe(true);
+  });
+
+  test('pinComponentAsSubsystem sanitizes unresolved template placeholders in view.json', () => {
+    const home = makeTempHome();
+    saveComponent(
+      {
+        schemaVersion: 1,
+        kind: 'component',
+        id: 'placeholder-card',
+        version: 1,
+        enabled: true,
+        title: 'KPI Card',
+        description: 'Daily KPI snapshot',
+        renderer: 'declarative_json',
+        template: JSON.stringify({
+          title: '{{title}}',
+          subtitle: '{{description}}',
+          blocks: [{ type: 'text', text: 'Value: {{custom_missing}}' }],
+        }),
+        triggerHints: ['kpi'],
+      },
+      home,
+    );
+    const pinned = pinComponentAsSubsystem({ componentId: 'placeholder-card' }, home);
+    const uiRes = executeControllerExtensionsAction(home, 'get_subsystem_ui', { id: pinned.entry.id });
+    const ui = JSON.parse((uiRes.content[0] as { text: string }).text) as { content: string };
+    expect(ui.content).not.toContain('{{');
+    expect(ui.content).toContain('KPI Card');
+    expect(ui.content).toContain('Daily KPI snapshot');
   });
 });

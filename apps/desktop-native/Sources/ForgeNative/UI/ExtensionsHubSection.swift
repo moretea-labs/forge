@@ -294,6 +294,25 @@ struct ForgeExtensionsGalleryView: View {
       Spacer()
 
       Button {
+        Task {
+          await importBlueprint(
+            mutatingKeys: $mutatingKeys,
+            loading: $loading,
+            catalogReadFailed: $catalogReadFailed,
+            statusBanner: $statusBanner,
+            exportedBundlePath: $exportedBundlePath
+          )
+        }
+      } label: {
+        HStack(spacing: 5) {
+          ForgeIcon(systemName: "square.and.arrow.down", size: ForgeRhythm.compactIconSize)
+          Text(L10n.t("extensionsHub.importBlueprint"))
+        }
+      }
+      .buttonStyle(.forgeSecondary)
+      .disabled(mutatingKeys.contains("blueprint:import"))
+
+      Button {
         openInBotDraft(
           filterKind == .component
             ? L10n.t("extensionsHub.promptCreateComponent")

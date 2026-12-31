@@ -222,6 +222,7 @@ public struct ForgeContentRenderView: View, Equatable {
   public var onComponentAction: ((String, Any?) -> Void)?
   public var onComponentInvoke: ((String, Any?) async throws -> Any?)?
   public var onComponentRepair: ((String, String) -> Void)?
+  public var onComponentPinAsMicroApp: ((String, String) -> Void)?
   @State private var copiedCodeKey: String?
 
   public init(
@@ -231,7 +232,8 @@ public struct ForgeContentRenderView: View, Equatable {
     onReplySelection: ((String) -> Void)? = nil,
     onComponentAction: ((String, Any?) -> Void)? = nil,
     onComponentInvoke: ((String, Any?) async throws -> Any?)? = nil,
-    onComponentRepair: ((String, String) -> Void)? = nil
+    onComponentRepair: ((String, String) -> Void)? = nil,
+    onComponentPinAsMicroApp: ((String, String) -> Void)? = nil
   ) {
     self.text = text
     self.style = style
@@ -240,6 +242,7 @@ public struct ForgeContentRenderView: View, Equatable {
     self.onComponentAction = onComponentAction
     self.onComponentInvoke = onComponentInvoke
     self.onComponentRepair = onComponentRepair
+    self.onComponentPinAsMicroApp = onComponentPinAsMicroApp
   }
 
   private var blocks: [ForgeContentBlock] {
@@ -399,7 +402,8 @@ public struct ForgeContentRenderView: View, Equatable {
             reply(L10n.t("extension.renderer.adjustComponentStylePrompt", "\(componentId)"))
           }
         },
-        onRepairComponent: onComponentRepair
+        onRepairComponent: onComponentRepair,
+        onPinAsMicroApp: onComponentPinAsMicroApp
       )
     case .code(let language, let code):
       let codeKey = "\(blockIndex):\(code.hashValue)"

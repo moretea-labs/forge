@@ -3287,3 +3287,7 @@
 "requirementEdit.deferReasonPlaceholder" = "Defer reason (optional)";
 "requirementDetail.promoteToReady" = "Promote to Ready";
 "requirementDetail.clearDeferral" = "Clear Deferral";
+
+"extensionsHub.importBlueprint" = "Import Blueprint";
+"extensionsHub.action.blueprintImported" = "Imported blueprint %@";
+"extension.component.pinAsApp" = "Pin as App";

@@ -377,8 +377,11 @@ struct ForgeSDUIChartView: View {
   let spec: ForgeSDUIChartSpec
   let refreshToken: Int
   let onInvoke: ((String, Any?) async throws -> Any?)?
+  var onAskBot: ((String) -> Void)? = nil
 
   @State private var dynamicPoints: [ForgeSDUIChartPoint] = []
+  @State private var loadError: String?
+  @State private var localRetryToken = 0
 
   private var points: [ForgeSDUIChartPoint] {
     spec.actionName != nil ? dynamicPoints : spec.points
@@ -391,7 +394,36 @@ struct ForgeSDUIChartView: View {
         Text(title)
           .font(.system(size: 12.5, weight: .semibold))
       }
-      if points.isEmpty {
+      if let loadError {
+        HStack(spacing: 8) {
+          Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 10.5))
+            .foregroundStyle(.orange)
+          Text(loadError)
+            .font(.system(size: 10.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+          Spacer(minLength: 4)
+          Button(L10n.t("task.action.retry")) {
+            self.loadError = nil
+            localRetryToken &+= 1
+          }
+          .font(.system(size: 10.5, weight: .medium))
+          .buttonStyle(.plain)
+          .foregroundStyle(Color.accentColor)
+          if let onAskBot {
+            Button(L10n.t("extension.component.askBotToFix")) {
+              onAskBot("Diagnose and fix SDUI chart action failure for \(spec.actionName ?? "chart"): \(loadError)")
+            }
+            .font(.system(size: 10.5, weight: .medium))
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+          }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+      } else if points.isEmpty {
         Text(L10n.t("extension.sdui.noChartData"))
           .font(.system(size: 11.5))
           .foregroundStyle(.secondary)
@@ -427,9 +459,20 @@ struct ForgeSDUIChartView: View {
     .background(
       Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 9, style: .continuous)
     )
-    .task(id: "\(spec.actionName ?? "static")-\(refreshToken)") {
+    .task(id: "\(spec.actionName ?? "static")-\(refreshToken)-\(localRetryToken)") {
       guard let actionName = spec.actionName, let onInvoke else { return }
-      guard let raw = try? await onInvoke(actionName, []) else { return }
+      let raw: Any?
+      do {
+        raw = try await onInvoke(actionName, [])
+        loadError = nil
+      } catch {
+        loadError = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        return
+      }
+      guard let raw else {
+        dynamicPoints = []
+        return
+      }
       let rows = ForgeSDUIDocument.extractRows(from: raw)
       let lKey = spec.labelKey ?? "label"
       let vKey = spec.valueKey ?? "value"

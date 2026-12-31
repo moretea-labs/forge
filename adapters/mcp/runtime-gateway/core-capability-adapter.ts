@@ -213,13 +213,23 @@ export async function callCoreCapabilityAdapter(
             return res.structuredContent ?? null;
           },
           executeWorkflow: async (req) => {
+            const repoId =
+              typeof input.repoId === 'string' && input.repoId.trim()
+                ? input.repoId.trim()
+                : typeof args.repo_id === 'string' && args.repo_id.trim()
+                  ? args.repo_id.trim()
+                  : undefined;
+            const runId = `microapp-${req.subsystemId}-${req.actionName}-${Date.now()}`;
             const res = await callCoreCapabilityAdapter(ctx, 'capability_execute', {
-              capability_id: 'workflow.run',
-              action: 'invoke',
+              capability_id: 'workflow.control',
+              action: 'execute',
+              ...(repoId ? { repo_id: repoId } : {}),
               arguments: {
                 workflow_id: req.workflowId,
+                run_id: runId,
+                origin_kind: 'plugin',
+                origin_id: `subsystem:${req.subsystemId}`,
                 inputs: req.arguments,
-                origin: { kind: 'subsystem', id: req.subsystemId },
               },
             });
             if (!res) {

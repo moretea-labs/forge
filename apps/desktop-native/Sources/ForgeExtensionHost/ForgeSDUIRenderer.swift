@@ -7,6 +7,7 @@ public struct ForgeSDUIRenderView: View {
   public var onAction: ((String, Any?) -> Void)?
   public var onInvoke: ((String, Any?) async throws -> Any?)?
   @State private var copiedFeedback: String?
+  @State private var actionError: (message: String, spec: ForgeSDUIActionSpec)?
   @State private var refreshToken = 0
 
   public init(
@@ -57,6 +58,41 @@ public struct ForgeSDUIRenderView: View {
         Text(copiedFeedback)
           .font(.system(size: 10.5))
           .foregroundStyle(.green)
+      }
+
+      if let err = actionError {
+        HStack(spacing: 8) {
+          Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 10.5))
+            .foregroundStyle(.orange)
+          Text(err.message)
+            .font(.system(size: 10.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+          Spacer(minLength: 4)
+          Button(L10n.t("task.action.retry")) {
+            let spec = err.spec
+            actionError = nil
+            triggerAction(spec)
+          }
+          .font(.system(size: 10.5, weight: .medium))
+          .buttonStyle(.plain)
+          .foregroundStyle(Color.accentColor)
+          if let onAction {
+            Button(L10n.t("extension.component.askBotToFix")) {
+              let msg = err.message
+              let actionLabel = err.spec.actionName ?? err.spec.label
+              actionError = nil
+              onAction("ask_bot", ["prompt": "Diagnose and fix SDUI action failure for \(actionLabel): \(msg)"])
+            }
+            .font(.system(size: 10.5, weight: .medium))
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+          }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -394,7 +430,14 @@ public struct ForgeSDUIRenderView: View {
         if let subsystemId = spec.subsystemId {
           payload["subsystemId"] = subsystemId
         }
-        _ = try? await onInvoke(actionName, payload)
+        do {
+          _ = try await onInvoke(actionName, payload)
+          actionError = nil
+          refreshToken &+= 1
+        } catch {
+          let message = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+          actionError = (message: message, spec: spec)
+        }
       }
       return
     }
