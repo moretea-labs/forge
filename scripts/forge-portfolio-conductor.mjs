@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * Forge Autonomous Commercial Portfolio Conductor
+ * Forge Objective Portfolio Facts Collector (Model-Owned Decisions)
  *
- * Reads live Forge ledgers + bot delegation policies and produces an objective,
- * deterministic priority ranking across all commercial products so models/bots
- * can autonomously decide what to build, promote, or evolve next without
- * asking for per-action authorization.
+ * Collects objective commercial portfolio facts from live Forge ledgers and
+ * bot delegation policies so the MODEL (not a hardcoded rule or cron job)
+ * can decide cross-product priority, promotion, development, and Forge upgrades.
  *
- * Writes snapshot to ~/.forge/controller/ledger/portfolio-priority.json
+ * Writes objective snapshot to ~/.forge/controller/ledger/portfolio-signals.json
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -24,57 +23,6 @@ function readJson(path, fallback = {}) {
   }
 }
 
-function scoreProduct(product, repoPolicy, inDispatchPool) {
-  const asc = product.ascSnapshot || {};
-  const isLive = asc.state === 'READY_FOR_SALE';
-  const unpromoted = isLive && asc.launchPromoted === false;
-  const reviews = Number(asc.reviewCount || 0);
-  const fullDelegation = repoPolicy?.delegationEnvelope?.mode === 'full_delegation';
-
-  let score = 0;
-  const reasons = [];
-  if (unpromoted) {
-    score += 40;
-    reasons.push('live_unpromoted_launch_sprint');
-  }
-  if (reviews > 0) {
-    score += 20 + Math.min(reviews * 2, 15);
-    reasons.push(`proven_social_proof_${reviews}_reviews`);
-  }
-  if (isLive) {
-    score += 15;
-    reasons.push('app_store_ready_for_sale');
-  }
-  if (inDispatchPool) {
-    score += 5;
-    reasons.push('in_active_dispatch_pool');
-  }
-  if (fullDelegation) {
-    score += 5;
-    reasons.push('full_delegation_active');
-  }
-
-  return {
-    productId: product.productId,
-    name: product.name,
-    repoId: product.repoId,
-    liveVersion: asc.liveVersion || null,
-    state: asc.state || 'pre_launch',
-    reviews,
-    launchPromoted: Boolean(asc.launchPromoted),
-    delegationMode: repoPolicy?.delegationEnvelope?.mode || 'unconfigured',
-    releasePolicy: repoPolicy?.releaseSubmitPolicy || 'manual_only',
-    inDispatchPool,
-    priorityScore: score,
-    recommendedFocus: unpromoted
-      ? 'growth_and_conversion_sprint'
-      : isLive
-        ? 'iterate_and_monetize'
-        : 'mvp_build_to_launch',
-    reasons,
-  };
-}
-
 function main() {
   const portfolio = readJson(join(CONTROLLER_HOME, 'ledger', 'portfolio-ledger.json'), { products: [] });
   const profiles = readJson(join(CONTROLLER_HOME, 'config', 'bots', 'profiles.json'), { repoPolicies: {} });
@@ -82,46 +30,64 @@ function main() {
   const selected = new Set(dispatch?.sharedConfig?.selectedProjects || []);
   const policies = profiles.repoPolicies || {};
 
-  const ranked = (portfolio.products || []).map((p) => {
+  const products = (portfolio.products || []).map((p) => {
+    const asc = p.ascSnapshot || {};
     const key = String(p.productId || '').toLowerCase();
-    const inPool = [...selected].some((s) => s.toLowerCase().includes(key) || key.includes(s.toLowerCase().replace(/-/g, '')));
-    return scoreProduct(p, policies[p.repoId], inPool);
+    const inDispatchPool = [...selected].some(
+      (s) => s.toLowerCase().includes(key) || key.includes(s.toLowerCase().replace(/-/g, '')),
+    );
+    const pol = policies[p.repoId] || {};
+    return {
+      productId: p.productId,
+      name: p.name,
+      repoId: p.repoId,
+      liveVersion: asc.liveVersion || null,
+      latestVersion: asc.latestVersion || null,
+      appStoreState: asc.state || 'pre_launch',
+      releaseDate: asc.releaseDate || null,
+      reviewCount: Number(asc.reviewCount || 0),
+      launchPromoted: asc.launchPromoted ?? null,
+      delegationMode: pol.delegationEnvelope?.mode || 'unconfigured',
+      releasePolicy: pol.releaseSubmitPolicy || 'manual_only',
+      inDispatchPool,
+    };
   });
 
-  // Include ShinkokuSnap seasonal commercial opportunity if not in ASC portfolio-ledger
   const ssRepoId = 'repo_local_3e861df1da87436b92c2bac0e6bb9ef3';
-  if (!ranked.some((r) => r.repoId === ssRepoId)) {
+  if (!products.some((p) => p.repoId === ssRepoId)) {
     const daysToTaxSeason = Math.ceil((Date.parse('2027-02-16T00:00:00+09:00') - Date.now()) / 86_400_000);
-    ranked.push({
+    const pol = policies[ssRepoId] || {};
+    products.push({
       productId: 'shinkokusnap',
       name: 'ShinkokuSnap',
       repoId: ssRepoId,
       liveVersion: null,
-      state: 'pre_mvp',
-      reviews: 0,
+      latestVersion: null,
+      appStoreState: 'pre_mvp',
+      releaseDate: null,
+      reviewCount: 0,
       launchPromoted: false,
-      delegationMode: policies[ssRepoId]?.delegationEnvelope?.mode || 'unconfigured',
-      releasePolicy: policies[ssRepoId]?.releaseSubmitPolicy || 'manual_only',
+      delegationMode: pol.delegationEnvelope?.mode || 'unconfigured',
+      releasePolicy: pol.releaseSubmitPolicy || 'manual_only',
       inDispatchPool: selected.has('shinkokusnap'),
-      priorityScore: daysToTaxSeason <= 60 ? 55 : 30,
-      recommendedFocus: 'seasonal_mvp_sprint_before_2027_02_16',
-      reasons: [`days_to_japan_tax_season_${daysToTaxSeason}`, 'in_active_dispatch_pool', 'one_time_season_pass_2980_jpy'],
+      notes: { japanTaxSeasonStart: '2027-02-16', daysUntilStart: daysToTaxSeason },
     });
   }
-
-  ranked.sort((a, b) => b.priorityScore - a.priorityScore);
 
   const output = {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
-    authority: 'full_delegation_autonomous',
-    rankedPortfolio: ranked,
-    nextRecommendedAction: ranked[0]
-      ? `Prioritize ${ranked[0].name} (${ranked[0].recommendedFocus}, score=${ranked[0].priorityScore})`
-      : 'No products found',
+    decisionAuthority: 'model_owned_no_cron',
+    products,
+    forgeSelfEvolution: {
+      repoId: 'repo_123b7cf58b6b17b5cbe46a56',
+      delegationMode: policies.repo_123b7cf58b6b17b5cbe46a56?.delegationEnvelope?.mode || 'unconfigured',
+      upgradeCheckCommand: 'node scripts/forge-auto-upgrade.mjs --status',
+      upgradeApplyCommand: 'node scripts/forge-auto-upgrade.mjs --apply',
+    },
   };
 
-  const outPath = join(CONTROLLER_HOME, 'ledger', 'portfolio-priority.json');
+  const outPath = join(CONTROLLER_HOME, 'ledger', 'portfolio-signals.json');
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, JSON.stringify(output, null, 2) + '\n', 'utf8');
   console.log(JSON.stringify(output, null, 2));

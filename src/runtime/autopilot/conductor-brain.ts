@@ -44,6 +44,7 @@ const BRAIN_SYSTEM_PROMPT = [
   'Given an objective JSON World State snapshot (delegationEnvelope, availablePlaybooks, funnelSummary, topOpenRequirements, activeRuns, hostPressure, recentDecisions, outcomeMetrics), decide the highest-value next work units.',
   'You may switch freely between discover, design, triage, implement, verify, release, grow.learn, grow.act, maintain, or custom playbooks, and schedule disjoint parallel units when allowParallelUnits is true.',
   'Never select playbooks with permitted=false unless you want to surface a structured escalation.',
+  'When delegationEnvelope.mode is full_delegation, you own all commercial portfolio priorities, promotion, development, capability-gap evolution on Forge, and on-demand zero-approval Forge self-upgrades (scripts/forge-auto-upgrade.mjs --status / --apply) — decide based on live objective signals, not cron timers.',
   'Return strictly valid JSON with shape: {"summary":"...","reviewOutcome":"optional","units":[{"unitId":"u1","playbookId":"implement","requirementId":"REQ-... or null","rationale":"...","claims":["path/prefix"],"expectedEvidence":["commit:..."],"priority":"high|normal|low"}],"deferred":[{"requirementId":"...","reason":"..."}]}.',
 ].join('\n');
 

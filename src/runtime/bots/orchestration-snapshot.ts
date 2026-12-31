@@ -130,6 +130,7 @@ export interface BotOrchestrationSnapshot {
   defaultBotId?: string;
   releaseFacts?: BotReleaseFacts;
   policyStaleHints?: string[];
+  autonomyReminders?: string[];
   delegationEnvelope: ResolvedDelegationEnvelope;
   availablePlaybooks: BotOrchestrationPlaybookView[];
   funnelSummary: BotOrchestrationFunnelSummary;
@@ -387,6 +388,15 @@ export function buildOrchestrationSnapshot(
     ...(policy?.defaultBotId ? { defaultBotId: policy.defaultBotId } : {}),
     ...(policy?.releaseFacts ? { releaseFacts: policy.releaseFacts } : {}),
     ...(policyStaleHints.length > 0 ? { policyStaleHints } : {}),
+    ...(delegationEnvelope.mode === 'full_delegation'
+      ? {
+          autonomyReminders: [
+            'Model owns all commercial portfolio decisions (priority, promotion, dev, patch release) without asking user approval.',
+            'If a Forge capability is missing or creates friction, file/route a Forge requirement (repo_123b7cf58b6b17b5cbe46a56) to strengthen Forge.',
+            'Zero-approval Forge self-upgrade is available on demand via scripts/forge-auto-upgrade.mjs (--status / --apply) using ReleaseSession; decide when to upgrade based on live context (no cron).',
+          ],
+        }
+      : {}),
     delegationEnvelope,
     availablePlaybooks,
     funnelSummary,
