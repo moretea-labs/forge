@@ -622,4 +622,45 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       ForgeSidebarSpaceSignalLogic.activeDot(
         for: .settings, botRunning: true, goalsRunning: true, workflowsRunning: true))
   }
+
+  func testBotEmptyHeroBansGenericChatFallbacksAndHardcodedProviderFlag() throws {
+    let heroSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotChatEmptyHeroAndUserRow.swift"),
+      encoding: .utf8
+    )
+    let botChatSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotChatView.swift"),
+      encoding: .utf8
+    )
+
+    for forbidden in [
+      "chipOrganizeIdea",
+      "chipSummarizeProgress",
+      "chipDraftBrief",
+      "promptOrganizeIdea",
+      "promptSummarizeProgress",
+      "promptDraftBrief",
+      "noProviderBanner",
+      "hasConfiguredProvider",
+      "onOpenProviderSetup",
+    ] {
+      XCTAssertFalse(
+        heroSource.contains(forbidden),
+        "BotChatEmptyHeroAndUserRow.swift must not contain retired generic/dead token '\(forbidden)'"
+      )
+    }
+
+    XCTAssertFalse(
+      botChatSource.contains("hasConfiguredProvider: true"),
+      "BotChatView.swift must not pass hardcoded hasConfiguredProvider: true"
+    )
+    XCTAssertFalse(
+      botChatSource.contains("onOpenProviderSetup:"),
+      "BotChatView.swift must not wire dead onOpenProviderSetup closure"
+    )
+    XCTAssertTrue(heroSource.contains("BotEmptyHeroStarterBuilder"))
+    XCTAssertTrue(botChatSource.contains("pendingHandoffTabs"))
+    XCTAssertTrue(botChatSource.contains("refreshWorkflowMemoriesAsync()"))
+    XCTAssertTrue(botChatSource.contains("WorkflowMemoryPromotionLookup.deduplicatedCandidates"))
+  }
 }

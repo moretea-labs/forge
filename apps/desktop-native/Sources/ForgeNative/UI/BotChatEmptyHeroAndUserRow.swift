@@ -1,12 +1,190 @@
 import AppKit
+import ForgeBrowserHost
 import SwiftUI
 
-struct BotStarterSuggestion: Identifiable {
+enum BotStarterActionKind: Equatable {
+  case quoteDecision(cardId: String)
+  case handleWaitingTask(requirementId: String)
+  case browserHandoff(tabId: String)
+  case promoteWorkflowMemory(memoryId: String)
+  case openRunningGoal(requirementId: String)
+  case insertPrompt(String)
+  case sendPrompt(String)
+}
+
+struct BotStarterSuggestion: Identifiable, Equatable {
   let id: String
   let symbol: String
   let title: String
   let prompt: String
   let autoSend: Bool
+  let actionKind: BotStarterActionKind
+  let isUrgentSignal: Bool
+}
+
+enum BotEmptyHeroStarterBuilder {
+  static let maxVisibleStarters = 4
+
+  static func build(
+    pendingDecisionCards: [DetaillessInboxDedupeItem],
+    waitingDecisionTasks: [DetaillessActivityItem],
+    browserHandoffTabs: [ForgeBrowserTabSnapshot],
+    unpromotedWorkflowMemories: [RuntimeBotWorkflowMemoryItem],
+    runningGoals: [DetaillessActivityItem] = [],
+    recentThreadTitle: String?,
+    recentThreadId: String?,
+    activeContextName: String?,
+    hasQuoteDecisionHandler: Bool = true,
+    maxCount: Int = maxVisibleStarters
+  ) -> [BotStarterSuggestion] {
+    guard maxCount > 0 else { return [] }
+    var items: [BotStarterSuggestion] = []
+    var seenRequirementIds = Set<String>()
+
+    for card in pendingDecisionCards.prefix(2) where items.count < maxCount {
+      let title = card.primaryRequest.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !title.isEmpty else { continue }
+      if let reqId = card.primaryRequest.targetRequirementId, !reqId.isEmpty {
+        seenRequirementIds.insert(reqId)
+      }
+      let prompt = L10n.t("botChatEmpty.promptReviewPending", "\(title)")
+      items.append(
+        BotStarterSuggestion(
+          id: "decision-\(card.id)",
+          symbol: "checkmark.circle",
+          title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"),
+          prompt: prompt,
+          autoSend: !hasQuoteDecisionHandler,
+          actionKind: hasQuoteDecisionHandler
+            ? .quoteDecision(cardId: card.id)
+            : .sendPrompt(prompt),
+          isUrgentSignal: true
+        )
+      )
+    }
+
+    for task in waitingDecisionTasks where items.count < min(2, maxCount) {
+      let title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !title.isEmpty, seenRequirementIds.insert(task.requirementId).inserted else { continue }
+      items.append(
+        BotStarterSuggestion(
+          id: "waiting-task-\(task.requirementId)",
+          symbol: "checkmark.circle",
+          title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"),
+          prompt: task.requirementId,
+          autoSend: true,
+          actionKind: .handleWaitingTask(requirementId: task.requirementId),
+          isUrgentSignal: true
+        )
+      )
+    }
+
+    var seenTabIds = Set<String>()
+    var browserCount = 0
+    for tab in browserHandoffTabs where items.count < maxCount && browserCount < 2 {
+      guard seenTabIds.insert(tab.id).inserted else { continue }
+      let displayLabel = browserTabDisplayLabel(tab)
+      items.append(
+        BotStarterSuggestion(
+          id: "browser-handoff-\(tab.id)",
+          symbol: "hand.raised",
+          title: L10n.t("botChatEmpty.chipBrowserHandoff", "\(displayLabel)"),
+          prompt: "",
+          autoSend: true,
+          actionKind: .browserHandoff(tabId: tab.id),
+          isUrgentSignal: true
+        )
+      )
+      browserCount += 1
+    }
+
+    if items.count < maxCount, let memory = unpromotedWorkflowMemories.first {
+      let title = memory.memory.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !title.isEmpty {
+        items.append(
+          BotStarterSuggestion(
+            id: "workflow-memory-\(memory.memory.memoryId)",
+            symbol: "arrow.trianglehead.2.clockwise.rotate.90",
+            title: L10n.t("botChatEmpty.chipPromoteMemory", "\(title)"),
+            prompt: "",
+            autoSend: true,
+            actionKind: .promoteWorkflowMemory(memoryId: memory.memory.memoryId),
+            isUrgentSignal: false
+          )
+        )
+      }
+    }
+
+    if items.count < maxCount,
+      let runningGoal = runningGoals.first(where: {
+        !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          && !seenRequirementIds.contains($0.requirementId)
+      })
+    {
+      let title = runningGoal.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      items.append(
+        BotStarterSuggestion(
+          id: "running-goal-\(runningGoal.requirementId)",
+          symbol: "bolt.circle",
+          title: L10n.t("botChatEmpty.chipRunningGoal", "\(title)"),
+          prompt: runningGoal.requirementId,
+          autoSend: true,
+          actionKind: .openRunningGoal(requirementId: runningGoal.requirementId),
+          isUrgentSignal: false
+        )
+      )
+    }
+
+    if items.count < maxCount,
+      let recentTitle = recentThreadTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !recentTitle.isEmpty,
+      let recentId = recentThreadId?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !recentId.isEmpty
+    {
+      let prompt = L10n.t("botChatEmpty.promptReviewProject", "\(recentTitle)")
+      items.append(
+        BotStarterSuggestion(
+          id: "recent-\(recentId)",
+          symbol: "clock.arrow.circlepath",
+          title: L10n.t("botChatEmpty.chipContinueItem", "\(recentTitle)"),
+          prompt: prompt,
+          autoSend: false,
+          actionKind: .insertPrompt(prompt),
+          isUrgentSignal: false
+        )
+      )
+    }
+
+    if items.count < maxCount,
+      let name = activeContextName?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !name.isEmpty
+    {
+      let prompt = L10n.t("botChatEmpty.promptTopPriorities", "\(name)")
+      items.append(
+        BotStarterSuggestion(
+          id: "project-summary",
+          symbol: "sparkles",
+          title: L10n.t("botChatEmpty.chipTodayFocus", "\(name)"),
+          prompt: prompt,
+          autoSend: true,
+          actionKind: .sendPrompt(prompt),
+          isUrgentSignal: false
+        )
+      )
+    }
+
+    return Array(items.prefix(maxCount))
+  }
+
+  private static func browserTabDisplayLabel(_ tab: ForgeBrowserTabSnapshot) -> String {
+    let trimmedTitle = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmedTitle.isEmpty { return trimmedTitle }
+    if let host = URL(string: tab.url)?.host, !host.isEmpty {
+      return host
+    }
+    let trimmedURL = tab.url.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmedURL.isEmpty ? tab.id : trimmedURL
+  }
 }
 
 struct BotEmptyHeroView: View {
@@ -15,15 +193,19 @@ struct BotEmptyHeroView: View {
   let recentThreadId: String?
   let isTyping: Bool
   let mascotStyle: ForgeBotMascotStyle
-  let hasConfiguredProvider: Bool
   let namespace: Namespace.ID
   let pendingDecisionCards: [DetaillessInboxDedupeItem]
   var waitingDecisionTasks: [DetaillessActivityItem] = []
+  var browserHandoffTabs: [ForgeBrowserTabSnapshot] = []
+  var unpromotedWorkflowMemories: [RuntimeBotWorkflowMemoryItem] = []
+  var runningGoals: [DetaillessActivityItem] = []
   let onSelectStarter: (String) -> Void
   let onSendStarter: (String) -> Void
   var onQuoteDecisionCard: ((DetaillessInboxDedupeItem) -> Void)? = nil
   var onHandleWaitingTask: ((DetaillessActivityItem) -> Void)? = nil
-  let onOpenProviderSetup: () -> Void
+  var onOpenBrowserHandoff: ((String) -> Void)? = nil
+  var onOpenWorkflowMemory: ((RuntimeBotWorkflowMemoryItem) -> Void)? = nil
+  var onOpenRunningGoal: ((DetaillessActivityItem) -> Void)? = nil
 
   @State private var hoveredStarterId: String?
   @Environment(\.forgeTheme) private var theme
@@ -52,84 +234,17 @@ struct BotEmptyHeroView: View {
   }
 
   private var starterSuggestions: [BotStarterSuggestion] {
-    var items: [BotStarterSuggestion] = []
-
-    for card in pendingDecisionCards.prefix(2) {
-      let title = card.primaryRequest.title
-      items.append(
-        BotStarterSuggestion(
-          id: "decision-\(card.id)",
-          symbol: "checkmark.circle",
-          title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"),
-          prompt: L10n.t("botChatEmpty.promptReviewPending", "\(title)"),
-          autoSend: onQuoteDecisionCard == nil
-        )
-      )
-    }
-
-    for task in waitingDecisionTasks where items.count < 2 {
-      items.append(
-        BotStarterSuggestion(
-          id: "waiting-task-\(task.requirementId)",
-          symbol: "checkmark.circle",
-          title: L10n.t("botChatEmpty.chipConfirmItem", "\(task.title)"),
-          prompt: task.requirementId,
-          autoSend: true
-        )
-      )
-    }
-
-    if items.count < 3, let recentTitle = recentThreadTitle, let recentId = recentThreadId {
-      items.append(
-        BotStarterSuggestion(
-          id: "recent-\(recentId)",
-          symbol: "clock.arrow.circlepath",
-          title: L10n.t("botChatEmpty.chipContinueItem", "\(recentTitle)"),
-          prompt: L10n.t("botChatEmpty.promptReviewProject", "\(recentTitle)"),
-          autoSend: false
-        )
-      )
-    }
-
-    if items.count < 3, let name = activeContextName {
-      items.append(
-        BotStarterSuggestion(
-          id: "project-summary",
-          symbol: "sparkles",
-          title: L10n.t("botChatEmpty.chipTodayFocus", "\(name)"),
-          prompt: L10n.t("botChatEmpty.promptTopPriorities", "\(name)"),
-          autoSend: true
-        )
-      )
-    }
-
-    let defaults: [BotStarterSuggestion] = [
-      BotStarterSuggestion(
-        id: "default-plan",
-        symbol: "lightbulb",
-        title: L10n.t("botChatEmpty.chipOrganizeIdea"),
-        prompt: L10n.t("botChatEmpty.promptOrganizeIdea"),
-        autoSend: false
-      ),
-      BotStarterSuggestion(
-        id: "default-summary",
-        symbol: "doc.text",
-        title: L10n.t("botChatEmpty.chipSummarizeProgress"),
-        prompt: L10n.t("botChatEmpty.promptSummarizeProgress"),
-        autoSend: true
-      ),
-      BotStarterSuggestion(
-        id: "default-draft",
-        symbol: "wand.and.stars",
-        title: L10n.t("botChatEmpty.chipDraftBrief"),
-        prompt: L10n.t("botChatEmpty.promptDraftBrief"),
-        autoSend: false
-      ),
-    ]
-    for fallback in defaults where items.count < 3 {
-      items.append(fallback)
-    }
-    return Array(items.prefix(3))
+    BotEmptyHeroStarterBuilder.build(
+      pendingDecisionCards: pendingDecisionCards,
+      waitingDecisionTasks: waitingDecisionTasks,
+      browserHandoffTabs: browserHandoffTabs,
+      unpromotedWorkflowMemories: unpromotedWorkflowMemories,
+      runningGoals: runningGoals,
+      recentThreadTitle: recentThreadTitle,
+      recentThreadId: recentThreadId,
+      activeContextName: activeContextName,
+      hasQuoteDecisionHandler: onQuoteDecisionCard != nil
+    )
   }
 
   var body: some View {
@@ -147,95 +262,116 @@ struct BotEmptyHeroView: View {
         .multilineTextAlignment(.center)
         .lineLimit(2)
 
-      ForgeFlowLayout(alignment: .center, spacing: 8) {
-        ForEach(starterSuggestions) { item in
-          let hovering = hoveredStarterId == item.id
-          let isDecisionChip = item.id.hasPrefix("decision-")
-          Button {
-            if isDecisionChip,
-              let card = pendingDecisionCards.first(where: { "decision-\($0.id)" == item.id }),
-              let onQuoteDecisionCard
-            {
-              onQuoteDecisionCard(card)
-            } else if item.id.hasPrefix("waiting-task-"),
-              let task = waitingDecisionTasks.first(where: { "waiting-task-\($0.requirementId)" == item.id }),
-              let onHandleWaitingTask
-            {
-              onHandleWaitingTask(task)
-            } else if item.autoSend {
-              onSendStarter(item.prompt)
-            } else {
-              onSelectStarter(item.prompt)
+      if !starterSuggestions.isEmpty {
+        ForgeFlowLayout(alignment: .center, spacing: 8) {
+          ForEach(starterSuggestions) { item in
+            let hovering = hoveredStarterId == item.id
+            Button {
+              handleStarterTap(item)
+            } label: {
+              HStack(alignment: .center, spacing: 6) {
+                ForgeIcon(systemName: item.symbol, size: ForgeRhythm.compactIconSize)
+                  .foregroundStyle(
+                    item.isUrgentSignal
+                      ? theme.semantic.decision.color
+                      : (hovering ? theme.semantic.accent.color : theme.ink.tertiary.color)
+                  )
+                Text(starterLabel(for: item))
+                  .font(.system(size: 12.5, weight: .medium))
+                  .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
+                  .lineLimit(1)
+              }
+              .padding(.horizontal, 13)
+              .frame(height: 32)
+              .background(
+                hovering ? theme.surfaces.controlSecondary.color : .clear,
+                in: Capsule()
+              )
+              .overlay(
+                Capsule()
+                  .strokeBorder(
+                    hovering
+                      ? theme.strokes.hairline.color.opacity(1.4)
+                      : theme.strokes.hairline.color,
+                    lineWidth: 0.5
+                  )
+              )
+              .contentShape(Capsule())
             }
-          } label: {
-            HStack(alignment: .center, spacing: 6) {
-              ForgeIcon(systemName: item.symbol, size: ForgeRhythm.compactIconSize)
-                .foregroundStyle(
-                  isDecisionChip || item.id.hasPrefix("waiting-task-")
-                    ? theme.semantic.decision.color
-                    : (hovering ? theme.semantic.accent.color : theme.ink.tertiary.color)
-                )
-              Text((item.autoSend || isDecisionChip) ? item.title : "\(item.title)…")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
-                .lineLimit(1)
+            .buttonStyle(.plain)
+            .help(starterTooltip(for: item))
+            .onHover { inside in
+              hoveredStarterId =
+                inside ? item.id : (hoveredStarterId == item.id ? nil : hoveredStarterId)
             }
-            .padding(.horizontal, 13)
-            .frame(height: 32)
-            .background(
-              hovering ? theme.surfaces.controlSecondary.color : .clear,
-              in: Capsule()
-            )
-            .overlay(
-              Capsule()
-                .strokeBorder(
-                  hovering
-                    ? theme.strokes.hairline.color.opacity(1.4)
-                    : theme.strokes.hairline.color,
-                  lineWidth: 0.5
-                )
-            )
-            .contentShape(Capsule())
+            .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
           }
-          .buttonStyle(.plain)
-          .help(
-            isDecisionChip && onQuoteDecisionCard != nil
-              ? L10n.t("botChatEmpty.tooltipQuoteDecision")
-              : (item.autoSend ? L10n.t("botChatEmpty.tooltipSendDirectly") : L10n.t("botChatEmpty.tooltipInsertToInput"))
-          )
-          .onHover { inside in
-            hoveredStarterId =
-              inside ? item.id : (hoveredStarterId == item.id ? nil : hoveredStarterId)
-          }
-          .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
         }
-      }
-      .padding(.top, 4)
-
-      if !hasConfiguredProvider {
-        Button {
-          onOpenProviderSetup()
-        } label: {
-          HStack(spacing: 8) {
-            ForgeIcon(.slidersHorizontal, size: 12.5)
-              .foregroundStyle(theme.semantic.decision.color)
-            Text(L10n.t("botChatEmpty.noProviderBanner"))
-              .font(.system(size: 12, weight: .medium))
-              .foregroundStyle(theme.ink.primary.color)
-            ForgeIcon(.chevronRight, size: 11)
-              .foregroundStyle(theme.ink.tertiary.color)
-          }
-          .padding(.horizontal, 14)
-          .padding(.vertical, 8)
-          .background(theme.semantic.decision.color.opacity(0.12), in: Capsule())
-          .overlay(
-            Capsule().strokeBorder(theme.semantic.decision.color.opacity(0.35), lineWidth: 0.75))
-        }
-        .buttonStyle(.plain)
         .padding(.top, 4)
       }
     }
     .frame(maxWidth: .infinity)
+  }
+
+  private func starterLabel(for item: BotStarterSuggestion) -> String {
+    switch item.actionKind {
+    case .insertPrompt:
+      return "\(item.title)…"
+    default:
+      return item.title
+    }
+  }
+
+  private func starterTooltip(for item: BotStarterSuggestion) -> String {
+    switch item.actionKind {
+    case .quoteDecision:
+      return L10n.t("botChatEmpty.tooltipQuoteDecision")
+    case .browserHandoff:
+      return L10n.t("botChatEmpty.tooltipBrowserHandoff")
+    case .promoteWorkflowMemory:
+      return L10n.t("botChatEmpty.tooltipPromoteMemory")
+    case .openRunningGoal:
+      return L10n.t("botChatEmpty.tooltipRunningGoal")
+    case .handleWaitingTask, .sendPrompt:
+      return L10n.t("botChatEmpty.tooltipSendDirectly")
+    case .insertPrompt:
+      return L10n.t("botChatEmpty.tooltipInsertToInput")
+    }
+  }
+
+  private func handleStarterTap(_ item: BotStarterSuggestion) {
+    switch item.actionKind {
+    case .quoteDecision(let cardId):
+      if let card = pendingDecisionCards.first(where: { $0.id == cardId }),
+        let onQuoteDecisionCard
+      {
+        onQuoteDecisionCard(card)
+      } else {
+        onSendStarter(item.prompt)
+      }
+    case .handleWaitingTask(let requirementId):
+      if let task = waitingDecisionTasks.first(where: { $0.requirementId == requirementId }),
+        let onHandleWaitingTask
+      {
+        onHandleWaitingTask(task)
+      } else {
+        onSendStarter(item.prompt)
+      }
+    case .browserHandoff(let tabId):
+      onOpenBrowserHandoff?(tabId)
+    case .promoteWorkflowMemory(let memoryId):
+      if let memory = unpromotedWorkflowMemories.first(where: { $0.memory.memoryId == memoryId }) {
+        onOpenWorkflowMemory?(memory)
+      }
+    case .openRunningGoal(let requirementId):
+      if let goal = runningGoals.first(where: { $0.requirementId == requirementId }) {
+        onOpenRunningGoal?(goal)
+      }
+    case .sendPrompt(let prompt):
+      onSendStarter(prompt)
+    case .insertPrompt(let prompt):
+      onSelectStarter(prompt)
+    }
   }
 }
 

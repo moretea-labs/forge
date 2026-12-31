@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ForgeBrowserHost
 import ForgeExtensionHost
 import SwiftUI
 
@@ -12,6 +13,9 @@ struct BotChatView: View {
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject private var automationStore: AutomationWorkspaceStore
+  @ObservedObject private var governanceStore: WorkflowGovernanceStore
+  @ObservedObject private var botControlStore: RuntimeBotControlStore
+  @ObservedObject private var browserStore = ForgeBrowserStore.shared
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Binding var sidebarCollapsed: Bool
   let onChooseContextFiles: () -> Void
@@ -29,6 +33,8 @@ struct BotChatView: View {
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
     self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
     self._automationStore = ObservedObject(wrappedValue: model.automationStore)
+    self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
+    self._botControlStore = ObservedObject(wrappedValue: model.runtimeBotControlStore)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)
     self._sidebarCollapsed = sidebarCollapsed
     self.onChooseContextFiles = onChooseContextFiles
@@ -67,6 +73,16 @@ struct BotChatView: View {
 
   private var inlineSystemItems: [BotInlineSystemItem] {
     botStreamStore.items(for: model.selectedThreadId)
+  }
+
+  private var unpromotedWorkflowMemories: [RuntimeBotWorkflowMemoryItem] {
+    WorkflowMemoryPromotionLookup.deduplicatedCandidates(
+      recalled: botControlStore.recalledWorkflowMemories,
+      all: botControlStore.workflowMemories,
+      catalog: governanceStore.workflowCatalog
+    )
+    .filter { !$0.isPromoted }
+    .map(\.item)
   }
 
   func openProjectPopover() {
@@ -163,6 +179,9 @@ struct BotChatView: View {
                 .frame(maxWidth: contentMaxWidth)
                 .padding(.horizontal, 24)
               }
+              let runningGoals = model.globalActivityStore.cachedItems.filter {
+                $0.status == .running
+              }
               BotEmptyHeroView(
                 activeContextName: model.semanticProject?.displayName ?? model.project?.displayName
                   ?? model.projects.first?.displayName,
@@ -170,10 +189,12 @@ struct BotChatView: View {
                 recentThreadId: recentThread?.id,
                 isTyping: !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 mascotStyle: model.activeBotMascotStyle,
-                hasConfiguredProvider: true,
                 namespace: botStageNamespace,
                 pendingDecisionCards: currentPendingDecisionCards,
                 waitingDecisionTasks: currentWaitingDecisionTasks,
+                browserHandoffTabs: browserStore.pendingHandoffTabs,
+                unpromotedWorkflowMemories: unpromotedWorkflowMemories,
+                runningGoals: runningGoals,
                 onSelectStarter: { model.draft = $0 },
                 onSendStarter: { prompt in
                   sendPromptInBot(prompt)
@@ -194,18 +215,17 @@ struct BotChatView: View {
                 onHandleWaitingTask: { task in
                   Task { await model.prepareGlobalTaskConversation(task.requirementId) }
                 },
-                onOpenProviderSetup: {
-                  if let threadId = model.ensureActiveThreadForBotInlineCard() {
-                    withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-                      _ = BotStreamStore.shared.appendLocalCard(
-                        threadId: threadId, afterMessageId: nil, userPrompt: "/provider",
-                        match: BotLocalIntentMatch(
-                          kind: .providerSetup, confidence: 1.0,
-                          matchedRule: "hero:providerSetup", isExplicitSlashCommand: true
-                        )
-                      )
-                    }
-                  }
+                onOpenBrowserHandoff: { tabId in
+                  ForgeBrowserStore.shared.selectTab(tabId)
+                  ForgeWindowRouter.shared.send(
+                    .openBrowserPane(ForgeBrowserPaneRequest(action: .open))
+                  )
+                },
+                onOpenWorkflowMemory: { _ in
+                  ForgeWindowRouter.shared.navigate(to: .workflows)
+                },
+                onOpenRunningGoal: { goal in
+                  openOutcomeConversation(goal.requirementId)
                 }
               )
               .frame(maxWidth: contentMaxWidth)
@@ -546,6 +566,7 @@ struct BotChatView: View {
             await model.loadUserRequests(includeAllProjects: true)
           }
           await model.loadGlobalActivityIfNeeded()
+          await botControlStore.refreshWorkflowMemoriesAsync()
         }
         .sheet(isPresented: $creatingBotSheet) {
           BotEditorSheet(
