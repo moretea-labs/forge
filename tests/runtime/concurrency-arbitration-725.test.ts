@@ -21,12 +21,8 @@ import {
 import { acquireExecutionLeases, releaseExecutionLeases } from '../../src/runtime/resources/leases/store';
 import { iosAgentDeviceActions } from '../../src/runtime/plugins/ios-agent-device';
 import { iosPhysicalDeviceActions } from '../../src/runtime/plugins/ios-physical-device';
-import { buildAppStoreConnectPluginManifest } from '../../src/runtime/plugins/app-store-connect-adapter';
 import { buildGitHubPluginDiscoveryManifest } from '../../src/runtime/plugins/github-adapter';
 import { buildGmailPluginManifest } from '../../src/runtime/plugins/gmail-adapter';
-import { buildGoogleCalendarPluginManifest } from '../../src/runtime/plugins/google-calendar-adapter';
-import { buildGoogleTasksPluginManifest } from '../../src/runtime/plugins/google-tasks-adapter';
-import { buildResendPluginDiscoveryManifest } from '../../src/runtime/plugins/resend-adapter';
 import { claimsForAssistantPluginAction } from '../../src/runtime/plugins/store';
 import type { AssistantPluginActionDescriptor } from '../../src/runtime/plugins/types';
 import { writeAtomicTextFile } from '../../src/runtime/shared/atomic-text-file';
@@ -83,13 +79,9 @@ describe('Forge concurrency & resource arbitration (#725)', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'forge-725-plugins-'));
     roots.push(tmp);
     const gmail = buildGmailPluginManifest(1, undefined, tmp);
-    const calendar = buildGoogleCalendarPluginManifest(1, undefined, tmp);
-    const tasks = buildGoogleTasksPluginManifest(1, undefined, tmp);
-    const resend = buildResendPluginDiscoveryManifest(1, undefined, tmp);
-    const asc = buildAppStoreConnectPluginManifest(1, undefined, tmp);
     const github = buildGitHubPluginDiscoveryManifest(1, undefined, tmp);
 
-    for (const manifest of [gmail, calendar, tasks, resend, asc, github]) {
+    for (const manifest of [gmail, github]) {
       const configure = manifest.actions.find((action) => action.actionId === 'configure');
       expect(configure?.resourceClaims).toEqual([{ resource: 'provider-state', mode: 'write' }]);
     }

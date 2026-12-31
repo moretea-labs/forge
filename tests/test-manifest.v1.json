@@ -509,34 +509,6 @@
       "module": "core",
       "resource": "pure"
     },
-    "tests/runtime/app-store-connect-auto-tag.test.ts": {
-      "module": "ios",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/app-store-connect-build-upload.test.ts": {
-      "module": "ios",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/app-store-connect-growth-actions.test.ts": {
-      "module": "ios",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/app-store-connect-plugin.test.ts": {
-      "module": "ios",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/app-store-connect-release-extras.test.ts": {
-      "module": "ios",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/app-store-connect-report-host-boundary.test.ts": {
-      "module": "core",
-      "resource": "pure"
-    },
-    "tests/runtime/app-store-connect-upload-host-boundary.test.ts": {
-      "module": "core",
-      "resource": "pure"
-    },
     "tests/runtime/architecture-health.test.ts": {
       "module": "architecture",
       "resource": "temp-isolated",

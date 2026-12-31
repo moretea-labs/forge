@@ -34,16 +34,12 @@ if (sourcePaths.length === 0) {
 const legacyBiomeFormatPaths = new Set([
   'adapters/mcp/runtime-gateway/runtime-tool-definitions.ts',
   'src/runtime/control-plane/facade/capability-registry.ts',
-  'src/runtime/plugins/app-store-connect-adapter.ts',
   'src/runtime/plugins/computer-registration.ts',
   'src/runtime/plugins/github-client.ts',
   'src/runtime/plugins/gmail-adapter.ts',
-  'src/runtime/plugins/google-calendar-adapter.ts',
-  'src/runtime/plugins/google-tasks-adapter.ts',
   'src/runtime/plugins/ios-adapter.ts',
   'src/runtime/plugins/ios-physical-device.ts',
   'src/runtime/safe-tooling/ios-development.ts',
-  'tests/runtime/app-store-connect-plugin.test.ts',
   'tests/runtime/autopilot-runtime.test.ts',
   'tests/test-manifest.v1.json',
 ]);

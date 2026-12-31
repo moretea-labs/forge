@@ -16,7 +16,6 @@ import {
   waitForProcess,
 } from '../../src/runtime/execution/process-runtime';
 import { withControllerLockAsync } from '../../src/effects/controller-locks';
-import { buildResendPluginManifest, executeResendPluginAction } from '../../src/runtime/plugins/resend-adapter';
 import { executeAssistantPluginActionApplication } from '../../src/runtime/plugins/action-application';
 import {
   buildMimeMessage,
@@ -27,7 +26,6 @@ import {
 } from '../../src/runtime/plugins/gmail-adapter';
 import { controllerPluginConfigPath } from '../../src/runtime/plugins/config-store';
 import { writeMacKeychainGenericPassword } from '../../src/runtime/safe-tooling/mac-keychain-write';
-import { createFirstPartyPluginAdapterMap } from '../../src/runtime/plugins/first-party-registry';
 import { getPluginActionCapabilitySchema } from '../../src/runtime/control-plane/facade/capability-registry';
 import { buildPluginManagementManifest } from '../../src/runtime/plugins/plugin-management-adapter';
 import {
@@ -35,14 +33,6 @@ import {
   pluginCapabilityAuthorizationOwnerScope,
   recordPluginCapabilityAuthorization,
 } from '../../src/runtime/plugins/capability-authorization-grants';
-import {
-  completeResendOAuthLogin,
-  getResendOAuthAccessToken,
-  prepareResendOAuthLogin,
-  resetResendOAuthRuntimeForTest,
-  setResendCredentialStoreAdapterForTest,
-  type ResendCredentialStoreAdapter,
-} from '../../src/runtime/safe-tooling/resend-oauth';
 import {
   assistantPluginScope,
   clearAssistantPluginManifestCacheForTest,
@@ -1074,42 +1064,6 @@ describe('scheduled Gmail automation capability', () => {
   });
 });
 
-function resendFixture(): string {
-  const repoRoot = mkdtempSync(join(tmpdir(), 'forge-resend-plugin-'));
-  roots.push(repoRoot);
-  return repoRoot;
-}
-
-function memoryResendCredentialStore(): ResendCredentialStoreAdapter & { values: Map<string, string> } {
-  const values = new Map<string, string>();
-  return {
-    values,
-    available: () => true,
-    read: (service, account) => values.get(`${service}:${account}`),
-    write: (service, account, value) => {
-      values.set(`${service}:${account}`, value);
-    },
-  };
-}
-
-function resendAction(
-  repoRoot: string,
-  actionId: string,
-  args: Record<string, unknown> = {},
-  requestId = `req_${actionId}`,
-) {
-  return executeResendPluginAction({
-    controllerHome: join(repoRoot, '.controller'),
-    repoId: 'repo_test',
-    repoRoot,
-    pluginId: 'resend',
-    actionId,
-    requestId,
-    args,
-    origin: { surface: 'mcp', actor: 'test' },
-  });
-}
-
 describe('plugin management external registration lifecycle', () => {
   test('previews, installs, probes, executes, updates, disables, and removes through typed plugin actions', async () => {
     const controllerHome = mkdtempSync(join(tmpdir(), 'forge-plugin-management-'));
@@ -1877,222 +1831,5 @@ describe('external plugin store integration', () => {
     const localSystem = manifests.find((manifest) => manifest.pluginId === 'local_system');
     expect(localSystem?.displayName).toBe('Local System Assistant');
     expect(manifests.filter((manifest) => manifest.pluginId === 'local_system')).toHaveLength(1);
-  });
-});
-
-describe('Resend first-party plugin', () => {
-  test('is decoupled from built-in core adapters while keeping strongly confirmed delivery and environment-only credentials', () => {
-    const repoRoot = resendFixture();
-    const manifest = buildResendPluginManifest(0, undefined, repoRoot);
-    expect(createFirstPartyPluginAdapterMap().has('resend')).toBe(false);
-    expect(manifest.enabled).toBe(false);
-    expect(manifest.authority.sourceOfTruth).toContain('env:FORGE_RESEND_API_KEY|RESEND_API_KEY');
-    expect(manifest.actions.find((candidate) => candidate.actionId === 'create_domain')?.confirmation).toBe(
-      'authorization',
-    );
-    const send = manifest.actions.find((candidate) => candidate.actionId === 'send_email');
-    expect(send?.confirmation).toBe('strong_confirmation');
-    expect(send?.requiredConfirmationText).toBe('send-resend-email');
-    expect(send?.remoteEffectCompletion).toBe('terminal');
-  });
-
-  test('persists only non-secret defaults and derives SMTP readiness from domain verification', async () => {
-    const repoRoot = resendFixture();
-    await resendAction(repoRoot, 'configure', {
-      enabled: true,
-      provider: 'mock',
-      sending_domain: 'updates.example.com',
-      from_email: 'forge@updates.example.com',
-      from_name: 'Forge',
-    });
-    const configText = readFileSync(controllerPluginConfigPath(join(repoRoot, '.controller'), 'resend'), 'utf8');
-    expect(configText).toContain('updates.example.com');
-    expect(configText).not.toContain('apiKey');
-    expect(configText).not.toContain('password');
-
-    const smtp = await resendAction(repoRoot, 'smtp_status');
-    expect(smtp.ready).toBe(true);
-    expect(smtp.domainStatus).toBe('verified');
-    expect((smtp.smtp as Record<string, unknown>).host).toBe('smtp.resend.com');
-    expect((smtp.smtp as Record<string, unknown>).username).toBe('resend');
-  });
-
-  test('adds the mandatory User-Agent to direct Resend API requests', async () => {
-    const repoRoot = resendFixture();
-    const originalFetch = globalThis.fetch;
-    const originalKey = process.env.FORGE_RESEND_API_KEY;
-    let observedUserAgent: string | undefined;
-    process.env.FORGE_RESEND_API_KEY = 're_test_key';
-    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
-      const headers = new Headers(init?.headers);
-      observedUserAgent = headers.get('User-Agent') ?? undefined;
-      return new Response(JSON.stringify({ object: 'list', has_more: false, data: [] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }) as typeof fetch;
-    try {
-      await resendAction(repoRoot, 'configure', { enabled: true, provider: 'resend-api' });
-      await resendAction(repoRoot, 'list_domains');
-      expect(observedUserAgent).toBe('Forge-Resend-Plugin/1.0.0');
-    } finally {
-      globalThis.fetch = originalFetch;
-      if (originalKey === undefined) delete process.env.FORGE_RESEND_API_KEY;
-      else process.env.FORGE_RESEND_API_KEY = originalKey;
-    }
-  });
-
-  test('uses Resend OAuth PKCE with rotating Keychain refresh credentials and never returns token material', async () => {
-    const repoRoot = resendFixture();
-    const controllerHome = join(repoRoot, '.controller');
-    const store = memoryResendCredentialStore();
-    const originalFetch = globalThis.fetch;
-    const originalForgeKey = process.env.FORGE_RESEND_API_KEY;
-    const originalResendKey = process.env.RESEND_API_KEY;
-    setResendCredentialStoreAdapterForTest(store);
-    delete process.env.FORGE_RESEND_API_KEY;
-    delete process.env.RESEND_API_KEY;
-    let refreshCalls = 0;
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith('/oauth/register')) return Response.json({ client_id: 'client-123', scope: 'full_access' });
-      if (url.endsWith('/oauth/token')) {
-        const body = new URLSearchParams(String(init?.body ?? ''));
-        if (body.get('grant_type') === 'authorization_code') {
-          expect(body.get('code_verifier')?.length).toBeGreaterThanOrEqual(43);
-          return Response.json({
-            access_token: 'access-1',
-            refresh_token: 'refresh-1',
-            expires_in: 900,
-            scope: 'full_access',
-          });
-        }
-        refreshCalls += 1;
-        expect(body.get('refresh_token')).toBe('refresh-1');
-        return Response.json({
-          access_token: 'access-2',
-          refresh_token: 'refresh-2',
-          expires_in: 900,
-          scope: 'full_access',
-        });
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    }) as typeof fetch;
-    try {
-      const prepared = await prepareResendOAuthLogin(controllerHome);
-      expect(prepared.pkce).toBe(true);
-      expect(prepared.dynamicClientRegistration).toBe(true);
-      expect(JSON.stringify(prepared)).not.toContain('codeVerifier');
-      const authorizationUrl = new URL(String(prepared.authorizationUrl));
-      expect(authorizationUrl.searchParams.get('scope')).toBe('full_access');
-      const state = authorizationUrl.searchParams.get('state');
-      const completed = await completeResendOAuthLogin(controllerHome, {
-        state: state ?? undefined,
-        code: 'authorization-code',
-      });
-      expect(completed.authenticated).toBe(true);
-      expect(JSON.stringify(completed)).not.toContain('access-1');
-      expect(JSON.stringify(completed)).not.toContain('refresh-1');
-      setResendCredentialStoreAdapterForTest(store);
-      const refreshed = await getResendOAuthAccessToken();
-      expect(refreshed?.token).toBe('access-2');
-      expect(refreshCalls).toBe(1);
-      expect([...store.values.values()].some((value) => value.includes('refresh-2'))).toBe(true);
-    } finally {
-      globalThis.fetch = originalFetch;
-      resetResendOAuthRuntimeForTest();
-      if (originalForgeKey === undefined) delete process.env.FORGE_RESEND_API_KEY;
-      else process.env.FORGE_RESEND_API_KEY = originalForgeKey;
-      if (originalResendKey === undefined) delete process.env.RESEND_API_KEY;
-      else process.env.RESEND_API_KEY = originalResendKey;
-    }
-  });
-
-  test('stores a sending-only SMTP key in Keychain and uses an idempotency key for live sends', async () => {
-    const repoRoot = resendFixture();
-    const store = memoryResendCredentialStore();
-    const originalFetch = globalThis.fetch;
-    const originalKey = process.env.FORGE_RESEND_API_KEY;
-    setResendCredentialStoreAdapterForTest(store);
-    process.env.FORGE_RESEND_API_KEY = 're_admin_test';
-    let observedIdempotencyKey: string | undefined;
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith('/api-keys')) {
-        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-        expect(body.permission).toBe('sending_access');
-        return Response.json({ id: 'smtp-key-id', token: 're_smtp_secret' });
-      }
-      if (url.endsWith('/domains'))
-        return Response.json({ data: [{ id: 'domain-1', name: 'updates.example.com', status: 'verified' }] });
-      if (url.endsWith('/emails')) {
-        observedIdempotencyKey = new Headers(init?.headers).get('Idempotency-Key') ?? undefined;
-        return Response.json({ id: 'email-123' });
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    }) as typeof fetch;
-    try {
-      await resendAction(repoRoot, 'configure', {
-        enabled: true,
-        provider: 'resend-api',
-        sending_domain: 'updates.example.com',
-        from_email: 'forge@updates.example.com',
-      });
-      const provisioned = await resendAction(repoRoot, 'provision_smtp_credential', { name: 'Forge SMTP' });
-      expect(provisioned.stored).toBe(true);
-      expect(JSON.stringify(provisioned)).not.toContain('re_smtp_secret');
-      expect([...store.values.values()].some((value) => value.includes('re_smtp_secret'))).toBe(true);
-      const smtp = await resendAction(repoRoot, 'smtp_status');
-      expect(smtp.ready).toBe(true);
-      const sent = await resendAction(
-        repoRoot,
-        'send_email',
-        { to: ['receiver@example.com'], subject: 'Daily report', text: 'Status OK' },
-        'daily-report-2026-08-09',
-      );
-      expect(sent.status).toBe('sent');
-      expect(observedIdempotencyKey).toBe('forge-resend-daily-report-2026-08-09');
-      const longPrefix = 'same-prefix-'.repeat(24);
-      await resendAction(
-        repoRoot,
-        'send_email',
-        { to: ['receiver@example.com'], subject: 'Long identity A', text: 'Status OK' },
-        `${longPrefix}a`,
-      );
-      const firstLongKey = observedIdempotencyKey;
-      await resendAction(
-        repoRoot,
-        'send_email',
-        { to: ['receiver@example.com'], subject: 'Long identity B', text: 'Status OK' },
-        `${longPrefix}b`,
-      );
-      expect(observedIdempotencyKey).not.toBe(firstLongKey);
-      expect(observedIdempotencyKey?.length).toBeLessThanOrEqual(256);
-    } finally {
-      globalThis.fetch = originalFetch;
-      resetResendOAuthRuntimeForTest();
-      if (originalKey === undefined) delete process.env.FORGE_RESEND_API_KEY;
-      else process.env.FORGE_RESEND_API_KEY = originalKey;
-    }
-  });
-
-  test('returns a sent receipt and lets callers verify the provider event', async () => {
-    const repoRoot = resendFixture();
-    await resendAction(repoRoot, 'configure', {
-      enabled: true,
-      provider: 'mock',
-      sending_domain: 'updates.example.com',
-      from_email: 'forge@updates.example.com',
-    });
-    const sent = await resendAction(repoRoot, 'send_email', {
-      to: ['recipient@example.com'],
-      subject: 'Forge daily report test',
-      text: 'Runtime ready.',
-    });
-    expect(sent.status).toBe('sent');
-    expect(sent.emailId).toBe('email_mock');
-
-    const receipt = await resendAction(repoRoot, 'get_email', { email_id: sent.emailId });
-    expect(receipt.status).toBe('sent');
   });
 });

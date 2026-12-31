@@ -9,7 +9,7 @@ import {
 } from '../../src/runtime/control-plane/facade/capability-registry';
 import { computerPluginAdapter } from '../../src/runtime/plugins/computer-registration';
 import { executePluginManagementAction } from '../../src/runtime/plugins/plugin-management-adapter';
-import { resendPluginAdapter } from '../../src/runtime/plugins/resend-adapter';
+import { gmailPluginAdapter } from '../../src/runtime/plugins/gmail-adapter';
 
 type ContextAdapterCtx = Parameters<typeof callContextAdapter>[0];
 type PluginMgmtInput = Parameters<typeof executePluginManagementAction>[0];
@@ -64,7 +64,7 @@ describe('Plugin capability discovery & dispatch local P95 targets (#744 P0-01)'
           repoRoot: controllerHome,
           controllerScoped: true,
         }),
-        resendPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
+        gmailPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
           controllerHome,
           repoId: '__controller__',
           repoRoot: controllerHome,
@@ -163,36 +163,36 @@ describe('Plugin capability discovery & dispatch local P95 targets (#744 P0-01)'
         repoRoot: controllerHome,
         controllerScoped: true,
       });
-      const resendManifest = resendPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
+      const gmailManifest = gmailPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
         controllerHome,
         repoId: '__controller__',
         repoRoot: controllerHome,
         controllerScoped: true,
       });
 
-      const emailMatches = searchCapabilityDescriptors('发送邮件', [computerManifest, resendManifest], 5);
-      expect(emailMatches[0]?.capabilityId).toBe('plugin.resend.send_email');
+      const emailMatches = searchCapabilityDescriptors('发送邮件', [computerManifest, gmailManifest], 5);
+      expect(emailMatches[0]?.capabilityId).toMatch(/^plugin\.gmail\./);
 
-      const screenshotMatches = searchCapabilityDescriptors('桌面截图', [computerManifest, resendManifest], 5);
+      const screenshotMatches = searchCapabilityDescriptors('桌面截图', [computerManifest, gmailManifest], 5);
       expect(screenshotMatches[0]?.capabilityId).toMatch(/screenshot|capture/);
 
       // Mutating manifest revision + adding a new action must invalidate the cached index.
-      const bumpedResend = {
-        ...resendManifest,
+      const bumpedGmail = {
+        ...gmailManifest,
         pluginVersion: '1.0.1',
-        revision: (resendManifest.revision ?? 0) + 1,
+        revision: (gmailManifest.revision ?? 0) + 1,
         actions: [
-          ...resendManifest.actions,
+          ...gmailManifest.actions,
           {
-            ...resendManifest.actions[0]!,
+            ...gmailManifest.actions[0]!,
             actionId: 'send_digest_v2',
             title: 'Send digest v2',
             description: 'Send a scheduled digest email.',
           },
         ],
       };
-      const updatedMatches = searchCapabilityDescriptors('send_digest_v2', [computerManifest, bumpedResend], 5);
-      expect(updatedMatches[0]?.capabilityId).toBe('plugin.resend.send_digest_v2');
+      const updatedMatches = searchCapabilityDescriptors('send_digest_v2', [computerManifest, bumpedGmail], 5);
+      expect(updatedMatches[0]?.capabilityId).toBe('plugin.gmail.send_digest_v2');
 
       // Generic computer/browser queries must exclude retired chatgpt_target_* and console_unlock* noise
       // and rank canonical v2 desktop actions above legacy v1 desktop actions.

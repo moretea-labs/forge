@@ -42,7 +42,7 @@ import { callRhProjectAdapter } from '../../adapters/mcp/runtime-gateway/rh-proj
 import { callContextAdapter } from '../../adapters/mcp/runtime-gateway/context-adapter';
 import { executePluginManagementAction } from '../../src/runtime/plugins/plugin-management-adapter';
 import { computerPluginAdapter } from '../../src/runtime/plugins/computer-registration';
-import { resendPluginAdapter } from '../../src/runtime/plugins/resend-adapter';
+import { gmailPluginAdapter } from '../../src/runtime/plugins/gmail-adapter';
 import {
   derivePluginReadiness,
   getCachedPluginReadiness,
@@ -1326,7 +1326,7 @@ describe('Thin Launcher external Controller invocation', () => {
         repoRoot: controllerHome,
         controllerScoped: true,
       });
-      const resendDiscovery = resendPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
+      const gmailDiscovery = gmailPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
         controllerHome,
         repoId: '__controller__',
         repoRoot: controllerHome,
@@ -1335,13 +1335,13 @@ describe('Thin Launcher external Controller invocation', () => {
       expect(computerDiscovery.health.state).toBe('degraded');
       expect(computerDiscovery.health.ready).toBe(false);
       expect(computerDiscovery.health.probed).toBe(false);
-      expect(resendDiscovery.health.probed).toBe(false);
+      expect(gmailDiscovery.health.probed).toBe(false);
 
-      const desktopMatches = searchCapabilityDescriptors('桌面截图', [computerDiscovery, resendDiscovery], 5);
+      const desktopMatches = searchCapabilityDescriptors('桌面截图', [computerDiscovery, gmailDiscovery], 5);
       expect(desktopMatches[0]?.capabilityId).toMatch(/^plugin\.computer\.desktop_/);
 
-      const emailMatches = searchCapabilityDescriptors('发送邮件', [computerDiscovery, resendDiscovery], 5);
-      expect(emailMatches[0]?.capabilityId).toMatch(/^plugin\.resend\./);
+      const emailMatches = searchCapabilityDescriptors('发送邮件', [computerDiscovery, gmailDiscovery], 5);
+      expect(emailMatches[0]?.capabilityId).toMatch(/^plugin\.gmail\./);
 
       const listRes = await executePluginManagementAction({
         pluginId: 'plugin_management',
@@ -1354,7 +1354,7 @@ describe('Thin Launcher external Controller invocation', () => {
       } as any);
       const plugins = (listRes as any).plugins as Array<{ pluginId: string; health: { probed: boolean } }>;
       expect(plugins.find((entry) => entry.pluginId === 'computer')?.health.probed).toBe(false);
-      expect(plugins.find((entry) => entry.pluginId === 'resend')?.health.probed).toBe(false);
+      expect(plugins.find((entry) => entry.pluginId === 'gmail')?.health.probed).toBe(false);
     } finally {
       rmSync(controllerHome, { recursive: true, force: true });
     }
@@ -1471,7 +1471,7 @@ describe('Thin Launcher external Controller invocation', () => {
       const diag = (await executePluginManagementAction({
         pluginId: 'plugin_management',
         actionId: 'diagnose_plugin',
-        args: { plugin_id: 'resend', action_id: 'send_email', target_id: 'acct_1' },
+        args: { plugin_id: 'gmail', action_id: 'send_message', target_id: 'acct_1' },
         controllerHome,
         repoId: '__controller__',
         repoRoot: controllerHome,

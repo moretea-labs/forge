@@ -3,15 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FORGE_INSTANCE_SCOPE_KEY, ensureControllerHome } from '../../src/effects/controller-home';
-import { appStoreConnectPluginAdapter } from '../../src/runtime/plugins/app-store-connect-adapter';
 import { buildIosPluginDiscoveryManifest } from '../../src/runtime/plugins/ios-adapter';
 import { installExternalPluginRegistration } from '../../src/runtime/plugins/external-registration';
 import { getExternalPluginAdapter } from '../../src/runtime/plugins/external-adapter';
 import { gmailPluginAdapter } from '../../src/runtime/plugins/gmail-adapter';
-import { googleCalendarPluginAdapter } from '../../src/runtime/plugins/google-calendar-adapter';
-import { googleTasksPluginAdapter } from '../../src/runtime/plugins/google-tasks-adapter';
 import { githubPluginAdapter } from '../../src/runtime/plugins/github-adapter';
-import { resendPluginAdapter } from '../../src/runtime/plugins/resend-adapter';
 import {
   derivePluginReadiness,
   getCachedPluginReadiness,
@@ -714,18 +710,13 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
     expect(compatJob.status).toBe('human_attention_required');
   });
 
-  test('first-party Google and App Store Connect adapters expose discovery-only manifests without live credential probing', () => {
+  test('first-party retained adapters expose discovery-only manifests without live credential probing', () => {
     const controllerHome = mkdtempSync(join(tmpdir(), 'forge-744-discovery-first-party-'));
     tempDirs.push(controllerHome);
     ensureControllerHome(controllerHome);
     const context = { controllerHome, repoId: 'controller', repoRoot: controllerHome, controllerScoped: true };
 
-    for (const adapter of [
-      gmailPluginAdapter,
-      googleCalendarPluginAdapter,
-      googleTasksPluginAdapter,
-      appStoreConnectPluginAdapter,
-    ]) {
+    for (const adapter of [gmailPluginAdapter, githubPluginAdapter]) {
       const discovery = adapter.buildDiscoveryManifest(0, undefined, controllerHome, context);
       expect(discovery.health.probed).toBe(false);
       expect(discovery.health.details).toMatchObject({
@@ -932,19 +923,14 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
     expect(result.readiness.actionReadiness?.send_ping.state).toBe('degraded');
   });
 
-  test('GitHub and Resend discovery manifests expose discoveryOnly metadata and list_plugins does not double-count cached ready plugins as degraded', async () => {
+  test('GitHub discovery manifest exposes discoveryOnly metadata and list_plugins does not double-count cached ready plugins as degraded', async () => {
     const controllerHome = mkdtempSync(join(tmpdir(), 'forge-744-list-plugins-counts-'));
     tempDirs.push(controllerHome);
     ensureControllerHome(controllerHome);
-    const context = { controllerHome, repoId: 'controller', repoRoot: controllerHome, controllerScoped: true };
 
     const ghDiscovery = githubPluginAdapter.buildDiscoveryManifest(0, undefined, controllerHome);
     expect(ghDiscovery.health.probed).toBe(false);
     expect(ghDiscovery.health.details).toMatchObject({ discoveryOnly: true, readinessDeferred: true });
-
-    const resendDiscovery = resendPluginAdapter.buildDiscoveryManifest(0, undefined, controllerHome, context);
-    expect(resendDiscovery.health.probed).toBe(false);
-    expect(resendDiscovery.health.details).toMatchObject({ discoveryOnly: true, readinessDeferred: true });
 
     installExternalPluginRegistration(controllerHome, {
       pluginId: 'mock_cached_ready_bridge',

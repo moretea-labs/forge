@@ -552,7 +552,6 @@ if (mcpAdapterBoundaryFixture) {
     );
   }
   for (const path of [
-    'src/runtime/plugins/app-store-connect-adapter.ts',
     'src/runtime/plugins/github-adapter.ts',
     'src/runtime/plugins/external-adapter.ts',
     'src/runtime/plugins/ios-physical-device.ts',
@@ -2852,13 +2851,6 @@ for (const [start, end, description] of [
     `${description} must not depend on the legacy controller repository sentinel`,
   );
 }
-// Legacy controller coordinates remain read-only migration/compatibility inputs
-// or explicit rejection paths; they are not allowed to become new write paths.
-forbid(
-  'src/runtime/plugins/app-store-connect-adapter.ts',
-  /readRepositoryPluginConfig|writeRepositoryPluginConfig|APP_STORE_CONNECT_LEGACY_CONTROLLER_SCOPE_WRITE_RETIRED/,
-  'App Store Connect must use the one Controller-global config path',
-);
 forbid(
   'packages/plugin-runtime/computer/provider-registry.ts',
   /throw new Error\(/,

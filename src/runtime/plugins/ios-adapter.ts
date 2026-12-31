@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { join } from 'path';
 import type { RepositoryRecord } from '../../core/repository/types';
 import { repositoryControllerRoot } from '../../effects/controller-home';
@@ -28,7 +29,7 @@ import type {
   AssistantPluginPermissionScope,
 } from './types';
 import { AssistantPluginError } from './errors';
-import { resolveAppStoreConnectXcodeAuthenticationReference } from './app-store-connect/config-and-auth';
+import { readControllerPluginConfig } from './config-store';
 import { inspectRepositoryForgeConfigGitPolicy, readIosWorkflowConfig } from '../safe-tooling/ios-workflow-config';
 import { recordIosTestEvidenceOwner } from '../control-plane/generated-cache-retention';
 import {
@@ -41,6 +42,62 @@ import {
 import { iosPhysicalDeviceStatus, isIosPhysicalDeviceAction } from './ios-physical-device';
 
 const IOS_PLUGIN_ID = 'ios';
+
+function resolveAppStoreConnectXcodeAuthenticationReference(
+  _repoRoot: string,
+  controllerHome: string,
+  _repoId: string,
+): { privateKeyPath: string; keyId: string; issuerId: string } {
+  const config =
+    readControllerPluginConfig<{
+      enabled?: boolean;
+      provider?: string;
+      privateKeyPath?: string;
+      keyId?: string;
+      issuerId?: string;
+    }>(controllerHome, 'app_store_connect') ?? {};
+  if (!config.enabled) {
+    throw new AssistantPluginError('PLUGIN_DISABLED', 'App Store Connect is disabled for this controller.', {
+      retryable: false,
+    });
+  }
+  if (config.provider !== 'app-store-connect-api') {
+    throw new AssistantPluginError(
+      'PLUGIN_DEPENDENCY_MISSING',
+      'Xcode provisioning requires the App Store Connect API provider.',
+      { retryable: false },
+    );
+  }
+  const envValue = (name: string): string | undefined => {
+    const raw = process.env[name]?.trim();
+    return raw ? raw : undefined;
+  };
+  const privateKeyPath = envValue('FORGE_ASC_PRIVATE_KEY_PATH') ?? config.privateKeyPath;
+  const keyId = envValue('FORGE_ASC_KEY_ID') ?? config.keyId;
+  const issuerId = envValue('FORGE_ASC_ISSUER_ID') ?? config.issuerId;
+  if (!privateKeyPath) {
+    throw new AssistantPluginError(
+      'PLUGIN_DEPENDENCY_MISSING',
+      'Xcode provisioning requires a file-backed App Store Connect private key path; inline key material is not accepted for this path.',
+      { retryable: false },
+    );
+  }
+  if (!existsSync(privateKeyPath)) {
+    throw new AssistantPluginError(
+      'PLUGIN_DEPENDENCY_MISSING',
+      'Configured App Store Connect private key path does not exist.',
+      { retryable: false },
+    );
+  }
+  if (!keyId || !issuerId) {
+    throw new AssistantPluginError(
+      'PLUGIN_DEPENDENCY_MISSING',
+      'App Store Connect key id and issuer id are required for Xcode provisioning.',
+      { retryable: false },
+    );
+  }
+  return { privateKeyPath, keyId, issuerId };
+}
 
 function now(): string {
   return new Date().toISOString();
