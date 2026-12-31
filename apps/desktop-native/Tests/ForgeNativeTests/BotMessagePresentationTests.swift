@@ -130,4 +130,17 @@ final class BotMessagePresentationTests: XCTestCase {
     let htmlDraft = "```html\n<!DOCTYPE html><html><head><title>Demo</title></head><body><h1>Hi</h1></body></html>\n```"
     XCTAssertTrue(BotAssistantMessageRow.shouldShowInlineDocumentAction(for: htmlDraft))
   }
+
+  func testPromotedMarkdownDocumentMatchesPromotionPredicate() {
+    let shortSnippet = "```markdown\n# Brief\n\nShort note only.\n```"
+    XCTAssertNil(BotMarkdownReaderSheet.promotedMarkdownDocument(from: shortSnippet))
+    XCTAssertFalse(BotMarkdownReaderSheet.shouldPromoteToDocumentCard(shortSnippet))
+
+    let section = String(repeating: "Detailed multi-section content for promotion check. ", count: 14)
+    let promoted = "```markdown\n# Full Spec\n\n## Part 1\n\n\(section)\n\n## Part 2\n\nDone.\n```"
+    let body = BotMarkdownReaderSheet.promotedMarkdownDocument(from: promoted)
+    XCTAssertNotNil(body)
+    XCTAssertTrue(body?.hasPrefix("# Full Spec") == true)
+    XCTAssertTrue(BotMarkdownReaderSheet.shouldPromoteToDocumentCard(promoted))
+  }
 }

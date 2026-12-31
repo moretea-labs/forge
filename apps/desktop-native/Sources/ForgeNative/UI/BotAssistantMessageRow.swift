@@ -144,46 +144,6 @@ struct BotAssistantMessageRow: View {
                 )
               }
 
-              if isLastBubble && message.incomplete != true {
-                let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text)
-                if let htmlDraft {
-                  BotHTMLDesignCard(
-                    title: htmlDraft.title,
-                    charCount: htmlDraft.html.count,
-                    onOpenPreview: {
-                      ForgeWindowRouter.shared.send(
-                        .openDocumentWorkspace(
-                          ForgeDocumentWorkspaceRequest(
-                            messageId: message.id,
-                            title: htmlDraft.title,
-                            markdown: htmlDraft.html,
-                            botName: botName,
-                            kind: .htmlDesign
-                          )
-                        )
-                      )
-                    }
-                  )
-                }
-                let extractedMarkdown = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: message.text)
-                let showMarkdownCard = BotMarkdownReaderSheet.shouldPromoteToDocumentCard(message.text)
-                  && (htmlDraft == nil || BotMarkdownReaderSheet.headingCount(in: extractedMarkdown ?? message.text) >= 2)
-                if showMarkdownCard, let docBody = extractedMarkdown {
-                  BotMarkdownDocumentCard(
-                    title: BotMarkdownReaderSheet.suggestedTitle(from: docBody),
-                    markdown: docBody,
-                    onOpenWorkspace: { openMarkdownInDocumentWorkspace(docBody) }
-                  )
-                }
-                BotComponentSuggestionSection(
-                  model: model, threadID: threadID, message: message, extensionHost: extensionHost
-                )
-                BotUpdatedComponentsStrip(
-                  entries: updatedComponentEntries,
-                  onPreview: onPreviewComponent,
-                  onRollback: rollbackUpdatedComponent
-                )
-              }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -197,6 +157,7 @@ struct BotAssistantMessageRow: View {
             )
           }
         }
+
         .contextMenu {
           Button {
             quoteThisMessage()
@@ -219,6 +180,46 @@ struct BotAssistantMessageRow: View {
           } label: {
             ForgeLabel(L10n.t("activityCorner.viewInActivity"), icon: .clock)
           }
+        }
+
+        if message.incomplete != true {
+          let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text)
+          if let htmlDraft {
+            BotHTMLDesignCard(
+              title: htmlDraft.title,
+              charCount: htmlDraft.html.count,
+              onOpenPreview: {
+                ForgeWindowRouter.shared.send(
+                  .openDocumentWorkspace(
+                    ForgeDocumentWorkspaceRequest(
+                      messageId: message.id,
+                      title: htmlDraft.title,
+                      markdown: htmlDraft.html,
+                      botName: botName,
+                      kind: .htmlDesign
+                    )
+                  )
+                )
+              }
+            )
+          }
+          if let docBody = BotMarkdownReaderSheet.promotedMarkdownDocument(from: message.text),
+            htmlDraft == nil || BotMarkdownReaderSheet.headingCount(in: docBody) >= 2
+          {
+            BotMarkdownDocumentCard(
+              title: BotMarkdownReaderSheet.suggestedTitle(from: docBody),
+              markdown: docBody,
+              onOpenWorkspace: { openMarkdownInDocumentWorkspace(docBody) }
+            )
+          }
+          BotComponentSuggestionSection(
+            model: model, threadID: threadID, message: message, extensionHost: extensionHost
+          )
+          BotUpdatedComponentsStrip(
+            entries: updatedComponentEntries,
+            onPreview: onPreviewComponent,
+            onRollback: rollbackUpdatedComponent
+          )
         }
 
         if BotTurnCheckpointTerminalCard.shouldDisplay(for: message) {
@@ -430,9 +431,9 @@ struct BotAssistantMessageRow: View {
   }
 
   private func openInDocumentWorkspace() {
+    let promotedMarkdown = BotMarkdownReaderSheet.promotedMarkdownDocument(from: message.text)
     if let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text) {
-      let extractedMarkdown = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: message.text)
-      if extractedMarkdown == nil || BotMarkdownReaderSheet.headingCount(in: extractedMarkdown ?? "") < 2 {
+      if promotedMarkdown == nil || BotMarkdownReaderSheet.headingCount(in: promotedMarkdown ?? "") < 2 {
         ForgeWindowRouter.shared.send(
           .openDocumentWorkspace(
             ForgeDocumentWorkspaceRequest(
@@ -447,7 +448,10 @@ struct BotAssistantMessageRow: View {
         return
       }
     }
-    let cleanMarkdown = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: message.text) ?? message.text
+    let cleanMarkdown =
+      promotedMarkdown
+      ?? BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: message.text)
+      ?? message.text
     openMarkdownInDocumentWorkspace(cleanMarkdown)
   }
 

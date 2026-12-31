@@ -5,11 +5,18 @@ import XCTest
 
 final class BotArtifactsCollectorTests: XCTestCase {
   func testCollectsMarkdownHTMLMermaidAndComponentArtifacts() {
+    let specBody = String(repeating: "Detailed layout, component hierarchy, and artifact workflow specification. ", count: 12)
     let assistantText = """
       ```markdown
       # Forge Design Spec
 
-      Summary paragraph describing the interactive layout and artifact workflow.
+      ## Overview
+
+      \(specBody)
+
+      ## Verification
+
+      All interactive flows verified end-to-end.
       ```
 
       ```html
@@ -110,13 +117,14 @@ final class BotArtifactsCollectorTests: XCTestCase {
   }
 
   func testCollectorExtractsCleanMarkdownBodyAndIgnoresMdxOrNestedFences() {
+    let specDetails = String(repeating: "Detailed specification content for artifact extraction verification. ", count: 12)
     let assistantText = """
       Here is your requested spec:
 
       ```markdown
       # Clean Spec
 
-      Section one details.
+      \(specDetails)
 
       ## Rollout
 
@@ -186,5 +194,34 @@ final class BotArtifactsCollectorTests: XCTestCase {
     ```
     """
     XCTAssertTrue(BotAssistantMessageRow.shouldShowInlineDocumentAction(for: htmlReply))
+  }
+
+  func testShortMarkdownFenceDoesNotCreateDocumentArtifactCard() {
+    let shortFencedReply = """
+      Here is a quick snippet:
+
+      ```markdown
+      # Quick Note
+
+      - Fixed button alignment
+      - Updated copy
+      ```
+      """
+    XCTAssertNil(BotMarkdownReaderSheet.promotedMarkdownDocument(from: shortFencedReply))
+    XCTAssertFalse(BotMarkdownReaderSheet.shouldPromoteToDocumentCard(shortFencedReply))
+
+    let thread = ChatThread(
+      id: "t-5",
+      title: "Short MD Fence",
+      messages: [
+        ChatMessage(id: "m-5", role: "assistant", text: shortFencedReply)
+      ]
+    )
+    let collected = BotArtifactsCollector.collect(
+      thread: thread,
+      botName: "Architect",
+      browserTabs: []
+    )
+    XCTAssertFalse(collected.contains(where: { $0.kindId == "markdown" }))
   }
 }

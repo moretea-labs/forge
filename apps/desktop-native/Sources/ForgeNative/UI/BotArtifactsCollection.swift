@@ -98,7 +98,7 @@ enum BotArtifactsCollector {
         )
       )
 
-      if let docBody = BotMarkdownReaderSheet.extractPrimaryMarkdownDocument(from: text) {
+      if let docBody = BotMarkdownReaderSheet.promotedMarkdownDocument(from: text) {
         let title = BotMarkdownReaderSheet.suggestedTitle(from: docBody)
         let sections = max(1, BotDocumentSection.parse(docBody).count)
         items.append(

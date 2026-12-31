@@ -136,20 +136,26 @@ struct BotMarkdownReaderSheet: View {
     return output.joined(separator: "\n")
   }
 
-  /// Determines whether an assistant message is genuinely a standalone Markdown document
-  /// rather than an ordinary conversational reply that happens to contain a heading, quote, or short code block.
-  static func shouldPromoteToDocumentCard(_ text: String) -> Bool {
-    guard let doc = extractPrimaryMarkdownDocument(from: text) else { return false }
-    if doc.count >= 1200 { return true }
+  /// Returns the primary extracted Markdown document body only when it meets standalone
+  /// document promotion thresholds (preventing short conversational snippets from becoming doc cards).
+  static func promotedMarkdownDocument(from text: String) -> String? {
+    guard let doc = extractPrimaryMarkdownDocument(from: text) else { return nil }
+    if doc.count >= 1200 { return doc }
     let nonEmptyLines = doc.components(separatedBy: .newlines)
       .map { $0.trimmingCharacters(in: .whitespaces) }
       .filter { !$0.isEmpty }
     let longEnough = doc.count >= 600 || nonEmptyLines.count >= 16
-    guard longEnough else { return false }
+    guard longEnough else { return nil }
     let hasMultipleHeadings = headingCount(in: doc) >= 2
     let hasTable = doc.contains("| ---") || doc.contains("|---")
     let hasSubstantialCodeBlock = maxFencedCodeLines(in: doc) >= 8
-    return hasMultipleHeadings || hasTable || hasSubstantialCodeBlock
+    return (hasMultipleHeadings || hasTable || hasSubstantialCodeBlock) ? doc : nil
+  }
+
+  /// Determines whether an assistant message is genuinely a standalone Markdown document
+  /// rather than an ordinary conversational reply that happens to contain a heading, quote, or short code block.
+  static func shouldPromoteToDocumentCard(_ text: String) -> Bool {
+    promotedMarkdownDocument(from: text) != nil
   }
 
   private static func maxFencedCodeLines(in text: String) -> Int {
