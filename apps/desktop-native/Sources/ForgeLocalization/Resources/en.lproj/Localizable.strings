@@ -2616,6 +2616,7 @@
 "workflow.runSheet.reconcileRestoredNotice" = "Locked from previous session (%@) to prevent duplicate remote writes.";
 "workflow.runSheet.openObserveMetrics" = "Observe 12h Metrics";
 "workflow.runSheet.openReplyComment" = "Reply to Comment";
+"workflow.runSheet.followUpTargetMissingShort" = "Target Not Installed";
 "workflow.runSheet.followUpDueShort" = "12h Due";
 "workflow.runSheet.followUpInShort" = "12h in %@";
 "workflow.runSheet.followUpDueBanner" = "12h follow-up is due for the latest published post.";

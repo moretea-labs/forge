@@ -13,6 +13,7 @@ struct WorkflowRunSheet: View {
   var onSaveOutcomeToMemory: ((_ summary: String, _ runId: String?, _ inputsSummary: String?) async -> Bool)? = nil
   var onReceiptChanged: (() -> Void)? = nil
   var initialDraftValues: [String: WorkflowConfigValue] = [:]
+  var availableWorkflowIds: Set<String>? = nil
   var onOpenFollowUpWorkflow: ((_ targetWorkflowId: String, _ prefill: [String: WorkflowConfigValue]) -> Void)? = nil
 
   @Environment(\.dismiss) private var dismiss
@@ -262,17 +263,25 @@ struct WorkflowRunSheet: View {
                 )
               }
               Spacer(minLength: 0)
-              Button {
-                onOpenFollowUpWorkflow(handoff.targetWorkflowId, handoff.prefillValues)
-              } label: {
-                HStack(spacing: 3) {
-                  ForgeIcon(.arrowUpRight, size: 10)
-                  Text(followUpButtonTitle(for: handoff))
-                    .font(.system(size: 11, weight: .medium))
+              if isFollowUpTargetAvailable(handoff.targetWorkflowId) {
+                Button {
+                  onOpenFollowUpWorkflow(handoff.targetWorkflowId, handoff.prefillValues)
+                } label: {
+                  HStack(spacing: 3) {
+                    ForgeIcon(.arrowUpRight, size: 10)
+                    Text(followUpButtonTitle(for: handoff))
+                      .font(.system(size: 11, weight: .medium))
+                  }
                 }
+                .buttonStyle(.forgeSecondary(size: .sm))
+                .accessibilityIdentifier("workflow.runSheet.openFollowUpWorkflow")
+              } else {
+                ForgeMetaBadge(
+                  text: L10n.t("workflow.runSheet.followUpTargetMissingShort"),
+                  tone: .caution
+                )
+                .accessibilityIdentifier("workflow.runSheet.followUpTargetMissing")
               }
-              .buttonStyle(.forgeSecondary(size: .sm))
-              .accessibilityIdentifier("workflow.runSheet.openFollowUpWorkflow")
             }
           }
 
@@ -506,18 +515,28 @@ struct WorkflowRunSheet: View {
               )
             }
             if let onOpenFollowUpWorkflow {
-              Button {
-                onOpenFollowUpWorkflow(handoff.targetWorkflowId, handoff.prefillValues)
-              } label: {
-                Text(followUpButtonTitle(for: handoff))
-                  .font(.system(size: 10.5, weight: .medium))
-                  .foregroundStyle(theme.semantic.accent.color)
+              if isFollowUpTargetAvailable(handoff.targetWorkflowId) {
+                Button {
+                  onOpenFollowUpWorkflow(handoff.targetWorkflowId, handoff.prefillValues)
+                } label: {
+                  Text(followUpButtonTitle(for: handoff))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(theme.semantic.accent.color)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("workflow.runSheet.lastReceiptFollowUp")
+              } else {
+                ForgeMetaBadge(
+                  text: L10n.t("workflow.runSheet.followUpTargetMissingShort"),
+                  tone: .caution
+                )
+                .accessibilityIdentifier("workflow.runSheet.lastReceiptFollowUpMissing")
               }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("workflow.runSheet.lastReceiptFollowUp")
             }
           }
-          if let extUrl = receipt.externalUrl, let url = URL(string: extUrl) {
+          if let validExtUrl = WorkflowExecutionOutcome.validatedHTTPURLString(receipt.externalUrl),
+            let url = URL(string: validExtUrl)
+          {
             Button {
               NSWorkspace.shared.open(url)
             } label: {

@@ -551,6 +551,7 @@ struct KnowledgeWorkspaceView: View {
     .sheet(item: $runningWorkflow) { wf in
       WorkflowRunSheet.forWorkspace(
         workflow: wf, model: model, initialDraftValues: runningWorkflowPrefill,
+        availableWorkflowIds: Set(governanceStore.workflowCatalog.map { $0.workflowId.lowercased() }),
         onDismiss: { runningWorkflow = nil }, onContinueInBot: routeToBot,
         onOpenFollowUpWorkflow: { targetId, prefill in
           guard let target = governanceStore.workflowCatalog.first(where: { $0.workflowId.caseInsensitiveCompare(targetId) == .orderedSame }) else { return }

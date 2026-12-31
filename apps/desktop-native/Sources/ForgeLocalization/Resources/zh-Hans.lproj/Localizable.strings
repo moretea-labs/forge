@@ -2616,6 +2616,7 @@
 "workflow.runSheet.reconcileRestoredNotice" = "已从上次会话恢复锁定（%@），防止重复远程写入。";
 "workflow.runSheet.openObserveMetrics" = "12h 回访数据";
 "workflow.runSheet.openReplyComment" = "回复评论";
+"workflow.runSheet.followUpTargetMissingShort" = "下游未安装";
 "workflow.runSheet.followUpDueShort" = "12h 已到";
 "workflow.runSheet.followUpInShort" = "%@ 后回访";
 "workflow.runSheet.followUpDueBanner" = "上一篇已发布帖子的 12 小时回访时间已到。";

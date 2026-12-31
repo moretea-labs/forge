@@ -323,6 +323,7 @@ struct WorkflowsWorkspaceView: View {
         workflow: wf,
         model: model,
         initialDraftValues: runningWorkflowPrefill,
+        availableWorkflowIds: Set(catalog.map { $0.workflowId.lowercased() }),
         onDismiss: { runningWorkflow = nil },
         onContinueInBot: onContinueInBot,
         onReceiptChanged: { refreshReceiptStates() },

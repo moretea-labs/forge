@@ -239,6 +239,13 @@ extension WorkflowRunSheet {
     }
   }
 
+  func isFollowUpTargetAvailable(_ targetWorkflowId: String) -> Bool {
+    guard let availableWorkflowIds else { return true }
+    return availableWorkflowIds.contains(
+      targetWorkflowId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    )
+  }
+
   func followUpButtonTitle(for handoff: WorkflowFollowUpHandoff) -> String {
     if handoff.targetWorkflowId == "x.observe-post-metrics" {
       return L10n.t("workflow.runSheet.openObserveMetrics")
@@ -270,6 +277,7 @@ extension WorkflowRunSheet {
     workflow: WorkflowCatalogItem,
     model: NativeWorkspace,
     initialDraftValues: [String: WorkflowConfigValue] = [:],
+    availableWorkflowIds: Set<String>? = nil,
     onDismiss: @escaping () -> Void,
     onContinueInBot: @escaping (String) -> Void,
     onReceiptChanged: (() -> Void)? = nil,
@@ -297,6 +305,7 @@ extension WorkflowRunSheet {
       },
       onReceiptChanged: onReceiptChanged,
       initialDraftValues: initialDraftValues,
+      availableWorkflowIds: availableWorkflowIds,
       onOpenFollowUpWorkflow: onOpenFollowUpWorkflow
     )
   }

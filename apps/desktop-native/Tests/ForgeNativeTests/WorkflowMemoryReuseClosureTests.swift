@@ -1070,5 +1070,56 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertTrue(runSheet.contains("countdownNow"))
     XCTAssertTrue(runSheet.contains("externalReceiptRow(externalId: banner.externalId, externalUrl: banner.externalUrl)"))
     XCTAssertTrue(runSheetHelpers.contains("WorkflowFollowUpHandoff.activeFrom(receipt: receipt)"))
+    XCTAssertTrue(runSheet.contains("WorkflowExecutionOutcome.validatedHTTPURLString(receipt.externalUrl)"))
+    XCTAssertTrue(runSheet.contains("isFollowUpTargetAvailable(handoff.targetWorkflowId)"))
+    XCTAssertTrue(runSheet.contains("workflow.runSheet.followUpTargetMissingShort"))
+    XCTAssertFalse(runSheet.contains("let url = URL(string: extUrl)"))
+  }
+
+  func testFollowUpTargetAvailabilityGuardMatchesCatalogCaseInsensitively() {
+    let wf = WorkflowCatalogItem(
+      workflowId: "x.observe-post-metrics",
+      version: "2",
+      engine: "sequence_v1",
+      title: "Observe Post Metrics",
+      description: nil,
+      scopeKind: "controller",
+      scopeProjectId: nil,
+      status: "active",
+      packageStatus: nil,
+      tags: [],
+      publisherKind: nil,
+      riskLevel: nil,
+      requiresApproval: false,
+      capabilityDependencies: [],
+      childWorkflowDependencies: [],
+      missingCapabilityBindings: [],
+      missingChildWorkflows: [],
+      revision: 1,
+      inputContract: [],
+      configSchema: [],
+      configUiJSON: nil,
+      bindingsContract: [],
+      permissions: [],
+      config: nil,
+      graph: nil,
+      originMemoryId: nil,
+      originRunId: nil
+    )
+    let sheetWithTarget = WorkflowRunSheet(
+      workflow: wf,
+      onExecute: { _ in WorkflowExecutionOutcome(ok: true, summary: "ok") },
+      onContinueInBot: { _ in },
+      availableWorkflowIds: ["x.reply-to-comment"]
+    )
+    XCTAssertTrue(sheetWithTarget.isFollowUpTargetAvailable("X.Reply-To-Comment"))
+    XCTAssertFalse(sheetWithTarget.isFollowUpTargetAvailable("x.missing-workflow"))
+
+    let sheetUnscoped = WorkflowRunSheet(
+      workflow: wf,
+      onExecute: { _ in WorkflowExecutionOutcome(ok: true, summary: "ok") },
+      onContinueInBot: { _ in }
+    )
+    XCTAssertTrue(sheetUnscoped.isFollowUpTargetAvailable("x.reply-to-comment"))
   }
 }
