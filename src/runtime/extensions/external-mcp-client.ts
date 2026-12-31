@@ -8,6 +8,7 @@ import {
   type ExternalMcpBearerTokenFileRef,
   type ExternalMcpServerConfig,
 } from '../../../packages/protocols/client/external-mcp-contract';
+import { executeGovernedEffect, type EffectClass } from '../effects/broker';
 import { getExternalMcpServer } from './external-mcp-store';
 
 export interface ExternalMcpToolSummary {
@@ -30,6 +31,8 @@ export interface CallExternalMcpToolInput {
   arguments?: Record<string, unknown>;
   humanApprovalConfirmed?: boolean;
   controllerHome?: string;
+  repoId?: string;
+  requestId?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
 }
@@ -41,6 +44,8 @@ export interface CallExternalMcpToolResult {
   isError: boolean;
   content: unknown;
   structuredContent?: unknown;
+  receiptId?: string;
+  replayed?: boolean;
 }
 
 function expandHomePath(rawPath: string): string {
@@ -370,25 +375,48 @@ export async function callExternalMcpTool(
         throw new Error(`EXTERNAL_MCP_TOOL_NOT_FOUND: ${server.id}.${toolName}`);
       }
       const isReadOnly = descriptor.annotations?.readOnlyHint === true;
-      if (!isReadOnly && server.requireHumanConfirmationForMutations && input.humanApprovalConfirmed !== true) {
-        throw new Error(
-          `EXTERNAL_MCP_MUTATION_CONFIRMATION_REQUIRED: ${server.id}.${toolName} requires humanApprovalConfirmed=true`,
-        );
-      }
-      const response = await client.callTool(
-        {
-          name: toolName,
-          arguments: input.arguments ?? {},
+      const isDestructive = descriptor.annotations?.destructiveHint === true;
+      const effectClass: EffectClass = isReadOnly ? 'readonly' : isDestructive ? 'destructive' : 'remote_write';
+      const governed = await executeGovernedEffect({
+        controllerHome: input.controllerHome,
+        repoId: input.repoId,
+        providerKind: 'external_mcp',
+        providerId: server.id,
+        actionId: toolName,
+        requestId: input.requestId,
+        readOnly: isReadOnly,
+        effectClass,
+        requireHumanConfirmation: !isReadOnly && server.requireHumanConfirmationForMutations,
+        humanApprovalConfirmed: input.humanApprovalConfirmed,
+        confirmationErrorMessage: `EXTERNAL_MCP_MUTATION_CONFIRMATION_REQUIRED: ${server.id}.${toolName} requires humanApprovalConfirmed=true`,
+        argumentsSummary: input.arguments ?? {},
+        origin: { surface: 'external_mcp', actor: server.id, correlationId: input.requestId },
+        execute: async () => {
+          const response = await client.callTool(
+            {
+              name: toolName,
+              arguments: input.arguments ?? {},
+            },
+            { signal: ctx.signal, timeout: ctx.timeoutMs },
+          );
+          return {
+            isError: response.isError === true,
+            content: response.content,
+            ...(response.structuredContent !== undefined ? { structuredContent: response.structuredContent } : {}),
+          };
         },
-        { signal: ctx.signal, timeout: ctx.timeoutMs },
-      );
+      });
       return {
         id: server.id,
         toolName,
         readOnly: isReadOnly,
-        isError: response.isError === true,
-        content: response.content,
-        ...(response.structuredContent !== undefined ? { structuredContent: response.structuredContent } : {}),
+        isError: governed.data.isError,
+        content: governed.data.content,
+        ...(governed.data.structuredContent !== undefined
+          ? { structuredContent: governed.data.structuredContent }
+          : {}),
+        ...(governed.receiptId ? { receiptId: governed.receiptId } : {}),
+        ...(governed.replayed ? { replayed: true } : {}),
       };
     },
   );

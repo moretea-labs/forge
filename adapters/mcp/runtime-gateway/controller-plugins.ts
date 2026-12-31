@@ -4,6 +4,10 @@ import {
 } from '../../../src/runtime/plugins/official-plugin-catalog';
 import { listExternalPluginRegistrations } from '../../../src/runtime/plugins/external-registration';
 import { listCanonicalPluginCapabilityAuthorizations } from '../../../src/runtime/plugins/capability-authorization-grants';
+import {
+  projectClientSettingsServiceGroups,
+  type ClientSettingsArchitectureLayersView,
+} from '../../../src/runtime/control-plane/facade/client-settings-services';
 
 export interface ControllerPluginManagementItem {
   pluginId: string;
@@ -21,6 +25,7 @@ export interface ControllerPluginManagementItem {
 export interface ControllerPluginManagementSnapshot {
   schemaVersion: 1;
   plugins: ControllerPluginManagementItem[];
+  architectureLayers: ClientSettingsArchitectureLayersView;
 }
 
 export function readControllerPluginManagement(controllerHome: string): ControllerPluginManagementSnapshot {
@@ -32,8 +37,10 @@ export function readControllerPluginManagement(controllerHome: string): Controll
     (grant) => !grant.revokedAt && Date.parse(grant.expiresAt) > now,
   );
 
+  const { architectureLayers } = projectClientSettingsServiceGroups(controllerHome);
   return {
     schemaVersion: 1,
+    architectureLayers,
     plugins: officialPluginCatalogItems().map((entry) => {
       const registration = installed.get(entry.id);
       const grants = activeGrants.filter((grant) => grant.pluginId === entry.id);

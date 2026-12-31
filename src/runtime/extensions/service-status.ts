@@ -3,6 +3,7 @@ import {
   listBrokeredCredentialConnections,
   type BrokeredCredentialConnectionMetadata,
 } from '../safe-tooling/brokered-connection-authorization';
+import { listExternalMcpServers } from './external-mcp-store';
 import { getUserPlugin, listExtensions } from './store';
 
 export type ExtensionServiceGroup = 'presentation' | 'embedded_subsystems' | 'connected_services';
@@ -26,6 +27,8 @@ export interface UnifiedExtensionServiceStatus {
   credentialStatus: ExtensionCredentialStatus;
   credentialRef?: string;
   webhookConfigured?: boolean;
+  connectorKind?: 'declarative_connector' | 'external_mcp';
+  transport?: 'http' | 'stdio';
   repairHint?: string;
 }
 
@@ -56,7 +59,7 @@ export function listUnifiedExtensionServiceStatuses(
     }
   }
 
-  return entries.map((entry) => {
+  const projected: UnifiedExtensionServiceStatus[] = entries.map((entry) => {
     const base: UnifiedExtensionServiceStatus = {
       kind: entry.kind,
       id: entry.id,
@@ -70,6 +73,7 @@ export function listUnifiedExtensionServiceStatuses(
     };
 
     if (entry.kind === 'plugin') {
+      base.connectorKind = 'declarative_connector';
       const manifest = getUserPlugin(entry.id, controllerHome);
       if (manifest) {
         base.webhookConfigured = Boolean(manifest.webhook);
@@ -105,4 +109,30 @@ export function listUnifiedExtensionServiceStatuses(
 
     return base;
   });
+
+  if (!filter?.kind || filter.kind === 'plugin') {
+    try {
+      for (const server of listExternalMcpServers(controllerHome)) {
+        const externalId = `mcp:${server.id}`;
+        if (filter?.id && filter.id !== externalId && filter.id !== server.id) continue;
+        projected.push({
+          kind: 'plugin',
+          id: externalId,
+          title: server.title,
+          enabled: server.enabled,
+          tier: 'tier1_hot',
+          pendingRestart: false,
+          serviceGroup: 'connected_services',
+          readiness: server.enabled ? 'ready' : 'disabled',
+          credentialStatus: 'not_required',
+          connectorKind: 'external_mcp',
+          transport: server.transport,
+        });
+      }
+    } catch {
+      // Fail-soft when external MCP store is not initialized.
+    }
+  }
+
+  return projected;
 }

@@ -133,7 +133,7 @@ describe('Plugin capability discovery & dispatch local P95 targets (#744 P0-01)'
         const diag = (await executePluginManagementAction({
           pluginId: 'plugin_management',
           actionId: 'diagnose_plugin',
-          args: { plugin_id: 'resend', action_id: 'send_email', target_id: 'acct_bench' },
+          args: { plugin_id: 'gmail', action_id: 'send_message', target_id: 'acct_bench' },
           controllerHome,
           repoId: '__controller__',
           repoRoot: controllerHome,

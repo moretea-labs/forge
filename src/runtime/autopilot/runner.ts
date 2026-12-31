@@ -15,6 +15,7 @@ import {
   ALLOWED_AUTOPILOT_TOOLS,
   buildAutopilotToolManifest,
   evaluateAutopilotCapabilityExecution,
+  evaluateAutopilotPluginActionExecution,
   isAutopilotInspectionTool,
 } from './capability-guard';
 import { readAutopilotRun, updateAutopilotRun } from './store';
@@ -892,6 +893,31 @@ export async function runAutopilotLoop(
             role: 'tool',
             tool_call_id: toolCall.id,
             content: JSON.stringify({ error: 'AUTOPILOT_CAPABILITY_DENIED', ...capCheck }),
+          });
+          continue;
+        }
+      }
+      if (toolCall.function.name === 'plugin_action_execute') {
+        const pluginCheck = evaluateAutopilotPluginActionExecution(controllerHome, repoId, args);
+        if (!pluginCheck.allowed) {
+          updateAutopilotRun(
+            controllerHome,
+            repoId,
+            requirementId,
+            (run) => ({
+              ...run,
+              recentToolNames: appendRecentToolName(
+                run.recentToolNames,
+                `plugin_action_execute:denied:${pluginCheck.pluginId}.${pluginCheck.actionId}`,
+              ),
+              usage: { ...run.usage, toolCalls: run.usage.toolCalls + 1 },
+            }),
+            'autopilot_tool_call_rejected',
+          );
+          messages.push({
+            role: 'tool',
+            tool_call_id: toolCall.id,
+            content: JSON.stringify({ error: 'AUTOPILOT_PLUGIN_ACTION_DENIED', ...pluginCheck }),
           });
           continue;
         }

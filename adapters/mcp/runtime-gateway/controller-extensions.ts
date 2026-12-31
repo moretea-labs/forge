@@ -461,12 +461,26 @@ export async function executeControllerExtensionsActionAsync(
     const toolName = String(input.toolName ?? input.tool ?? '').trim();
     const toolArgs = asObject(input.arguments ?? input.params);
     const timeoutMs = typeof input.timeoutMs === 'number' ? input.timeoutMs : undefined;
+    const repoId =
+      typeof input.repoId === 'string' && input.repoId.trim()
+        ? input.repoId.trim()
+        : typeof input.repo_id === 'string' && input.repo_id.trim()
+          ? input.repo_id.trim()
+          : undefined;
+    const requestId =
+      typeof input.requestId === 'string' && input.requestId.trim()
+        ? input.requestId.trim()
+        : typeof input.request_id === 'string' && input.request_id.trim()
+          ? input.request_id.trim()
+          : undefined;
     const outcome = await callExternalMcpTool({
       id,
       toolName,
       arguments: toolArgs,
       humanApprovalConfirmed: input.humanApprovalConfirmed === true,
       controllerHome,
+      ...(repoId ? { repoId } : {}),
+      ...(requestId ? { requestId } : {}),
       timeoutMs,
     });
     return result(outcome as unknown as Record<string, unknown>, outcome.isError);
@@ -506,15 +520,34 @@ export async function executeControllerExtensionsActionAsync(
         : typeof input.repo_id === 'string' && input.repo_id.trim()
           ? input.repo_id.trim()
           : undefined;
+    const requestId =
+      typeof input.requestId === 'string' && input.requestId.trim()
+        ? input.requestId.trim()
+        : typeof input.request_id === 'string' && input.request_id.trim()
+          ? input.request_id.trim()
+          : undefined;
     const data = await invokeSubsystemActionAsync(id, actionName, params, controllerHome, {
       requireReadOnly: action === 'query_subsystem',
       ...(repoId ? { repoId } : {}),
+      ...(requestId ? { requestId } : {}),
       deps: deps?.subsystemDeps,
     });
     return result({ id, actionName, data });
   }
   if (action === 'query_bot_tool' || action === 'invoke_bot_tool') {
     const toolName = String(input.toolName ?? input.tool ?? '').trim();
+    const repoId =
+      typeof input.repoId === 'string' && input.repoId.trim()
+        ? input.repoId.trim()
+        : typeof input.repo_id === 'string' && input.repo_id.trim()
+          ? input.repo_id.trim()
+          : undefined;
+    const requestId =
+      typeof input.requestId === 'string' && input.requestId.trim()
+        ? input.requestId.trim()
+        : typeof input.request_id === 'string' && input.request_id.trim()
+          ? input.request_id.trim()
+          : undefined;
     const challengeState =
       input.challengeState === 'none' ||
       input.challengeState === 'mfa_required' ||
@@ -524,6 +557,8 @@ export async function executeControllerExtensionsActionAsync(
     const invocation = await invokeBotExtensionTool({
       toolName,
       controllerHome,
+      ...(repoId ? { repoId } : {}),
+      ...(requestId ? { requestId } : {}),
       params: input.params !== undefined ? parseActionParams(input.params) : undefined,
       baseOrigin: typeof input.baseOrigin === 'string' ? input.baseOrigin : undefined,
       pathParams: asStringRecord(input.pathParams),
@@ -545,6 +580,18 @@ export async function executeControllerExtensionsActionAsync(
   if (action === 'query_plugin' || action === 'invoke_plugin') {
     const id = String(input.id ?? input.extensionId ?? '').trim();
     const actionName = String(input.actionName ?? input.action ?? '').trim();
+    const repoId =
+      typeof input.repoId === 'string' && input.repoId.trim()
+        ? input.repoId.trim()
+        : typeof input.repo_id === 'string' && input.repo_id.trim()
+          ? input.repo_id.trim()
+          : undefined;
+    const requestId =
+      typeof input.requestId === 'string' && input.requestId.trim()
+        ? input.requestId.trim()
+        : typeof input.request_id === 'string' && input.request_id.trim()
+          ? input.request_id.trim()
+          : undefined;
     const manifest = getUserPlugin(id, controllerHome);
     const credRef = manifest?.credentialRef?.trim();
     const resolveSecret = credRef && deps?.resolveSecret ? () => deps.resolveSecret!(credRef) : undefined;
@@ -558,6 +605,8 @@ export async function executeControllerExtensionsActionAsync(
       id,
       actionName,
       controllerHome,
+      ...(repoId ? { repoId } : {}),
+      ...(requestId ? { requestId } : {}),
       baseOrigin: typeof input.baseOrigin === 'string' ? input.baseOrigin : undefined,
       pathParams: asStringRecord(input.pathParams),
       query: asQueryRecord(input.query),

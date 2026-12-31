@@ -8,6 +8,8 @@ import { getBotToolDescriptors, getUserPlugin } from './store';
 export interface InvokeBotExtensionToolInput {
   toolName: string;
   controllerHome?: string;
+  repoId?: string;
+  requestId?: string;
   /** Positional or named parameters for subsystem actions. */
   params?: unknown[] | Record<string, unknown>;
   /** Optional HTTP connector inputs for plugin actions. */
@@ -36,6 +38,8 @@ export interface InvokeBotExtensionToolResult {
   data: unknown;
   brokered?: boolean;
   receipt?: InvokeUserPluginActionResult['receipt'];
+  effectReceiptId?: string;
+  replayed?: boolean;
 }
 
 export async function invokeBotExtensionTool(
@@ -60,7 +64,12 @@ export async function invokeBotExtensionTool(
       parsed.actionName,
       input.params ?? [],
       input.controllerHome,
-      { requireReadOnly: input.requireReadOnly, deps: input.subsystemDeps },
+      {
+        requireReadOnly: input.requireReadOnly,
+        repoId: input.repoId,
+        requestId: input.requestId,
+        deps: input.subsystemDeps,
+      },
     );
     return {
       toolName: descriptor.toolName,
@@ -79,6 +88,8 @@ export async function invokeBotExtensionTool(
     id: parsed.extensionId,
     actionName: parsed.actionName,
     controllerHome: input.controllerHome,
+    repoId: input.repoId,
+    requestId: input.requestId,
     baseOrigin: input.baseOrigin,
     pathParams: input.pathParams,
     query: input.query,
@@ -102,5 +113,7 @@ export async function invokeBotExtensionTool(
     data: invocation.data,
     brokered: invocation.brokered,
     ...(invocation.receipt ? { receipt: invocation.receipt } : {}),
+    ...(invocation.effectReceiptId ? { effectReceiptId: invocation.effectReceiptId } : {}),
+    ...(invocation.replayed ? { replayed: true } : {}),
   };
 }

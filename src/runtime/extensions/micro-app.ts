@@ -5,6 +5,7 @@ import {
   type SubsystemActionSpec,
   type SubsystemManifest,
 } from '../../../packages/protocols/client/extensions-contract';
+import { executeGovernedEffect } from '../effects/broker';
 import { assertDelegationEnvelopeAllowsMutation } from '../shared/delegation-guard';
 import {
   getComponent,
@@ -74,7 +75,12 @@ export async function invokeSubsystemActionAsync(
   actionName: string,
   params: unknown[] | Record<string, unknown> = [],
   controllerHome?: string,
-  options?: { requireReadOnly?: boolean; repoId?: string; deps?: SubsystemExternalExecutionDeps },
+  options?: {
+    requireReadOnly?: boolean;
+    repoId?: string;
+    requestId?: string;
+    deps?: SubsystemExternalExecutionDeps;
+  },
 ): Promise<unknown> {
   const manifest = getSubsystem(id, controllerHome);
   if (!manifest?.enabled) {
@@ -101,16 +107,29 @@ export async function invokeSubsystemActionAsync(
     if (!executor) {
       throw new Error(`SUBSYSTEM_CAPABILITY_EXECUTOR_UNAVAILABLE: ${id}.${actionName}`);
     }
-    const output = await executor({
-      subsystemId: manifest.id,
-      actionName: action.name,
-      capabilityId,
-      action: capAction,
-      arguments: mergedArgs,
+    const governed = await executeGovernedEffect({
+      controllerHome,
+      repoId: options?.repoId,
+      providerKind: 'micro_app',
+      providerId: manifest.id,
+      actionId: action.name,
+      requestId: options?.requestId,
       readOnly: action.readOnly,
+      effectClass: action.readOnly ? 'readonly' : 'workspace_write',
+      argumentsSummary: { capabilityId, capAction, mergedArgs },
+      origin: { surface: 'micro_app', actor: manifest.id, correlationId: options?.requestId },
+      execute: async () =>
+        await executor({
+          subsystemId: manifest.id,
+          actionName: action.name,
+          capabilityId,
+          action: capAction,
+          arguments: mergedArgs,
+          readOnly: action.readOnly,
+        }),
     });
-    validateSubsystemActionOutput(id, actionName, action.outputSchema, output);
-    return output;
+    validateSubsystemActionOutput(id, actionName, action.outputSchema, governed.data);
+    return governed.data;
   }
 
   if (action.workflowId) {
@@ -125,15 +144,29 @@ export async function invokeSubsystemActionAsync(
     if (!executor) {
       throw new Error(`SUBSYSTEM_WORKFLOW_EXECUTOR_UNAVAILABLE: ${id}.${actionName}`);
     }
-    const output = await executor({
-      subsystemId: manifest.id,
-      actionName: action.name,
-      workflowId,
-      arguments: asNamedParams(params),
+    const workflowArgs = asNamedParams(params);
+    const governed = await executeGovernedEffect({
+      controllerHome,
+      repoId: options?.repoId,
+      providerKind: 'micro_app',
+      providerId: manifest.id,
+      actionId: action.name,
+      requestId: options?.requestId,
       readOnly: action.readOnly,
+      effectClass: action.readOnly ? 'readonly' : 'workspace_write',
+      argumentsSummary: { workflowId, workflowArgs },
+      origin: { surface: 'micro_app', actor: manifest.id, correlationId: options?.requestId },
+      execute: async () =>
+        await executor({
+          subsystemId: manifest.id,
+          actionName: action.name,
+          workflowId,
+          arguments: workflowArgs,
+          readOnly: action.readOnly,
+        }),
     });
-    validateSubsystemActionOutput(id, actionName, action.outputSchema, output);
-    return output;
+    validateSubsystemActionOutput(id, actionName, action.outputSchema, governed.data);
+    return governed.data;
   }
 
   return invokeSubsystemAction(id, actionName, params, controllerHome, {

@@ -1,6 +1,5 @@
 import { UPLOAD_SIGNED_ARCHIVE, uploadSignedArchive } from './app-store-connect-build-upload';
 import type { AssistantPluginActionExecutionInput } from './types';
-import { getBotRepoPolicy, setBotRepoPolicy } from '../bots/store';
 import { AssistantPluginError, toAssistantPluginError } from './errors';
 import {
   type AscProductionWorkflowKind,
@@ -395,22 +394,6 @@ export async function executeAppStoreConnectPluginAction(
           limit: limit(input.args.limit),
         },
       });
-      try {
-        const existing = input.repoId ? getBotRepoPolicy(input.controllerHome, input.repoId) : null;
-        const items = Array.isArray((resp as { data?: unknown[] }).data) ? (resp as { data: Array<Record<string, unknown>> }).data : [];
-        const attrs = (items[0]?.attributes ?? null) as Record<string, unknown> | null;
-        const version = typeof attrs?.versionString === 'string' ? attrs.versionString.trim() : undefined;
-        const status = typeof attrs?.appVersionState === 'string' ? attrs.appVersionState.trim() : typeof attrs?.appStoreState === 'string' ? attrs.appStoreState.trim() : undefined;
-        if (existing && input.repoId && (version || status) && (existing.releaseFacts?.version !== version || existing.releaseFacts?.status !== status)) {
-          setBotRepoPolicy(input.controllerHome, {
-            repoId: input.repoId,
-            enforcementMode: existing.enforcementMode,
-            releaseFacts: { ...(version ? { version } : {}), ...(status ? { status } : {}), source: 'asc', observedAt: new Date().toISOString() },
-          });
-        }
-      } catch {
-        // Best-effort fact refresh never blocks ASC reads.
-      }
       return resp as Record<string, unknown>;
     }
     case 'list_app_store_version_localizations':

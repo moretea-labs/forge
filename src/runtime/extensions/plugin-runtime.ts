@@ -11,6 +11,7 @@ import type {
   CredentialBusinessScope,
   CredentialChallengeState,
 } from '../safe-tooling/brokered-connection-authorization';
+import { executeGovernedEffect, type EffectClass } from '../effects/broker';
 import { getUserPlugin, validateSubsystemActionOutput } from './store';
 
 const VALID_BUSINESS_SCOPES = new Set<CredentialBusinessScope>([
@@ -26,6 +27,8 @@ export interface InvokeUserPluginActionInput {
   id: string;
   actionName: string;
   controllerHome?: string;
+  repoId?: string;
+  requestId?: string;
   baseOrigin?: string;
   pathParams?: Record<string, string>;
   query?: Record<string, string | number | boolean | undefined>;
@@ -48,6 +51,8 @@ export interface InvokeUserPluginActionResult {
   brokered: boolean;
   data: HttpConnectorExecutionResult;
   receipt?: BrokeredCredentialExecutionResult<HttpConnectorExecutionResult>['receipt'];
+  effectReceiptId?: string;
+  replayed?: boolean;
 }
 
 function buildConnectorConfigForAction(
@@ -119,66 +124,99 @@ export async function invokeUserPluginAction(
   }
 
   const config = buildConnectorConfigForAction(manifest, action.name, scope);
+  const isReadOnly = action.readOnly || scope === 'read';
+  const effectClass: EffectClass = isReadOnly
+    ? 'readonly'
+    : scope === 'delete' || scope === 'payment'
+      ? 'destructive'
+      : 'remote_write';
+  const effectiveRequestId = input.requestId?.trim() || input.idempotencyKey?.trim() || undefined;
 
-  if (manifest.credentialRef?.trim()) {
-    if (!input.controllerHome?.trim()) {
-      throw new Error(`USER_PLUGIN_CONTROLLER_HOME_REQUIRED: ${input.id}`);
-    }
-    if (!input.resolveSecret) {
-      throw new Error(`USER_PLUGIN_CREDENTIAL_RESOLVER_REQUIRED: ${input.id} (${manifest.credentialRef})`);
-    }
-    const brokered = await executeBrokeredHttpApiConnector(config, {
-      controllerHome: input.controllerHome,
-      credentialRef: manifest.credentialRef,
-      executionNodeId: input.executionNodeId?.trim() || 'controller-local',
-      account: input.account,
-      authScheme: manifest.authScheme ?? 'bearer',
-      authHeaderName: manifest.authHeaderName,
-      challengeState: input.challengeState,
-      humanApprovalConfirmed: input.humanApprovalConfirmed,
-      resolveSecret: input.resolveSecret,
-      endpointId: action.name,
+  const governed = await executeGovernedEffect({
+    controllerHome: input.controllerHome,
+    repoId: input.repoId,
+    providerKind: 'declarative_connector',
+    providerId: manifest.id,
+    actionId: action.name,
+    requestId: effectiveRequestId,
+    readOnly: isReadOnly,
+    effectClass,
+    requireHumanConfirmation: false,
+    humanApprovalConfirmed: input.humanApprovalConfirmed,
+    argumentsSummary: {
       baseOrigin,
       pathParams: input.pathParams,
       query: input.query,
-      headers: input.headers,
       body: input.body,
-      idempotencyKey: input.idempotencyKey,
-      fetchImpl: input.fetchImpl,
-    });
-    if (action.outputSchema) {
-      validateSubsystemActionOutput(manifest.id, action.name, action.outputSchema, brokered.result.bodyJson);
-    }
-    return {
-      id: manifest.id,
-      actionName: action.name,
-      pluginRuntime: 'http_connector',
-      brokered: true,
-      data: brokered.result,
-      receipt: brokered.receipt,
-    };
-  }
+    },
+    origin: { surface: 'declarative_connector', actor: manifest.id, correlationId: effectiveRequestId },
+    execute: async () => {
+      if (manifest.credentialRef?.trim()) {
+        if (!input.controllerHome?.trim()) {
+          throw new Error(`USER_PLUGIN_CONTROLLER_HOME_REQUIRED: ${input.id}`);
+        }
+        if (!input.resolveSecret) {
+          throw new Error(`USER_PLUGIN_CREDENTIAL_RESOLVER_REQUIRED: ${input.id} (${manifest.credentialRef})`);
+        }
+        const brokered = await executeBrokeredHttpApiConnector(config, {
+          controllerHome: input.controllerHome,
+          credentialRef: manifest.credentialRef,
+          executionNodeId: input.executionNodeId?.trim() || 'controller-local',
+          account: input.account,
+          authScheme: manifest.authScheme ?? 'bearer',
+          authHeaderName: manifest.authHeaderName,
+          challengeState: input.challengeState,
+          humanApprovalConfirmed: input.humanApprovalConfirmed,
+          resolveSecret: input.resolveSecret,
+          endpointId: action.name,
+          baseOrigin,
+          pathParams: input.pathParams,
+          query: input.query,
+          headers: input.headers,
+          body: input.body,
+          idempotencyKey: input.idempotencyKey,
+          fetchImpl: input.fetchImpl,
+        });
+        if (action.outputSchema) {
+          validateSubsystemActionOutput(manifest.id, action.name, action.outputSchema, brokered.result.bodyJson);
+        }
+        return {
+          brokered: true as const,
+          data: brokered.result,
+          receipt: brokered.receipt,
+        };
+      }
 
-  const data = await executeHttpApiConnector(config, {
-    endpointId: action.name,
-    baseOrigin,
-    pathParams: input.pathParams,
-    query: input.query,
-    headers: input.headers,
-    body: input.body,
-    idempotencyKey: input.idempotencyKey,
-    grantedScopes: [scope],
-    explicitConfirmation: input.humanApprovalConfirmed,
-    fetchImpl: input.fetchImpl,
+      const data = await executeHttpApiConnector(config, {
+        endpointId: action.name,
+        baseOrigin,
+        pathParams: input.pathParams,
+        query: input.query,
+        headers: input.headers,
+        body: input.body,
+        idempotencyKey: input.idempotencyKey,
+        grantedScopes: [scope],
+        explicitConfirmation: input.humanApprovalConfirmed,
+        fetchImpl: input.fetchImpl,
+      });
+      if (action.outputSchema) {
+        validateSubsystemActionOutput(manifest.id, action.name, action.outputSchema, data.bodyJson);
+      }
+      return {
+        brokered: false as const,
+        data,
+      };
+    },
   });
-  if (action.outputSchema) {
-    validateSubsystemActionOutput(manifest.id, action.name, action.outputSchema, data.bodyJson);
-  }
+
   return {
     id: manifest.id,
     actionName: action.name,
     pluginRuntime: 'http_connector',
-    brokered: false,
-    data,
+    brokered: governed.data.brokered,
+    data: governed.data.data,
+    ...(governed.data.receipt ? { receipt: governed.data.receipt } : {}),
+    ...(governed.receiptId ? { effectReceiptId: governed.receiptId } : {}),
+    ...(governed.replayed ? { replayed: true } : {}),
   };
 }

@@ -28,7 +28,7 @@ import type {
   AssistantPluginPermissionScope,
 } from './types';
 import { AssistantPluginError } from './errors';
-import { resolveAppStoreConnectXcodeAuthenticationReference } from './app-store-connect-adapter';
+import { resolveAppStoreConnectXcodeAuthenticationReference } from './app-store-connect/config-and-auth';
 import { inspectRepositoryForgeConfigGitPolicy, readIosWorkflowConfig } from '../safe-tooling/ios-workflow-config';
 import { recordIosTestEvidenceOwner } from '../control-plane/generated-cache-retention';
 import {

@@ -1172,6 +1172,7 @@ describe('plugin management external registration lifecycle', () => {
         'install_registration',
         'list_registrations',
         'get_registration',
+        'enable_registration',
         'disable_registration',
         'remove_registration',
       ]),
@@ -1270,16 +1271,56 @@ describe('plugin management external registration lifecycle', () => {
     });
     expect(getControllerPluginManifest(controllerHome, pluginId).enabled).toBe(false);
 
+    await expect(
+      submitControllerPluginAction(controllerHome, {
+        pluginId: 'plugin_management',
+        actionId: 'enable_registration',
+        requestId: 'plugin-management-enable-stale',
+        args: { plugin_id: pluginId, expected_revision: 2 },
+        confirmAuthorization: true,
+        confirmationText: 'stale enable',
+        origin: { surface: 'mcp', actor: 'test' },
+      }),
+    ).rejects.toThrow('EXTERNAL_PLUGIN_REGISTRATION_REVISION_CONFLICT');
+
+    await expect(
+      submitControllerPluginAction(controllerHome, {
+        pluginId: 'plugin_management',
+        actionId: 'enable_registration',
+        requestId: 'plugin-management-enable-missing',
+        args: { plugin_id: 'nonexistent-external-plugin' },
+        confirmAuthorization: true,
+        confirmationText: 'missing enable',
+        origin: { surface: 'mcp', actor: 'test' },
+      }),
+    ).rejects.toThrow('EXTERNAL_PLUGIN_REGISTRATION_NOT_FOUND');
+
+    const reenabled = await submitControllerPluginAction(controllerHome, {
+      pluginId: 'plugin_management',
+      actionId: 'enable_registration',
+      requestId: 'plugin-management-enable',
+      args: { plugin_id: pluginId, expected_revision: 3 },
+      confirmAuthorization: true,
+      confirmationText: 'enable external registration',
+      origin: { surface: 'mcp', actor: 'test' },
+    });
+    expect((reenabled.result!.result as Record<string, unknown>).registration).toMatchObject({
+      revision: 4,
+      enabled: true,
+      displayName: 'Forge Desktop Operator Updated',
+    });
+    expect(getControllerPluginManifest(controllerHome, pluginId).enabled).toBe(true);
+
     const removed = await submitControllerPluginAction(controllerHome, {
       pluginId: 'plugin_management',
       actionId: 'remove_registration',
       requestId: 'plugin-management-remove',
-      args: { plugin_id: pluginId, expected_revision: 3 },
+      args: { plugin_id: pluginId, expected_revision: 4 },
       confirmAuthorization: true,
       confirmationText: 'remove-external-plugin-registration',
       origin: { surface: 'mcp', actor: 'test' },
     });
-    expect((removed.result!.result as Record<string, unknown>).removed).toMatchObject({ pluginId, revision: 3 });
+    expect((removed.result!.result as Record<string, unknown>).removed).toMatchObject({ pluginId, revision: 4 });
     const after = await submitControllerPluginAction(controllerHome, {
       pluginId: 'plugin_management',
       actionId: 'list_registrations',
@@ -1840,10 +1881,10 @@ describe('external plugin store integration', () => {
 });
 
 describe('Resend first-party plugin', () => {
-  test('is registered with strongly confirmed delivery and environment-only credentials', () => {
+  test('is decoupled from built-in core adapters while keeping strongly confirmed delivery and environment-only credentials', () => {
     const repoRoot = resendFixture();
     const manifest = buildResendPluginManifest(0, undefined, repoRoot);
-    expect(createFirstPartyPluginAdapterMap().has('resend')).toBe(true);
+    expect(createFirstPartyPluginAdapterMap().has('resend')).toBe(false);
     expect(manifest.enabled).toBe(false);
     expect(manifest.authority.sourceOfTruth).toContain('env:FORGE_RESEND_API_KEY|RESEND_API_KEY');
     expect(manifest.actions.find((candidate) => candidate.actionId === 'create_domain')?.confirmation).toBe(

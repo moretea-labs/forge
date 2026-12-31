@@ -5,6 +5,8 @@ import {
 } from '../../../../packages/protocols/computer/index';
 import type { AssistantPluginManifest } from '../../plugins/types';
 import { deriveEffectivePluginHealthState, derivePluginReadiness } from '../../plugins/readiness';
+import { listExternalMcpServers } from '../../extensions/external-mcp-store';
+import { getUserPlugin, listExtensions } from '../../extensions/store';
 import { EDIT_OPERATION_INPUT_SCHEMA } from '../../editing/edit-operation-contract';
 import {
   CONTROLLER_CAPABILITY_DESCRIPTORS,
@@ -264,9 +266,70 @@ export function pluginCapabilities(manifests: readonly AssistantPluginManifest[]
   );
 }
 
-export function listCapabilityDescriptors(manifests: readonly AssistantPluginManifest[] = []): CapabilityDescriptor[] {
+export function externalConnectorCapabilityDescriptors(controllerHome?: string): CapabilityDescriptor[] {
+  if (!controllerHome?.trim()) return [];
+  const descriptors: CapabilityDescriptor[] = [];
+  try {
+    for (const server of listExternalMcpServers(controllerHome, { enabledOnly: true })) {
+      descriptors.push({
+        capabilityId: `mcp.${server.id}`,
+        domain: 'plugin',
+        group: 'plugin',
+        operationClass: 'execute',
+        risk: server.requireHumanConfirmationForMutations ? 'remote_write' : 'workspace_write',
+        exposedVia: 'capability_execute',
+        schemaExposure: 'plugin_manifest',
+        summary: `External MCP (${server.transport}): ${server.title}. ${
+          server.description ||
+          'Discover tools via controller.extensions(list_mcp_tools) and call via controller.extensions(call_mcp_tool).'
+        }`,
+        semanticCapabilities: ['external_mcp', `mcp:${server.id}`],
+      });
+    }
+  } catch {
+    // Fail-soft when extensions storage is not initialized.
+  }
+  try {
+    for (const entry of listExtensions(controllerHome)) {
+      if (entry.kind !== 'plugin' || !entry.enabled) continue;
+      const manifest = getUserPlugin(entry.id, controllerHome);
+      if (!manifest?.enabled || manifest.pluginRuntime !== 'http_connector') continue;
+      for (const action of manifest.actions) {
+        const scope = action.httpEndpoint?.scope;
+        const readOnly = action.readOnly || scope === 'read';
+        descriptors.push({
+          capabilityId: `connector.${manifest.id}.${action.name}`,
+          domain: 'plugin',
+          group: 'plugin',
+          operationClass: readOnly ? 'read' : 'execute',
+          risk: readOnly
+            ? 'readonly'
+            : scope === 'delete' || scope === 'payment'
+              ? 'destructive_remote'
+              : 'remote_write',
+          exposedVia: 'capability_execute',
+          schemaExposure: 'plugin_manifest',
+          summary: `Connector ${manifest.title}: ${action.description || action.name}`,
+          semanticCapabilities: ['declarative_connector', `connector:${manifest.id}`],
+        });
+      }
+    }
+  } catch {
+    // Fail-soft when extensions storage is not initialized.
+  }
+  return descriptors;
+}
+
+export function listCapabilityDescriptors(
+  manifests: readonly AssistantPluginManifest[] = [],
+  controllerHome?: string,
+): CapabilityDescriptor[] {
   const byId = new Map<string, CapabilityDescriptor>();
-  for (const descriptor of [...CORE_CAPABILITIES, ...pluginCapabilities(manifests)])
+  for (const descriptor of [
+    ...CORE_CAPABILITIES,
+    ...pluginCapabilities(manifests),
+    ...externalConnectorCapabilityDescriptors(controllerHome),
+  ])
     byId.set(descriptor.capabilityId, descriptor);
   return [...byId.values()].sort((a, b) => a.capabilityId.localeCompare(b.capabilityId));
 }
@@ -522,13 +585,41 @@ function intentBoosts(query: string, descriptor: CapabilityDescriptor): Array<{ 
       boosts.push({ label: 'local-system-domain', score: 56 });
     }
   }
+  if (/\bmcp\b|external mcp|外部工具|外部\s*mcp/i.test(query)) {
+    if (capabilityId.startsWith('mcp.')) {
+      boosts.push({ label: 'external-mcp-domain', score: 70 });
+    }
+  }
+  if (/\b(connector|webhook)\b|连接器|声明式/i.test(query)) {
+    if (capabilityId.startsWith('connector.')) {
+      boosts.push({ label: 'declarative-connector-domain', score: 70 });
+    }
+  }
   return boosts;
+}
+
+function indexCapabilityDescriptor(descriptor: CapabilityDescriptor): IndexedCapabilityEntry {
+  const haystack = normalizedCapabilityText(
+    [
+      descriptor.capabilityId,
+      descriptor.summary,
+      descriptor.group,
+      descriptor.domain,
+      descriptor.operationClass,
+      descriptor.exposedVia,
+      ...(descriptor.semanticCapabilities ?? []),
+    ].join(' '),
+  );
+  const words = new Set(haystack.split(' ').filter(Boolean));
+  const idWords = new Set(normalizedCapabilityText(descriptor.capabilityId).split(' ').filter(Boolean));
+  return { descriptor, haystack, words, idWords };
 }
 
 export function searchCapabilityDescriptors(
   query: string,
   manifests: readonly AssistantPluginManifest[] = [],
   limit = 12,
+  controllerHome?: string,
 ): CapabilitySearchMatch[] {
   const normalizedQuery = normalizedCapabilityText(query);
   if (!query.trim()) return [];
@@ -536,8 +627,13 @@ export function searchCapabilityDescriptors(
   const boundedLimit = Math.max(1, Math.min(24, Math.floor(limit)));
 
   const explicitlyWantsConsoleUnlock = /\b(console|unlock)\b|解锁|锁屏/i.test(query);
+  const baseEntries = getIndexedCapabilities(manifests);
+  const dynamicEntries = controllerHome?.trim()
+    ? externalConnectorCapabilityDescriptors(controllerHome).map(indexCapabilityDescriptor)
+    : [];
+  const indexed = dynamicEntries.length > 0 ? [...baseEntries, ...dynamicEntries] : baseEntries;
 
-  return getIndexedCapabilities(manifests)
+  return indexed
     .map(({ descriptor, haystack, words, idWords }): CapabilitySearchMatch | undefined => {
       if (!explicitlyWantsConsoleUnlock && descriptor.capabilityId.startsWith('plugin.computer.console_unlock')) {
         return undefined;
@@ -570,9 +666,10 @@ export function searchCapabilityDescriptors(
 
 export function summarizeCapabilityGroups(
   manifests: readonly AssistantPluginManifest[] = [],
+  controllerHome?: string,
 ): CapabilityGroupSummary[] {
   const grouped = new Map<CapabilityDescriptor['group'], CapabilityDescriptor[]>();
-  for (const descriptor of listCapabilityDescriptors(manifests)) {
+  for (const descriptor of listCapabilityDescriptors(manifests, controllerHome)) {
     const entries = grouped.get(descriptor.group) ?? [];
     entries.push(descriptor);
     grouped.set(descriptor.group, entries);
@@ -1075,9 +1172,69 @@ export function getPluginActionCapabilitySchema(
   return undefined;
 }
 
+export function getExternalConnectorCapabilitySchema(
+  capabilityId: string,
+  controllerHome?: string,
+): Record<string, unknown> | undefined {
+  if (!controllerHome?.trim()) return undefined;
+  if (capabilityId.startsWith('mcp.')) {
+    const serverId = capabilityId.slice('mcp.'.length);
+    const server = listExternalMcpServers(controllerHome, { enabledOnly: true }).find((item) => item.id === serverId);
+    if (!server) return undefined;
+    return {
+      capabilityId,
+      connectorKind: 'external_mcp',
+      serverId: server.id,
+      title: server.title,
+      ...(server.description ? { description: server.description } : {}),
+      transport: server.transport,
+      requireHumanConfirmationForMutations: server.requireHumanConfirmationForMutations,
+      executeWith: 'capability_execute',
+      targetCapabilityId: 'controller.extensions',
+      actions: {
+        list_mcp_tools: { readOnly: true, arguments: { id: server.id } },
+        probe_mcp_server: { readOnly: true, arguments: { id: server.id } },
+        call_mcp_tool: {
+          readOnly: false,
+          arguments: { id: server.id, toolName: '<tool_name>', arguments: {}, requestId: '<idempotency_id>' },
+        },
+      },
+    };
+  }
+  if (capabilityId.startsWith('connector.')) {
+    const rest = capabilityId.slice('connector.'.length);
+    const dot = rest.indexOf('.');
+    if (dot <= 0) return undefined;
+    const pluginId = rest.slice(0, dot);
+    const actionName = rest.slice(dot + 1);
+    const manifest = getUserPlugin(pluginId, controllerHome);
+    if (!manifest?.enabled || manifest.pluginRuntime !== 'http_connector') return undefined;
+    const action = manifest.actions.find((item) => item.name === actionName);
+    if (!action) return undefined;
+    const readOnly = action.readOnly || action.httpEndpoint?.scope === 'read';
+    return {
+      capabilityId,
+      connectorKind: 'declarative_connector',
+      pluginId: manifest.id,
+      title: manifest.title,
+      actionName: action.name,
+      description: action.description,
+      readOnly,
+      ...(action.httpEndpoint ? { httpEndpoint: action.httpEndpoint } : {}),
+      ...(action.inputSchema ? { inputSchema: action.inputSchema } : {}),
+      ...(action.outputSchema ? { outputSchema: action.outputSchema } : {}),
+      executeWith: 'capability_execute',
+      targetCapabilityId: 'controller.extensions',
+      targetAction: readOnly ? 'query_plugin' : 'invoke_plugin',
+    };
+  }
+  return undefined;
+}
+
 export function getCapabilityDescriptor(
   capabilityId: string,
   manifests: readonly AssistantPluginManifest[] = [],
+  controllerHome?: string,
 ): CapabilityDescriptor | undefined {
   const core = CORE_CAPABILITIES.find((descriptor) => descriptor.capabilityId === capabilityId);
   if (core) return core;
@@ -1087,6 +1244,11 @@ export function getCapabilityDescriptor(
         return pluginCapabilityDescriptor(manifest, action);
       }
     }
+  }
+  if (controllerHome?.trim()) {
+    return externalConnectorCapabilityDescriptors(controllerHome).find(
+      (descriptor) => descriptor.capabilityId === capabilityId,
+    );
   }
   return undefined;
 }

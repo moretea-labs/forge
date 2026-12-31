@@ -42,6 +42,7 @@ import {
   listCapabilityDescriptors,
   getCapabilityDescriptor,
   getCoreCapabilityExecutionSchema,
+  getExternalConnectorCapabilitySchema,
   getPluginActionCapabilitySchema,
   searchCapabilityDescriptors,
   summarizeCapabilityGroups,
@@ -678,11 +679,12 @@ async function discoverCapabilities(
           return controllerManifest ? [controllerManifest] : [];
         })()
       : [];
-    const descriptor = getCapabilityDescriptor(requestedCapabilityId, manifests);
+    const descriptor = getCapabilityDescriptor(requestedCapabilityId, manifests, ctx.controllerHome);
     const coreCapability = isProjectSemanticsCapabilityId(requestedCapabilityId)
       ? projectSemanticsCapabilityExecutionSchema(requestedCapabilityId)
       : getCoreCapabilityExecutionSchema(requestedCapabilityId);
     const pluginAction = getPluginActionCapabilitySchema(requestedCapabilityId, manifests);
+    const externalConnector = getExternalConnectorCapabilitySchema(requestedCapabilityId, ctx.controllerHome);
     const facade = buildFacadeResult({
       status: 'ok',
       summary: descriptor
@@ -708,6 +710,7 @@ async function discoverCapabilities(
           descriptor,
           coreCapability,
           pluginAction,
+          ...(externalConnector ? { externalConnector } : {}),
         },
         toolArchitecture: {
           domainSchemaLoading: 'exact_capability_fast_path',
@@ -741,29 +744,33 @@ async function discoverCapabilities(
       ).values(),
     ];
     let executionSchemaAttached = false;
-    const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12).map((match) => {
-      if (executionSchemaAttached) {
-        return { ...match, schemaLoading: 'exact_lookup' as const };
-      }
-      const coreCapability =
-        match.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID
-          ? {
-              capabilityId: PROJECT_SEMANTICS_CAPABILITY_ID,
-              executeWith: 'capability_execute',
-              schemaLoading: 'exact_lookup',
-            }
-          : getCoreCapabilityExecutionSchema(match.capabilityId);
-      const pluginAction = getPluginActionCapabilitySchema(match.capabilityId, manifests);
-      if (!coreCapability && !pluginAction) {
-        return { ...match, schemaLoading: 'exact_lookup' as const };
-      }
-      executionSchemaAttached = true;
-      return {
-        ...match,
-        ...(coreCapability ? { coreCapability } : {}),
-        ...(pluginAction ? { pluginAction } : {}),
-      };
-    });
+    const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12, ctx.controllerHome).map(
+      (match) => {
+        if (executionSchemaAttached) {
+          return { ...match, schemaLoading: 'exact_lookup' as const };
+        }
+        const coreCapability =
+          match.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID
+            ? {
+                capabilityId: PROJECT_SEMANTICS_CAPABILITY_ID,
+                executeWith: 'capability_execute',
+                schemaLoading: 'exact_lookup',
+              }
+            : getCoreCapabilityExecutionSchema(match.capabilityId);
+        const pluginAction = getPluginActionCapabilitySchema(match.capabilityId, manifests);
+        const externalConnector = getExternalConnectorCapabilitySchema(match.capabilityId, ctx.controllerHome);
+        if (!coreCapability && !pluginAction && !externalConnector) {
+          return { ...match, schemaLoading: 'exact_lookup' as const };
+        }
+        executionSchemaAttached = true;
+        return {
+          ...match,
+          ...(coreCapability ? { coreCapability } : {}),
+          ...(pluginAction ? { pluginAction } : {}),
+          ...(externalConnector ? { externalConnector } : {}),
+        };
+      },
+    );
     let capabilityLearningRecall: Record<string, unknown> | undefined;
     if (args.include_learning_recall !== false) {
       try {
@@ -1044,8 +1051,8 @@ export async function callContextAdapter(
         ];
       })()
     : [];
-  const capabilities = includeCapabilityInventory ? listCapabilityDescriptors(manifests) : [];
-  const capabilityGroups = includeCapabilityInventory ? summarizeCapabilityGroups(manifests) : [];
+  const capabilities = includeCapabilityInventory ? listCapabilityDescriptors(manifests, ctx.controllerHome) : [];
+  const capabilityGroups = includeCapabilityInventory ? summarizeCapabilityGroups(manifests, ctx.controllerHome) : [];
   const capabilityLookup = undefined;
   const selectedChecks = normalizedChecks.validCheckIds
     .map((id) => checks.find((check) => check.id === id))
