@@ -221,6 +221,7 @@ describe('Playbook catalog, Delegation Envelope, and Model-Owned Conductor', () 
       decidedBy: 'llm-conductor',
       summary: 'Implement REQ-AUTO-1 while running growth learning in parallel; escalate external post.',
       reviewOutcome: 'Previous round delivered clean UI refactor with user-visible value.',
+      hostPressure: { loadPerCore: 0.2, freeMemoryRatio: 0.6, heavyLocalBusy: false, writePressureHigh: false },
       units: [
         {
           unitId: 'u-impl-1',
@@ -262,7 +263,10 @@ describe('Playbook catalog, Delegation Envelope, and Model-Owned Conductor', () 
     expect(admitted.decision.escalations[0]?.code).toBe('ENVELOPE_EFFECT_CEILING_EXCEEDED');
 
     // In model_owned_auto (no stage lock), dispatch uses the Conductor's admitted unit!
-    const dispatch1 = resolveNextBotLaneDispatch(home, 'repo-auto', 'AutoApp', { now });
+    const dispatch1 = resolveNextBotLaneDispatch(home, 'repo-auto', 'AutoApp', {
+      now,
+      hostPressure: { loadPerCore: 0.2, freeMemoryRatio: 0.6, heavyLocalBusy: false, writePressureHigh: false },
+    });
     expect(dispatch1?.promptSource).toBe('forge_conductor');
     expect(dispatch1?.playbookId).toBe('implement');
     expect(dispatch1?.botId).toBe('dev-alpha');

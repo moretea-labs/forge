@@ -23,6 +23,50 @@ import { CODEX_AUTOPILOT_ENDPOINT, createAutopilotCodexModelRound } from './code
 const CAPABILITY = 'autopilot:execute';
 const activeLoops = new Map<string, AbortController>();
 
+export interface AutopilotCallerContext {
+  sessionId?: string;
+  principalId?: string;
+  controllerInstanceId?: string;
+}
+
+export type DefaultAutopilotDependenciesFactory = (input: {
+  controllerHome: string;
+  repoId: string;
+  requirementId: string;
+  callerContext?: AutopilotCallerContext;
+}) => Partial<Pick<AutopilotRunnerDependencies, 'toolDefinitions' | 'executeTool'>>;
+
+let registeredDefaultDependenciesFactory: DefaultAutopilotDependenciesFactory | undefined;
+
+export function registerDefaultAutopilotDependenciesFactory(
+  factory: DefaultAutopilotDependenciesFactory | undefined,
+): void {
+  registeredDefaultDependenciesFactory = factory;
+}
+
+function mergeDefaultAutopilotDependencies(input: {
+  controllerHome: string;
+  repoId: string;
+  requirementId: string;
+  callerContext?: AutopilotCallerContext;
+  dependencies?: AutopilotRunnerDependencies;
+}): AutopilotRunnerDependencies | undefined {
+  const provided = input.dependencies;
+  if (provided?.toolDefinitions && provided?.executeTool) return provided;
+  if (!registeredDefaultDependenciesFactory) return provided;
+  const defaults = registeredDefaultDependenciesFactory({
+    controllerHome: input.controllerHome,
+    repoId: input.repoId,
+    requirementId: input.requirementId,
+    callerContext: input.callerContext,
+  });
+  return {
+    ...provided,
+    toolDefinitions: provided?.toolDefinitions ?? defaults.toolDefinitions,
+    executeTool: provided?.executeTool ?? defaults.executeTool,
+  };
+}
+
 function loopKey(controllerHome: string, repoId: string, requirementId: string): string {
   return `${controllerHome}\n${repoId}\n${requirementId}`;
 }
@@ -329,7 +373,10 @@ function launch(
       if (activeLoops.get(key) === controller) activeLoops.delete(key);
       try {
         const finished = readAutopilotRun(controllerHome, repoId, requirementId)?.value;
-        if (finished && (finished.status === 'completed' || finished.status === 'blocked' || finished.status === 'failed')) {
+        if (
+          finished &&
+          (finished.status === 'completed' || finished.status === 'blocked' || finished.status === 'failed')
+        ) {
           const grant = activeAutopilotGrant(controllerHome, repoId, requirementId);
           recordAutopilotRunResultToRequirement({
             controllerHome,
@@ -351,6 +398,7 @@ export function startAutopilot(input: {
   repoId: string;
   requirementId: string;
   dispatchSource?: 'explicit' | 'global_scheduler';
+  callerContext?: AutopilotCallerContext;
   dependencies?: AutopilotRunnerDependencies;
 }) {
   const requirementRecord = readRequirement({ controllerHome: input.controllerHome }, input.requirementId);
@@ -373,10 +421,9 @@ export function startAutopilot(input: {
   const key = loopKey(input.controllerHome, input.repoId, input.requirementId);
   if (activeLoops.has(key)) throw new Error('AUTOPILOT_ALREADY_RUNNING');
   const useCodexModelRound = !input.dependencies?.modelRound && isCodexAutopilotPolicy(policy);
-  const modelRound = input.dependencies?.modelRound ?? (useCodexModelRound ? createAutopilotCodexModelRound() : undefined);
-  const apiKey = modelRound
-    ? input.dependencies?.apiKey
-    : providerApiKey(policy, input.dependencies?.apiKey);
+  const modelRound =
+    input.dependencies?.modelRound ?? (useCodexModelRound ? createAutopilotCodexModelRound() : undefined);
+  const apiKey = modelRound ? input.dependencies?.apiKey : providerApiKey(policy, input.dependencies?.apiKey);
   const run = createAutopilotRun(input.controllerHome, {
     repoId: input.repoId,
     checkoutId,
@@ -387,6 +434,7 @@ export function startAutopilot(input: {
     policy,
     dispatchSource: input.dispatchSource ?? 'explicit',
   });
+  const resolvedDeps = mergeDefaultAutopilotDependencies(input);
   launch(
     input.controllerHome,
     input.repoId,
@@ -395,7 +443,7 @@ export function startAutopilot(input: {
     requirement.revision,
     requirementSpecRevision,
     {
-      ...input.dependencies,
+      ...resolvedDeps,
       ...(modelRound ? { modelRound } : {}),
       apiKey,
     },
@@ -418,6 +466,7 @@ export function resumeAutopilot(input: {
   requirementId: string;
   approvedCheckpointRunId?: string;
   approvedCheckpointPlanId?: string;
+  callerContext?: AutopilotCallerContext;
   dependencies?: AutopilotRunnerDependencies;
 }) {
   const run = readAutopilotRun(input.controllerHome, input.repoId, input.requirementId);
@@ -443,10 +492,9 @@ export function resumeAutopilot(input: {
     throw new Error('AUTOPILOT_CHECKPOINT_NOT_PENDING');
   }
   const useCodexModelRound = !input.dependencies?.modelRound && isCodexAutopilotPolicy(run.value.policy);
-  const modelRound = input.dependencies?.modelRound ?? (useCodexModelRound ? createAutopilotCodexModelRound() : undefined);
-  const apiKey = modelRound
-    ? input.dependencies?.apiKey
-    : providerApiKey(run.value.policy, input.dependencies?.apiKey);
+  const modelRound =
+    input.dependencies?.modelRound ?? (useCodexModelRound ? createAutopilotCodexModelRound() : undefined);
+  const apiKey = modelRound ? input.dependencies?.apiKey : providerApiKey(run.value.policy, input.dependencies?.apiKey);
   const requirementRecord = readRequirement({ controllerHome: input.controllerHome }, input.requirementId);
   if (!requirementRecord) throw new Error('AUTOPILOT_REQUIREMENT_NOT_FOUND');
   const requirement = requirementSemanticView(requirementRecord.value);
@@ -456,14 +504,13 @@ export function resumeAutopilot(input: {
   if (!runMatchesRequirementRevision(run.value, requirement)) {
     const approved = run.value.requirementSpecRevision ?? run.value.requirementRevision;
     const current = run.value.requirementSpecRevision !== undefined ? requirementSpecRevision : requirement.revision;
-    throw new Error(
-      `AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${approved},current=${current}`,
-    );
+    throw new Error(`AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${approved},current=${current}`);
   }
   const updated =
     run.value.status === 'running'
       ? run
       : setAutopilotRunStatus(input.controllerHome, input.repoId, input.requirementId, 'running');
+  const resolvedDeps = mergeDefaultAutopilotDependencies(input);
   launch(
     input.controllerHome,
     input.repoId,
@@ -472,7 +519,7 @@ export function resumeAutopilot(input: {
     requirement.revision,
     requirementSpecRevision,
     {
-      ...input.dependencies,
+      ...resolvedDeps,
       ...(modelRound ? { modelRound } : {}),
       apiKey,
     },
@@ -499,7 +546,9 @@ export function autopilotStatus(controllerHome: string, repoId: string, requirem
     requirementSpecRevision,
     approvedRevision: Number.isFinite(approvedRevision) ? approvedRevision : undefined,
     approvedSpecRevision: Number.isFinite(approvedSpecRevision) ? approvedSpecRevision : undefined,
-    requiresReapproval: Boolean(grant && requirement && !grantMatchesRequirementRevision(grant.constraints, requirement)),
+    requiresReapproval: Boolean(
+      grant && requirement && !grantMatchesRequirementRevision(grant.constraints, requirement),
+    ),
     runtimeActive: activeLoops.has(loopKey(controllerHome, repoId, requirementId)),
   };
 }
@@ -534,7 +583,9 @@ export function autopilotStatusBatch(controllerHome: string, repoId: string, req
       requirementSpecRevision,
       approvedRevision: Number.isFinite(approvedRevision) ? approvedRevision : undefined,
       approvedSpecRevision: Number.isFinite(approvedSpecRevision) ? approvedSpecRevision : undefined,
-      requiresReapproval: Boolean(grant && requirement && !grantMatchesRequirementRevision(grant.constraints, requirement)),
+      requiresReapproval: Boolean(
+        grant && requirement && !grantMatchesRequirementRevision(grant.constraints, requirement),
+      ),
       runtimeActive: activeLoops.has(loopKey(controllerHome, repoId, requirementId)),
     });
   }

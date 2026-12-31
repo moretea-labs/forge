@@ -1,3 +1,4 @@
+import { assertDelegationEnvelopeAllowsMutation } from '../shared/delegation-guard';
 import { executionIdentityForRepository } from '../control-plane/execution/execution-identity';
 import type { RepositoryRecord } from '../../core/repository/types';
 import { getRepository } from '../repositories/registry';
@@ -59,6 +60,11 @@ export async function executeScheduledWorkflowOccurrence(input: {
     includeRemoved: true,
   });
   if (!repository.enabled || repository.removedAt) throw new Error('WORKFLOW_SCHEDULE_REPOSITORY_UNAVAILABLE');
+  assertDelegationEnvelopeAllowsMutation(
+    input.controllerHome,
+    repository.repoId,
+    `Scheduled workflow ${invocation.workflowId}`,
+  );
   const scopeId = runtimeScopeId(repository, invocation.workflowId);
   const execute = input.dependencies?.executeWorkflow ?? executeRegisteredWorkflowFeature;
   const workflowResult = await execute(

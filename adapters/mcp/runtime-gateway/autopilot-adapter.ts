@@ -11,8 +11,6 @@ import {
   autopilotProviderReadiness,
   autopilotProviderReadinessAsync,
 } from '../../../src/runtime/autopilot';
-import { callRepositoryTool } from '../../../src/runtime/control-plane/facade/repository-tool-dispatch';
-import { repositoryToolDefinitions } from '../tool-mapping/repository-tools';
 import { defaultAutopilotPolicy } from '../../../src/runtime/autopilot/store';
 import { result } from './result-adapter';
 import { selected } from './shared-adapter';
@@ -190,14 +188,10 @@ export async function callAutopilotAdapter(
             controllerHome: ctx.controllerHome,
             repoId: repository.repoId,
             requirementId: reqId,
-            dependencies: {
-              toolDefinitions: repositoryToolDefinitions,
-              executeTool: (tool, args) =>
-                callRepositoryTool(ctx.controllerHome, tool, args, {
-                  sessionId: ctx.sessionId,
-                  principalId: ctx.principalId,
-                  controllerInstanceId: ctx.controllerInstanceId,
-                }),
+            callerContext: {
+              sessionId: ctx.sessionId,
+              principalId: ctx.principalId,
+              controllerInstanceId: ctx.controllerInstanceId,
             },
           }).value,
         });
@@ -213,14 +207,10 @@ export async function callAutopilotAdapter(
               typeof args.approved_checkpoint_run_id === 'string' ? args.approved_checkpoint_run_id : undefined,
             approvedCheckpointPlanId:
               typeof args.approved_checkpoint_plan_id === 'string' ? args.approved_checkpoint_plan_id : undefined,
-            dependencies: {
-              toolDefinitions: repositoryToolDefinitions,
-              executeTool: (tool, args) =>
-                callRepositoryTool(ctx.controllerHome, tool, args, {
-                  sessionId: ctx.sessionId,
-                  principalId: ctx.principalId,
-                  controllerInstanceId: ctx.controllerInstanceId,
-                }),
+            callerContext: {
+              sessionId: ctx.sessionId,
+              principalId: ctx.principalId,
+              controllerInstanceId: ctx.controllerInstanceId,
             },
           }).value,
         });

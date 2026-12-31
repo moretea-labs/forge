@@ -5,6 +5,7 @@ import {
   type SubsystemActionSpec,
   type SubsystemManifest,
 } from '../../../packages/protocols/client/extensions-contract';
+import { assertDelegationEnvelopeAllowsMutation } from '../shared/delegation-guard';
 import {
   getComponent,
   getSubsystem,
@@ -73,7 +74,7 @@ export async function invokeSubsystemActionAsync(
   actionName: string,
   params: unknown[] | Record<string, unknown> = [],
   controllerHome?: string,
-  options?: { requireReadOnly?: boolean; deps?: SubsystemExternalExecutionDeps },
+  options?: { requireReadOnly?: boolean; repoId?: string; deps?: SubsystemExternalExecutionDeps },
 ): Promise<unknown> {
   const manifest = getSubsystem(id, controllerHome);
   if (!manifest?.enabled) {
@@ -85,6 +86,13 @@ export async function invokeSubsystemActionAsync(
   }
   if (options?.requireReadOnly && !action.readOnly) {
     throw new Error(`SUBSYSTEM_ACTION_NOT_READONLY: ${id}.${actionName}`);
+  }
+  if (!action.readOnly && controllerHome && options?.repoId?.trim()) {
+    assertDelegationEnvelopeAllowsMutation(
+      controllerHome,
+      options.repoId.trim(),
+      `Subsystem action ${id}.${actionName}`,
+    );
   }
 
   if (action.capability) {

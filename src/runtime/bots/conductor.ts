@@ -15,12 +15,15 @@ import {
   type BotPlaybookEffectClass,
   type BotPlaybookWorkMode,
 } from './playbooks';
+import { DEFAULT_CONDUCTOR_FRESHNESS_MS, sharedConductorHistoryPath } from '../shared/delegation-guard';
+import { recordBotOutcomeTelemetry } from './evolution';
 import { getBotRepoPolicy, listBotProfiles, listBotSessionRuns } from './store';
+import { recordSuccessfulWorkflowMemory } from './workflow-memory';
 import type { BotDispatchLane, BotResourceProfile, HostResourceSnapshot } from './types';
 
 export const CONDUCTOR_SCHEMA_VERSION = 1;
 const MAX_DECISION_HISTORY = 50;
-const DEFAULT_DECISION_FRESHNESS_MS = 4 * 60 * 60 * 1000;
+const DEFAULT_DECISION_FRESHNESS_MS = DEFAULT_CONDUCTOR_FRESHNESS_MS;
 
 export type ConductorOutcomeVerdict = 'delivered' | 'progressed' | 'no_effect' | 'regressed' | 'blocked';
 
@@ -123,9 +126,7 @@ interface ConductorStoreFile {
 }
 
 export function conductorHistoryPath(controllerHome: string, repoId: string): string {
-  const safeRepo = repoId.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
-  if (!safeRepo) throw new Error('BOT_CONDUCTOR_REPO_ID_REQUIRED');
-  return join(resolve(controllerHome), 'bots', 'conductor', `${safeRepo}.json`);
+  return sharedConductorHistoryPath(controllerHome, repoId);
 }
 
 function readConductorStore(controllerHome: string, repoId: string): ConductorStoreFile {
@@ -524,6 +525,11 @@ const VALID_VERDICTS = new Set<ConductorOutcomeVerdict>([
   'blocked',
 ]);
 
+export interface ConductorFeedbackSync {
+  botTelemetryUpdated: string[];
+  workflowMemoriesRecorded: string[];
+}
+
 export function recordConductorOutcome(
   controllerHome: string,
   input: {
@@ -534,8 +540,17 @@ export function recordConductorOutcome(
     evidenceRefs?: string[];
     userVisibleValue?: boolean;
     now?: Date;
+    onFeedback?: (event: {
+      repoId: string;
+      decision: BotConductorDecisionRecord;
+      feedbackSync: ConductorFeedbackSync;
+    }) => void;
   },
-): { decision: BotConductorDecisionRecord; metrics: BotConductorOutcomeMetrics } {
+): {
+  decision: BotConductorDecisionRecord;
+  metrics: BotConductorOutcomeMetrics;
+  feedbackSync: ConductorFeedbackSync;
+} {
   const repoId = input.repoId.trim();
   const decisionId = input.decisionId.trim();
   if (!repoId) throw new Error('BOT_CONDUCTOR_REPO_ID_REQUIRED');
@@ -546,7 +561,8 @@ export function recordConductorOutcome(
   const summary = input.summary.trim().slice(0, 1000);
   if (!summary) throw new Error('BOT_CONDUCTOR_OUTCOME_SUMMARY_REQUIRED');
 
-  const nowIso = (input.now ?? new Date()).toISOString();
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
   const store = readConductorStore(controllerHome, repoId);
   const idx = store.decisions.findIndex((d) => d.decisionId === decisionId);
   if (idx < 0) throw new Error(`BOT_CONDUCTOR_DECISION_NOT_FOUND: ${decisionId}`);
@@ -566,9 +582,63 @@ export function recordConductorOutcome(
   store.updatedAt = nowIso;
   writeConductorStore(controllerHome, repoId, store);
 
+  const feedbackSync: ConductorFeedbackSync = {
+    botTelemetryUpdated: [],
+    workflowMemoriesRecorded: [],
+  };
+  const telemetryOutcome =
+    input.verdict === 'delivered' || input.verdict === 'progressed'
+      ? 'clean'
+      : input.verdict === 'no_effect' || input.verdict === 'regressed'
+        ? 'failed'
+        : undefined;
+  const seenBots = new Set<string>();
+  const profilesById = new Map(listBotProfiles(controllerHome).map((profile) => [profile.botId, profile]));
+
+  if (telemetryOutcome) {
+    for (const unit of updated.admittedUnits) {
+      if (seenBots.has(unit.botId)) continue;
+      seenBots.add(unit.botId);
+      if (!profilesById.has(unit.botId)) continue;
+      try {
+        recordBotOutcomeTelemetry(controllerHome, { botId: unit.botId, outcome: telemetryOutcome, now });
+        feedbackSync.botTelemetryUpdated.push(unit.botId);
+      } catch {
+        // Best-effort telemetry sync must not fail outcome recording.
+      }
+    }
+  }
+
+  if (input.verdict === 'delivered' && input.userVisibleValue === true) {
+    for (const unit of updated.admittedUnits) {
+      const profile = profilesById.get(unit.botId);
+      if (!profile) continue;
+      try {
+        const recentRuns = listBotSessionRuns(controllerHome, { botId: unit.botId, repoId, limit: 10 });
+        const matchedRun =
+          (unit.requirementId ? recentRuns.find((run) => run.activeRequirementId === unit.requirementId) : undefined) ??
+          recentRuns[0];
+        if (!matchedRun) continue;
+        const recorded = recordSuccessfulWorkflowMemory(controllerHome, {
+          bot: { botId: profile.botId, workflowId: profile.workflowId },
+          run: matchedRun,
+          focusScopes: [unit.playbookId],
+          summary,
+          now,
+        });
+        feedbackSync.workflowMemoriesRecorded.push(recorded.memoryId);
+      } catch {
+        // Best-effort workflow memory recording must not fail outcome recording.
+      }
+    }
+  }
+
+  input.onFeedback?.({ repoId, decision: updated, feedbackSync });
+
   return {
     decision: updated,
     metrics: computeConductorOutcomeMetrics(store.decisions),
+    feedbackSync,
   };
 }
 

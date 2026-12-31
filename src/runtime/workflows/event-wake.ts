@@ -6,6 +6,7 @@ import {
 } from '../../../packages/kernel/events';
 import type { WorkflowJsonValue } from '../../../packages/workflow-runtime/api/index';
 import { resolveWorkflowGraphWait } from '../../../packages/workflow-runtime/api/index';
+import { assertDelegationEnvelopeAllowsMutation } from '../shared/delegation-guard';
 import { executionIdentityForRepository } from '../control-plane/execution/execution-identity';
 import { readWorkflowExecutableContentFile } from '../control-plane/persistence/workflow-content-store';
 import type { WorkflowRegistryScope } from '../control-plane/persistence/workflow-registry-store';
@@ -164,6 +165,11 @@ export async function resumeWorkflowGraphEventWait(
   }
   const repository = getRepository(match.repositoryId, controllerHome);
   if (repository.activeCheckoutId !== match.checkoutId) throw new Error('WORKFLOW_EVENT_WAIT_CHECKOUT_DRIFT');
+  assertDelegationEnvelopeAllowsMutation(
+    controllerHome,
+    repository.repoId,
+    `Event-woken workflow ${run.value.workflowId}`,
+  );
   const asset = pinnedEventWaitAsset(run.value);
   const state = run.value.nodes.find((node) => node.nodeId === match.nodeId);
   const definition = asset.nodes.find((node) => node.nodeId === match.nodeId);
@@ -240,8 +246,7 @@ export async function resumeWorkflowGraphEventWait(
       ...dependencies,
       executeChild:
         dependencies.executeChild ??
-        (async (child) =>
-          (await executeRegisteredWorkflowFeature(child, { graphDependencies })) as never),
+        (async (child) => (await executeRegisteredWorkflowFeature(child, { graphDependencies })) as never),
     },
   );
 }

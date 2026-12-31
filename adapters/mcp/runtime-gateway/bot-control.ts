@@ -3,7 +3,7 @@ import { projectStagePolicy, recordJourneyCoverageAudit } from '../../../src/run
 import { BOT_CONDUCTOR_ACTIONS, executeBotConductorAction } from './bot-conductor-actions';
 import { executeBotRepoPolicyAction } from './bot-policy-actions';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
-import { evaluateBotWriteGuard } from '../../../src/runtime/bots';
+import { evaluateBotWriteGuard, resolveEffectiveDelegationEnvelope } from '../../../src/runtime/bots';
 import { classifyRepositoryCommand } from '../../../src/core/repository-command/classification';
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import {
@@ -734,12 +734,28 @@ export function executeBotControlAction(
 
   if (action === 'growth_mode') {
     const requestedMode = optionalString(input, 'requested_mode') as GrowthWorkMode | undefined;
+    const repoId = optionalString(input, 'repo_id');
+    const envelope = repoId
+      ? resolveEffectiveDelegationEnvelope(getBotRepoPolicy(controllerHome, repoId), optionalDate(input.now))
+      : undefined;
+    const allowExternalAction = envelope
+      ? input.allow_external_action === false
+        ? false
+        : envelope.effectiveGrowthExternalPublish
+      : input.allow_external_action === true;
     return result({
       ...resolveGrowthWorkMode({
         requestedMode,
         hasDueEvaluation: input.has_due_evaluation === true,
-        allowExternalAction: input.allow_external_action === true,
+        allowExternalAction,
       }),
+      ...(envelope
+        ? {
+            delegationEnvelopeApplied: true,
+            effectiveGrowthExternalPublish: envelope.effectiveGrowthExternalPublish,
+            envelopeExpired: envelope.expired,
+          }
+        : {}),
     });
   }
 

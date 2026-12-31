@@ -8,6 +8,9 @@ import { readSchedulerWakeSignal, waitForSchedulerWakeSignal } from './wake-sign
 import { cleanupControllerRuntimeState } from '../runtime-cleanup';
 import { gcTerminalProcesses } from '../../execution/process-runtime/gc';
 import { runSchedulerPeriodicCleanup } from './maintenance';
+import { listScheduleScopeIds } from '../../../../packages/kernel/scheduler/api/index';
+import { isModelOwnedRepoReadyForConductor } from '../../shared/delegation-guard';
+import { listRequirements } from '../persistence/requirement-store';
 import { tickSchedules } from '../../workflow/schedules/engine';
 import {
   dispatchAuthorizedCrossProjectRequirements,
@@ -39,6 +42,35 @@ export type {
 } from './state';
 export { cleanupExpiredResourceTasks, getResourceSchedulerTelemetry };
 export type { ResourceSchedulerTelemetry };
+
+const CLOSED_REQUIREMENT_STATES = new Set(['done', 'completed', 'cancelled', 'canceled', 'superseded']);
+
+function computeModelOwnedReadyRepoIds(
+  controllerHome: string,
+  repositories: ReturnType<typeof listRepositories>,
+  nowMs: number,
+): string[] {
+  const ready: string[] = [];
+  let requirements: ReturnType<typeof listRequirements>;
+  try {
+    requirements = listRequirements({ controllerHome }, 5_000);
+  } catch {
+    return ready;
+  }
+  const openRepoIds = new Set(
+    requirements
+      .map((item) => item.value)
+      .filter((req) => !req.archivedAt && req.repoId && !CLOSED_REQUIREMENT_STATES.has(req.state))
+      .map((req) => req.repoId as string),
+  );
+  for (const repo of repositories) {
+    if (!openRepoIds.has(repo.repoId)) continue;
+    if (isModelOwnedRepoReadyForConductor(controllerHome, repo.repoId, nowMs)) {
+      ready.push(repo.repoId);
+    }
+  }
+  return ready.sort();
+}
 
 const SCHEDULE_TICK_INTERVAL_MS = 30_000;
 export const SCHEDULER_RECONCILIATION_INTERVAL_MS = 5_000;
@@ -97,6 +129,7 @@ export class GlobalScheduler {
   private lastHeartbeatAt = this.loopStartedAt;
   private lastTickAt = this.loopStartedAt;
   private lastReconcileAt: string | undefined;
+  private lastModelOwnedReadyRepoIds: string[] | undefined;
   private lastCleanupAt = 0;
   private runtimeCleanup = cleanupControllerRuntimeState;
   private processGc = gcTerminalProcesses;
@@ -129,6 +162,7 @@ export class GlobalScheduler {
         lastTickAt: this.lastTickAt,
         lastDispatchAt: this.lastDispatchAt,
         lastReconcileAt: this.lastReconcileAt,
+        ...(this.lastModelOwnedReadyRepoIds ? { modelOwnedReadyRepoIds: this.lastModelOwnedReadyRepoIds } : {}),
       },
       now,
     );
@@ -235,8 +269,7 @@ export class GlobalScheduler {
           repositories,
           nowMs: now,
         });
-        dispatchedActiveRequirements =
-          dispatch.startedRequirementIds.length + dispatch.resumedRequirementIds.length;
+        dispatchedActiveRequirements = dispatch.startedRequirementIds.length + dispatch.resumedRequirementIds.length;
         if (dispatchedActiveRequirements > 0) {
           console.info(
             '[forge scheduler] Requirement Autopilot dispatch:',
@@ -257,15 +290,16 @@ export class GlobalScheduler {
     if (dirtyProjectionRepositories.length > 0) {
       await sampleRepositoryGitStatusForRepositories(this.controllerHome, dirtyProjectionRepositories);
     }
-    // Work-bound liveness continuation is retired: GitHub Issues are the only
-    // progress ledger and the standalone Workflow Supervisor is the only
-    // continuation writer. Schedules still drive explicit Supervisor wakes.
-    // ExecutionJob creation is retired. Work and Process own live execution.
+    // Canonical Requirements own task progress, the Conductor coordinates
+    // model-owned work selection, and Workflow Runtime owns durable execution.
+    // Schedules tick both registered repository scopes and any instance-scoped
+    // or repo-less schedules (e.g. standalone assistants or Micro-Apps).
     if (now - this.lastScheduleTick >= SCHEDULE_TICK_INTERVAL_MS) {
-      await tickSchedules(
-        this.controllerHome,
-        repositories.map((repo) => repo.repoId),
-      );
+      const scheduleScopes = [
+        ...new Set([...repositories.map((repo) => repo.repoId), ...listScheduleScopeIds(this.controllerHome)]),
+      ];
+      await tickSchedules(this.controllerHome, scheduleScopes);
+      this.lastModelOwnedReadyRepoIds = computeModelOwnedReadyRepoIds(this.controllerHome, repositories, now);
       this.lastScheduleTick = now;
     }
     refreshSchedulerRepositoryProjections({

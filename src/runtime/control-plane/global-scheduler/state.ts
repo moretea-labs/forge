@@ -16,6 +16,7 @@ export interface SchedulerHealthSnapshot {
   lastDispatchAt?: string;
   lastReconcileAt?: string;
   lastRepoDispatch?: Record<string, number>;
+  modelOwnedReadyRepoIds?: string[];
 }
 
 export function readSchedulerHealthSnapshot(controllerHome: string): SchedulerHealthSnapshot {
@@ -32,6 +33,7 @@ export interface SchedulerStateSnapshotInput {
   lastTickAt: string;
   lastDispatchAt?: string;
   lastReconcileAt?: string;
+  modelOwnedReadyRepoIds?: string[];
 }
 
 export function buildSchedulerHealthSnapshot(
@@ -47,6 +49,7 @@ export function buildSchedulerHealthSnapshot(
     lastTickAt: input.lastTickAt,
     lastDispatchAt: input.lastDispatchAt,
     lastReconcileAt: input.lastReconcileAt,
+    ...(input.modelOwnedReadyRepoIds ? { modelOwnedReadyRepoIds: input.modelOwnedReadyRepoIds } : {}),
   };
 }
 

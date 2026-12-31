@@ -12,6 +12,7 @@ export {
   listOccurrences,
   reclaimStaleCreatedOccurrences,
   listSchedules,
+  listScheduleScopeIds,
   recordScheduleOccurrenceHandoff,
   saveOccurrence,
   saveSchedule,

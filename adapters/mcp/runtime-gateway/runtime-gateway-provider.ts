@@ -7,6 +7,7 @@ import {
 } from '../../../src/runtime/root/gateway-adapter';
 import { createForgeMcpServerFromContext, createMcpToolContext } from '../server';
 import { controllerExposureSnapshot } from '../toolset';
+import { registerDefaultAutopilotToolRouter } from './autopilot-tool-router';
 
 export const runtimeGatewayProvider: RuntimeGatewayProvider = {
   createServer(
@@ -38,4 +39,5 @@ export const runtimeGatewayProvider: RuntimeGatewayProvider = {
 
 export function registerDefaultRuntimeGatewayProvider(): void {
   registerRuntimeGatewayProvider(runtimeGatewayProvider);
+  registerDefaultAutopilotToolRouter();
 }

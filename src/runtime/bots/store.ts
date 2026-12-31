@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { sharedBotProfilesPath } from '../shared/delegation-guard';
 import { buildRepoPolicyView, mergeRepoPolicyFields } from './repo-policy-helpers';
 import type {
   BotAntiSpinPolicy,
@@ -40,7 +41,7 @@ const BOT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const RUN_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,191}$/;
 
 export function botProfilesPath(controllerHome: string): string {
-  return join(resolve(controllerHome), 'config', 'bots', 'profiles.json');
+  return sharedBotProfilesPath(controllerHome);
 }
 
 export function botRunsDir(controllerHome: string): string {

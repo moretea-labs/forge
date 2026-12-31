@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
-import { existsSync, readdirSync, rmSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { listUserRequests, recordUserRequest } from '../../identity/api/index';
 import {
@@ -372,6 +372,27 @@ export function updateSchedule(
     },
     10_000,
   );
+}
+
+export function listScheduleScopeIds(controllerHome: string): string[] {
+  const scopes = new Set<string>();
+  const root = join(schedulesRoot(controllerHome), 'records');
+  try {
+    for (const name of readdirSync(root)) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(join(root, name), 'utf8')) as { repoId?: unknown };
+        if (typeof parsed.repoId === 'string' && parsed.repoId.trim()) {
+          scopes.add(parsed.repoId.trim());
+        }
+      } catch {
+        /* ignore unreadable or malformed schedule records during scope discovery */
+      }
+    }
+  } catch {
+    /* missing storage root is empty */
+  }
+  return [...scopes].sort();
 }
 
 export function listSchedules(controllerHome: string, repoId: string): RepositorySchedule[] {

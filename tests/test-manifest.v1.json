@@ -630,6 +630,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/autonomy-hardening.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/bot-closed-requirement-unbind.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"

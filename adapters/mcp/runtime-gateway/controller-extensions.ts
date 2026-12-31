@@ -500,8 +500,15 @@ export async function executeControllerExtensionsActionAsync(
     const id = String(input.id ?? input.extensionId ?? '').trim();
     const actionName = String(input.actionName ?? input.action ?? '').trim();
     const params = parseActionParams(input.params);
+    const repoId =
+      typeof input.repoId === 'string' && input.repoId.trim()
+        ? input.repoId.trim()
+        : typeof input.repo_id === 'string' && input.repo_id.trim()
+          ? input.repo_id.trim()
+          : undefined;
     const data = await invokeSubsystemActionAsync(id, actionName, params, controllerHome, {
       requireReadOnly: action === 'query_subsystem',
+      ...(repoId ? { repoId } : {}),
       deps: deps?.subsystemDeps,
     });
     return result({ id, actionName, data });

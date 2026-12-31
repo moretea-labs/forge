@@ -1,4 +1,7 @@
-import { cpus, freemem, loadavg, totalmem } from 'os';
+import { cpus, loadavg, totalmem } from 'os';
+import { resolveEffectiveDelegationEnvelope } from '../bots/delegation-envelope';
+import { sampleAvailableMemoryBytes } from '../bots/host-pressure';
+import { getBotRepoPolicy } from '../bots/store';
 import { listCanonicalGrants, readForgeInstanceIdentity } from '../../../packages/kernel/identity/api';
 import type { RepositoryRecord } from '../../core/repository/types';
 import {
@@ -22,11 +25,12 @@ export interface AutopilotHostResourceSample {
 }
 
 export function sampleAutopilotHostResources(): AutopilotHostResourceSample {
+  const totalMemoryBytes = totalmem();
   return {
     cpuCount: cpus().length,
     load1: loadavg()[0] ?? Number.NaN,
-    freeMemoryBytes: freemem(),
-    totalMemoryBytes: totalmem(),
+    freeMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, sampleAvailableMemoryBytes(totalMemoryBytes))),
+    totalMemoryBytes,
   };
 }
 
@@ -178,13 +182,15 @@ function candidateRepositoryId(
 }
 
 function authorizedCandidateGrant(input: {
+  controllerHome: string;
+  nowMs: number;
   candidate: CrossProjectRequirementDispatchSelection['ready'][number];
   repoId: string;
   placement?: ProjectPlacementSnapshot;
   grants: Map<string, CanonicalGrant>;
   repositories: Map<string, RepositoryRecord>;
 }): { grant?: CanonicalGrant; outcome?: DispatchOutcome; detail?: string } {
-  const { candidate, repoId, placement, grants, repositories } = input;
+  const { controllerHome, nowMs, candidate, repoId, placement, grants, repositories } = input;
   const grant = grants.get(ownerScope(repoId, candidate.requirementId));
   if (!grant) {
     return {
@@ -229,6 +235,20 @@ function authorizedCandidateGrant(input: {
     return {
       outcome: 'stale_authorization',
       detail: 'Requirement spec revision changed after authorization; explicit reapproval is required.',
+    };
+  }
+  const envelope = resolveEffectiveDelegationEnvelope(getBotRepoPolicy(controllerHome, repoId), new Date(nowMs));
+  if (envelope.expired) {
+    return {
+      outcome: 'not_authorized',
+      detail:
+        'DELEGATION_ENVELOPE_EXPIRED: Repository Delegation Envelope expired; renew before dispatching Autopilot.',
+    };
+  }
+  if (envelope.mode === 'supervised') {
+    return {
+      outcome: 'not_authorized',
+      detail: 'DELEGATION_ENVELOPE_SUPERVISED_REQUIRED: Repository Delegation Envelope is in supervised mode.',
     };
   }
   return { grant };
@@ -285,6 +305,7 @@ function dispatchCandidateRun(input: {
 
 function dispatchOneCandidate(input: {
   controllerHome: string;
+  nowMs: number;
   candidate: CrossProjectRequirementDispatchSelection['ready'][number];
   placement?: ProjectPlacementSnapshot;
   grants: Map<string, CanonicalGrant>;
@@ -307,7 +328,15 @@ function dispatchOneCandidate(input: {
       ),
     };
   }
-  const authorization = authorizedCandidateGrant({ candidate, repoId, placement, grants, repositories });
+  const authorization = authorizedCandidateGrant({
+    controllerHome: input.controllerHome,
+    nowMs: input.nowMs,
+    candidate,
+    repoId,
+    placement,
+    grants,
+    repositories,
+  });
   if (!authorization.grant) {
     return {
       decision: decisionFor(candidate, repoId, authorization.outcome ?? 'stale_authorization', authorization.detail),
@@ -392,6 +421,7 @@ export function dispatchAuthorizedCrossProjectRequirements(
     }
     const result = dispatchOneCandidate({
       controllerHome: input.controllerHome,
+      nowMs,
       candidate,
       placement: placements.get(candidate.projectId),
       grants,

@@ -29,7 +29,7 @@ export function parseDarwinAvailableMemoryBytes(vmStatOutput: string): number | 
   return totalPages * pageSize;
 }
 
-function sampleAvailableMemoryBytes(totalMem: number): number {
+export function sampleAvailableMemoryBytes(totalMem: number): number {
   const osFree = os.freemem?.() || totalMem;
   if (process.platform !== 'darwin') return osFree;
   if (
