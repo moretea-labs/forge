@@ -254,6 +254,19 @@ struct BotSpotlightView: View {
                     onReplySelection: { reply in
                       activeDraftBinding.wrappedValue = reply
                       inputFocused = true
+                    },
+                    onOpenDocumentWorkspace: { docBody in
+                      onExpandToMain()
+                      ForgeWindowRouter.shared.send(
+                        .openDocumentWorkspace(
+                          ForgeDocumentWorkspaceRequest(
+                            messageId: msg.id,
+                            title: BotMarkdownReaderSheet.suggestedTitle(from: docBody),
+                            markdown: docBody,
+                            botName: effectiveBot.name
+                          )
+                        )
+                      )
                     }
                   )
                   .contextMenu {

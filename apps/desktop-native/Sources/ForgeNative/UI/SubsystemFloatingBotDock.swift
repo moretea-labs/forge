@@ -242,6 +242,26 @@ struct SubsystemFloatingBotDock: View {
                     .strokeBorder(theme.strokes.hairline.color.opacity(0.82), lineWidth: 0.5)
                 )
               }
+              if !isBusy,
+                let docBody = BotMarkdownReaderSheet.promotedMarkdownDocument(from: reply)
+              {
+                BotMarkdownDocumentCard(
+                  title: BotMarkdownReaderSheet.suggestedTitle(from: docBody),
+                  markdown: docBody,
+                  onOpenWorkspace: {
+                    ForgeWindowRouter.shared.send(
+                      .openDocumentWorkspace(
+                        ForgeDocumentWorkspaceRequest(
+                          messageId: latestAssistantMessage?.id ?? "dock-\(subsystemId)",
+                          title: BotMarkdownReaderSheet.suggestedTitle(from: docBody),
+                          markdown: docBody,
+                          botName: botName
+                        )
+                      )
+                    )
+                  }
+                )
+              }
               Color.clear
                 .frame(height: 1)
                 .background(

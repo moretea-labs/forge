@@ -143,4 +143,41 @@ final class BotMessagePresentationTests: XCTestCase {
     XCTAssertTrue(body?.hasPrefix("# Full Spec") == true)
     XCTAssertTrue(BotMarkdownReaderSheet.shouldPromoteToDocumentCard(promoted))
   }
+
+  func testCrossSurfacePromotedMarkdownDocumentCardAndActionFeedbackParity() throws {
+    let uiDir = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+
+    let spotlightRow = try String(
+      contentsOf: uiDir.appendingPathComponent("BotSpotlightStreamingRow.swift"), encoding: .utf8
+    )
+    XCTAssertTrue(spotlightRow.contains("BotMarkdownReaderSheet.promotedMarkdownDocument(from: text)"))
+    XCTAssertTrue(spotlightRow.contains("BotMarkdownDocumentCard("))
+
+    let spotlightView = try String(
+      contentsOf: uiDir.appendingPathComponent("BotSpotlightView.swift"), encoding: .utf8
+    )
+    XCTAssertTrue(spotlightView.contains("onOpenDocumentWorkspace:"))
+    XCTAssertTrue(spotlightView.contains(".openDocumentWorkspace("))
+
+    let dockView = try String(
+      contentsOf: uiDir.appendingPathComponent("SubsystemFloatingBotDock.swift"), encoding: .utf8
+    )
+    XCTAssertTrue(dockView.contains("BotMarkdownReaderSheet.promotedMarkdownDocument(from: reply)"))
+    XCTAssertTrue(dockView.contains("BotMarkdownDocumentCard("))
+
+    let assistantRow = try String(
+      contentsOf: uiDir.appendingPathComponent("BotAssistantMessageRow.swift"), encoding: .utf8
+    )
+    XCTAssertFalse(assistantRow.contains("_ = try? await ForgeBridge.request"))
+
+    let coldStart = try String(
+      contentsOf: uiDir.appendingPathComponent("BotChatView+ColdStart.swift"), encoding: .utf8
+    )
+    XCTAssertFalse(coldStart.contains("try? await model.loginCodexChatgpt()"))
+    XCTAssertTrue(coldStart.contains("botSystemCard.loginFailed"))
+  }
 }

@@ -89,6 +89,7 @@ struct BotSpotlightMessageBubbles: View {
   let text: String
   let workspace: NativeWorkspace
   let onReplySelection: (String) -> Void
+  var onOpenDocumentWorkspace: ((String) -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -116,6 +117,15 @@ struct BotSpotlightMessageBubbles: View {
         .overlay(
           RoundedRectangle(cornerRadius: 15, style: .continuous)
             .strokeBorder(theme.strokes.hairline.color.opacity(0.82), lineWidth: 0.5)
+        )
+      }
+      if let onOpenDocumentWorkspace,
+        let docBody = BotMarkdownReaderSheet.promotedMarkdownDocument(from: text)
+      {
+        BotMarkdownDocumentCard(
+          title: BotMarkdownReaderSheet.suggestedTitle(from: docBody),
+          markdown: docBody,
+          onOpenWorkspace: { onOpenDocumentWorkspace(docBody) }
         )
       }
     }

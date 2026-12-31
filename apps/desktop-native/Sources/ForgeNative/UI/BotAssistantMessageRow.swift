@@ -385,17 +385,15 @@ struct BotAssistantMessageRow: View {
     Task { await model.sendOrAppendInBot() }
   }
 
-  private func rollbackUpdatedComponent(_ entry: ForgeExtensionRegistryEntry) {
-    Task {
-      _ = try? await ForgeBridge.request(
-        "ext_mutate_def",
-        [
-          "action": "rollback_component", "id": entry.id,
-          "targetVersion": entry.activeVersion - 1,
-        ]
-      )
-      _ = await model.refreshExtensionCatalog()
-    }
+  private func rollbackUpdatedComponent(_ entry: ForgeExtensionRegistryEntry) async throws {
+    _ = try await ForgeBridge.request(
+      "ext_mutate_def",
+      [
+        "action": "rollback_component", "id": entry.id,
+        "targetVersion": entry.activeVersion - 1,
+      ]
+    )
+    _ = await model.refreshExtensionCatalog()
   }
 
   private func copyMessage() {

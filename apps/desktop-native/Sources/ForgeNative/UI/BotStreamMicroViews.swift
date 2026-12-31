@@ -137,32 +137,62 @@ struct BotFailoverRouteNotice: View {
 struct BotUpdatedComponentsStrip: View {
   let entries: [ForgeExtensionRegistryEntry]
   let onPreview: (ForgeExtensionRegistryEntry) -> Void
-  let onRollback: (ForgeExtensionRegistryEntry) -> Void
+  let onRollback: (ForgeExtensionRegistryEntry) async throws -> Void
 
+  @State private var rollingBackIds: Set<String> = []
+  @State private var rollbackErrorById: [String: String] = [:]
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
     if !entries.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
         ForEach(entries, id: \.id) { entry in
-          HStack(spacing: 8) {
-            ForgeIcon(.checkCircle, size: 12.5)
-              .foregroundStyle(theme.semantic.delivered.color)
-            Text(L10n.t("botStream.componentUpdated", "\(entry.title)"))
-              .font(.system(size: 12, weight: .medium))
-              .foregroundStyle(theme.ink.primary.color)
-              .lineLimit(1)
-            ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .positive)
-            Spacer(minLength: 4)
-            Button(L10n.t("botStream.previewEffect")) {
-              onPreview(entry)
-            }
-            .buttonStyle(.forgePrimary)
-            if entry.activeVersion > 1 {
-              Button(L10n.t("botStream.rollbackVersion", "\(entry.activeVersion - 1)")) {
-                onRollback(entry)
+          let isRollingBack = rollingBackIds.contains(entry.id)
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+              ForgeIcon(.checkCircle, size: 12.5)
+                .foregroundStyle(theme.semantic.delivered.color)
+              Text(L10n.t("botStream.componentUpdated", "\(entry.title)"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.ink.primary.color)
+                .lineLimit(1)
+              ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .positive)
+              Spacer(minLength: 4)
+              Button(L10n.t("botStream.previewEffect")) {
+                onPreview(entry)
               }
-              .buttonStyle(.forgeGhost)
+              .buttonStyle(.forgePrimary)
+              if entry.activeVersion > 1 {
+                Button {
+                  guard !rollingBackIds.contains(entry.id) else { return }
+                  rollingBackIds.insert(entry.id)
+                  rollbackErrorById[entry.id] = nil
+                  Task { @MainActor in
+                    defer { rollingBackIds.remove(entry.id) }
+                    do {
+                      try await onRollback(entry)
+                    } catch {
+                      rollbackErrorById[entry.id] =
+                        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                    }
+                  }
+                } label: {
+                  HStack(spacing: 4) {
+                    if isRollingBack {
+                      ProgressView().controlSize(.mini)
+                    }
+                    Text(L10n.t("botStream.rollbackVersion", "\(entry.activeVersion - 1)"))
+                  }
+                }
+                .buttonStyle(.forgeGhost)
+                .disabled(isRollingBack)
+              }
+            }
+            if let errorMessage = rollbackErrorById[entry.id], !errorMessage.isEmpty {
+              Text(errorMessage)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.semantic.decision.color)
+                .lineLimit(2)
             }
           }
           .padding(.horizontal, 12)

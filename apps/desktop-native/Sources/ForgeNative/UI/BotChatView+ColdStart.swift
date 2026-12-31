@@ -26,8 +26,15 @@ extension BotChatView {
       snapshot: coldStartSnapshot,
       codexLoggingIn: model.codexChatgptLoggingIn,
       onSignInCodex: {
-        Task {
-          try? await model.loginCodexChatgpt()
+        Task { @MainActor in
+          do {
+            try await model.loginCodexChatgpt()
+          } catch {
+            model.error = L10n.t(
+              "botSystemCard.loginFailed",
+              ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+            )
+          }
         }
       },
       onConfigureModel: {
