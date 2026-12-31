@@ -181,6 +181,15 @@ struct BotStagePolicySnapshot: Equatable, Sendable {
 
   static func parse(_ payload: [String: Any]) -> BotStagePolicySnapshot? {
     let data = payload["data"] as? [String: Any] ?? payload
+    let hasKnownPayload =
+      data["policy"] is [String: Any]
+      || data["stagePolicy"] is [String: Any]
+      || data["stageStatus"] is [String: Any]
+      || data["orchestrationSnapshot"] is [String: Any]
+      || data["delegationEnvelope"] is [String: Any]
+      || data["activeRequirementCount"] is Int
+      || data["activeCount"] is Int
+    guard hasKnownPayload else { return nil }
     let policy = data["policy"] as? [String: Any] ?? [:]
     let stagePolicy =
       data["stagePolicy"] as? [String: Any]

@@ -21,7 +21,9 @@ struct ProjectAutopilotPopover: View {
   @State private var minPriority = "all"
   @State private var showAdvanced = false
   @State private var dispatching = false
+  @State private var savingPolicy = false
   @State private var feedbackText: String?
+  @State private var syncError: GovernanceSyncErrorBannerState?
   @State private var stagePolicySnapshot: BotStagePolicySnapshot?
   @State private var loadingStagePolicy = false
   @State private var updatingStagePolicy = false
@@ -356,6 +358,17 @@ struct ProjectAutopilotPopover: View {
       }
       .tint(theme.ink.tertiary.color)
 
+      if let syncError {
+        ForgeRecoverableErrorBanner(
+          message: syncError.message,
+          diagnosticDetail: syncError.diagnosticDetail,
+          isLoading: loadingStagePolicy || updatingStagePolicy || savingPolicy || dispatching,
+          onRetry: syncError.retry,
+          copyAccessibilityId: "projectAutopilot.syncError.copyDiagnostics"
+        )
+        .accessibilityIdentifier("projectAutopilot.syncErrorBanner")
+      }
+
       if let feedbackText, !feedbackText.isEmpty {
         Text(feedbackText)
           .font(.system(size: 11))
@@ -368,6 +381,7 @@ struct ProjectAutopilotPopover: View {
           handleSavePolicy()
         }
         .buttonStyle(.forgeSecondary(size: .sm))
+        .disabled(savingPolicy || dispatching)
 
         Spacer()
 
@@ -387,22 +401,11 @@ struct ProjectAutopilotPopover: View {
   }
 
   private var policySummaryLine: String {
-    let modelLabel = draftModel.isEmpty ? L10n.t("task.runtime.policyDefaultModel") : draftModel
-    let budgetLabel: String = {
-      switch budgetPreset {
-      case .standard: return L10n.t("task.runtime.policyPresetStandard")
-      case .longRun: return L10n.t("task.runtime.policyPresetLongRun")
-      case .custom: return L10n.t("task.runtime.policyPresetCustom")
-      }
-    }()
-    let priorityLabel: String = {
-      switch minPriority {
-      case "high": return L10n.t("projectAutopilot.priorityHigh")
-      case "urgent": return L10n.t("projectAutopilot.priorityUrgent")
-      default: return L10n.t("projectAutopilot.priorityAll")
-      }
-    }()
-    return "\(modelLabel) · \(budgetLabel) · \(priorityLabel)"
+    RuntimeDelegationEnvelopeSync.policySummaryLine(
+      draftModel: draftModel,
+      budgetPresetRaw: budgetPreset.rawValue,
+      minPriority: minPriority
+    )
   }
 
   private func compactNumberField(label: String, text: Binding<String>, width: CGFloat) -> some View
@@ -442,6 +445,7 @@ struct ProjectAutopilotPopover: View {
       budgetPreset = .custom
     }
     feedbackText = nil
+    syncError = nil
   }
 
   func buildPolicy() -> ProjectAutopilotPolicy {
@@ -502,71 +506,98 @@ struct ProjectAutopilotPopover: View {
       let ok = await onAdvanceRequirement(reqId, override)
       if ok { started += 1 } else { failed += 1 }
     }
-    let totalSkipped = runningSkipped + prioritySkipped + blockedSkipped + failed
-    var parts = [L10n.t("projectAutopilot.advanceSummary", started, totalSkipped)]
-    if runningSkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonRunning", runningSkipped)) }
-    if prioritySkipped > 0 {
-      parts.append(L10n.t("projectAutopilot.reasonPriority", prioritySkipped))
-    }
-    if blockedSkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonBlocked", blockedSkipped)) }
-    if failed > 0 { parts.append(L10n.t("projectAutopilot.reasonFailed", failed)) }
-    feedbackText = parts.joined(separator: " · ")
+    feedbackText = RuntimeDelegationEnvelopeSync.formatAdvanceSummary(
+      started: started,
+      runningSkipped: runningSkipped,
+      prioritySkipped: prioritySkipped,
+      blockedSkipped: blockedSkipped,
+      failed: failed
+    )
+  }
+
+  private func setSyncError(_ message: String, detail: String, retry: @escaping () -> Void) {
+    feedbackText = nil
+    syncError = GovernanceSyncErrorBannerState(message: message, diagnosticDetail: detail, retry: retry)
   }
 
   private func loadRepoPolicyAndHydrate(repoId: String) async {
     loadingStagePolicy = true
     defer { loadingStagePolicy = false }
-    guard let parsed = await RuntimeDelegationEnvelopeSync.fetchRepoPolicy(repoId: repoId) else {
-      return
+    do {
+      let parsed = try await RuntimeDelegationEnvelopeSync.fetchRepoPolicy(repoId: repoId)
+      stagePolicySnapshot = parsed
+      syncError = nil
+      guard let env = parsed.delegationEnvelope else { return }
+      autonomyMode = env.mode
+      maxEffectClass = env.effectiveMaxEffectClass
+      maxParallelUnits =
+        [1, 2, 4].contains(env.effectiveMaxParallelUnits) ? env.effectiveMaxParallelUnits : 2
+      allowExternalGrowthPublish = env.effectiveGrowthExternalPublish
+      if let v = env.autopilotEnabled { enabled = v }
+      if let v = env.autopilotModel { draftModel = v }
+      if let v = env.autopilotMinPriority { minPriority = v }
+      if let v = env.autopilotMaxTurns { draftTurns = "\(v)" }
+      if let v = env.autopilotMaxToolCalls { draftToolCalls = "\(v)" }
+      if let v = env.autopilotMaxTotalTokens { draftTokens = "\(v)" }
+    } catch {
+      syncError = GovernanceSyncErrorBannerState(
+        message: L10n.t("stageGovernance.loadFailed", projectLabel),
+        diagnosticDetail: error.localizedDescription,
+        retry: { Task { await loadRepoPolicyAndHydrate(repoId: repoId) } }
+      )
     }
-    stagePolicySnapshot = parsed
-    guard let env = parsed.delegationEnvelope else { return }
-    autonomyMode = env.mode
-    maxEffectClass = env.effectiveMaxEffectClass
-    maxParallelUnits =
-      [1, 2, 4].contains(env.effectiveMaxParallelUnits) ? env.effectiveMaxParallelUnits : 2
-    allowExternalGrowthPublish = env.effectiveGrowthExternalPublish
-    if let v = env.autopilotEnabled { enabled = v }
-    if let v = env.autopilotModel { draftModel = v }
-    if let v = env.autopilotMinPriority { minPriority = v }
-    if let v = env.autopilotMaxTurns { draftTurns = "\(v)" }
-    if let v = env.autopilotMaxToolCalls { draftToolCalls = "\(v)" }
-    if let v = env.autopilotMaxTotalTokens { draftTokens = "\(v)" }
   }
 
   private func handleSavePolicy() {
+    guard !savingPolicy else { return }
     let policy = buildPolicy()
     policyStore.save(policy, for: policyKey)
     guard let repoId, !repoId.isEmpty else {
+      syncError = nil
       feedbackText = L10n.t("projectAutopilot.savedNotice")
       return
     }
     Task {
-      let updated = await RuntimeDelegationEnvelopeSync.saveEnvelope(
-        repoId: repoId, policy: policy, autonomyMode: autonomyMode,
-        maxEffectClass: maxEffectClass, maxParallelUnits: maxParallelUnits,
-        allowExternalGrowthPublish: allowExternalGrowthPublish
-      )
-      if let updated { stagePolicySnapshot = updated }
-      feedbackText =
-        updated != nil
-        ? L10n.t("delegationEnvelope.syncedNotice")
-        : L10n.t("delegationEnvelope.syncFailedNotice")
-    }
-  }
-
-  private func handleSaveAndAdvance() {
-    let policy = buildPolicy()
-    policyStore.save(policy, for: policyKey)
-    Task {
-      if let repoId, !repoId.isEmpty,
-        let updated = await RuntimeDelegationEnvelopeSync.saveEnvelope(
+      savingPolicy = true
+      defer { savingPolicy = false }
+      do {
+        stagePolicySnapshot = try await RuntimeDelegationEnvelopeSync.saveEnvelope(
           repoId: repoId, policy: policy, autonomyMode: autonomyMode,
           maxEffectClass: maxEffectClass, maxParallelUnits: maxParallelUnits,
           allowExternalGrowthPublish: allowExternalGrowthPublish
         )
-      {
-        stagePolicySnapshot = updated
+        syncError = nil
+        feedbackText = L10n.t("delegationEnvelope.syncedNotice")
+      } catch {
+        setSyncError(L10n.t("delegationEnvelope.syncFailedNotice"), detail: error.localizedDescription) {
+          handleSavePolicy()
+        }
+      }
+    }
+  }
+
+  private func handleSaveAndAdvance() {
+    guard !dispatching && !savingPolicy else { return }
+    let policy = buildPolicy()
+    policyStore.save(policy, for: policyKey)
+    Task {
+      if let repoId, !repoId.isEmpty {
+        savingPolicy = true
+        do {
+          stagePolicySnapshot = try await RuntimeDelegationEnvelopeSync.saveEnvelope(
+            repoId: repoId, policy: policy, autonomyMode: autonomyMode,
+            maxEffectClass: maxEffectClass, maxParallelUnits: maxParallelUnits,
+            allowExternalGrowthPublish: allowExternalGrowthPublish
+          )
+          syncError = nil
+        } catch {
+          syncError = GovernanceSyncErrorBannerState(
+            message: L10n.t("delegationEnvelope.syncFailedNotice"),
+            diagnosticDetail: error.localizedDescription,
+            retry: { handleSavePolicy() }
+          )
+        }
+        savingPolicy = false
       }
       await advanceProjectRequirements(using: policy)
     }
@@ -578,13 +609,16 @@ struct ProjectAutopilotPopover: View {
       defer { updatingStagePolicy = false }
       let enforcement = stagePolicySnapshot?.enforcementMode ?? "advisory"
       let displayTitle = option?.title ?? L10n.t("stageGovernance.mode.modelAuto")
-      if let updated = await RuntimeDelegationEnvelopeSync.updateRepoStage(
-        repoId: repoId, enforcement: enforcement, option: option
-      ) {
-        stagePolicySnapshot = updated
+      do {
+        stagePolicySnapshot = try await RuntimeDelegationEnvelopeSync.updateRepoStage(
+          repoId: repoId, enforcement: enforcement, option: option
+        )
+        syncError = nil
         feedbackText = L10n.t("stageGovernance.stageUpdated", projectLabel, displayTitle)
-      } else {
-        feedbackText = L10n.t("stageGovernance.stageUpdateFailed", projectLabel)
+      } catch {
+        setSyncError(L10n.t("stageGovernance.stageUpdateFailed", projectLabel), detail: error.localizedDescription) {
+          handleUpdateRepoStage(option, repoId: repoId)
+        }
       }
     }
   }
@@ -593,11 +627,14 @@ struct ProjectAutopilotPopover: View {
     Task {
       updatingStagePolicy = true
       defer { updatingStagePolicy = false }
-      if let updated = await RuntimeDelegationEnvelopeSync.reconcileRepoStage(repoId: repoId) {
-        stagePolicySnapshot = updated
+      do {
+        stagePolicySnapshot = try await RuntimeDelegationEnvelopeSync.reconcileRepoStage(repoId: repoId)
+        syncError = nil
         feedbackText = L10n.t("stageGovernance.reconciled", projectLabel)
-      } else {
-        feedbackText = L10n.t("stageGovernance.reconcileFailed", projectLabel)
+      } catch {
+        setSyncError(L10n.t("stageGovernance.reconcileFailed", projectLabel), detail: error.localizedDescription) {
+          handleReconcileRepoStage(repoId: repoId)
+        }
       }
     }
   }

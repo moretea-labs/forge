@@ -3153,6 +3153,8 @@
 "stageGovernance.stageUpdateFailed" = "Failed to update stage for %@.";
 "stageGovernance.reconciled" = "Reconciled stage policy for %@.";
 "stageGovernance.reconcileFailed" = "Failed to reconcile stage policy for %@.";
+"stageGovernance.loadFailed" = "Failed to load stage policy for %@.";
+"stageGovernance.refreshPartialFailed" = "Failed to load stage policy for %d of %d projects.";
 
 "coldStart.headerTitle" = "Setup Checklist";
 "coldStart.modelTitle" = "Model";

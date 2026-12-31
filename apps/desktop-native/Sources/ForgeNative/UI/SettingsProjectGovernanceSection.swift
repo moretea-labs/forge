@@ -10,6 +10,7 @@ struct SettingsProjectGovernanceSection: View {
   @State private var isLoading = false
   @State private var updatingRepoId: String?
   @State private var statusFeedback: String?
+  @State private var syncError: GovernanceSyncErrorBannerState?
   @Environment(\.forgeTheme) private var theme
 
   private var uniqueProjects: [ForgeProject] {
@@ -87,6 +88,17 @@ struct SettingsProjectGovernanceSection: View {
         .accessibilityIdentifier("settings.bot.stageGovernance.refresh")
       }
 
+      if let syncError {
+        ForgeRecoverableErrorBanner(
+          message: syncError.message,
+          diagnosticDetail: syncError.diagnosticDetail,
+          isLoading: isLoading || updatingRepoId != nil,
+          onRetry: syncError.retry,
+          copyAccessibilityId: "settings.bot.stageGovernance.copyErrorDiagnostics"
+        )
+        .accessibilityIdentifier("settings.bot.stageGovernance.errorBanner")
+      }
+
       if let statusFeedback, !statusFeedback.isEmpty {
         Text(statusFeedback)
           .font(.system(size: 11.5))
@@ -149,15 +161,27 @@ struct SettingsProjectGovernanceSection: View {
     guard !isLoading else { return }
     isLoading = true
     defer { isLoading = false }
+    let targets = uniqueProjects
+    let batch = await RuntimeDelegationEnvelopeSync.fetchRepoPolicies(
+      repoIds: targets.map(\.repoId)
+    )
     var next = snapshotsByRepoId
-    for project in uniqueProjects {
-      if let res = try? await RuntimeBotControlStore.defaultTransport(
-        "get_repo_policy", ["repo_id": project.repoId]
-      ), let snap = BotStagePolicySnapshot.parse(res) {
-        next[project.repoId] = snap
-      }
+    for (repoId, snap) in batch.snapshots {
+      next[repoId] = snap
     }
     snapshotsByRepoId = next
+    if batch.hasFailures {
+      let namesByRepoId = Dictionary(uniqueKeysWithValues: targets.map { ($0.repoId, $0.displayName) })
+      syncError = GovernanceSyncErrorBannerState(
+        message: L10n.t(
+          "stageGovernance.refreshPartialFailed", batch.failures.count, targets.count
+        ),
+        diagnosticDetail: batch.diagnosticSummary(projectNamesByRepoId: namesByRepoId),
+        retry: { Task { await refreshAll() } }
+      )
+    } else {
+      syncError = nil
+    }
   }
 
   private func setStage(
@@ -168,23 +192,21 @@ struct SettingsProjectGovernanceSection: View {
     updatingRepoId = project.repoId
     defer { updatingRepoId = nil }
     let enforcement = current?.enforcementMode ?? "advisory"
-    let stageArg: Any = option?.rawValue ?? NSNull()
     let displayTitle = option?.title ?? L10n.t("stageGovernance.mode.modelAuto")
     do {
-      let res = try await RuntimeBotControlStore.defaultTransport(
-        "set_repo_policy",
-        [
-          "repo_id": project.repoId,
-          "enforcement_mode": enforcement,
-          "stage": stageArg,
-        ]
+      let updated = try await RuntimeDelegationEnvelopeSync.updateRepoStage(
+        repoId: project.repoId, enforcement: enforcement, option: option
       )
-      if let updated = BotStagePolicySnapshot.parse(res) {
-        snapshotsByRepoId[project.repoId] = updated
-      }
+      snapshotsByRepoId[project.repoId] = updated
+      syncError = nil
       statusFeedback = L10n.t("stageGovernance.stageUpdated", project.displayName, displayTitle)
     } catch {
-      statusFeedback = L10n.t("stageGovernance.stageUpdateFailed", project.displayName)
+      statusFeedback = nil
+      syncError = GovernanceSyncErrorBannerState(
+        message: L10n.t("stageGovernance.stageUpdateFailed", project.displayName),
+        diagnosticDetail: error.localizedDescription,
+        retry: { handleSelectStage(option, for: project, current: current) }
+      )
     }
   }
 
@@ -192,16 +214,19 @@ struct SettingsProjectGovernanceSection: View {
     updatingRepoId = project.repoId
     defer { updatingRepoId = nil }
     do {
-      let res = try await RuntimeBotControlStore.defaultTransport(
-        "reconcile_stage",
-        ["repo_id": project.repoId]
+      let updated = try await RuntimeDelegationEnvelopeSync.reconcileRepoStage(
+        repoId: project.repoId
       )
-      if let updated = BotStagePolicySnapshot.parse(res) {
-        snapshotsByRepoId[project.repoId] = updated
-      }
+      snapshotsByRepoId[project.repoId] = updated
+      syncError = nil
       statusFeedback = L10n.t("stageGovernance.reconciled", project.displayName)
     } catch {
-      statusFeedback = L10n.t("stageGovernance.reconcileFailed", project.displayName)
+      statusFeedback = nil
+      syncError = GovernanceSyncErrorBannerState(
+        message: L10n.t("stageGovernance.reconcileFailed", project.displayName),
+        diagnosticDetail: error.localizedDescription,
+        retry: { handleReconcile(for: project) }
+      )
     }
   }
 
