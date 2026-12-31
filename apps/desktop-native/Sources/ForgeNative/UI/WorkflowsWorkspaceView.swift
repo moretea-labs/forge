@@ -285,7 +285,7 @@ struct WorkflowsWorkspaceView: View {
               RuntimeWorkflowMemoriesSection(
                 store: botControlStore,
                 catalog: catalog,
-                defaultExpanded: true,
+                defaultExpanded: pendingFlywheelCandidates.isEmpty,
                 onOpenBotRun: { botId, runId in
                   model.openLaunchedBotRun(botId: botId, runId: runId)
                 },
@@ -550,8 +550,11 @@ struct WorkflowsWorkspaceView: View {
   }
 
   private func handlePromoted(scheduleAttached: Bool) {
-    if scheduleAttached {
-      Task { await model.loadSchedulePage() }
+    Task {
+      await botControlStore.refreshWorkflowMemoriesAsync()
+      if scheduleAttached {
+        await model.loadSchedulePage()
+      }
     }
   }
 }

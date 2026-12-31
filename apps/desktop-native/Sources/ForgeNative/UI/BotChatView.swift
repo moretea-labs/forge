@@ -542,11 +542,11 @@ struct BotChatView: View {
         .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: showRoutingPopover)
         .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: showProjectPopover)
         .task {
-          if model.userRequests.isEmpty {
-            await model.loadUserRequests(includeAllProjects: true)
-          }
+          if model.userRequests.isEmpty { await model.loadUserRequests(includeAllProjects: true) }
           await model.loadGlobalActivityIfNeeded()
-          await botControlStore.refreshWorkflowMemoriesAsync()
+          async let memories: Void = botControlStore.refreshWorkflowMemoriesAsync()
+          async let governance: Void = model.loadWorkflowGovernance()
+          _ = await (memories, governance)
         }
         .sheet(isPresented: $creatingBotSheet) {
           BotEditorSheet(
@@ -568,7 +568,7 @@ struct BotChatView: View {
           WorkflowPromotionSheet(
             model: model, draft: draft,
             onPromoteInBot: { prompt in promotingWorkflowDraft = nil; sendPromptInBot(prompt) },
-            onOpenExistingCanvas: { _ in promotingWorkflowDraft = nil; ForgeWindowRouter.shared.navigate(to: .workflows) },
+            onOpenExistingCanvas: { wfId in promotingWorkflowDraft = nil; ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: wfId) },
             onPromoted: { _, scheduleAttached in
               Task {
                 await botControlStore.refreshWorkflowMemoriesAsync()
