@@ -149,12 +149,8 @@ struct BotChatView: View {
               uniquingKeysWith: { first, _ in first }
             )
             let allGlobalActivityItems = model.globalActivityItems
-            let activeGoalsCount = allGlobalActivityItems.filter {
-              $0.status == .running || $0.status == .waitingDecision
-            }.count
-            let liveOutcomes = allGlobalActivityItems.filter {
-              $0.status == .running || $0.status == .waitingDecision || $0.status == .delivered
-            }
+            let activeGoalsCount = allGlobalActivityItems.filter { $0.status == .running || $0.status == .waitingDecision }.count
+            let liveOutcomes = allGlobalActivityItems.filter { $0.status == .running || $0.status == .waitingDecision || $0.status == .delivered }
             VStack(spacing: 18) {
               Spacer(minLength: 12)
               MissionCommandStripView(
@@ -182,9 +178,7 @@ struct BotChatView: View {
                 .frame(maxWidth: contentMaxWidth)
                 .padding(.horizontal, 24)
               }
-              let runningGoals = allGlobalActivityItems.filter {
-                $0.status == .running
-              }
+              let runningGoals = allGlobalActivityItems.filter { $0.status == .running }
               BotEmptyHeroView(
                 activeContextName: model.semanticProject?.displayName ?? model.project?.displayName
                   ?? model.projects.first?.displayName,
@@ -199,37 +193,22 @@ struct BotChatView: View {
                 unpromotedWorkflowMemories: unpromotedWorkflowMemories,
                 runningGoals: runningGoals,
                 onSelectStarter: { model.draft = $0 },
-                onSendStarter: { prompt in
-                  sendPromptInBot(prompt)
-                },
+                onSendStarter: { sendPromptInBot($0) },
                 onQuoteDecisionCard: { card in
                   let req = card.primaryRequest
-                  model.composerState.quoteDecision(
-                    BotQuotedDecision(
-                      id: req.requestId,
-                      title: req.title,
-                      projectName: nil,
-                      summary: req.summary.isEmpty ? req.localizedActionRequired : req.summary,
-                      requirementId: req.targetRequirementId,
-                      requestId: req.requestId
-                    )
-                  )
+                  model.composerState.quoteDecision(BotQuotedDecision(
+                    id: req.requestId, title: req.title, projectName: nil,
+                    summary: req.summary.isEmpty ? req.localizedActionRequired : req.summary,
+                    requirementId: req.targetRequirementId, requestId: req.requestId
+                  ))
                 },
-                onHandleWaitingTask: { task in
-                  Task { await model.prepareGlobalTaskConversation(task.requirementId) }
-                },
+                onHandleWaitingTask: { task in Task { await model.prepareGlobalTaskConversation(task.requirementId) } },
                 onOpenBrowserHandoff: { tabId in
                   ForgeBrowserStore.shared.selectTab(tabId)
-                  ForgeWindowRouter.shared.send(
-                    .openBrowserPane(ForgeBrowserPaneRequest(action: .open))
-                  )
+                  ForgeWindowRouter.shared.send(.openBrowserPane(ForgeBrowserPaneRequest(action: .open)))
                 },
-                onOpenWorkflowMemory: { _ in
-                  ForgeWindowRouter.shared.navigate(to: .workflows)
-                },
-                onOpenRunningGoal: { goal in
-                  openOutcomeConversation(goal.requirementId)
-                }
+                onOpenWorkflowMemory: { _ in ForgeWindowRouter.shared.navigate(to: .workflows) },
+                onOpenRunningGoal: { openOutcomeConversation($0.requirementId) }
               )
               .frame(maxWidth: contentMaxWidth)
               .padding(.horizontal, 24)

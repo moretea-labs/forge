@@ -44,39 +44,25 @@ enum BotEmptyHeroStarterBuilder {
     for card in pendingDecisionCards.prefix(2) where items.count < maxCount {
       let title = card.primaryRequest.title.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !title.isEmpty else { continue }
-      if let reqId = card.primaryRequest.targetRequirementId, !reqId.isEmpty {
-        seenRequirementIds.insert(reqId)
-      }
+      if let reqId = card.primaryRequest.targetRequirementId, !reqId.isEmpty { seenRequirementIds.insert(reqId) }
       let prompt = L10n.t("botChatEmpty.promptReviewPending", "\(title)")
-      items.append(
-        BotStarterSuggestion(
-          id: "decision-\(card.id)",
-          symbol: "checkmark.circle",
-          title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"),
-          prompt: prompt,
-          autoSend: !hasQuoteDecisionHandler,
-          actionKind: hasQuoteDecisionHandler
-            ? .quoteDecision(cardId: card.id)
-            : .sendPrompt(prompt),
-          isUrgentSignal: true
-        )
-      )
+      items.append(BotStarterSuggestion(
+        id: "decision-\(card.id)", symbol: "checkmark.circle",
+        title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"), prompt: prompt,
+        autoSend: !hasQuoteDecisionHandler,
+        actionKind: hasQuoteDecisionHandler ? .quoteDecision(cardId: card.id) : .sendPrompt(prompt),
+        isUrgentSignal: true
+      ))
     }
 
     for task in waitingDecisionTasks where items.count < min(2, maxCount) {
       let title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !title.isEmpty, seenRequirementIds.insert(task.requirementId).inserted else { continue }
-      items.append(
-        BotStarterSuggestion(
-          id: "waiting-task-\(task.requirementId)",
-          symbol: "checkmark.circle",
-          title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"),
-          prompt: task.requirementId,
-          autoSend: true,
-          actionKind: .handleWaitingTask(requirementId: task.requirementId),
-          isUrgentSignal: true
-        )
-      )
+      items.append(BotStarterSuggestion(
+        id: "waiting-task-\(task.requirementId)", symbol: "checkmark.circle",
+        title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"), prompt: task.requirementId,
+        autoSend: true, actionKind: .handleWaitingTask(requirementId: task.requirementId), isUrgentSignal: true
+      ))
     }
 
     var seenTabIds = Set<String>()
@@ -84,93 +70,57 @@ enum BotEmptyHeroStarterBuilder {
     for tab in browserHandoffTabs where items.count < maxCount && browserCount < 2 {
       guard seenTabIds.insert(tab.id).inserted else { continue }
       let displayLabel = browserTabDisplayLabel(tab)
-      items.append(
-        BotStarterSuggestion(
-          id: "browser-handoff-\(tab.id)",
-          symbol: "hand.raised",
-          title: L10n.t("botChatEmpty.chipBrowserHandoff", "\(displayLabel)"),
-          prompt: "",
-          autoSend: true,
-          actionKind: .browserHandoff(tabId: tab.id),
-          isUrgentSignal: true
-        )
-      )
+      items.append(BotStarterSuggestion(
+        id: "browser-handoff-\(tab.id)", symbol: "hand.raised",
+        title: L10n.t("botChatEmpty.chipBrowserHandoff", "\(displayLabel)"), prompt: "",
+        autoSend: true, actionKind: .browserHandoff(tabId: tab.id), isUrgentSignal: true
+      ))
       browserCount += 1
     }
 
     if items.count < maxCount, let memory = unpromotedWorkflowMemories.first {
       let title = memory.memory.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
       if !title.isEmpty {
-        items.append(
-          BotStarterSuggestion(
-            id: "workflow-memory-\(memory.memory.memoryId)",
-            symbol: "arrow.trianglehead.2.clockwise.rotate.90",
-            title: L10n.t("botChatEmpty.chipPromoteMemory", "\(title)"),
-            prompt: "",
-            autoSend: true,
-            actionKind: .promoteWorkflowMemory(memoryId: memory.memory.memoryId),
-            isUrgentSignal: false
-          )
-        )
+        items.append(BotStarterSuggestion(
+          id: "workflow-memory-\(memory.memory.memoryId)", symbol: "arrow.trianglehead.2.clockwise.rotate.90",
+          title: L10n.t("botChatEmpty.chipPromoteMemory", "\(title)"), prompt: "",
+          autoSend: true, actionKind: .promoteWorkflowMemory(memoryId: memory.memory.memoryId), isUrgentSignal: false
+        ))
       }
     }
 
     if items.count < maxCount,
-      let runningGoal = runningGoals.first(where: {
-        !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          && !seenRequirementIds.contains($0.requirementId)
-      })
+      let runningGoal = runningGoals.first(where: { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !seenRequirementIds.contains($0.requirementId) })
     {
       let title = runningGoal.title.trimmingCharacters(in: .whitespacesAndNewlines)
-      items.append(
-        BotStarterSuggestion(
-          id: "running-goal-\(runningGoal.requirementId)",
-          symbol: "bolt.circle",
-          title: L10n.t("botChatEmpty.chipRunningGoal", "\(title)"),
-          prompt: runningGoal.requirementId,
-          autoSend: true,
-          actionKind: .openRunningGoal(requirementId: runningGoal.requirementId),
-          isUrgentSignal: false
-        )
-      )
+      items.append(BotStarterSuggestion(
+        id: "running-goal-\(runningGoal.requirementId)", symbol: "bolt.circle",
+        title: L10n.t("botChatEmpty.chipRunningGoal", "\(title)"), prompt: runningGoal.requirementId,
+        autoSend: true, actionKind: .openRunningGoal(requirementId: runningGoal.requirementId), isUrgentSignal: false
+      ))
     }
 
     if items.count < maxCount,
-      let recentTitle = recentThreadTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !recentTitle.isEmpty,
-      let recentId = recentThreadId?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !recentId.isEmpty
+      let recentTitle = recentThreadTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !recentTitle.isEmpty,
+      let recentId = recentThreadId?.trimmingCharacters(in: .whitespacesAndNewlines), !recentId.isEmpty
     {
       let prompt = L10n.t("botChatEmpty.promptReviewProject", "\(recentTitle)")
-      items.append(
-        BotStarterSuggestion(
-          id: "recent-\(recentId)",
-          symbol: "clock.arrow.circlepath",
-          title: L10n.t("botChatEmpty.chipContinueItem", "\(recentTitle)"),
-          prompt: prompt,
-          autoSend: false,
-          actionKind: .insertPrompt(prompt),
-          isUrgentSignal: false
-        )
-      )
+      items.append(BotStarterSuggestion(
+        id: "recent-\(recentId)", symbol: "clock.arrow.circlepath",
+        title: L10n.t("botChatEmpty.chipContinueItem", "\(recentTitle)"), prompt: prompt,
+        autoSend: false, actionKind: .insertPrompt(prompt), isUrgentSignal: false
+      ))
     }
 
     if items.count < maxCount,
-      let name = activeContextName?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !name.isEmpty
+      let name = activeContextName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty
     {
       let prompt = L10n.t("botChatEmpty.promptTopPriorities", "\(name)")
-      items.append(
-        BotStarterSuggestion(
-          id: "project-summary",
-          symbol: "sparkles",
-          title: L10n.t("botChatEmpty.chipTodayFocus", "\(name)"),
-          prompt: prompt,
-          autoSend: true,
-          actionKind: .sendPrompt(prompt),
-          isUrgentSignal: false
-        )
-      )
+      items.append(BotStarterSuggestion(
+        id: "project-summary", symbol: "sparkles",
+        title: L10n.t("botChatEmpty.chipTodayFocus", "\(name)"), prompt: prompt,
+        autoSend: true, actionKind: .sendPrompt(prompt), isUrgentSignal: false
+      ))
     }
 
     return Array(items.prefix(maxCount))
