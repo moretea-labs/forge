@@ -67,7 +67,28 @@ const VALID_RESOURCE_PROFILES = new Set<BotPlaybookResourceProfile>([
   'zero_build_readonly',
 ]);
 
-const BUILTIN_ASSETS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'assets', 'playbooks');
+export function resolveBuiltinPlaybooksDir(
+  env: NodeJS.ProcessEnv = process.env,
+  moduleUrl: string = import.meta.url,
+): string {
+  for (const key of ['FORGE_RELEASE_PATH', 'FORGE_CONTROLLER_RUNTIME_SOURCE_ROOT'] as const) {
+    const releaseRoot = env[key]?.trim();
+    if (!releaseRoot) continue;
+    const packaged = resolve(releaseRoot, 'package', 'assets', 'playbooks');
+    if (existsSync(packaged)) return packaged;
+    const direct = resolve(releaseRoot, 'assets', 'playbooks');
+    if (existsSync(direct)) return direct;
+  }
+  const moduleDir = dirname(fileURLToPath(moduleUrl));
+  for (const candidate of [
+    resolve(moduleDir, 'package', 'assets', 'playbooks'),
+    resolve(moduleDir, 'assets', 'playbooks'),
+    resolve(moduleDir, '..', '..', '..', 'assets', 'playbooks'),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return resolve(moduleDir, '..', '..', '..', 'assets', 'playbooks');
+}
 
 export function controllerPlaybooksDir(controllerHome: string): string {
   return join(resolve(controllerHome), 'config', 'playbooks');
@@ -193,7 +214,7 @@ function readPlaybooksFromDir(dir: string, source: BotPlaybookSource): BotPlaybo
  */
 export function listPlaybooks(controllerHome: string, repoRoot?: string): BotPlaybook[] {
   const catalog = new Map<string, BotPlaybook>();
-  for (const pb of readPlaybooksFromDir(BUILTIN_ASSETS_DIR, 'builtin_asset')) {
+  for (const pb of readPlaybooksFromDir(resolveBuiltinPlaybooksDir(), 'builtin_asset')) {
     catalog.set(pb.id, pb);
   }
   for (const pb of readPlaybooksFromDir(controllerPlaybooksDir(controllerHome), 'controller_override')) {

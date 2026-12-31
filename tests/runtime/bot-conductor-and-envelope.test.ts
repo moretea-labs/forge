@@ -22,6 +22,7 @@ import {
   upsertBotProfile,
   upsertControllerPlaybook,
 } from '../../src/runtime/bots';
+import { resolveBuiltinPlaybooksDir } from '../../src/runtime/bots/playbooks';
 import { createRequirement } from '../../src/runtime/control-plane/persistence/requirement-store';
 
 const tempHomes: string[] = [];
@@ -520,5 +521,18 @@ describe('Playbook catalog, Delegation Envelope, and Model-Owned Conductor', () 
     expect(decision?.promptSource).toBe('forge_lane_scheduler');
     expect(decision?.prompt).toContain('orchestration_snapshot');
     expect(decision?.prompt).toContain('conductor_decide');
+  });
+
+  it('resolves built-in playbooks from packaged Runtime release root when bundled', () => {
+    const releaseRoot = createTempHome();
+    const packagedPlaybooksDir = join(releaseRoot, 'package', 'assets', 'playbooks');
+    mkdirSync(packagedPlaybooksDir, { recursive: true });
+    writeFileSync(join(packagedPlaybooksDir, 'implement.json'), JSON.stringify({ id: 'implement' }));
+
+    const resolved = resolveBuiltinPlaybooksDir(
+      { FORGE_RELEASE_PATH: releaseRoot },
+      'file:///nonexistent/forge-runtime-bundle.js',
+    );
+    expect(resolved).toBe(packagedPlaybooksDir);
   });
 });
