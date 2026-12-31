@@ -163,6 +163,7 @@ extension ForgeGitDiffViewerSheet {
       }
       .buttonStyle(.plain)
       .help(L10n.t("diffViewer.toggleSelectAll"))
+      .accessibilityLabel(L10n.t("diffViewer.toggleSelectAll"))
 
       Button {
         if showStagedChanges {
@@ -222,6 +223,7 @@ extension ForgeGitDiffViewerSheet {
       }
       .buttonStyle(.plain)
       .help(L10n.t("diffViewer.toggleSelectFile"))
+      .accessibilityLabel(L10n.t("diffViewer.toggleSelectFile"))
 
       Button {
         selectedPath = path
@@ -271,6 +273,7 @@ extension ForgeGitDiffViewerSheet {
       }
       .buttonStyle(.plain)
       .help(L10n.t(isReviewed ? "diffViewer.unmarkReviewed" : "diffViewer.markReviewed"))
+      .accessibilityLabel(L10n.t(isReviewed ? "diffViewer.unmarkReviewed" : "diffViewer.markReviewed"))
 
       Button {
         if showStagedChanges { unstagePaths([path]) } else { stagePaths([path]) }
@@ -281,6 +284,7 @@ extension ForgeGitDiffViewerSheet {
       .buttonStyle(.plain)
       .disabled(isMutatingStage)
       .help(L10n.t(showStagedChanges ? "diffViewer.unstageFile" : "diffViewer.stageFile"))
+      .accessibilityLabel(L10n.t(showStagedChanges ? "diffViewer.unstageFile" : "diffViewer.stageFile"))
     }
     .padding(.horizontal, 7)
     .padding(.vertical, 5)

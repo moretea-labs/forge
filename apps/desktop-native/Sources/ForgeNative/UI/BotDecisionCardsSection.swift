@@ -129,6 +129,7 @@ struct BotDecisionCardsSection: View {
           }
           .buttonStyle(.plain)
           .help(L10n.t("botDecisionCards.collapseSyncedReceipts"))
+          .accessibilityLabel(L10n.t("botDecisionCards.collapseSyncedReceipts"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)

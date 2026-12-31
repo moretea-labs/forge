@@ -25,6 +25,7 @@ struct BrowserBookmarksToolbarButton: View {
     }
     .buttonStyle(.plain)
     .help(L10n.t("browser.bookmarks.title"))
+    .accessibilityLabel(L10n.t("browser.bookmarks.title"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserBookmarksPopoverContent(
         store: store, bookmarkStore: bookmarkStore, onDismiss: { shown = false })
@@ -173,6 +174,7 @@ struct BrowserBookmarksPopoverContent: View {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.t("browser.bookmarks.deleteBookmark"))
+                .accessibilityLabel(L10n.t("browser.bookmarks.deleteBookmark"))
               }
               .padding(.horizontal, 8)
               .padding(.vertical, 6)

@@ -259,6 +259,7 @@ struct BotTurnCheckpointTerminalCard: View {
           }
           .buttonStyle(.plain)
           .help(L10n.t("agentMessageRow.copy"))
+          .accessibilityLabel(L10n.t("agentMessageRow.copy"))
         }
       }
 

@@ -93,6 +93,7 @@ struct SettingsGeneralSection: View {
             }
             .buttonStyle(.plain)
             .help(preset.title)
+            .accessibilityLabel(preset.title)
           }
 
           ColorPicker("", selection: $appearanceStore.customSwiftUIColor, supportsOpacity: false)

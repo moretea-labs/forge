@@ -336,6 +336,7 @@ struct ActivityCornerPanelView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.t("activityCorner.dismissJumpNotice"))
+                .accessibilityLabel(L10n.t("activityCorner.dismissJumpNotice"))
               }
             }
           }

@@ -185,6 +185,7 @@ struct ForgeBotQuickComposerOverlay: View {
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
             .help(L10n.t("quickComposer.collapse"))
+            .accessibilityLabel(L10n.t("quickComposer.collapse"))
           }
 
           Text(botMessage)

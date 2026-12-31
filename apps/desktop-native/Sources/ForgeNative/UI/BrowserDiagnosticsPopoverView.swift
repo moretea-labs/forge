@@ -203,6 +203,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
                 }
                 .buttonStyle(.plain)
                 .help(copiedIndex == idx ? L10n.t("botAssistantRow.copied") : L10n.t("browser.diagnostics.copyDetails"))
+                .accessibilityLabel(copiedIndex == idx ? L10n.t("botAssistantRow.copied") : L10n.t("browser.diagnostics.copyDetails"))
               }
               Text(item.message)
                 .font(.system(size: 11))

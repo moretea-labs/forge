@@ -72,6 +72,7 @@ struct WorkflowMemoryPickerSheet: View {
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)
         .help(L10n.t("workflow.runSheet.closeShortcut"))
+        .accessibilityLabel(L10n.t("workflow.runSheet.closeShortcut"))
       }
 
       ForgeSearchField(

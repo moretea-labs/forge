@@ -564,6 +564,7 @@ struct ExtensionsWorkspaceView: View {
           .buttonStyle(.plain)
           .disabled(model.pluginManagementLoading)
           .help(hasUpdate ? L10n.t("library.update") : L10n.t("libraryWorkspace.install"))
+          .accessibilityLabel(hasUpdate ? L10n.t("library.update") : L10n.t("libraryWorkspace.install"))
         } else {
           Circle()
             .fill(theme.semantic.delivered.color)

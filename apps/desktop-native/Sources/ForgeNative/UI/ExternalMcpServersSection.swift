@@ -156,6 +156,7 @@ struct ExternalMcpServersSection: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("mcp.action.inspectTools"))
+        .accessibilityLabel(L10n.t("mcp.action.inspectTools"))
 
         Button {
           guard !isProbing else { return }
@@ -177,6 +178,7 @@ struct ExternalMcpServersSection: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("mcp.action.probe"))
+        .accessibilityLabel(L10n.t("mcp.action.probe"))
 
         Toggle(
           "",

@@ -61,6 +61,7 @@ struct BrowserFindBarView: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("browser.findBar.clearQuery"))
+        .accessibilityLabel(L10n.t("browser.findBar.clearQuery"))
       }
 
       if let errorNotice, !errorNotice.isEmpty {
@@ -87,6 +88,7 @@ struct BrowserFindBarView: View {
       .disabled(!hasQuery)
       .opacity(hasQuery ? 1 : 0.4)
       .help(L10n.t("browser.findBar.previous"))
+      .accessibilityLabel(L10n.t("browser.findBar.previous"))
       .keyboardShortcut("g", modifiers: [.command, .shift])
 
       Button {
@@ -100,6 +102,7 @@ struct BrowserFindBarView: View {
       .disabled(!hasQuery)
       .opacity(hasQuery ? 1 : 0.4)
       .help(L10n.t("browser.findBar.next"))
+      .accessibilityLabel(L10n.t("browser.findBar.next"))
       .keyboardShortcut("g", modifiers: .command)
 
       Spacer(minLength: 4)
@@ -117,6 +120,7 @@ struct BrowserFindBarView: View {
       }
       .buttonStyle(.plain)
       .help(L10n.t("browser.findBar.close"))
+      .accessibilityLabel(L10n.t("browser.findBar.close"))
       .keyboardShortcut(.escape, modifiers: [])
     }
     .padding(.horizontal, 12)

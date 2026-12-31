@@ -272,6 +272,7 @@ struct ForgeSidebarContextList: View {
       }
       .buttonStyle(.plain)
       .help(L10n.t("sidebar.createBot"))
+      .accessibilityLabel(L10n.t("sidebar.createBot"))
 
       Button {
         ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
@@ -283,6 +284,7 @@ struct ForgeSidebarContextList: View {
       }
       .buttonStyle(.plain)
       .help(L10n.t("sidebar.manageBots"))
+      .accessibilityLabel(L10n.t("sidebar.manageBots"))
     }
     .padding(.horizontal, 4)
     .padding(.top, 4)
@@ -360,6 +362,7 @@ struct ForgeSidebarContextList: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("sidebar.searchAllChatsHelp"))
+        .accessibilityLabel(L10n.t("sidebar.searchAllChatsHelp"))
       }
     }
   }

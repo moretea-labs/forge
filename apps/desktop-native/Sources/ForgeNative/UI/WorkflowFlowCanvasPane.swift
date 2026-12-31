@@ -249,6 +249,7 @@ struct WorkflowFlowCanvasPane: View {
       }
       .buttonStyle(.plain)
       .help(L10n.t("workflow.flowPane.closeNodeDetails"))
+      .accessibilityLabel(L10n.t("workflow.flowPane.closeNodeDetails"))
     }
     .padding(.horizontal, 11)
     .padding(.vertical, 7)

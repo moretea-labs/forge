@@ -250,6 +250,7 @@ struct SettingsLocalVaultSection: View {
         }
         .buttonStyle(.forgeGhost)
         .help(vaultSecretVisible ? L10n.t("settings.localVault.hidePassword") : L10n.t("settings.localVault.showPassword"))
+        .accessibilityLabel(vaultSecretVisible ? L10n.t("settings.localVault.hidePassword") : L10n.t("settings.localVault.showPassword"))
       }
 
       HStack(spacing: 8) {

@@ -68,6 +68,7 @@ struct ActivitySteeringComposer: View {
         .buttonStyle(.plain)
         .disabled(!canSend)
         .help(L10n.t("activityCorner.steer.sendHint"))
+        .accessibilityLabel(L10n.t("activityCorner.steer.sendHint"))
 
         if onLoadThrowing != nil || onLoad != nil {
           Button {

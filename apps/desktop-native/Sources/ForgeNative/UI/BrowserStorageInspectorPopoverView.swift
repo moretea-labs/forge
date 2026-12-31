@@ -18,6 +18,7 @@ struct BrowserStorageInspectorButton: View {
     }
     .buttonStyle(.plain)
     .help(L10n.t("browser.storage.tooltip"))
+    .accessibilityLabel(L10n.t("browser.storage.tooltip"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserStorageInspectorContent(store: store)
     }
@@ -75,6 +76,7 @@ private struct BrowserStorageInspectorContent: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("common.refresh"))
+        .accessibilityLabel(L10n.t("common.refresh"))
       }
 
       if let domain = activeDomain {
@@ -202,6 +204,7 @@ private struct BrowserStorageInspectorContent: View {
               }
               .buttonStyle(.plain)
               .help(copyFeedback.isCopied(copyId) ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
+              .accessibilityLabel(copyFeedback.isCopied(copyId) ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
               let deleteId = "dc:\(cookie.storageInspectorKey)"
               Button {
                 guard deletingId == nil else { return }
@@ -229,6 +232,7 @@ private struct BrowserStorageInspectorContent: View {
               .buttonStyle(.plain)
               .disabled(deletingId != nil)
               .help(L10n.t("browser.storage.deleteCookie"))
+              .accessibilityLabel(L10n.t("browser.storage.deleteCookie"))
             }
             .padding(8)
             .background(
@@ -278,6 +282,7 @@ private struct BrowserStorageInspectorContent: View {
               }
               .buttonStyle(.plain)
               .help(copyFeedback.isCopied(copyId) ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
+              .accessibilityLabel(copyFeedback.isCopied(copyId) ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
               let deleteId = "ds:\(entry.key)"
               Button {
                 guard deletingId == nil, let tabId = store.activeTab?.id else { return }
@@ -306,6 +311,7 @@ private struct BrowserStorageInspectorContent: View {
               .buttonStyle(.plain)
               .disabled(deletingId != nil)
               .help(L10n.t("browser.storage.deleteKey"))
+              .accessibilityLabel(L10n.t("browser.storage.deleteKey"))
             }
             .padding(8)
             .background(

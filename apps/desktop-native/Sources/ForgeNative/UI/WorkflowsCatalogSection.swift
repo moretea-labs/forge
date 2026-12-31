@@ -92,6 +92,7 @@ struct WorkflowsCatalogSection: View {
               }
               .buttonStyle(.plain)
               .help(L10n.t("botDecisionCards.followUpInChat"))
+              .accessibilityLabel(L10n.t("botDecisionCards.followUpInChat"))
             }
           }
         }

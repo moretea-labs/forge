@@ -50,6 +50,7 @@ struct SubsystemFloatingBotDock: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("subsystem.botDock.returnToOriginPage"))
+            .accessibilityLabel(L10n.t("subsystem.botDock.returnToOriginPage"))
 
             Button {
               if let onDismiss {
@@ -67,6 +68,7 @@ struct SubsystemFloatingBotDock: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("subsystem.botDock.collapseFloatingAssistant"))
+            .accessibilityLabel(L10n.t("subsystem.botDock.collapseFloatingAssistant"))
           }
 
           if let sentQuestion {

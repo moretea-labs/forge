@@ -164,6 +164,10 @@ struct BotSpotlightView: View {
         .help(
           isEffectiveThreadBusy
             ? L10n.t("botSpotlight.appendMessage") : L10n.t("botSpotlight.sendEnter"))
+        .accessibilityLabel(
+          isEffectiveThreadBusy
+            ? L10n.t("botSpotlight.appendMessage") : L10n.t("botSpotlight.sendEnter")
+        )
 
         Button {
           onTogglePin()
@@ -194,6 +198,7 @@ struct BotSpotlightView: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("botSpotlight.continueHandlingInMainWindow"))
+        .accessibilityLabel(L10n.t("botSpotlight.continueHandlingInMainWindow"))
       }
       .padding(.horizontal, 18)
       .frame(height: 58)

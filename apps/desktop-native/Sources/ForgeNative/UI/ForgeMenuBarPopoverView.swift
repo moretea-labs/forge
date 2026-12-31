@@ -77,6 +77,7 @@ struct ForgeMenuBarPopoverView: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("menubar.spotlightHelp"))
+        .accessibilityLabel(L10n.t("menubar.spotlightHelp"))
 
         Button(L10n.t("menubar.mainWindow")) {
           onOpenMainWindow(.bot, nil)

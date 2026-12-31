@@ -132,6 +132,7 @@ struct WorkflowCanvasFlowView: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("workflow.canvas.collapseSubworkflow"))
+        .accessibilityLabel(L10n.t("workflow.canvas.collapseSubworkflow"))
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 10)

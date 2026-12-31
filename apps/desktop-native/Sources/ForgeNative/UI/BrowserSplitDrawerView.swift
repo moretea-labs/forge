@@ -288,6 +288,7 @@ struct BrowserSplitDrawerView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("browser.splitDrawer.closeTab"))
+            .accessibilityLabel(L10n.t("browser.splitDrawer.closeTab"))
           }
           .padding(.horizontal, 8)
           .frame(height: 24)

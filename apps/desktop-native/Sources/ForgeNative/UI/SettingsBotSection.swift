@@ -225,6 +225,7 @@ struct SettingsBotSection: View {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.t("settings.bot.configurePromptAndModel"))
+                .accessibilityLabel(L10n.t("settings.bot.configurePromptAndModel"))
                 .accessibilityIdentifier("settings.bot.edit.\(bot.id)")
 
                 if !bot.isDefault && bots.count > 1 {
@@ -249,6 +250,7 @@ struct SettingsBotSection: View {
                     }
                     .buttonStyle(.plain)
                     .help(L10n.t("settings.bot.deleteBotHelp"))
+                    .accessibilityLabel(L10n.t("settings.bot.deleteBotHelp"))
                   }
                 }
               }

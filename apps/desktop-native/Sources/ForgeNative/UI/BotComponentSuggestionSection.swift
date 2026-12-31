@@ -216,6 +216,7 @@ struct BotComponentSuggestionSection: View {
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)
         .help(L10n.t("botComponentSuggestion.closePreview"))
+        .accessibilityLabel(L10n.t("botComponentSuggestion.closePreview"))
       }
 
       // Middle: Direct component body adaptive to true content height

@@ -18,6 +18,7 @@ struct BrowserHistoryToolbarButton: View {
     }
     .buttonStyle(.plain)
     .help(L10n.t("browser.history.title"))
+    .accessibilityLabel(L10n.t("browser.history.title"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserHistoryPopoverContent(
         store: store, historyStore: historyStore, onDismiss: { shown = false })

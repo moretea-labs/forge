@@ -109,6 +109,7 @@ struct ForgeSidebarToolsSection: View {
       }
       .buttonStyle(.plain)
       .help(L10n.t("sidebar.manageSubsystemsHelp"))
+      .accessibilityLabel(L10n.t("sidebar.manageSubsystemsHelp"))
     }
     .padding(.horizontal, 10)
     .padding(.top, 10)
@@ -258,6 +259,7 @@ struct ForgeSidebarProjectsSection: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("sidebar.addLocalWorkspaceHelp"))
+        .accessibilityLabel(L10n.t("sidebar.addLocalWorkspaceHelp"))
       }
       .padding(.horizontal, 10)
       .padding(.top, 10)
@@ -407,6 +409,7 @@ private struct ForgeSidebarProjectRow: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("common.moreActions"))
+        .accessibilityLabel(L10n.t("common.moreActions"))
         .popover(isPresented: $isActionOpen, arrowEdge: .trailing) {
           ForgeProjectActionPopover(
             project: project,

@@ -152,6 +152,7 @@ struct BotProjectPickerPopover: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("sidebar.addLocalWorkspaceHelp"))
+        .accessibilityLabel(L10n.t("sidebar.addLocalWorkspaceHelp"))
       }
       .padding(.bottom, 4)
 

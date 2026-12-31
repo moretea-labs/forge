@@ -297,6 +297,7 @@ struct RuntimeSpecialistHierarchySection: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("settings.specialists.editHelp"))
+        .accessibilityLabel(L10n.t("settings.specialists.editHelp"))
 
         Button {
           let next: RuntimeBotLifecycle =
@@ -321,6 +322,11 @@ struct RuntimeSpecialistHierarchySection: View {
             ? L10n.t("settings.specialists.unpinHelp")
             : L10n.t("settings.specialists.pinHelp")
         )
+        .accessibilityLabel(
+          specialist.lifecycle == .pinned
+            ? L10n.t("settings.specialists.unpinHelp")
+            : L10n.t("settings.specialists.pinHelp")
+        )
 
         Button {
           store.toggleLocked(botId: specialist.botId)
@@ -338,6 +344,11 @@ struct RuntimeSpecialistHierarchySection: View {
         .buttonStyle(.plain)
         .disabled(store.isMutating)
         .help(
+          specialist.locked
+            ? L10n.t("settings.specialists.unlockHelp")
+            : L10n.t("settings.specialists.lockHelp")
+        )
+        .accessibilityLabel(
           specialist.locked
             ? L10n.t("settings.specialists.unlockHelp")
             : L10n.t("settings.specialists.lockHelp")

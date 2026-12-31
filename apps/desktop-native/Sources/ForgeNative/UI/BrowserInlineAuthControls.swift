@@ -350,6 +350,7 @@ struct BrowserInlineVaultPopoverView: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("common.refresh"))
+        .accessibilityLabel(L10n.t("common.refresh"))
       }
     }
   }

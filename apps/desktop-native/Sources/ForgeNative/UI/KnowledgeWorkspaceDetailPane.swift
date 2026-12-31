@@ -254,6 +254,7 @@ struct KnowledgeWorkspaceDetailPane: View {
                     }
                     .buttonStyle(.plain)
                     .help(L10n.t("knowledgeWorkspace.runWorkflow"))
+                    .accessibilityLabel(L10n.t("knowledgeWorkspace.runWorkflow"))
                     .accessibilityIdentifier("knowledge.detail.runPromotedWorkflow.\(workflow.workflowId)")
                   }
                 }

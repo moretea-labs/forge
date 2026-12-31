@@ -73,6 +73,7 @@ struct WorkflowRunSheet: View {
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)
         .help(L10n.t("workflow.runSheet.closeShortcut"))
+        .accessibilityLabel(L10n.t("workflow.runSheet.closeShortcut"))
       }
 
       if let desc = workflow.localizedDescription, !desc.isEmpty {

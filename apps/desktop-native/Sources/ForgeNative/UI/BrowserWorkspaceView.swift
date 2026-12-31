@@ -301,6 +301,7 @@ struct BrowserWorkspaceView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("browser.splitDrawer.closeTab"))
+            .accessibilityLabel(L10n.t("browser.splitDrawer.closeTab"))
           }
           .padding(.horizontal, 10)
           .frame(height: 28)

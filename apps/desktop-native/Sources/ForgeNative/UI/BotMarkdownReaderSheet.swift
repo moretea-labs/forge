@@ -369,6 +369,7 @@ struct BotMarkdownReaderSheet: View {
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)
         .help(L10n.t("markdownReader.close"))
+        .accessibilityLabel(L10n.t("markdownReader.close"))
       }
       .padding(.horizontal, 18)
       .padding(.vertical, 12)

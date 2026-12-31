@@ -89,6 +89,7 @@ struct BotSwitcherPopoverView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("shell.editBotHelp"))
+            .accessibilityLabel(L10n.t("shell.editBotHelp"))
           }
           .padding(.horizontal, 8)
           .padding(.vertical, 6)
