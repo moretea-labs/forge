@@ -75,6 +75,9 @@ extension PluginServiceDirectory {
     if id == "app_store_connect" || id == "app-store-connect" || combined.contains("app store connect") {
       return "appStoreConnect"
     }
+    if id == "apple_ads" || id == "apple-ads" || combined.contains("apple ads") {
+      return "appleAds"
+    }
     if id.contains("figma") || combined.contains("figma") {
       return "figma"
     }

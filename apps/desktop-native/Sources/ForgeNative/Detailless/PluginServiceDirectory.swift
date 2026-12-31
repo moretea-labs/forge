@@ -1,5 +1,45 @@
 import Foundation
 
+/// Canonical 3-layer architecture projection aligned with `src/runtime/plugins/drivers.ts`.
+enum PluginArchitectureLayer: String, CaseIterable, Identifiable, Hashable, Sendable {
+  case drivers
+  case connectors
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .drivers: return L10n.t("plugin.layer.driversTitle")
+    case .connectors: return L10n.t("plugin.layer.connectorsTitle")
+    }
+  }
+
+  var subtitle: String {
+    switch self {
+    case .drivers: return L10n.t("plugin.layer.driversSubtitle")
+    case .connectors: return L10n.t("plugin.layer.connectorsSubtitle")
+    }
+  }
+
+  var symbolName: String {
+    switch self {
+    case .drivers: return "desktopcomputer"
+    case .connectors: return "point.3.connected.trianglepath.dotted"
+    }
+  }
+}
+
+struct PluginArchitectureGroup: Identifiable {
+  let layer: PluginArchitectureLayer
+  let items: [ProjectPluginDetail]
+
+  var id: String { layer.id }
+
+  var readyCount: Int {
+    items.filter { $0.enabled && $0.ready }.count
+  }
+}
+
 /// Service-oriented grouping for Forge Client plugin management (#744 item 13 / #649).
 /// Keeps plugin management organized by user-facing capability domain rather than raw plugin lists.
 enum PluginServiceCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -63,6 +103,52 @@ struct PluginServiceGroup: Identifiable {
 }
 
 enum PluginServiceDirectory {
+  /// Exact Layer 1 OS & device driver IDs matching `src/runtime/plugins/drivers.ts`.
+  static let osDeviceDriverIds: Set<String> = [
+    "computer", "browser", "ios", "local_system", "local-system",
+  ]
+
+  static func architectureLayer(for plugin: ProjectPluginDetail) -> PluginArchitectureLayer {
+    let normalizedId = plugin.pluginId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if osDeviceDriverIds.contains(normalizedId) {
+      return .drivers
+    }
+    return .connectors
+  }
+
+  /// Restrained protocol pill for external connectors (never shown on Layer 1 drivers).
+  static func connectorProtocolBadge(for plugin: ProjectPluginDetail) -> String? {
+    let id = plugin.pluginId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if id.hasPrefix("mcp:") || id.hasPrefix("mcp.") {
+      return "MCP"
+    }
+    let provider = (plugin.provider ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if provider == "declarative_http" || provider == "http_connector" {
+      return "HTTP"
+    }
+    return nil
+  }
+
+  static func groupedByArchitectureLayer(_ plugins: [ProjectPluginDetail]) -> [PluginArchitectureGroup] {
+    var buckets: [PluginArchitectureLayer: [ProjectPluginDetail]] = [:]
+    for plugin in plugins {
+      let layer = architectureLayer(for: plugin)
+      buckets[layer, default: []].append(plugin)
+    }
+    return PluginArchitectureLayer.allCases.compactMap { layer in
+      guard let items = buckets[layer], !items.isEmpty else { return nil }
+      let sorted = items.sorted { lhs, rhs in
+        let lhsAttention = actionableStatus(for: lhs).needsAttention
+        let rhsAttention = actionableStatus(for: rhs).needsAttention
+        if lhsAttention != rhsAttention { return lhsAttention }
+        if lhs.enabled != rhs.enabled { return lhs.enabled && !rhs.enabled }
+        if lhs.ready != rhs.ready { return lhs.ready }
+        return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+      }
+      return PluginArchitectureGroup(layer: layer, items: sorted)
+    }
+  }
+
   static func category(for plugin: ProjectPluginDetail) -> PluginServiceCategory {
     let corpus = [
       plugin.pluginId,

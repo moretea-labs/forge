@@ -210,6 +210,34 @@ final class PluginServiceDirectoryTests: XCTestCase {
     XCTAssertEqual(fallbackLabel, "sync engine")
   }
 
+  func testArchitectureLayersSeparateDriversFromExternalConnectorsAndBadgeMcp() {
+    let items: [ProjectPluginDetail] = [
+      makePlugin(id: "computer", name: "Forge Computer", ready: true),
+      makePlugin(id: "browser", name: "Browser", ready: true),
+      makePlugin(id: "ios", name: "iOS Development", ready: true),
+      makePlugin(id: "local_system", name: "Local System", ready: true),
+      makePlugin(id: "app_store_connect", name: "App Store Connect", ready: true),
+      makePlugin(id: "apple_ads", name: "Apple Ads", ready: true),
+      makePlugin(id: "gmail", name: "Gmail", ready: true),
+      makePlugin(id: "mail", name: "Mail", ready: true),
+      makePlugin(id: "github", name: "GitHub", enabled: false, ready: false, lifecycle: "disabled", health: "disabled"),
+      makePlugin(id: "mcp:figma", name: "Figma MCP", ready: true),
+    ]
+
+    let groups = PluginServiceDirectory.groupedByArchitectureLayer(items)
+    XCTAssertEqual(groups.map(\.layer), [.drivers, .connectors])
+    XCTAssertEqual(
+      Set(groups[0].items.map(\.pluginId)),
+      Set(["computer", "browser", "ios", "local_system"])
+    )
+    XCTAssertEqual(
+      Set(groups[1].items.map(\.pluginId)),
+      Set(["app_store_connect", "apple_ads", "gmail", "mail", "github", "mcp:figma"])
+    )
+    XCTAssertEqual(PluginServiceDirectory.connectorProtocolBadge(for: items.last!), "MCP")
+    XCTAssertNil(PluginServiceDirectory.connectorProtocolBadge(for: items[0]))
+  }
+
   private func makeOfficial(
     id: String,
     name: String,

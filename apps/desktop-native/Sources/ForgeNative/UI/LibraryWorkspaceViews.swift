@@ -46,6 +46,7 @@ struct ExtensionsWorkspaceView: View {
   @State private var pluginSearchQuery = ""
   @State private var debouncedPluginSearchQuery = ""
   @State private var pluginStatusFilter: PluginCatalogStatusFilter = .all
+  @State private var groupByArchitectureLayer = true
   @Environment(\.forgeTheme) var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -180,12 +181,14 @@ struct ExtensionsWorkspaceView: View {
   }
 
   private var pluginsCatalogBody: some View {
-    let groups = PluginServiceDirectory.grouped(filteredPlugins)
+    let archGroups = PluginServiceDirectory.groupedByArchitectureLayer(filteredPlugins)
+    let domainGroups = PluginServiceDirectory.grouped(filteredPlugins)
     let catalogOfficialItems =
       pluginStatusFilter == .all
       ? PluginServiceDirectory.catalogOnlyOfficialPlugins(filteredOfficialPlugins, connected: model.plugins)
       : []
     let trimmedQuery = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let hasVisibleGroups = groupByArchitectureLayer ? !archGroups.isEmpty : !domainGroups.isEmpty
 
     return ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 24) {
@@ -212,8 +215,38 @@ struct ExtensionsWorkspaceView: View {
           pluginStatusFilterBar
         }
 
-        if !groups.isEmpty {
-          ForEach(groups) { group in
+        if groupByArchitectureLayer {
+          ForEach(archGroups) { group in
+            VStack(alignment: .leading, spacing: 10) {
+              VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                  ForgeIcon(systemName: group.layer.symbolName, size: 12)
+                    .foregroundStyle(theme.ink.secondary.color)
+                  Text(group.layer.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.ink.primary.color)
+                  Text("\(group.items.count)")
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                }
+                Text(group.layer.subtitle)
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(theme.ink.tertiary.color)
+              }
+              .padding(.horizontal, 12)
+
+              LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 340, maximum: 520), spacing: 18)],
+                spacing: 6
+              ) {
+                ForEach(group.items, id: \.pluginId) { item in
+                  connectedPluginGridRow(item)
+                }
+              }
+            }
+          }
+        } else if !domainGroups.isEmpty {
+          ForEach(domainGroups) { group in
             VStack(alignment: .leading, spacing: 10) {
               HStack(spacing: 6) {
                 Text(group.category.title)
@@ -260,7 +293,7 @@ struct ExtensionsWorkspaceView: View {
           }
         }
 
-        if groups.isEmpty && catalogOfficialItems.isEmpty {
+        if !hasVisibleGroups && catalogOfficialItems.isEmpty {
           HStack(spacing: 12) {
             Text(
               !trimmedQuery.isEmpty
@@ -338,7 +371,44 @@ struct ExtensionsWorkspaceView: View {
         }
         .buttonStyle(.plain)
       }
-      Spacer(minLength: 0)
+      Spacer(minLength: 8)
+
+      HStack(spacing: 4) {
+        Circle()
+          .fill(theme.semantic.delivered.color)
+          .frame(width: 5.5, height: 5.5)
+        Text(L10n.t("plugin.layer.brokerBadge"))
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
+      .padding(.horizontal, 9)
+      .padding(.vertical, 4)
+      .background(theme.surfaces.canvasRecessed.color, in: Capsule())
+      .help(L10n.t("plugin.layer.brokerTooltip"))
+
+      Button {
+        groupByArchitectureLayer.toggle()
+      } label: {
+        HStack(spacing: 4) {
+          ForgeIcon(
+            systemName: groupByArchitectureLayer ? "square.stack.3d.up" : "rectangle.grid.2x2",
+            size: 11
+          )
+          Text(
+            groupByArchitectureLayer
+              ? L10n.t("plugin.layer.modeLayered")
+              : L10n.t("plugin.layer.modeDomain")
+          )
+          .font(.system(size: 11, weight: .medium))
+        }
+        .foregroundStyle(theme.ink.secondary.color)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(theme.surfaces.controlSecondary.color, in: Capsule())
+        .contentShape(Capsule())
+      }
+      .buttonStyle(.plain)
+      .help(L10n.t("plugin.layer.toggleHelp"))
     }
     .padding(.horizontal, 12)
   }
@@ -351,6 +421,7 @@ struct ExtensionsWorkspaceView: View {
       official.map { $0.compatible && $0.installedVersion != nil && $0.installedVersion != $0.version }
       ?? false
     let badge = pluginBadgeStyle(id: item.pluginId)
+    let protocolBadge = PluginServiceDirectory.connectorProtocolBadge(for: item)
     let rowBadge: (text: String, tone: ForgeNeutralTone)? = {
       if status.needsAttention {
         return (status.badge, .caution)
@@ -360,6 +431,9 @@ struct ExtensionsWorkspaceView: View {
       }
       if hasUpdate {
         return (L10n.t("library.update"), .accent)
+      }
+      if let protocolBadge {
+        return (protocolBadge, protocolBadge == "MCP" ? .accent : .neutral)
       }
       return nil
     }()

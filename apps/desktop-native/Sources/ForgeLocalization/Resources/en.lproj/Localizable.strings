@@ -3225,3 +3225,14 @@
 "extensionDetail.boundActions" = "Bound Actions";
 "extensionDetail.readOnlyBadge" = "Read-only";
 "subsystem.workspace.grantedCapabilitiesLine" = "Granted capabilities: %@";
+"plugin.layer.driversTitle" = "System Drivers";
+"plugin.layer.driversSubtitle" = "Local OS permissions, browser, and device control primitives";
+"plugin.layer.connectorsTitle" = "External Connectors";
+"plugin.layer.connectorsSubtitle" = "Decoupled plugins, standard MCP servers, and HTTP connectors";
+"plugin.layer.brokerBadge" = "Unified Broker";
+"plugin.layer.brokerTooltip" = "All external effects run through the Unified Effect Broker for delegation checks, idempotent receipts, and replay protection";
+"plugin.layer.modeLayered" = "Layered";
+"plugin.layer.modeDomain" = "By Domain";
+"plugin.layer.toggleHelp" = "Switch between 3-layer architecture view and service domain groups";
+"plugin.catalog.appleAds.name" = "Apple Ads";
+"plugin.catalog.appleAds.summary" = "Manage Apple Search Ads campaigns, bids, and keyword performance";

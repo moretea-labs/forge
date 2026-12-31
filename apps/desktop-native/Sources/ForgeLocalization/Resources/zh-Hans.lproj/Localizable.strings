@@ -3225,3 +3225,14 @@
 "extensionDetail.boundActions" = "已绑定动作";
 "extensionDetail.readOnlyBadge" = "只读";
 "subsystem.workspace.grantedCapabilitiesLine" = "已授权能力：%@";
+"plugin.layer.driversTitle" = "系统驱动";
+"plugin.layer.driversSubtitle" = "本机 OS 权限、浏览器与设备控制底座";
+"plugin.layer.connectorsTitle" = "外部连接器";
+"plugin.layer.connectorsSubtitle" = "外部插件、标准 MCP 服务与 HTTP 连接器";
+"plugin.layer.brokerBadge" = "统一执行总闸";
+"plugin.layer.brokerTooltip" = "所有外部调用均经由统一 Effect Broker 执行授权校验、幂等收据与防重放保护";
+"plugin.layer.modeLayered" = "分层视图";
+"plugin.layer.modeDomain" = "按领域分组";
+"plugin.layer.toggleHelp" = "切换三层架构视图与按服务领域分组";
+"plugin.catalog.appleAds.name" = "Apple Ads";
+"plugin.catalog.appleAds.summary" = "管理 Apple Search Ads 广告系列、出价与关键词表现";
