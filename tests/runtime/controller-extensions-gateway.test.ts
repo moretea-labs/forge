@@ -151,6 +151,10 @@ describe('controller.extensions gateway & investment-tracker preset', () => {
           blocks: [{ type: 'text', text: 'Value: {{custom_missing}}' }],
         }),
         triggerHints: ['kpi'],
+        tier: 'tier1_hot',
+        propsSchema: {},
+        styleTokens: {},
+        updatedAt: new Date().toISOString(),
       },
       home,
     );

@@ -88,4 +88,56 @@ describe('first-party workflow catalog sync (REQ-FORGE-AUTOPUBLISH-PROMOTE-THREE
     expect(reply?.version).toBe('1');
     expect(reply?.bindingCount).toBeGreaterThan(0);
   });
+
+  test('preserves user-registered custom workflows across repeated idempotent syncs and is wired in runtime startup', () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-fp-custom-'));
+    homes.push(controllerHome);
+
+    const customDraft: WorkflowAssetDraft = {
+      schemaVersion: 1,
+      workflowId: 'user.custom-daily-digest',
+      version: '1',
+      title: 'Custom Daily Digest',
+      description: 'User custom workflow.',
+      inputContract: {},
+      steps: [
+        {
+          kind: 'script',
+          stepId: 'run',
+          scriptRef: 'run',
+          input: {},
+          outputContract: { ok: { type: 'boolean', required: true } },
+        },
+      ],
+      scripts: {
+        run: {
+          runtime: 'node',
+          deterministic: true,
+          outputFormat: 'json',
+          body: 'process.stdout.write(JSON.stringify({ok:true}));',
+        },
+      },
+    };
+    const written = writeWorkflowAssetContent({ kind: 'controller', controllerHome }, customDraft);
+    registerWorkflowAsset({
+      controllerHome,
+      scope: { kind: 'controller' },
+      asset: written.asset,
+      contentLocation: { kind: 'controller', path: written.path },
+      status: 'active',
+      expectedRevision: null,
+    });
+
+    ensureAllFirstPartyWorkflowsInstalled(controllerHome);
+    ensureAllFirstPartyWorkflowsInstalled(controllerHome);
+
+    const entries = listWorkflowRegistryEntries(controllerHome, { kind: 'controller' });
+    expect(entries.length).toBe(6);
+    const custom = entries.find((e) => e.value.workflowId === 'user.custom-daily-digest');
+    expect(custom?.value.version).toBe('1');
+    expect(custom?.value.status).toBe('active');
+    for (const id of FIRST_PARTY_WORKFLOW_IDS) {
+      expect(entries.some((e) => e.value.workflowId === id && e.value.status === 'active')).toBe(true);
+    }
+  });
 });

@@ -22,6 +22,7 @@ import { loadRuntimeReleaseManifest, requireCompleteCompiledRuntimeReleaseManife
 import { ensureActiveRuntimeRelease, readRuntimeReleaseAuthority, type RuntimeReleaseAuthority } from './release-store';
 import { migrateReleaseDurableState } from '../release/release-state-migration';
 import { normalizeLegacyRequirementAcceptance } from '../control-plane/persistence/requirement-store';
+import { ensureAllFirstPartyWorkflowsInstalled } from '../workflows/first-party/sync';
 import { bindRuntimeWriteClaim, clearRuntimeWriteClaim } from './write-fence';
 import { startInProcessScheduler, type RuntimeSchedulerHandle } from './scheduler';
 import {
@@ -557,6 +558,7 @@ export class CanonicalForgeRuntime {
       );
       this.controller.initialize();
       normalizeLegacyRequirementAcceptance({ controllerHome: this.config.controllerHome });
+      ensureAllFirstPartyWorkflowsInstalled(this.config.controllerHome);
       if (!this.detachLocalVaultOwner) {
         this.detachLocalVaultOwner = this.dependencies.attachLocalVaultOwner?.(this.config.controllerHome);
       }

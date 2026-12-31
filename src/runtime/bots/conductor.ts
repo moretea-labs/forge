@@ -477,12 +477,16 @@ export function admitConductorDecision(
           repoId,
         },
         presentation: {
-          source: 'conductor',
-          decisionId: decision.decisionId,
-          unitId: escalation.unitId,
-          playbookId: escalation.playbookId,
-          code: escalation.code,
-          escalationScope: escalation.escalationScope,
+          severity: 'needs_review',
+          creationReason: escalation.reason,
+          currentState: {
+            source: 'conductor',
+            decisionId: decision.decisionId,
+            unitId: escalation.unitId,
+            playbookId: escalation.playbookId,
+            code: escalation.code,
+            escalationScope: escalation.escalationScope,
+          },
         },
       });
     } catch {

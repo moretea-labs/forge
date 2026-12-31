@@ -1,3 +1,8 @@
+import {
+  compactInboxProjection,
+  compactRequirementsProjection,
+  shrinkStructuredProjectionToBudget,
+} from './response-text-projections';
 /** Preserve the intentional text-channel budget when adding response metadata. */
 export const MCP_TRUNCATED_TEXT_MESSAGE =
   'Text channel truncated to response budget; use structuredContent or detail APIs.';
@@ -491,6 +496,10 @@ function compactTruncatedProjection(
   if (botControl) return botControl;
   const rhContext = compactRhContextProjection(structuredContent);
   if (rhContext) return rhContext;
+  const inbox = compactInboxProjection(structuredContent);
+  if (inbox) return inbox;
+  const requirements = compactRequirementsProjection(structuredContent);
+  if (requirements) return requirements;
   const boundedText = compactBoundedTextProjection(structuredContent, maxExcerptBytes);
   if (boundedText) return boundedText;
   return {};
@@ -586,7 +595,9 @@ export function budgetMcpTextMirror(
     if (Buffer.byteLength(withProjection, 'utf8') <= effectiveBudget) {
       return withProjection;
     }
-    const shrunk = shrinkBotRunSlicesToBudget(baseSummary, projection, effectiveBudget);
+    const shrunk =
+      shrinkBotRunSlicesToBudget(baseSummary, projection, effectiveBudget) ??
+      shrinkStructuredProjectionToBudget(baseSummary, projection, effectiveBudget);
     if (shrunk) {
       return shrunk;
     }
