@@ -1298,6 +1298,9 @@
 "botStream.openWorkbenchHint" = "进入 Agent 工作台查看任务 %@ 详情，可一键返回原对话";
 "botStream.openWorkbench" = "进入工作台";
 "botStream.previewEffect" = "预览效果";
+"botStream.jumpToLatest" = "回到底部";
+"botStream.replyingJumpToLatest" = "正在回复 · 回到底部";
+"botStream.jumpToLatestWithHidden" = "下方 %@ 条 · 回到底部";
 "botWorkspace.attachImage" = "附加图片";
 "botWorkspace.attachFile" = "附加文件";
 "browser.bookmarks.title" = "书签与常用工作台";

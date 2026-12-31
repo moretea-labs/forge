@@ -49,4 +49,76 @@ final class ConversationWindowEngineTests: XCTestCase {
     XCTAssertEqual(
       cache.cachedIndex(for: "t2", messages: m1, now: t0.addingTimeInterval(42)).count, 1)
   }
+
+  func testConversationWindowModelTracksNearBottomEvenWithoutKeyNodes() {
+    let model = ConversationWindowModel()
+    let shortMessages = [
+      ChatMessage(id: "a1", role: "assistant", text: "好的"),
+      ChatMessage(id: "a2", role: "assistant", text: "收到"),
+    ]
+    model.sync(threadId: "t-short", messages: shortMessages, isStreaming: false)
+    XCTAssertTrue(model.isNearBottom)
+    XCTAssertFalse(model.showsJumpToLatest)
+
+    model.updateReadingProgress(0.45, totalCount: shortMessages.count)
+    XCTAssertFalse(model.isNearBottom)
+    XCTAssertTrue(model.showsJumpToLatest)
+
+    model.updateReadingProgress(0.95, totalCount: shortMessages.count)
+    XCTAssertTrue(model.isNearBottom)
+    XCTAssertFalse(model.showsJumpToLatest)
+
+    model.updateReadingProgress(0.20, totalCount: shortMessages.count)
+    XCTAssertTrue(model.showsJumpToLatest)
+    model.markNearBottom()
+    XCTAssertTrue(model.isNearBottom)
+    XCTAssertFalse(model.showsJumpToLatest)
+  }
+
+  func testSubsystemFloatingBotDockResolvesLiveStreamAndBlocksStaleReplyFlash() {
+    let prior = ChatMessage(id: "old-msg", role: "assistant", text: "旧回复")
+    let fresh = ChatMessage(id: "new-msg", role: "assistant", text: "## 最新结果\n已完成更新")
+
+    // Before new turn flips busy, matching baseline must NOT flash the stale prior reply
+    XCTAssertNil(
+      SubsystemFloatingBotDock.resolveDisplayedReply(
+        isBusy: false,
+        streamedAnswer: "",
+        latestAssistantMessage: prior,
+        baselineAssistantMessageId: "old-msg"
+      )
+    )
+
+    // While busy with live streaming tokens, surface progressive answer immediately
+    XCTAssertEqual(
+      SubsystemFloatingBotDock.resolveDisplayedReply(
+        isBusy: true,
+        streamedAnswer: "  正在分析中…  ",
+        latestAssistantMessage: prior,
+        baselineAssistantMessageId: "old-msg"
+      ),
+      "正在分析中…"
+    )
+
+    // While busy before tokens arrive, return nil so live status spinner shows
+    XCTAssertNil(
+      SubsystemFloatingBotDock.resolveDisplayedReply(
+        isBusy: true,
+        streamedAnswer: "   ",
+        latestAssistantMessage: prior,
+        baselineAssistantMessageId: "old-msg"
+      )
+    )
+
+    // Once finalized with a newer message ID, display the fresh assistant reply
+    XCTAssertEqual(
+      SubsystemFloatingBotDock.resolveDisplayedReply(
+        isBusy: false,
+        streamedAnswer: "",
+        latestAssistantMessage: fresh,
+        baselineAssistantMessageId: "old-msg"
+      ),
+      "## 最新结果\n已完成更新"
+    )
+  }
 }

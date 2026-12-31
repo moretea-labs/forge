@@ -232,6 +232,7 @@ struct BotChatView: View {
                 },
                 onReachBottomBoundary: {
                   windowModel.loadNewerSegment(totalCount: messages.count)
+                  windowModel.markNearBottom()
                 },
                 onScrollProgress: { progress in
                   windowModel.updateReadingProgress(progress, totalCount: messages.count)
@@ -446,33 +447,38 @@ struct BotChatView: View {
                   }
                 }
               }
-              .onAppear {
-                windowModel.sync(
-                  threadId: model.selectedThreadId ?? "",
-                  messages: messages,
-                  isStreaming: model.isActiveThreadBusy
-                )
-                if !messages.isEmpty || !currentInlineSystemItems.isEmpty {
-                  scrollToStreamTail(proxy, animated: false)
+              .overlay(alignment: .bottom) {
+                if windowModel.showsJumpToLatest {
+                  BotJumpToLatestPill(
+                    isStreaming: model.isActiveThreadBusy,
+                    hiddenAfter: max(0, currentMessages.count - windowModel.loadedRange.upperBound)
+                  ) {
+                    windowModel.jumpToLatest(totalCount: currentMessages.count, scrollProxy: proxy, lastMessageId: "bot-stream-tail")
+                  }
+                  .padding(.bottom, 12)
+                  .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
+              }
+              .onReceive(
+                model.streamState(for: model.selectedThreadId).$streamedAnswer
+                  .throttle(for: .milliseconds(140), scheduler: RunLoop.main, latest: true)
+              ) { answer in
+                guard !answer.isEmpty, model.isActiveThreadBusy, windowModel.isNearBottom, windowModel.isAnchoredToTail else { return }
+                scrollToStreamTail(proxy, animated: false)
+              }
+              .onAppear {
+                windowModel.sync(threadId: model.selectedThreadId ?? "", messages: messages, isStreaming: model.isActiveThreadBusy)
+                if !messages.isEmpty || !currentInlineSystemItems.isEmpty { scrollToStreamTail(proxy, animated: false) }
               }
               .onChange(of: model.selectedThreadId) { nextId in
-                windowModel.sync(
-                  threadId: nextId ?? "",
-                  messages: messages,
-                  isStreaming: model.isActiveThreadBusy
-                )
-                if !messages.isEmpty || !currentInlineSystemItems.isEmpty {
-                  scrollToStreamTail(proxy, animated: false)
-                }
+                windowModel.sync(threadId: nextId ?? "", messages: messages, isStreaming: model.isActiveThreadBusy)
+                if !messages.isEmpty || !currentInlineSystemItems.isEmpty { scrollToStreamTail(proxy, animated: false) }
               }
               .onChange(of: messages.count) { _ in
-                windowModel.sync(
-                  threadId: model.selectedThreadId ?? "",
-                  messages: messages,
-                  isStreaming: model.isActiveThreadBusy
-                )
-                guard windowModel.isAnchoredToTail || model.isActiveThreadBusy else { return }
+                windowModel.sync(threadId: model.selectedThreadId ?? "", messages: messages, isStreaming: model.isActiveThreadBusy)
+                let userJustSent = messages.last?.role == "user"
+                guard userJustSent || (windowModel.isNearBottom && windowModel.isAnchoredToTail) else { return }
+                if userJustSent { windowModel.markNearBottom() }
                 scrollToStreamTail(proxy)
               }
               .onChange(of: currentInlineSystemItems.count) { _ in

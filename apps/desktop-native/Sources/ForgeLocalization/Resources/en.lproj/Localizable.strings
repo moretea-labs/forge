@@ -1298,6 +1298,9 @@
 "botStream.openWorkbenchHint" = "Open the Agent Workbench to view details for task %@, with one-click return to this conversation.";
 "botStream.openWorkbench" = "Open Workbench";
 "botStream.previewEffect" = "Preview";
+"botStream.jumpToLatest" = "Jump to Latest";
+"botStream.replyingJumpToLatest" = "Replying · Jump to Latest";
+"botStream.jumpToLatestWithHidden" = "%@ newer · Jump to Latest";
 "botWorkspace.attachImage" = "Attach Image";
 "botWorkspace.attachFile" = "Attach File";
 "browser.bookmarks.title" = "Bookmarks & Workbenches";

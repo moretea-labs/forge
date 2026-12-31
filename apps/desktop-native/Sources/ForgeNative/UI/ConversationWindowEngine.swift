@@ -221,6 +221,11 @@ final class ConversationWindowModel: ObservableObject {
   @Published var highlightedNodeId: String?
   @Published var readingNodeId: String?
   @Published private(set) var isAnchoredToTail: Bool = true
+  @Published private(set) var isNearBottom: Bool = true
+
+  var showsJumpToLatest: Bool {
+    !isNearBottom || !isAnchoredToTail
+  }
 
   private var currentThreadId: String = ""
   private var preloadTask: Task<Void, Never>?
@@ -247,13 +252,16 @@ final class ConversationWindowModel: ObservableObject {
         loadedRange = restored.range
         highlightedNodeId = restored.anchorMessageId
         isAnchoredToTail = restored.range.upperBound >= count
+        isNearBottom = isAnchoredToTail
       } else {
         loadedRange = Self.tailRange(totalCount: count, size: tailWindowSize)
         isAnchoredToTail = true
+        isNearBottom = true
       }
     } else if count == 0 {
       loadedRange = 0..<0
       isAnchoredToTail = true
+      isNearBottom = true
     } else if isAnchoredToTail || isStreaming {
       let lower = max(0, min(loadedRange.lowerBound, max(0, count - tailWindowSize)))
       loadedRange = lower..<count
@@ -281,6 +289,7 @@ final class ConversationWindowModel: ObservableObject {
     loadedRange = primaryLower..<primaryUpper
     highlightedNodeId = node.id
     isAnchoredToTail = primaryUpper >= totalCount
+    isNearBottom = false
 
     ConversationSegmentCache.shared.saveWindowState(
       threadId: currentThreadId,
@@ -356,8 +365,12 @@ final class ConversationWindowModel: ObservableObject {
   }
 
   func updateReadingProgress(_ progress: Double, totalCount: Int) {
-    guard totalCount > 0, !keyNodes.isEmpty, !loadedRange.isEmpty else { return }
     let clamped = min(max(progress, 0), 1)
+    let nextNearBottom = isAnchoredToTail && clamped >= 0.90
+    if isNearBottom != nextNearBottom {
+      isNearBottom = nextNearBottom
+    }
+    guard totalCount > 0, !keyNodes.isEmpty, !loadedRange.isEmpty else { return }
     let span = max(0, loadedRange.count - 1)
     let approxIndex = loadedRange.lowerBound + Int((Double(span) * clamped).rounded())
     let nearest =
@@ -367,11 +380,18 @@ final class ConversationWindowModel: ObservableObject {
     }
   }
 
+  func markNearBottom() {
+    if isAnchoredToTail && !isNearBottom {
+      isNearBottom = true
+    }
+  }
+
   func loadNewerSegment(totalCount: Int) {
     guard totalCount > 0, loadedRange.upperBound < totalCount else { return }
     let nextUpper = min(totalCount, loadedRange.upperBound + scrollSegmentStep)
     loadedRange = max(0, loadedRange.lowerBound)..<nextUpper
     isAnchoredToTail = nextUpper >= totalCount
+    if isAnchoredToTail { isNearBottom = true }
     ConversationSegmentCache.shared.saveWindowState(
       threadId: currentThreadId,
       range: loadedRange,
@@ -384,15 +404,15 @@ final class ConversationWindowModel: ObservableObject {
     loadedRange = Self.tailRange(totalCount: totalCount, size: tailWindowSize)
     highlightedNodeId = nil
     isAnchoredToTail = true
+    isNearBottom = true
     ConversationSegmentCache.shared.saveWindowState(
       threadId: currentThreadId,
       range: loadedRange,
       anchorMessageId: nil
     )
-    if let lastMessageId {
-      DispatchQueue.main.async {
-        scrollProxy.scrollTo(lastMessageId, anchor: .bottom)
-      }
+    let targetId = lastMessageId ?? "bot-stream-tail"
+    DispatchQueue.main.async {
+      scrollProxy.scrollTo(targetId, anchor: .bottom)
     }
   }
 

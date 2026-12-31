@@ -210,17 +210,28 @@ struct SubsystemDirectWorkspaceView: View {
 
           if showBotDock {
             SubsystemFloatingBotDock(
+              subsystemId: subsystemId,
               botName: model.activeBot.name,
               mascotStyle: model.activeBotMascotStyle,
-              isBusy: model.busy,
-              latestAssistantReply: model.thread?.messages.last(where: { $0.role == "assistant" })?
-                .text
-                .trimmingCharacters(in: .whitespacesAndNewlines),
+              isBusy: model.isActiveThreadBusy,
+              streamState: model.streamState(for: model.selectedThreadId),
+              extensionHost: coordinator,
+              latestAssistantMessage: model.thread?.messages.last(where: { $0.role == "assistant" }),
               subsystemTitle: manifest?.title ?? subsystemId,
               onSubmitQuestion: { question in
                 submitDockQuestion(question, manifest: manifest)
               },
+              onCancel: {
+                Task { await model.cancel() }
+              },
               onReturnToChat: onClose,
+              onComponentAction: { action, payload in
+                model.handleExtensionAction(
+                  sourceSubsystemID: subsystemId, action: action, payload: payload)
+              },
+              onComponentInvoke: { action, payload in
+                try await model.invokeExtensionHostBridge(actionName: action, params: payload)
+              },
               onDismiss: {
                 withAnimation(.easeInOut(duration: 0.16)) {
                   showBotDock = false

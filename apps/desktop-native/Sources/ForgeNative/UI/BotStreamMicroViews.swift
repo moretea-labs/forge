@@ -1,6 +1,64 @@
 import ForgeExtensionHost
 import SwiftUI
 
+/// Floating bottom-center pill shown in `BotChatView` when the user has scrolled away
+/// from the live stream tail, surfacing live streaming status and one-click return.
+struct BotJumpToLatestPill: View {
+  let isStreaming: Bool
+  let hiddenAfter: Int
+  let onJump: () -> Void
+
+  @State private var hovering = false
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var labelText: String {
+    if isStreaming { return L10n.t("botStream.replyingJumpToLatest") }
+    if hiddenAfter > 0 { return L10n.t("botStream.jumpToLatestWithHidden", "\(hiddenAfter)") }
+    return L10n.t("botStream.jumpToLatest")
+  }
+
+  var body: some View {
+    Button(action: onJump) {
+      HStack(spacing: 6) {
+        if isStreaming {
+          Circle().fill(theme.semantic.accent.color).frame(width: 6, height: 6)
+        }
+        Text(labelText)
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+        ForgeIcon(systemName: "arrow.down", size: 10.5)
+          .foregroundStyle(theme.ink.secondary.color)
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 6)
+      .background(
+        hovering ? theme.surfaces.cardElevated.color : theme.surfaces.canvasOpaque.color,
+        in: Capsule()
+      )
+      .overlay(
+        Capsule().strokeBorder(
+          isStreaming
+            ? theme.semantic.accent.color.opacity(0.45)
+            : theme.strokes.hairline.color.opacity(0.95),
+          lineWidth: 0.75
+        )
+      )
+      .shadow(
+        color: theme.elevatedShadow.key.color.color,
+        radius: theme.elevatedShadow.key.radius,
+        x: 0,
+        y: theme.elevatedShadow.key.y
+      )
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+    .accessibilityIdentifier("bot.chat.jumpToLatest")
+  }
+}
+
 /// Compact single-line task capsule in Bot chat that bridges seamlessly into Agent Workbench
 /// while keeping the Bot stream free of engineering logs and telemetry.
 struct BotCompactTaskCapsule: View {
