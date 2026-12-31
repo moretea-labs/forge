@@ -662,5 +662,13 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(botChatSource.contains("pendingHandoffTabs"))
     XCTAssertTrue(botChatSource.contains("refreshWorkflowMemoriesAsync()"))
     XCTAssertTrue(botChatSource.contains("WorkflowMemoryPromotionLookup.deduplicatedCandidates"))
+    XCTAssertTrue(
+      botChatSource.contains("@ObservedObject private var globalActivityStore: GlobalActivityStore"),
+      "BotChatView must observe globalActivityStore so Mission strip, outcomes pulse, and running-goal starters refresh reactively"
+    )
+    XCTAssertFalse(
+      botChatSource.contains("model.globalActivityStore.cachedItems"),
+      "BotChatView must read model.globalActivityItems instead of stale globalActivityStore.cachedItems directly"
+    )
   }
 }

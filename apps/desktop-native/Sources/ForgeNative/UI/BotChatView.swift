@@ -15,6 +15,7 @@ struct BotChatView: View {
   @ObservedObject private var automationStore: AutomationWorkspaceStore
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @ObservedObject private var botControlStore: RuntimeBotControlStore
+  @ObservedObject private var globalActivityStore: GlobalActivityStore
   @ObservedObject private var browserStore = ForgeBrowserStore.shared
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Binding var sidebarCollapsed: Bool
@@ -35,6 +36,7 @@ struct BotChatView: View {
     self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self._botControlStore = ObservedObject(wrappedValue: model.runtimeBotControlStore)
+    self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)
     self._sidebarCollapsed = sidebarCollapsed
     self.onChooseContextFiles = onChooseContextFiles
@@ -146,10 +148,11 @@ struct BotChatView: View {
               model.bots.map { ($0.id, model.totalPendingDecisionCount(forBot: $0.id)) },
               uniquingKeysWith: { first, _ in first }
             )
-            let activeGoalsCount = model.globalActivityStore.cachedItems.filter {
+            let allGlobalActivityItems = model.globalActivityItems
+            let activeGoalsCount = allGlobalActivityItems.filter {
               $0.status == .running || $0.status == .waitingDecision
             }.count
-            let liveOutcomes = model.globalActivityStore.cachedItems.filter {
+            let liveOutcomes = allGlobalActivityItems.filter {
               $0.status == .running || $0.status == .waitingDecision || $0.status == .delivered
             }
             VStack(spacing: 18) {
@@ -179,7 +182,7 @@ struct BotChatView: View {
                 .frame(maxWidth: contentMaxWidth)
                 .padding(.horizontal, 24)
               }
-              let runningGoals = model.globalActivityStore.cachedItems.filter {
+              let runningGoals = allGlobalActivityItems.filter {
                 $0.status == .running
               }
               BotEmptyHeroView(
