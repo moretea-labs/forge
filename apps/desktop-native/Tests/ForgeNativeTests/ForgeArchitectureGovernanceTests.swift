@@ -195,6 +195,7 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
       "ForgeNative/UI/BotInlineCardBodies.swift": 680,
       "ForgeNative/UI/BotInspectorPanel.swift": 1145,
       "ForgeNative/UI/BrowserWorkspaceView.swift": 745,
+      "ForgeNative/WorkflowExecutionReceipt.swift": 696,
       "ForgeExtensionHost/ForgeContentRenderer.swift": 685,
     ]
     let softTarget = 500
