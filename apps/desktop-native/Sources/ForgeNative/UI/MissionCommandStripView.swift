@@ -402,18 +402,38 @@ struct MissionLiveStatusRibbon: View {
 /// Surfaces running, decision-waiting, and recently completed deliverables without empty chrome.
 struct MissionOutcomesPulseView: View {
   let items: [DetaillessActivityItem]
+  var summary: MissionOutcomesPulseSummary? = nil
   let onOpenItem: (DetaillessActivityItem) -> Void
   let onViewAllGoals: () -> Void
 
   @Environment(\.forgeTheme) private var theme
 
+  private func statusTint(for status: ForgeTaskStatus) -> Color {
+    switch status {
+    case .waitingDecision: return theme.semantic.decision.color
+    case .running: return theme.semantic.running.color
+    case .delivered: return theme.semantic.delivered.color
+    default: return theme.ink.tertiary.color
+    }
+  }
+
   var body: some View {
     if !items.isEmpty {
+      let resolvedSummary = summary ?? MissionOutcomesPulseLogic.summarize(items)
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 6) {
           Text(L10n.t("mission.outcomes.title"))
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(theme.ink.tertiary.color)
+          if !resolvedSummary.compactLabel.isEmpty {
+            Text(resolvedSummary.compactLabel)
+              .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+              .foregroundStyle(theme.ink.secondary.color)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 1.5)
+              .background(theme.surfaces.controlSecondary.color.opacity(0.75), in: Capsule())
+              .accessibilityIdentifier("mission.outcomes.summary")
+          }
           Spacer()
           Button(action: onViewAllGoals) {
             HStack(spacing: 3) {
@@ -429,33 +449,69 @@ struct MissionOutcomesPulseView: View {
         }
         .padding(.horizontal, 4)
 
-        VStack(spacing: 4) {
+        VStack(spacing: 5) {
           ForEach(items.prefix(3)) { item in
+            let tint = statusTint(for: item.status)
+            let subtitle = MissionOutcomesPulseLogic.subtitle(for: item)
+            let isDecision = item.status == .waitingDecision
             Button {
               onOpenItem(item)
             } label: {
-              HStack(spacing: 8) {
-                ForgeStatusDot(status: item.status, size: 6)
-                Text(item.title)
-                  .font(.system(size: 12.5, weight: .medium))
-                  .foregroundStyle(theme.ink.primary.color)
-                  .lineLimit(1)
-                Spacer(minLength: 8)
-                if let projectName = item.projectName, !projectName.isEmpty {
-                  Text(projectName)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(theme.ink.tertiary.color)
+              VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 7) {
+                  ForgeStatusDot(status: item.status, size: 6)
+                  Text(item.title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(theme.ink.primary.color)
                     .lineLimit(1)
+                  Text(MissionOutcomesPulseLogic.statusLabel(for: item.status))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1)
+                    .background(tint.opacity(0.12), in: Capsule())
+                  Spacer(minLength: 6)
+                  if let projectName = item.projectName, !projectName.isEmpty {
+                    Text(projectName)
+                      .font(.system(size: 10.5, weight: .medium))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                      .lineLimit(1)
+                  }
+                  HStack(spacing: 2) {
+                    Text(MissionOutcomesPulseLogic.actionLabel(for: item.status))
+                      .font(.system(size: 10.5, weight: .medium))
+                    ForgeIcon(.chevronRight, size: 9.5)
+                  }
+                  .foregroundStyle(isDecision ? tint : theme.ink.secondary.color)
                 }
-                ForgeIcon(.chevronRight, size: 10)
-                  .foregroundStyle(theme.ink.tertiary.color.opacity(0.65))
+                if subtitle != nil || (item.assignee?.isEmpty == false) {
+                  HStack(spacing: 8) {
+                    if let subtitle {
+                      Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    if let assignee = item.assignee, !assignee.isEmpty {
+                      Text(assignee)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(theme.ink.tertiary.color.opacity(0.85))
+                        .lineLimit(1)
+                    }
+                  }
+                  .padding(.leading, 13)
+                }
               }
               .padding(.horizontal, 10)
-              .frame(height: 30)
-              .background(theme.surfaces.canvasOpaque.color.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .padding(.vertical, 7)
+              .background(theme.surfaces.canvasOpaque.color.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
               .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .strokeBorder(theme.strokes.hairline.color.opacity(0.65), lineWidth: 0.5)
+                  .strokeBorder(
+                    isDecision ? tint.opacity(0.38) : theme.strokes.hairline.color.opacity(0.65),
+                    lineWidth: isDecision ? 0.8 : 0.5
+                  )
               )
               .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }

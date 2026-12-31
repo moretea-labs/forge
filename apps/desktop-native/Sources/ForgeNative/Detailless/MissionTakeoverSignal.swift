@@ -140,17 +140,131 @@ enum MissionLiveStatusRibbonLogic {
     )
   }
 
-  static func flywheelPendingCount(
+  static func pendingFlywheelCandidates(
     recalled: [RuntimeBotWorkflowMemoryItem],
     all: [RuntimeBotWorkflowMemoryItem],
     catalog: [WorkflowCatalogItem]
-  ) -> Int {
+  ) -> [WorkflowMemoryPromotionLookup.Candidate] {
     WorkflowMemoryPromotionLookup.deduplicatedCandidates(
       recalled: recalled,
       all: all,
       catalog: catalog
     )
     .filter { !$0.isPromoted }
-    .count
+  }
+
+  static func flywheelPendingCount(
+    recalled: [RuntimeBotWorkflowMemoryItem],
+    all: [RuntimeBotWorkflowMemoryItem],
+    catalog: [WorkflowCatalogItem]
+  ) -> Int {
+    pendingFlywheelCandidates(recalled: recalled, all: all, catalog: catalog).count
+  }
+}
+
+/// Aggregated live pulse summary for `MissionOutcomesPulseView`.
+struct MissionOutcomesPulseSummary: Equatable, Sendable {
+  let waitingDecisionCount: Int
+  let runningCount: Int
+  let deliveredCount: Int
+
+  var isEmpty: Bool {
+    waitingDecisionCount == 0 && runningCount == 0 && deliveredCount == 0
+  }
+
+  var compactLabel: String {
+    var parts: [String] = []
+    if waitingDecisionCount > 0 {
+      parts.append(L10n.t("mission.outcomes.countWaiting", "\(waitingDecisionCount)"))
+    }
+    if runningCount > 0 {
+      parts.append(L10n.t("mission.outcomes.countRunning", "\(runningCount)"))
+    }
+    if deliveredCount > 0 {
+      parts.append(L10n.t("mission.outcomes.countDelivered", "\(deliveredCount)"))
+    }
+    return parts.joined(separator: " · ")
+  }
+}
+
+/// Pure prioritization, summarization, and subtitle/CTA helpers for `MissionOutcomesPulseView`.
+enum MissionOutcomesPulseLogic {
+  static func priorityRank(for status: ForgeTaskStatus) -> Int? {
+    switch status {
+    case .waitingDecision: return 0
+    case .running: return 1
+    case .delivered: return 2
+    default: return nil
+    }
+  }
+
+  static func prioritize(
+    _ items: [DetaillessActivityItem],
+    limit: Int = 3
+  ) -> [DetaillessActivityItem] {
+    guard limit > 0 else { return [] }
+    let ranked = items.enumerated().compactMap { index, item -> (Int, Int, DetaillessActivityItem)? in
+      guard let rank = priorityRank(for: item.status) else { return nil }
+      return (rank, index, item)
+    }
+    return ranked
+      .sorted { lhs, rhs in
+        if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
+        return lhs.1 < rhs.1
+      }
+      .prefix(limit)
+      .map(\.2)
+  }
+
+  static func summarize(_ items: [DetaillessActivityItem]) -> MissionOutcomesPulseSummary {
+    var waiting = 0
+    var running = 0
+    var delivered = 0
+    for item in items {
+      switch item.status {
+      case .waitingDecision: waiting += 1
+      case .running: running += 1
+      case .delivered: delivered += 1
+      default: break
+      }
+    }
+    return MissionOutcomesPulseSummary(
+      waitingDecisionCount: waiting,
+      runningCount: running,
+      deliveredCount: delivered
+    )
+  }
+
+  static func subtitle(for item: DetaillessActivityItem) -> String? {
+    let cleanTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let rawBlocker = item.blocker?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !rawBlocker.isEmpty,
+      rawBlocker != cleanTitle
+    {
+      return rawBlocker
+    }
+    let cleanStage = item.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !cleanStage.isEmpty && cleanStage != cleanTitle {
+      return cleanStage
+    }
+    return nil
+  }
+
+  static func statusLabel(for status: ForgeTaskStatus) -> String {
+    switch status {
+    case .waitingDecision: return L10n.t("mission.outcomes.statusWaiting")
+    case .running: return L10n.t("mission.outcomes.statusRunning")
+    case .delivered: return L10n.t("mission.outcomes.statusDelivered")
+    default: return status.rawValue
+    }
+  }
+
+  static func actionLabel(for status: ForgeTaskStatus) -> String {
+    switch status {
+    case .waitingDecision: return L10n.t("mission.outcomes.actionDecide")
+    case .running: return L10n.t("mission.outcomes.actionInspect")
+    case .delivered: return L10n.t("mission.outcomes.actionReview")
+    default: return L10n.t("mission.outcomes.actionInspect")
+    }
   }
 }

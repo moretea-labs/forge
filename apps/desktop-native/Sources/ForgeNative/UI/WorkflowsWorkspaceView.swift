@@ -224,6 +224,22 @@ struct WorkflowsWorkspaceView: View {
                 onRetry: triggerReload
               )
             }
+            let pendingFlywheelCandidates = MissionLiveStatusRibbonLogic.pendingFlywheelCandidates(
+              recalled: botControlStore.recalledWorkflowMemories,
+              all: botControlStore.workflowMemories,
+              catalog: catalog
+            )
+            if !pendingFlywheelCandidates.isEmpty {
+              FlywheelPromotionBannerView(
+                candidates: pendingFlywheelCandidates,
+                onPromote: { item in
+                  promotingDraft = .fromWorkflowMemory(item)
+                },
+                onViewAllMemories: {
+                  showMemoryPickerSheet = true
+                }
+              )
+            }
             WorkflowsCatalogSection(
               catalog: catalog,
               filteredWorkflows: filteredWorkflows,

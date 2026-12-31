@@ -151,7 +151,7 @@ struct BotChatView: View {
             )
             let allGlobalActivityItems = model.globalActivityItems
             let activeGoalsCount = allGlobalActivityItems.filter { $0.status == .running || $0.status == .waitingDecision }.count
-            let pulseOutcomes = Array(allGlobalActivityItems.filter { $0.status == .running || $0.status == .waitingDecision || $0.status == .delivered }.prefix(3))
+            let pulseOutcomes = MissionOutcomesPulseLogic.prioritize(allGlobalActivityItems, limit: 3)
             let dedupedHero = MissionLiveStatusRibbonLogic.deduplicateEmptyHero(
               pulseItems: pulseOutcomes,
               runningGoals: allGlobalActivityItems.filter { $0.status == .running },
@@ -176,6 +176,7 @@ struct BotChatView: View {
               if !pulseOutcomes.isEmpty {
                 MissionOutcomesPulseView(
                   items: pulseOutcomes,
+                  summary: MissionOutcomesPulseLogic.summarize(allGlobalActivityItems),
                   onOpenItem: { openOutcomeConversation($0.requirementId) },
                   onViewAllGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) }
                 )

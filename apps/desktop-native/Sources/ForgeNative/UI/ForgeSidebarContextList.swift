@@ -12,6 +12,8 @@ struct ForgeSidebarContextList: View {
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject private var automationStore: AutomationWorkspaceStore
+  @ObservedObject private var runtimeBotControlStore: RuntimeBotControlStore
+  @ObservedObject private var governanceStore: WorkflowGovernanceStore
   let destination: DetaillessDestination
   let isBrowserOpen: Bool
   let activeSubsystemId: String?
@@ -44,6 +46,8 @@ struct ForgeSidebarContextList: View {
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
     self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
     self._automationStore = ObservedObject(wrappedValue: model.automationStore)
+    self._runtimeBotControlStore = ObservedObject(wrappedValue: model.runtimeBotControlStore)
+    self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self.destination = destination
     self.isBrowserOpen = isBrowserOpen
     self.activeSubsystemId = activeSubsystemId
@@ -103,12 +107,18 @@ struct ForgeSidebarContextList: View {
           || automationStore.schedules.contains {
             $0.enabled && ($0.pausedReason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
           }
+        let pendingFlywheelCount = MissionLiveStatusRibbonLogic.flywheelPendingCount(
+          recalled: runtimeBotControlStore.recalledWorkflowMemories,
+          all: runtimeBotControlStore.workflowMemories,
+          catalog: governanceStore.workflowCatalog
+        )
         ForgeSidebarToolsSection(
           destination: destination,
           isBrowserOpen: isBrowserOpen,
           activeSubsystemId: activeSubsystemId,
           enabledSubsystems: enabledSubsystems,
           pendingDecisionCount: pendingDecisionCount,
+          pendingFlywheelCount: pendingFlywheelCount,
           runningCount: runningCount,
           botRunning: botRunning,
           workflowsRunning: workflowsRunning,

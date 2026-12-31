@@ -6,7 +6,9 @@ final class MissionCommandStripTests: XCTestCase {
   private func makeActivityItem(
     requirementId: String,
     title: String,
-    status: ForgeTaskStatus
+    status: ForgeTaskStatus,
+    stageSummary: String? = nil,
+    blocker: String? = nil
   ) -> DetaillessActivityItem {
     DetaillessActivityItem(
       id: requirementId,
@@ -22,8 +24,8 @@ final class MissionCommandStripTests: XCTestCase {
       status: status,
       requirementActive: true,
       actuallyRunning: status == .running,
-      stageSummary: status == .running ? "Implementing" : "Waiting",
-      blocker: nil,
+      stageSummary: stageSummary ?? (status == .running ? "Implementing" : "Waiting"),
+      blocker: blocker,
       updatedAt: "2026-12-31T10:00:00Z",
       currentPlanId: nil,
       runId: nil,
@@ -199,5 +201,81 @@ final class MissionCommandStripTests: XCTestCase {
     XCTAssertTrue(source.contains("WorkflowPromotionSheet("))
     XCTAssertTrue(source.contains("MissionLiveStatusRibbonLogic.deduplicateEmptyHero("))
     XCTAssertFalse(source.contains("onOpenWorkflowMemory: { _ in"))
+  }
+
+  func testMissionOutcomesPulseLogicPrioritizesSummarizesAndFormatsSubtitle() {
+    let delivered = makeActivityItem(
+      requirementId: "REQ-DELIV", title: "Shipped V4", status: .delivered,
+      stageSummary: "Verified on macOS"
+    )
+    let running = makeActivityItem(
+      requirementId: "REQ-RUN", title: "Build Flywheel", status: .running,
+      stageSummary: "Running Swift tests"
+    )
+    let waiting = makeActivityItem(
+      requirementId: "REQ-WAIT", title: "Approve Release", status: .waitingDecision,
+      stageSummary: "Waiting", blocker: "Needs App Store confirmation"
+    )
+    let planned = makeActivityItem(
+      requirementId: "REQ-PLAN", title: "Future Idea", status: .cancelled
+    )
+    let waiting2 = makeActivityItem(
+      requirementId: "REQ-WAIT-2", title: "Same Title", status: .waitingDecision,
+      stageSummary: "Same Title", blocker: nil
+    )
+
+    let all = [delivered, planned, running, waiting, waiting2]
+    let prioritized = MissionOutcomesPulseLogic.prioritize(all, limit: 3)
+    XCTAssertEqual(prioritized.map(\.requirementId), ["REQ-WAIT", "REQ-WAIT-2", "REQ-RUN"])
+
+    let summary = MissionOutcomesPulseLogic.summarize(all)
+    XCTAssertEqual(summary.waitingDecisionCount, 2)
+    XCTAssertEqual(summary.runningCount, 1)
+    XCTAssertEqual(summary.deliveredCount, 1)
+    XCTAssertFalse(summary.isEmpty)
+    XCTAssertTrue(summary.compactLabel.contains("2"))
+
+    XCTAssertEqual(MissionOutcomesPulseLogic.subtitle(for: waiting), "Needs App Store confirmation")
+    XCTAssertEqual(MissionOutcomesPulseLogic.subtitle(for: running), "Running Swift tests")
+    XCTAssertNil(MissionOutcomesPulseLogic.subtitle(for: waiting2))
+  }
+
+  func testSidebarSpaceSignalLogicBadgeCountSurfacesMissionAndFlywheel() {
+    XCTAssertEqual(
+      ForgeSidebarSpaceSignalLogic.badgeCount(
+        for: .bot, pendingDecisionCount: 3, pendingFlywheelCount: 5
+      ),
+      3
+    )
+    XCTAssertEqual(
+      ForgeSidebarSpaceSignalLogic.badgeCount(
+        for: .workflows, pendingDecisionCount: 3, pendingFlywheelCount: 5
+      ),
+      5
+    )
+    XCTAssertEqual(
+      ForgeSidebarSpaceSignalLogic.badgeCount(
+        for: .requirements, pendingDecisionCount: 3, pendingFlywheelCount: 5
+      ),
+      0
+    )
+    XCTAssertEqual(
+      ForgeSidebarSpaceSignalLogic.badgeCount(
+        for: .workflows, pendingDecisionCount: 0, pendingFlywheelCount: -2
+      ),
+      0
+    )
+  }
+
+  func testWorkflowsWorkspaceViewWiresTopFlywheelPromotionBanner() throws {
+    let sourceURL = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI/WorkflowsWorkspaceView.swift")
+    let source = try String(contentsOf: sourceURL, encoding: .utf8)
+
+    XCTAssertTrue(source.contains("FlywheelPromotionBannerView("))
+    XCTAssertTrue(source.contains("MissionLiveStatusRibbonLogic.pendingFlywheelCandidates("))
   }
 }

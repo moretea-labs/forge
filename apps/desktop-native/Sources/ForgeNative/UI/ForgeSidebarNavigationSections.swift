@@ -20,6 +20,21 @@ enum ForgeSidebarSpaceSignalLogic {
       return false
     }
   }
+
+  static func badgeCount(
+    for destination: DetaillessDestination,
+    pendingDecisionCount: Int,
+    pendingFlywheelCount: Int
+  ) -> Int {
+    switch destination {
+    case .bot:
+      return max(0, pendingDecisionCount)
+    case .workflows:
+      return max(0, pendingFlywheelCount)
+    default:
+      return 0
+    }
+  }
 }
 
 /// Scrollable navigation tools section (primary destinations, enabled subsystems, collapsible library)
@@ -30,6 +45,7 @@ struct ForgeSidebarToolsSection: View {
   let activeSubsystemId: String?
   let enabledSubsystems: [ForgeExtensionRegistryEntry]
   let pendingDecisionCount: Int
+  var pendingFlywheelCount: Int = 0
   let runningCount: Int
   var botRunning: Bool = false
   var workflowsRunning: Bool = false
@@ -48,7 +64,11 @@ struct ForgeSidebarToolsSection: View {
       DetaillessSidebarRow(
         destination: item,
         selected: activeSubsystemId == nil && destination == item,
-        badgeCount: item == .bot ? pendingDecisionCount : 0,
+        badgeCount: ForgeSidebarSpaceSignalLogic.badgeCount(
+          for: item,
+          pendingDecisionCount: pendingDecisionCount,
+          pendingFlywheelCount: pendingFlywheelCount
+        ),
         activeDot: ForgeSidebarSpaceSignalLogic.activeDot(
           for: item,
           botRunning: botRunning,
