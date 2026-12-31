@@ -2,7 +2,7 @@ import { listRequirements } from '../control-plane/persistence/requirement-store
 import type { Requirement } from '../control-plane/persistence/requirement-types';
 import { projectDirective } from './cadence-engine';
 import { findActiveConductorDispatchUnit } from './conductor';
-import { parseDarwinAvailableMemoryBytes, sampleHostResourceSnapshot } from './host-pressure';
+import { sampleHostResourceSnapshot } from './host-pressure';
 import { ensureReadonlyBackfillForBlockedRuns, listBlockedRunsNeedingReadonlyBackfill } from './nonblocking-backfill';
 import { botDeclaredPlaybooks } from './playbooks';
 import { RELEASE_MANAGER, releaseScope } from './release';
@@ -258,8 +258,9 @@ function buildLanePrompt(input: {
     body = `${peerNote}${stageTag}仅消费 ready 池与阻塞缺陷(ready=${funnel.readyCount},active=${funnel.activeCount})：${polishRule}`;
   }
 
-  const footer =
-    '请先调 Forge MCP 同步 BotRun 与最新状态；由你基于全局态势自主判断最佳工作方式，必要时通过 targetPhaseId 随时切换阶段或并行推进；本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。';
+  const footer = stage
+    ? '请先调 Forge MCP 同步 BotRun 与最新状态；由你基于全局态势自主判断最佳工作方式，必要时通过 targetPhaseId 随时切换阶段或并行推进；本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。'
+    : '请先调 Forge MCP `bot.control(action="orchestration_snapshot")` 观察全貌并可随时提交 `conductor_decide` 自主切换工作模式或拆分并行单元；本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。';
   return compactPrompt(header, body, footer, maxLength);
 }
 

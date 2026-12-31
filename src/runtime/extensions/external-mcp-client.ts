@@ -8,7 +8,7 @@ import {
   type ExternalMcpBearerTokenFileRef,
   type ExternalMcpServerConfig,
 } from '../../../packages/protocols/client/external-mcp-contract';
-import { executeGovernedEffect, type EffectClass } from '../effects/broker';
+import { type EffectClass, executeGovernedEffect } from '../plugins/effect-broker';
 import { getExternalMcpServer } from './external-mcp-store';
 
 export interface ExternalMcpToolSummary {
@@ -57,7 +57,10 @@ function expandHomePath(rawPath: string): string {
 
 function readJsonDotPath(root: unknown, dotPath: string): string | undefined {
   let current: unknown = root;
-  for (const segment of dotPath.split('.').map((s) => s.trim()).filter(Boolean)) {
+  for (const segment of dotPath
+    .split('.')
+    .map((s) => s.trim())
+    .filter(Boolean)) {
     if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
     current = (current as Record<string, unknown>)[segment];
   }
@@ -69,7 +72,11 @@ interface BearerTokenInspection {
   present: boolean;
   source?: 'env' | 'file';
   missingEnvVar?: string;
-  fileFailureReason?: 'token_file_unreadable' | 'token_file_empty' | 'token_file_invalid_json' | 'token_json_key_missing';
+  fileFailureReason?:
+    | 'token_file_unreadable'
+    | 'token_file_empty'
+    | 'token_file_invalid_json'
+    | 'token_json_key_missing';
 }
 
 function inspectExternalMcpBearerToken(
@@ -223,11 +230,7 @@ async function withExternalMcpClient<T>(
   controllerHome: string | undefined,
   env: NodeJS.ProcessEnv | undefined,
   timeoutMs: number | undefined,
-  fn: (
-    client: Client,
-    server: ExternalMcpServerConfig,
-    ctx: { signal: AbortSignal; timeoutMs: number },
-  ) => Promise<T>,
+  fn: (client: Client, server: ExternalMcpServerConfig, ctx: { signal: AbortSignal; timeoutMs: number }) => Promise<T>,
 ): Promise<T> {
   const server = getExternalMcpServer(id, controllerHome);
   if (!server) {
@@ -281,9 +284,7 @@ async function withExternalMcpClient<T>(
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       timedOut = true;
-      const timeoutError = new Error(
-        `EXTERNAL_MCP_REQUEST_TIMEOUT: ${server.id} exceeded ${resolvedTimeoutMs}ms`,
-      );
+      const timeoutError = new Error(`EXTERNAL_MCP_REQUEST_TIMEOUT: ${server.id} exceeded ${resolvedTimeoutMs}ms`);
       controller.abort(timeoutError);
       reject(timeoutError);
     }, resolvedTimeoutMs);
@@ -332,9 +333,7 @@ export async function listExternalMcpTools(
     const filter = options?.filter?.trim().toLowerCase();
     const filtered = filter
       ? listed.tools.filter(
-          (tool) =>
-            tool.name.toLowerCase().includes(filter) ||
-            (tool.description ?? '').toLowerCase().includes(filter),
+          (tool) => tool.name.toLowerCase().includes(filter) || (tool.description ?? '').toLowerCase().includes(filter),
         )
       : listed.tools;
     const limit = Math.max(1, Math.min(options?.limit ?? 50, 200));
@@ -344,9 +343,7 @@ export async function listExternalMcpTools(
       tools: filtered.slice(0, limit).map((tool) => ({
         name: tool.name,
         ...(tool.description ? { description: tool.description } : {}),
-        ...(tool.annotations?.readOnlyHint !== undefined
-          ? { readOnlyHint: tool.annotations.readOnlyHint }
-          : {}),
+        ...(tool.annotations?.readOnlyHint !== undefined ? { readOnlyHint: tool.annotations.readOnlyHint } : {}),
         ...(tool.annotations?.destructiveHint !== undefined
           ? { destructiveHint: tool.annotations.destructiveHint }
           : {}),
@@ -356,9 +353,7 @@ export async function listExternalMcpTools(
   });
 }
 
-export async function callExternalMcpTool(
-  input: CallExternalMcpToolInput,
-): Promise<CallExternalMcpToolResult> {
+export async function callExternalMcpTool(input: CallExternalMcpToolInput): Promise<CallExternalMcpToolResult> {
   const toolName = input.toolName.trim();
   if (!toolName) {
     throw new Error('EXTERNAL_MCP_TOOL_NAME_REQUIRED');
@@ -477,9 +472,7 @@ function defaultResolveCommand(command: string, env: NodeJS.ProcessEnv): boolean
   const pathValue = env.PATH ?? env.Path ?? '';
   if (!pathValue) return false;
   const extensions =
-    process.platform === 'win32'
-      ? (env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean)
-      : [''];
+    process.platform === 'win32' ? (env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean) : [''];
   for (const dir of pathValue.split(delimiter).filter(Boolean)) {
     for (const ext of extensions) {
       if (isExecutableFile(join(dir, `${trimmed}${ext}`))) {

@@ -174,9 +174,9 @@ components:
 ## Overview
 Forge ships a native macOS workstation (`apps/desktop-native`, **ForgeNative**) backed by a thin Rust IPC/Keychain bridge (`apps/desktop-native/bridge`) and the local-first Bun/TypeScript MCP runtime (`src/`, `packages/`, `adapters/`).
 
-The client operates in two complementary modes inside a single window:
-- **Bot mode** (`clientMode == .bot`): minimalist conversational companion (inspired by Dot and Grok Bot). Borderless header, hidden background execution, inline interactive decision cards, and progress surfaced in the menu bar.
-- **Agent mode** (`clientMode == .agent`): on-demand Codex-style workbench exposing reasoning traces, inline activity strips, file changes, and the collapsible trailing Inspector (`⌘]`).
+The client operates as a **single unified Mission surface** inside one window:
+- **Unified Mission stream**: minimalist conversational companion (inspired by Dot and Grok Bot) with borderless header, inline interactive decision cards, unified status surface, and progress surfaced in the menu bar — with zero dual-mode (`bot`/`agent`) switching.
+- **On-demand depth (`⌘]` Inspector & disclosure rows)**: reasoning traces, activity timelines, file diffs, and runtime diagnostics stay folded behind progressive disclosure or the collapsible trailing Inspector (`⌘]`).
 
 The legacy React web console referenced in earlier revisions of this document has been superseded by `ForgeNative`.
 

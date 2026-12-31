@@ -1,31 +1,5 @@
 import SwiftUI
 
-/// Top-bar capsule shown in Agent Workbench when entered from Bot mode,
-/// guaranteeing one-click return to the exact originating Bot, thread, and message anchor.
-struct AgentReturnToBotPill: View {
-  let botName: String
-  let onReturn: () -> Void
-  @Environment(\.forgeTheme) private var theme
-
-  var body: some View {
-    Button(action: onReturn) {
-      HStack(spacing: 5) {
-        ForgeIcon(.cornerUpLeft, size: 11.5)
-        Text(L10n.t("shell.returnToBot", botName))
-          .font(.system(size: 11.5, weight: .medium))
-          .lineLimit(1)
-      }
-      .foregroundStyle(theme.semantic.accent.color)
-      .padding(.horizontal, 9)
-      .frame(height: 26)
-      .background(theme.semantic.accentSoft.color, in: Capsule())
-    }
-    .buttonStyle(.plain)
-    .help(L10n.t("shell.returnToBotHelp"))
-    .accessibilityIdentifier("agent.header.returnToBot")
-  }
-}
-
 /// Pure Bot-switcher popover extracted from `BotChatView` (zero `NativeWorkspace` observation).
 struct BotSwitcherPopoverView: View {
   struct BotRow: Identifiable {
@@ -132,13 +106,15 @@ struct BotSwitcherPopoverView: View {
 
       if canStartNewThread {
         popoverActionRow(
-          icon: .squarePen, tint: theme.ink.secondary.color, title: L10n.t("nav.newChatShortcut"), action: onNewThread
+          icon: .squarePen, tint: theme.ink.secondary.color, title: L10n.t("nav.newChatShortcut"),
+          action: onNewThread
         )
         .accessibilityIdentifier("bot.header.newThread")
       }
       if hasThreadHistory {
         popoverActionRow(
-          icon: .clock, tint: theme.ink.secondary.color, title: L10n.t("shell.threadHistory"), action: onOpenThreadHistory
+          icon: .clock, tint: theme.ink.secondary.color, title: L10n.t("shell.threadHistory"),
+          action: onOpenThreadHistory
         )
         .accessibilityIdentifier("bot.header.threadHistory")
       }
@@ -149,12 +125,14 @@ struct BotSwitcherPopoverView: View {
       }
 
       popoverActionRow(
-        icon: .plus, tint: theme.semantic.accent.color, title: L10n.t("sidebar.createBot"), weight: .medium,
+        icon: .plus, tint: theme.semantic.accent.color, title: L10n.t("sidebar.createBot"),
+        weight: .medium,
         action: onCreateBot
       )
       .accessibilityIdentifier("bot.header.createBot")
       popoverActionRow(
-        icon: .slidersHorizontal, tint: theme.ink.secondary.color, title: L10n.t("sidebar.manageBots"),
+        icon: .slidersHorizontal, tint: theme.ink.secondary.color,
+        title: L10n.t("sidebar.manageBots"),
         action: onManageBots
       )
       .accessibilityIdentifier("bot.header.manageBots")

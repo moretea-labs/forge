@@ -11,7 +11,7 @@ import type {
   CredentialBusinessScope,
   CredentialChallengeState,
 } from '../safe-tooling/brokered-connection-authorization';
-import { executeGovernedEffect, type EffectClass } from '../effects/broker';
+import { type EffectClass, executeGovernedEffect } from '../plugins/effect-broker';
 import { getUserPlugin, validateSubsystemActionOutput } from './store';
 
 const VALID_BUSINESS_SCOPES = new Set<CredentialBusinessScope>([
@@ -99,9 +99,7 @@ export async function invokeUserPluginAction(
     throw new Error(`USER_PLUGIN_NETWORK_PERMISSION_DENIED: ${input.id}`);
   }
   if (manifest.pluginRuntime !== 'http_connector') {
-    throw new Error(
-      `USER_PLUGIN_RUNTIME_EXECUTION_UNSUPPORTED: ${input.id} (${manifest.pluginRuntime})`,
-    );
+    throw new Error(`USER_PLUGIN_RUNTIME_EXECUTION_UNSUPPORTED: ${input.id} (${manifest.pluginRuntime})`);
   }
   const action = manifest.actions.find((item) => item.name === input.actionName);
   if (!action) {

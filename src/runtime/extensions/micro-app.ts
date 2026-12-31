@@ -5,7 +5,7 @@ import {
   type SubsystemActionSpec,
   type SubsystemManifest,
 } from '../../../packages/protocols/client/extensions-contract';
-import { executeGovernedEffect } from '../effects/broker';
+import { executeGovernedEffect } from '../plugins/effect-broker';
 import { assertDelegationEnvelopeAllowsMutation } from '../shared/delegation-guard';
 import {
   getComponent,

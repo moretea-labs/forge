@@ -17,7 +17,38 @@ interface MinimalRepoPolicySnapshot {
   stage?: string;
   delegationEnvelope?: {
     mode?: string;
+    maxEffectClass?: 'readonly' | 'workspace_write' | 'remote_write';
     expiresAt?: string;
+  };
+}
+
+export interface SharedDelegationEffectEnvelope {
+  expired: boolean;
+  expiresAt?: string;
+  effectiveMaxEffectClass: 'readonly' | 'workspace_write' | 'remote_write';
+}
+
+export function resolveSharedDelegationEffectEnvelope(
+  controllerHome: string,
+  repoId: string,
+  now: Date = new Date(),
+): SharedDelegationEffectEnvelope {
+  const policy = readRepoPolicySnapshot(controllerHome, repoId);
+  const env = policy?.delegationEnvelope;
+  const mode = env?.mode ?? 'bounded_auto';
+  const maxEffectClass = env?.maxEffectClass ?? 'workspace_write';
+  const expiresAt = env?.expiresAt;
+  const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
+  const expired = Number.isFinite(expiresMs) && expiresMs <= now.getTime();
+  const effectiveMaxEffectClass: 'readonly' | 'workspace_write' | 'remote_write' = expired
+    ? 'readonly'
+    : mode === 'supervised' && maxEffectClass === 'remote_write'
+      ? 'workspace_write'
+      : maxEffectClass;
+  return {
+    expired,
+    ...(expiresAt ? { expiresAt } : {}),
+    effectiveMaxEffectClass,
   };
 }
 

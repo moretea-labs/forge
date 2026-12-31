@@ -514,10 +514,6 @@
       "resource": "temp-isolated",
       "smoke": true
     },
-    "tests/runtime/asc-workflows-744.test.ts": {
-      "module": "ios",
-      "resource": "pure"
-    },
     "tests/runtime/assistant-learning-loop-e2e.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -838,6 +834,10 @@
       "module": "controller",
       "resource": "temp-isolated"
     },
+    "tests/runtime/conductor-brain.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/composer-voice-approval-644.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
@@ -1050,6 +1050,10 @@
       "module": "process-runtime",
       "resource": "pure"
     },
+    "tests/runtime/executor-dispatch-conductor.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/executor-dispatch-i18n.test.ts": {
       "module": "core",
       "resource": "pure"
@@ -1108,6 +1112,10 @@
     },
     "tests/runtime/first-party-design-knowledge.test.ts": {
       "module": "controller",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/first-party-workflows-sync.test.ts": {
+      "module": "workflow",
       "resource": "temp-isolated"
     },
     "tests/runtime/forge-local-vault-computer.test.ts": {
@@ -1662,6 +1670,10 @@
     "tests/runtime/thin-launcher.test.ts": {
       "module": "controller",
       "resource": "process-tree"
+    },
+    "tests/runtime/unified-effect-broker.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/unified-extensions-plugins.test.ts": {
       "module": "controller",

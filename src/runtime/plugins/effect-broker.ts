@@ -1,21 +1,17 @@
 import { createHash, randomUUID } from 'crypto';
+import { resolveSharedDelegationEffectEnvelope } from '../shared/delegation-guard';
+import { readJsonFile } from '../shared/json-files';
+import { CONTROLLER_PLUGIN_SCOPE_KEY, canonicalJsonValue } from './action-admission';
 import {
-  CONTROLLER_PLUGIN_SCOPE_KEY,
-  canonicalJsonValue,
-} from '../plugins/action-admission';
-import {
+  type PluginActionReceipt,
+  type PluginActionRequestIndex,
   pluginActionReceiptPath,
   pluginActionRequestPath,
   publishPluginRecordOnce,
   readPluginActionReceipt,
   readPluginActionReceiptForRequestInStorage,
   recoverOrphanedPluginRequest,
-  type PluginActionReceipt,
-  type PluginActionRequestIndex,
-} from '../plugins/action-receipt-store';
-import { resolveEffectiveDelegationEnvelope } from '../bots/delegation-envelope';
-import { getBotRepoPolicy } from '../bots/store';
-import { readJsonFile } from '../shared/json-files';
+} from './action-receipt-store';
 
 export type EffectProviderKind = 'driver' | 'external_mcp' | 'declarative_connector' | 'micro_app' | 'plugin';
 export type EffectClass = 'readonly' | 'workspace_write' | 'remote_write' | 'destructive';
@@ -90,8 +86,7 @@ export function assertDelegationEnvelopeForEffect(
   label: string,
 ): void {
   if (!controllerHome?.trim() || !repoId?.trim() || effectClass === 'readonly') return;
-  const policy = getBotRepoPolicy(controllerHome, repoId.trim());
-  const envelope = resolveEffectiveDelegationEnvelope(policy);
+  const envelope = resolveSharedDelegationEffectEnvelope(controllerHome, repoId.trim());
   if (envelope.expired) {
     throw new GovernedEffectError(
       'EFFECT_ENVELOPE_EXPIRED',
@@ -131,8 +126,7 @@ export async function executeGovernedEffect<TResult>(
     if (input.requireHumanConfirmation && input.humanApprovalConfirmed !== true) {
       throw new GovernedEffectError(
         'EFFECT_CONFIRMATION_REQUIRED',
-        input.confirmationErrorMessage ??
-          `EFFECT_CONFIRMATION_REQUIRED: ${label} requires humanApprovalConfirmed=true`,
+        input.confirmationErrorMessage ?? `EFFECT_CONFIRMATION_REQUIRED: ${label} requires humanApprovalConfirmed=true`,
         { details: { providerKind: input.providerKind, providerId: input.providerId, actionId: input.actionId } },
       );
     }
@@ -173,7 +167,10 @@ export async function executeGovernedEffect<TResult>(
       throw new GovernedEffectError(
         existingReceipt.error?.code ?? 'EFFECT_PREVIOUSLY_FAILED',
         existingReceipt.error?.message ?? `EFFECT_PREVIOUSLY_FAILED: ${label}`,
-        { retryable: existingReceipt.error?.retryable === true, details: { receiptId: existingReceipt.receiptId, requestId } },
+        {
+          retryable: existingReceipt.error?.retryable === true,
+          details: { receiptId: existingReceipt.receiptId, requestId },
+        },
       );
     }
     return {

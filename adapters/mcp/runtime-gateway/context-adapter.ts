@@ -746,9 +746,7 @@ async function discoverCapabilities(
     let executionSchemaAttached = false;
     const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12, ctx.controllerHome).map(
       (match) => {
-        if (executionSchemaAttached) {
-          return { ...match, schemaLoading: 'exact_lookup' as const };
-        }
+        if (executionSchemaAttached) return { ...match, schemaLoading: 'exact_lookup' as const };
         const coreCapability =
           match.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID
             ? {
@@ -759,15 +757,14 @@ async function discoverCapabilities(
             : getCoreCapabilityExecutionSchema(match.capabilityId);
         const pluginAction = getPluginActionCapabilitySchema(match.capabilityId, manifests);
         const externalConnector = getExternalConnectorCapabilitySchema(match.capabilityId, ctx.controllerHome);
-        if (!coreCapability && !pluginAction && !externalConnector) {
+        if (!coreCapability && !pluginAction && !externalConnector)
           return { ...match, schemaLoading: 'exact_lookup' as const };
-        }
         executionSchemaAttached = true;
         return {
           ...match,
-          ...(coreCapability ? { coreCapability } : {}),
-          ...(pluginAction ? { pluginAction } : {}),
-          ...(externalConnector ? { externalConnector } : {}),
+          ...(coreCapability && { coreCapability }),
+          ...(pluginAction && { pluginAction }),
+          ...(externalConnector && { externalConnector }),
         };
       },
     );

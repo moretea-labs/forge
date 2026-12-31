@@ -8,7 +8,8 @@ import Foundation
 @MainActor
 final class ForgeClientSettingsRpcController {
   typealias IsolationPolicyReader = @MainActor (_ repoId: String) async -> String?
-  typealias IsolationPolicyUpdater = @MainActor (_ repoId: String, _ checkoutId: String, _ policy: String) async throws -> Void
+  typealias IsolationPolicyUpdater =
+    @MainActor (_ repoId: String, _ checkoutId: String, _ policy: String) async throws -> Void
   typealias AccessModeUpdater = @MainActor (_ repoId: String, _ mode: String) async throws -> Void
 
   private weak var workspace: NativeWorkspace?
@@ -29,46 +30,49 @@ final class ForgeClientSettingsRpcController {
     self.workspace = workspace
     self.appearanceStore = appearanceStore
     self.userDefaults = userDefaults
-    self.readIsolationPolicy = readIsolationPolicy ?? { repoId in
-      guard
-        let repoPayload = try? await ForgeBridge.request(
-          "read_project_repository",
-          ["repoId": repoId],
-          bypassCache: true
-        )
-      else {
-        return nil
-      }
-      return ProjectCheckoutPolicyStrip.extractPolicyMode(from: repoPayload)
-    }
-    self.updateIsolationPolicy = updateIsolationPolicy ?? { repoId, checkoutId, policy in
-      _ = try await ForgeBridge.request(
-        "set_repository_checkout_policy",
-        [
-          "repoId": repoId,
-          "checkoutId": checkoutId,
-          "checkoutPolicy": policy,
-        ]
-      )
-    }
-    self.updateAccessMode = updateAccessMode ?? { [weak workspace] repoId, mode in
-      if let ws = workspace, ws.repoId == repoId {
-        let applied = await ws.setRepositoryAccessMode(mode)
-        guard applied else {
-          throw ForgeBrowserError.unsupportedAction(
-            ws.error ?? "Failed to update repository accessMode"
+    self.readIsolationPolicy =
+      readIsolationPolicy ?? { repoId in
+        guard
+          let repoPayload = try? await ForgeBridge.request(
+            "read_project_repository",
+            ["repoId": repoId],
+            bypassCache: true
           )
+        else {
+          return nil
         }
-      } else {
+        return ProjectCheckoutPolicyStrip.extractPolicyMode(from: repoPayload)
+      }
+    self.updateIsolationPolicy =
+      updateIsolationPolicy ?? { repoId, checkoutId, policy in
         _ = try await ForgeBridge.request(
-          "set_repository_access",
+          "set_repository_checkout_policy",
           [
             "repoId": repoId,
-            "mode": mode,
+            "checkoutId": checkoutId,
+            "checkoutPolicy": policy,
           ]
         )
       }
-    }
+    self.updateAccessMode =
+      updateAccessMode ?? { [weak workspace] repoId, mode in
+        if let ws = workspace, ws.repoId == repoId {
+          let applied = await ws.setRepositoryAccessMode(mode)
+          guard applied else {
+            throw ForgeBrowserError.unsupportedAction(
+              ws.error ?? "Failed to update repository accessMode"
+            )
+          }
+        } else {
+          _ = try await ForgeBridge.request(
+            "set_repository_access",
+            [
+              "repoId": repoId,
+              "mode": mode,
+            ]
+          )
+        }
+      }
   }
 
   func handle(method: String, params: [String: Any]) async throws -> Any? {
@@ -328,7 +332,8 @@ final class ForgeClientSettingsRpcController {
         throw ForgeBrowserError.unsupportedAction("Invalid isolationPolicy: \(rawIsolation)")
       }
       guard let repoId = resolvedRepoId, let checkoutId = resolvedCheckoutId else {
-        throw ForgeBrowserError.unsupportedAction("No active repository checkout for isolationPolicy")
+        throw ForgeBrowserError.unsupportedAction(
+          "No active repository checkout for isolationPolicy")
       }
       validatedIsolation = (repoId, checkoutId, normalized)
     }
@@ -476,7 +481,9 @@ final class ForgeClientSettingsRpcController {
       do {
         try ForgeClientBrowserPreferenceStore.write(enabled)
       } catch {
-        NSLog("[ForgeNative] Failed to persist client browser preference: %@", error.localizedDescription)
+        NSLog(
+          "[ForgeNative] Failed to persist client browser preference: %@",
+          error.localizedDescription)
       }
     }
   }
@@ -523,7 +530,8 @@ final class ForgeClientSettingsRpcController {
       guard let rawBrowserAction = rawBrowserActionObj as? String else {
         return ["ok": false, "error": "INVALID_BROWSER_ACTION"]
       }
-      let browserAction = rawBrowserAction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let browserAction = rawBrowserAction.trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
       switch browserAction {
       case "toggle":
         ForgeWindowRouter.shared.send(.toggleBrowserSplit)
@@ -646,16 +654,16 @@ final class ForgeClientSettingsRpcController {
   static func runtimeCapabilityHint() -> String? {
     guard ForgeBrowserStore.shared.rpcPort != nil else { return nil }
     return """
-    [Forge Client Settings RPC]
-    You can read or modify any Forge desktop setting, open native inline cards in the Bot stream, or navigate pages directly via the local authenticated JSON-RPC 2.0 server. Read JSON keys "endpoint" and "token" from ~/.forge/runtime/client-browser-host.json and POST JSON-RPC 2.0 to <endpoint> with header "Authorization: Bearer <token>":
-    - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, preferEmbeddedBrowser, mascotStyle, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode: "request"|"full_access").
-    - settings.update: accepts any subset of { clientMode: "bot"|"agent", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, preferEmbeddedBrowser: bool, mascotStyle: string, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "request"|"full_access" }.
-    - settings.navigate: accepts { destination: "bot"|"requirements"|"workflows"|"project"|"browser"|"knowledge"|"plugins"|"settings", settingsTab?: string, browserAction?: "toggle"|"full"|"open"|"close", url?: string }.
-    - bot.open_inline_card: opens a native interactive card directly inside the current Bot chat stream. Accepts { kind: "autopilotControl"|"credentialVault"|"modelSwitcher"|"providerSetup"|"appearanceAndButtonColor"|"scheduleOverview"|"workflowCatalog"|"extensionCatalog"|"usageSummary", autoExpandForm?: bool, origin?: string, account?: string }.
-    SECURITY RULE: Whenever the user asks in natural language to save, update, or enter a website account/password or API secret, NEVER ask them to type plaintext passwords into chat — call bot.open_inline_card with { "kind": "credentialVault", "autoExpandForm": true, "origin": <site if known>, "account": <account if known> } so the native macOS Keychain SecureField form appears inline in the Bot stream, and tell them to enter the password directly inside that card.
-    VAULT UNLOCK RULE: Whenever a browser autofill or login tool returns FORGE_VAULT_LOCAL_UNLOCK_REQUIRED, call bot.open_inline_card with { "kind": "credentialVault", "autoExpandForm": false } so the user can unlock the Local Encrypted Vault inline in one click without leaving chat, then continue once unlocked.
-    When the user asks in natural language to inspect or change any Forge setting (including workspace isolation policy, theme, language, mode, model routing, or permissions), call this RPC directly and report the confirmed result.
-    """
+      [Forge Client Settings RPC]
+      You can read or modify any Forge desktop setting, open native inline cards in the Bot stream, or navigate pages directly via the local authenticated JSON-RPC 2.0 server. Read JSON keys "endpoint" and "token" from ~/.forge/runtime/client-browser-host.json and POST JSON-RPC 2.0 to <endpoint> with header "Authorization: Bearer <token>":
+      - settings.get_all: returns current clientMode, appearance, buttonColorPreset, language, showProjectsInSidebar, preferEmbeddedBrowser, mascotStyle, routing, activeWorkspace (including isolationPolicy), and permissions (accessMode: "request"|"full_access").
+      - settings.update: accepts any subset of { clientMode: "bot", appearance: "system"|"light"|"dark", buttonColorPreset: "monochrome"|"cobalt"|"emerald"|"violet"|"amber"|"rose"|"custom", language: "system"|"zh-Hans"|"en", showProjectsInSidebar: bool, preferEmbeddedBrowser: bool, mascotStyle: string, routingSelectionMode: "auto"|"preference"|"strict_pin", routingOptimizeFor: "balanced"|"quality"|"speed"|"cost", preferredModelId: string, fallbackModelId: string, provider: string, isolationPolicy: "current"|"adaptive"|"isolated", accessMode: "request"|"full_access" }.
+      - settings.navigate: accepts { destination: "bot"|"requirements"|"workflows"|"project"|"browser"|"knowledge"|"plugins"|"settings", settingsTab?: string, browserAction?: "toggle"|"full"|"open"|"close", url?: string }.
+      - bot.open_inline_card: opens a native interactive card directly inside the current Bot chat stream. Accepts { kind: "autopilotControl"|"credentialVault"|"modelSwitcher"|"providerSetup"|"appearanceAndButtonColor"|"scheduleOverview"|"workflowCatalog"|"extensionCatalog"|"usageSummary", autoExpandForm?: bool, origin?: string, account?: string }.
+      SECURITY RULE: Whenever the user asks in natural language to save, update, or enter a website account/password or API secret, NEVER ask them to type plaintext passwords into chat — call bot.open_inline_card with { "kind": "credentialVault", "autoExpandForm": true, "origin": <site if known>, "account": <account if known> } so the native macOS Keychain SecureField form appears inline in the Bot stream, and tell them to enter the password directly inside that card.
+      VAULT UNLOCK RULE: Whenever a browser autofill or login tool returns FORGE_VAULT_LOCAL_UNLOCK_REQUIRED, call bot.open_inline_card with { "kind": "credentialVault", "autoExpandForm": false } so the user can unlock the Local Encrypted Vault inline in one click without leaving chat, then continue once unlocked.
+      When the user asks in natural language to inspect or change any Forge setting (including workspace isolation policy, theme, language, mode, model routing, or permissions), call this RPC directly and report the confirmed result.
+      """
   }
 }
 

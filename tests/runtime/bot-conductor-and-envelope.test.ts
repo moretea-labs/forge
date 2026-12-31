@@ -484,4 +484,41 @@ describe('Playbook catalog, Delegation Envelope, and Model-Owned Conductor', () 
     expect(finalRes.decision.outcome?.userVisibleValue).toBe(true);
     expect(findActiveConductorDispatchUnit(home, 'repo-par', { now: new Date('2026-12-31T12:21:00Z') })).toBeNull();
   });
+
+  it('model_owned_auto fallback prompt bootstraps live Conductor via orchestration_snapshot and conductor_decide', () => {
+    const home = createTempHome();
+    const calmHost = { loadPerCore: 0.2, freeMemoryRatio: 0.6, heavyLocalBusy: false, writePressureHigh: false };
+    const now = new Date('2026-12-31T12:00:00Z');
+    upsertBotProfile(home, {
+      botId: 'dev-auto-boot',
+      name: 'Dev Auto Boot',
+      defaultRepoId: 'repo-auto-boot',
+      playbooks: ['implement', 'design'],
+    });
+    setBotRepoPolicy(home, {
+      repoId: 'repo-auto-boot',
+      enforcementMode: 'advisory',
+      delegationEnvelope: { mode: 'bounded_auto', maxParallelUnits: 2 },
+    });
+    createRequirement(
+      { controllerHome: home },
+      {
+        requirementId: 'REQ-AUTO-BOOT-1',
+        repoId: 'repo-auto-boot',
+        title: 'Bootstrap autonomous Conductor',
+        outcomeStatement: 'External MCP LLM can observe world state and submit conductor_decide.',
+        acceptanceCriteria: ['Prompt exposes orchestration_snapshot and conductor_decide'],
+        triageStage: 'ready',
+      },
+    );
+
+    const decision = resolveNextBotLaneDispatch(home, 'repo-auto-boot', 'AutoBootApp', {
+      hostPressure: calmHost,
+      now,
+    });
+    expect(decision).not.toBeNull();
+    expect(decision?.promptSource).toBe('forge_lane_scheduler');
+    expect(decision?.prompt).toContain('orchestration_snapshot');
+    expect(decision?.prompt).toContain('conductor_decide');
+  });
 });

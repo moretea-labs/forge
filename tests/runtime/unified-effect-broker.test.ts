@@ -16,7 +16,7 @@ import {
   listCapabilityDescriptors,
   searchCapabilityDescriptors,
 } from '../../src/runtime/control-plane/facade/capability-registry';
-import { executeGovernedEffect, GovernedEffectError } from '../../src/runtime/effects/broker';
+import { executeGovernedEffect, GovernedEffectError } from '../../src/runtime/plugins/effect-broker';
 import { upsertExternalMcpServer } from '../../src/runtime/extensions/external-mcp-store';
 import { projectClientSettingsServiceGroups } from '../../src/runtime/control-plane/facade/client-settings-services';
 import { invokeBotExtensionTool } from '../../src/runtime/extensions/bot-tool-dispatch';
