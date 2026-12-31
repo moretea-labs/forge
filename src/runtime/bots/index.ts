@@ -177,6 +177,7 @@ export {
 
 export {
   admitConductorDecision,
+  claimConductorUnit,
   computeConductorOutcomeMetrics,
   CONDUCTOR_SCHEMA_VERSION,
   conductorHistoryPath,
@@ -194,6 +195,7 @@ export {
   type BotConductorRejectedUnit,
   type BotConductorWorkUnitInput,
   type ConductorOutcomeVerdict,
+  type ConductorUnitStatus,
 } from './conductor';
 
 export {

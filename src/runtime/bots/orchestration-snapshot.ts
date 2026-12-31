@@ -104,6 +104,7 @@ export interface BotOrchestrationSuggestion {
   reason: string;
   playbookId?: string;
   conductorDecisionId?: string;
+  conductorUnitId?: string;
 }
 
 export interface BotOrchestrationSnapshot {
@@ -138,6 +139,7 @@ export interface BotOrchestrationSnapshot {
     source?: 'conductor' | 'deterministic_fallback';
     playbookId?: string;
     conductorDecisionId?: string;
+    conductorUnitId?: string;
   } | null;
 }
 
@@ -328,6 +330,7 @@ export function buildOrchestrationSnapshot(
         reason: decision.reason,
         ...(decision.playbookId ? { playbookId: decision.playbookId } : {}),
         ...(decision.conductorDecisionId ? { conductorDecisionId: decision.conductorDecisionId } : {}),
+        ...(decision.conductorUnitId ? { conductorUnitId: decision.conductorUnitId } : {}),
       }
     : null;
 
@@ -377,6 +380,7 @@ export function buildOrchestrationSnapshot(
           ...(fallbackSuggestion.conductorDecisionId
             ? { conductorDecisionId: fallbackSuggestion.conductorDecisionId }
             : {}),
+          ...(fallbackSuggestion.conductorUnitId ? { conductorUnitId: fallbackSuggestion.conductorUnitId } : {}),
         }
       : null,
   };

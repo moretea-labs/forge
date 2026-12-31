@@ -1,5 +1,7 @@
 import { resolveEffectiveDelegationEnvelope } from '../bots/delegation-envelope';
 import { getBotRepoPolicy } from '../bots/store';
+import { getCoreCapabilityExecutionSchema } from '../control-plane/facade/capability-registry';
+import { lookupFirstPartyPluginActionMeta } from '../control-plane/facade/plugin-action-metadata';
 
 export const ALLOWED_AUTOPILOT_TOOLS = new Set([
   'read_repository_file',
@@ -87,13 +89,32 @@ const AUTOPILOT_EXTENSION_WRITE_ACTIONS = new Set([
   'invoke_subsystem',
   'invoke_bot_tool',
 ]);
-const REMOTE_WRITE_CAPABILITY_ACTION_RE =
-  /(?:publish|submit|upload|deploy|release|delete|uninstall|revoke|post|reply)/i;
-const LOCAL_DRIVER_PLUGINS = new Set(['computer', 'browser', 'ios', 'local_system']);
-const READONLY_PLUGIN_ACTION_RE =
-  /^(?:list|get|read|search|inspect|status|check|probe|describe|find|query|view|fetch|snapshot|screenshot|diff|overview|catalog|summary|health)/i;
-const DESTRUCTIVE_PLUGIN_ACTION_RE =
-  /(?:delete|remove|uninstall|revoke|destroy|drop|purge|wipe|reset|cancel_subscription)/i;
+
+const EFFECT_CLASS_RANK = {
+  readonly: 0,
+  workspace_write: 1,
+  remote_write: 2,
+  destructive: 3,
+} as const;
+
+type ActionRiskClass = keyof typeof EFFECT_CLASS_RANK;
+
+function resolveCoreCapabilityActionRisk(capId: string, capAction: string): ActionRiskClass | undefined {
+  const schema = getCoreCapabilityExecutionSchema(capId);
+  if (!schema || typeof schema !== 'object') return undefined;
+  const actionsRecord =
+    'actions' in schema && schema.actions && typeof schema.actions === 'object'
+      ? (schema.actions as Record<string, unknown>)
+      : (schema as Record<string, unknown>);
+  const rawMeta = actionsRecord[capAction];
+  if (!rawMeta || typeof rawMeta !== 'object') return undefined;
+  const meta = rawMeta as { readOnly?: boolean; risk?: string };
+  if (meta.readOnly === true || meta.risk === 'readonly') return 'readonly';
+  if (meta.risk === 'workspace_write') return 'workspace_write';
+  if (meta.risk === 'destructive') return 'destructive';
+  if (meta.risk === 'remote_write') return 'remote_write';
+  return 'remote_write';
+}
 
 export function evaluateAutopilotCapabilityExecution(
   controllerHome: string,
@@ -126,8 +147,42 @@ export function evaluateAutopilotCapabilityExecution(
   const capAllowed = ALLOWED_AUTOPILOT_CAPABILITY_PREFIXES.some(
     (prefix) => capId === prefix || (prefix.endsWith('.') && capId.startsWith(prefix)),
   );
-  const requiresRemoteWrite = capId !== 'bot.control' && REMOTE_WRITE_CAPABILITY_ACTION_RE.test(capAction);
-  if (!capAllowed || (requiresRemoteWrite && (envelope.expired || envelope.effectiveMaxEffectClass !== 'remote_write'))) {
+  if (!capAllowed) {
+    return {
+      allowed: false,
+      capabilityId: capId,
+      action: capAction,
+      effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
+    };
+  }
+
+  if (capId === 'bot.control') {
+    return { allowed: true };
+  }
+
+  const declaredRisk = resolveCoreCapabilityActionRisk(capId, capAction);
+  if (declaredRisk === 'destructive') {
+    return {
+      allowed: false,
+      capabilityId: capId,
+      action: capAction,
+      effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
+    };
+  }
+  const requiredRisk: ActionRiskClass = declaredRisk ?? 'remote_write';
+  if (requiredRisk === 'readonly') {
+    return { allowed: true };
+  }
+  if (envelope.expired) {
+    return {
+      allowed: false,
+      capabilityId: capId,
+      action: capAction,
+      effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
+    };
+  }
+  const ceilingRank = EFFECT_CLASS_RANK[envelope.effectiveMaxEffectClass] ?? 0;
+  if (EFFECT_CLASS_RANK[requiredRisk] > ceilingRank) {
     return {
       allowed: false,
       capabilityId: capId,
@@ -177,20 +232,60 @@ export function evaluateAutopilotPluginActionExecution(
       reason: 'plugin_management_disallowed_in_autopilot',
     };
   }
-  if (DESTRUCTIVE_PLUGIN_ACTION_RE.test(actionId)) {
-    return {
-      allowed: false,
-      pluginId,
-      actionId,
-      effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
-      reason: 'destructive_action_disallowed_in_autopilot',
-    };
+
+  const lookup = lookupFirstPartyPluginActionMeta(pluginId, actionId);
+  if (lookup.foundPlugin) {
+    const manifestAction = lookup.meta;
+    if (!manifestAction) {
+      return {
+        allowed: false,
+        pluginId,
+        actionId,
+        effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
+        reason: 'undeclared_plugin_action_disallowed_in_autopilot',
+      };
+    }
+    if (manifestAction.risk === 'destructive') {
+      return {
+        allowed: false,
+        pluginId,
+        actionId,
+        effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
+        reason: 'destructive_action_disallowed_in_autopilot',
+      };
+    }
+    const readOnly = manifestAction.readOnly === true || manifestAction.risk === 'readonly';
+    if (readOnly) {
+      return { allowed: true, pluginId, actionId, readOnly: true };
+    }
+    if (envelope.expired) {
+      return {
+        allowed: false,
+        pluginId,
+        actionId,
+        effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
+        reason: 'delegation_envelope_expired',
+      };
+    }
+    const requiredRisk: ActionRiskClass =
+      manifestAction.risk === 'workspace_write' ? 'workspace_write' : 'remote_write';
+    const ceilingRank = EFFECT_CLASS_RANK[envelope.effectiveMaxEffectClass] ?? 0;
+    if (EFFECT_CLASS_RANK[requiredRisk] > ceilingRank) {
+      return {
+        allowed: false,
+        pluginId,
+        actionId,
+        effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
+        reason:
+          requiredRisk === 'workspace_write'
+            ? 'local_driver_write_exceeds_readonly_envelope'
+            : 'remote_plugin_write_requires_remote_write_envelope',
+      };
+    }
+    return { allowed: true, pluginId, actionId, readOnly: false };
   }
 
-  const readOnly = READONLY_PLUGIN_ACTION_RE.test(actionId);
-  if (readOnly) {
-    return { allowed: true, pluginId, actionId, readOnly: true };
-  }
+  // External or custom plugins outside the built-in manifest registry fail closed to remote_write.
   if (envelope.expired) {
     return {
       allowed: false,
@@ -199,18 +294,6 @@ export function evaluateAutopilotPluginActionExecution(
       effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
       reason: 'delegation_envelope_expired',
     };
-  }
-  if (LOCAL_DRIVER_PLUGINS.has(pluginId)) {
-    if (envelope.effectiveMaxEffectClass === 'readonly') {
-      return {
-        allowed: false,
-        pluginId,
-        actionId,
-        effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
-        reason: 'local_driver_write_exceeds_readonly_envelope',
-      };
-    }
-    return { allowed: true, pluginId, actionId, readOnly: false };
   }
   if (envelope.effectiveMaxEffectClass !== 'remote_write') {
     return {

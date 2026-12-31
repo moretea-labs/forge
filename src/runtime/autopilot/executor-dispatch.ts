@@ -6,6 +6,7 @@ import {
   buildLaneAssignmentFields,
   buildLaneLeaseFields,
   canonicalizeProjectCatalog,
+  collectPeerProjectContext,
   collectProjectLookupKeys,
   discoverStandaloneAssistantProjects,
   evaluateLeaseFollowUp,
@@ -38,7 +39,6 @@ export const DEFAULT_DISPATCH_LEASE_TTL_MS = 10 * 60 * 1000;
 export const DEFAULT_MAX_CONCURRENT_PER_ACCOUNT = 2;
 export const DEFAULT_MAX_ACCOUNTS_PER_PROJECT = 2;
 export const DEFAULT_FAIRNESS_FRESHNESS_MS = 90_000;
-
 export type DispatchWorkerStatus = 'idle' | 'busy' | 'quota_cooldown' | 'security_paused' | 'paused';
 export interface DispatchSharedConfig {
   selectedProjects: string[];
@@ -46,7 +46,6 @@ export interface DispatchSharedConfig {
   maxConcurrentPerAccount: number;
   maxAccountsPerProject?: number;
 }
-
 export interface DispatchWorkerSnapshot {
   workerId: string;
   accountId: string;
@@ -58,7 +57,6 @@ export interface DispatchWorkerSnapshot {
   activeProjectId?: string;
   activeLeaseId?: string;
 }
-
 export interface RegisteredWorkerRecord extends DispatchWorkerSnapshot {
   executorId: string;
   executorType: DispatchExecutorType;
@@ -86,6 +84,7 @@ export interface DispatchAssignment {
   journeyTag?: string;
   playbookId?: string;
   conductorDecisionId?: string;
+  conductorUnitId?: string;
   resetSession?: boolean;
   resetReason?: string;
   exactWork?: ExactDispatchWork;
@@ -1011,15 +1010,16 @@ export class ForgeExecutorDispatcher {
         this.controllerHome && project.repositoryId
           ? releaseScope(this.controllerHome, project.repositoryId)
           : undefined;
-      const peerProjectLanes = this.leases
-        .filter((l) => this.resolveCanonicalProjectId(l.projectId, aliasMap) === project.id && l.lane)
-        .map((l) => l.lane!);
+      const peerCtx = collectPeerProjectContext(
+        this.leases,
+        (l) => this.resolveCanonicalProjectId(l.projectId, aliasMap) === project.id,
+      );
       const laneDecision = exactWork
         ? null
         : resolveLaneForAssignment({
             controllerHome: this.controllerHome,
             project,
-            peerLanes: peerProjectLanes,
+            ...peerCtx,
             peerAccountCount: chosenPriorActiveCount,
             hostPressure: this.hostPressureOverride,
             heavyLocalDeferred: this.heavyLocalDeferredUntil > now,
@@ -1195,17 +1195,16 @@ export class ForgeExecutorDispatcher {
     if (hasHostPressureSignal(String(request.lastSummary || ''))) {
       this.heavyLocalDeferredUntil = Math.max(this.heavyLocalDeferredUntil, now + HEAVY_LOCAL_DEFER_MS);
     }
-    const peerLanes = this.leases
-      .filter(
-        (l) =>
-          l.leaseId !== lease.leaseId && this.resolveCanonicalProjectId(l.projectId, aliasMap) === project.id && l.lane,
-      )
-      .map((l) => l.lane!);
+    const peerCtx = collectPeerProjectContext(
+      this.leases,
+      (l) => this.resolveCanonicalProjectId(l.projectId, aliasMap) === project.id,
+      lease.leaseId,
+    );
     const outcome = evaluateLeaseFollowUp({
       controllerHome: this.controllerHome,
       lease,
       project,
-      peerLanes,
+      ...peerCtx,
       hostPressure: this.hostPressureOverride,
       heavyLocalDeferred: this.heavyLocalDeferredUntil > now,
       leaseTtlMs: this.leaseTtlMs,

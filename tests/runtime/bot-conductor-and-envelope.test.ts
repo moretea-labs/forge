@@ -7,8 +7,10 @@ import { getCoreCapabilityExecutionSchema } from '../../src/runtime/control-plan
 import {
   admitConductorDecision,
   buildOrchestrationSnapshot,
+  claimConductorUnit,
   deleteControllerPlaybook,
   evaluateEnvelopeAdmission,
+  findActiveConductorDispatchUnit,
   getPlaybook,
   listConductorDecisions,
   listPlaybooks,
@@ -375,5 +377,111 @@ describe('Playbook catalog, Delegation Envelope, and Model-Owned Conductor', () 
     const snap = (snapRes.structuredContent as { snapshot?: { outcomeMetrics?: { deliveredCount?: number } } })
       ?.snapshot;
     expect(snap?.outcomeMetrics?.deliveredCount).toBe(1);
+  });
+
+  it('dispatches distinct same-lane parallel Conductor units via activeUnitIds/claimConductorUnit and seals decision only when all units finish', () => {
+    const home = createTempHome();
+    const now = new Date('2026-12-31T12:00:00Z');
+    upsertBotProfile(home, {
+      botId: 'dev-parallel',
+      name: 'Parallel Dev',
+      playbooks: ['implement'],
+      defaultRepoId: 'repo-par',
+    });
+    setBotRepoPolicy(home, {
+      repoId: 'repo-par',
+      enforcementMode: 'advisory',
+      stage: null,
+      delegationEnvelope: {
+        mode: 'full_delegation',
+        maxEffectClass: 'workspace_write',
+        allowParallelUnits: true,
+        maxParallelUnits: 3,
+      },
+      now,
+    });
+
+    const calmHost = { loadPerCore: 0.2, freeMemoryRatio: 0.6, heavyLocalBusy: false, writePressureHigh: false };
+    const admitted = admitConductorDecision(home, {
+      repoId: 'repo-par',
+      summary: 'Run two disjoint implement units concurrently on the same lane',
+      units: [
+        {
+          unitId: 'u-auth',
+          playbookId: 'implement',
+          requirementId: 'REQ-PAR-1',
+          rationale: 'Refactor auth module',
+          claims: ['src/auth'],
+        },
+        {
+          unitId: 'u-billing',
+          playbookId: 'implement',
+          requirementId: 'REQ-PAR-2',
+          rationale: 'Refactor billing module',
+          claims: ['src/billing'],
+        },
+      ],
+      hostPressure: calmHost,
+      now,
+    });
+    expect(admitted.decision.admittedUnits.map((u) => u.unitId)).toEqual(['u-auth', 'u-billing']);
+    expect(admitted.decision.admittedUnits[0]?.executionPrompt).toContain('Unit:u-auth');
+    expect(admitted.decision.admittedUnits[1]?.executionPrompt).toContain('Unit:u-billing');
+
+    // Worker 1 receives u-auth; Worker 2 on the SAME lane with activeConductorUnitIds receives u-billing!
+    const d1 = resolveNextBotLaneDispatch(home, 'repo-par', 'ParApp', { hostPressure: calmHost, now });
+    expect(d1?.promptSource).toBe('forge_conductor');
+    expect(d1?.conductorUnitId).toBe('u-auth');
+
+    const d2 = resolveNextBotLaneDispatch(home, 'repo-par', 'ParApp', {
+      peerLanes: ['implement'],
+      activeConductorUnitIds: ['u-auth'],
+      peerAccountCount: 1,
+      hostPressure: calmHost,
+      now,
+    });
+    expect(d2?.promptSource).toBe('forge_conductor');
+    expect(d2?.conductorUnitId).toBe('u-billing');
+
+    // Claiming u-auth explicitly also ensures findActiveConductorDispatchUnit skips u-auth for peers.
+    const claimed = claimConductorUnit(home, 'repo-par', admitted.decision.decisionId, 'u-auth', 'worker-1', now);
+    expect(claimed.status).toBe('claimed');
+    const nextHit = findActiveConductorDispatchUnit(home, 'repo-par', { hostPressure: calmHost, now });
+    expect(nextHit?.unit.unitId).toBe('u-billing');
+
+    // Recording outcome for u-auth alone must NOT seal the parent decision; u-billing stays active.
+    const partial = recordConductorOutcome(home, {
+      repoId: 'repo-par',
+      decisionId: admitted.decision.decisionId,
+      unitId: 'u-auth',
+      verdict: 'delivered',
+      summary: 'Auth slice merged',
+      evidenceRefs: ['commit:aaa111'],
+      userVisibleValue: true,
+      now: new Date('2026-12-31T12:10:00Z'),
+    });
+    expect(partial.decision.outcome).toBeUndefined();
+    expect(partial.decision.admittedUnits.find((u) => u.unitId === 'u-auth')?.status).toBe('completed');
+    expect(
+      findActiveConductorDispatchUnit(home, 'repo-par', {
+        hostPressure: calmHost,
+        now: new Date('2026-12-31T12:11:00Z'),
+      })?.unit.unitId,
+    ).toBe('u-billing');
+
+    // Recording outcome for u-billing seals the parent decision with aggregated evidence & summary.
+    const finalRes = recordConductorOutcome(home, {
+      repoId: 'repo-par',
+      decisionId: admitted.decision.decisionId,
+      unitId: 'u-billing',
+      verdict: 'progressed',
+      summary: 'Billing tests green',
+      evidenceRefs: ['commit:bbb222'],
+      now: new Date('2026-12-31T12:20:00Z'),
+    });
+    expect(finalRes.decision.outcome?.verdict).toBe('progressed');
+    expect(finalRes.decision.outcome?.evidenceRefs).toEqual(['commit:aaa111', 'commit:bbb222']);
+    expect(finalRes.decision.outcome?.userVisibleValue).toBe(true);
+    expect(findActiveConductorDispatchUnit(home, 'repo-par', { now: new Date('2026-12-31T12:21:00Z') })).toBeNull();
   });
 });

@@ -72,7 +72,6 @@ import {
   serializeInteractionCommand,
   SIMULATOR_IDLE_TIMEOUT_MS,
 } from './ios/agent-device-sessions';
-import { executeJdSearch } from './ios/agent-device-jd-search';
 
 export {
   iosAgentDeviceActions,
@@ -111,8 +110,6 @@ export async function executeIosAgentDeviceAction(
     return { provider: 'agent-device', ...status, activeInteractions };
   }
   const dependency = await requireDependencyAsync(input);
-
-  if (input.actionId === 'agent_device_jd_search') return executeJdSearch(input, executeIosAgentDeviceAction);
 
   if (input.actionId === 'agent_device_doctor') {
     const selected = selectTarget(input, optionalString(input.args.device));

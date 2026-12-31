@@ -37,6 +37,7 @@ export interface CurrentSessionContext {
 
 export interface ResolveBotLaneDispatchOptions {
   peerLanes?: BotDispatchLane[];
+  activeConductorUnitIds?: string[];
   peerAccountCount?: number;
   hostPressure?: Partial<HostResourceSnapshot>;
   heavyLocalDeferred?: boolean;
@@ -56,6 +57,7 @@ export interface BotLaneDispatchDecision {
   journeyTag?: string;
   playbookId?: string;
   conductorDecisionId?: string;
+  conductorUnitId?: string;
   prompt: string;
   promptSource: 'forge_lane_scheduler' | 'forge_conductor';
   resetSession: boolean;
@@ -295,17 +297,14 @@ export function resolveNextBotLaneDispatch(
   const policy = getBotRepoPolicy(controllerHome, cleanRepoId);
   const stageView = projectStagePolicy(controllerHome, cleanRepoId, now);
   const release = releaseScope(controllerHome, cleanRepoId);
-
   const allProfiles = listBotProfiles(controllerHome, { includeArchived: false });
   const profileMap = new Map(allProfiles.map((p) => [p.botId, p]));
   const activeRuns = listBotSessionRuns(controllerHome, { repoId: cleanRepoId, status: 'active', limit: 50 });
-
   const allReqs = listRequirements({ controllerHome }, 5000)
     .map((r) => r.value)
     .filter((r) => !r.archivedAt);
   const repoReqs = allReqs.filter((r) => r.repoId === cleanRepoId);
   const globalReqById = new Map(allReqs.map((r) => [r.requirementId, r]));
-
   const openReqs = repoReqs.filter((r) => !isClosedState(r.state));
   const inboxReqs = sortRequirementsByUrgency(
     openReqs.filter((r) => r.state === 'planned' && effectiveRequirementTriageStage(r) === 'inbox'),
@@ -346,7 +345,6 @@ export function resolveNextBotLaneDispatch(
   const botDiscoveryOpenCount = openReqs.filter((r) => effectiveRequirementOrigin(r) === 'bot_discovery').length;
   const discoveryBacklogCap = policy?.discoveryBacklogCap ?? DEFAULT_DISCOVERY_BACKLOG_CAP;
   const discoveryBackpressureActive = botDiscoveryOpenCount >= discoveryBacklogCap || readyReqs.length >= 10;
-
   const PLANNER_TRIAGE_COOLDOWN_MS = 10 * 60 * 1000;
   const completedRuns = listBotSessionRuns(controllerHome, { repoId: cleanRepoId, status: 'completed', limit: 30 });
   const recentlyTriagedReqIds = new Set<string>();
@@ -429,6 +427,7 @@ export function resolveNextBotLaneDispatch(
   if (!policy?.stage) {
     const conductorHit = findActiveConductorDispatchUnit(controllerHome, cleanRepoId, {
       peerLanes: options.peerLanes,
+      activeUnitIds: options.activeConductorUnitIds,
       hostPressure,
       now,
     });
@@ -461,6 +460,7 @@ export function resolveNextBotLaneDispatch(
         targetRequirementId: unit.requirementId ?? chosenRun?.activeRequirementId ?? null,
         playbookId: unit.playbookId,
         conductorDecisionId: conductorDecision.decisionId,
+        conductorUnitId: unit.unitId,
         prompt: unit.executionPrompt,
         promptSource: 'forge_conductor',
         ...resetCheck,

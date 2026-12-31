@@ -169,6 +169,7 @@ export function executeBotConductorAction(
     const recorded = recordConductorOutcome(controllerHome, {
       repoId,
       decisionId: reqStr(input, 'decision_id'),
+      unitId: optStr(input, 'unit_id') ?? optStr(input, 'unitId'),
       verdict: reqStr(input, 'verdict') as ConductorOutcomeVerdict,
       summary: reqStr(input, 'summary'),
       evidenceRefs: optStrArr(input, 'evidence_refs'),

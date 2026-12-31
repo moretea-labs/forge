@@ -19,6 +19,7 @@ export function buildLaneLeaseFields(decision: BotLaneDispatchDecision) {
     ...(decision.journeyTag ? { journeyTag: decision.journeyTag } : {}),
     ...(decision.playbookId ? { playbookId: decision.playbookId } : {}),
     ...(decision.conductorDecisionId ? { conductorDecisionId: decision.conductorDecisionId } : {}),
+    ...(decision.conductorUnitId ? { conductorUnitId: decision.conductorUnitId } : {}),
   };
 }
 
@@ -74,6 +75,7 @@ export interface DispatchLease {
   journeyTag?: string;
   playbookId?: string;
   conductorDecisionId?: string;
+  conductorUnitId?: string;
 }
 
 export interface DispatchFollowUpRequest {
@@ -106,6 +108,7 @@ export interface DispatchFollowUpResponse {
   journeyTag?: string;
   playbookId?: string;
   conductorDecisionId?: string;
+  conductorUnitId?: string;
 }
 
 export const HEAVY_LOCAL_DEFER_MS = 5 * 60 * 1000;
@@ -337,10 +340,27 @@ function reconcileRepoAutonomousState(controllerHome: string, repoId: string, no
   }
 }
 
+export function collectPeerProjectContext(
+  leases: readonly DispatchLease[],
+  matchesProject: (lease: DispatchLease) => boolean,
+  excludeLeaseId?: string,
+): { peerLanes: BotDispatchLane[]; activeConductorUnitIds: string[] } {
+  const peerLanes: BotDispatchLane[] = [];
+  const activeConductorUnitIds: string[] = [];
+  for (const l of leases) {
+    if (excludeLeaseId && l.leaseId === excludeLeaseId) continue;
+    if (!matchesProject(l)) continue;
+    if (l.lane) peerLanes.push(l.lane);
+    if (l.conductorUnitId) activeConductorUnitIds.push(l.conductorUnitId);
+  }
+  return { peerLanes, activeConductorUnitIds };
+}
+
 export function resolveLaneForAssignment(input: {
   controllerHome?: string;
   project: DispatchProject;
   peerLanes: BotDispatchLane[];
+  activeConductorUnitIds?: string[];
   peerAccountCount: number;
   hostPressure?: Partial<HostResourceSnapshot>;
   heavyLocalDeferred: boolean;
@@ -369,6 +389,7 @@ export function resolveLaneForAssignment(input: {
     input.project.name || input.project.id,
     {
       peerLanes: input.peerLanes,
+      activeConductorUnitIds: input.activeConductorUnitIds,
       peerAccountCount: input.peerAccountCount,
       hostPressure: input.hostPressure,
       heavyLocalDeferred: input.heavyLocalDeferred,
@@ -382,14 +403,25 @@ export function evaluateLeaseFollowUp(input: {
   lease: DispatchLease;
   project: DispatchProject;
   peerLanes: BotDispatchLane[];
+  activeConductorUnitIds?: string[];
   hostPressure?: Partial<HostResourceSnapshot>;
   heavyLocalDeferred: boolean;
   leaseTtlMs: number;
   request: DispatchFollowUpRequest;
   now: number;
 }): { response: DispatchFollowUpResponse; mutatedLease: boolean } {
-  const { controllerHome, lease, project, peerLanes, hostPressure, heavyLocalDeferred, leaseTtlMs, request, now } =
-    input;
+  const {
+    controllerHome,
+    lease,
+    project,
+    peerLanes,
+    activeConductorUnitIds,
+    hostPressure,
+    heavyLocalDeferred,
+    leaseTtlMs,
+    request,
+    now,
+  } = input;
   const summarySignal = String(request.lastSummary || '');
   if (!controllerHome || !project.repositoryId) {
     const assistantBotId = request.botId ?? lease.botId ?? project.botId;
@@ -472,6 +504,7 @@ export function evaluateLeaseFollowUp(input: {
   reconcileRepoAutonomousState(controllerHome, project.repositoryId, now);
   const decision = resolveNextBotLaneDispatch(controllerHome, project.repositoryId, project.name || project.id, {
     peerLanes,
+    activeConductorUnitIds,
     peerAccountCount: peerLanes.length,
     hostPressure,
     heavyLocalDeferred,
@@ -517,6 +550,7 @@ export function evaluateLeaseFollowUp(input: {
   if (decision.journeyTag) lease.journeyTag = decision.journeyTag;
   if (decision.playbookId) lease.playbookId = decision.playbookId;
   if (decision.conductorDecisionId) lease.conductorDecisionId = decision.conductorDecisionId;
+  if (decision.conductorUnitId) lease.conductorUnitId = decision.conductorUnitId;
 
   return {
     response: {
@@ -532,6 +566,7 @@ export function evaluateLeaseFollowUp(input: {
       ...(decision.journeyTag ? { journeyTag: decision.journeyTag } : {}),
       ...(decision.playbookId ? { playbookId: decision.playbookId } : {}),
       ...(decision.conductorDecisionId ? { conductorDecisionId: decision.conductorDecisionId } : {}),
+      ...(decision.conductorUnitId ? { conductorUnitId: decision.conductorUnitId } : {}),
     },
     mutatedLease: true,
   };

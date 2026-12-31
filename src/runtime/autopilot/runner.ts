@@ -5,7 +5,7 @@ import {
   readRequirement,
   requirementSemanticView,
 } from '../control-plane/persistence/requirement-store';
-import { listPlanContracts, planSemanticView } from '../control-plane/facade/plan-contract-store';
+import { listPlanContracts } from '../control-plane/facade/plan-contract-store';
 import {
   resolveRepositoryCommandProcessIdByRequestId,
   waitRepositoryCommandProcess,
@@ -18,6 +18,8 @@ import {
   evaluateAutopilotPluginActionExecution,
   isAutopilotInspectionTool,
 } from './capability-guard';
+import { autopilotPlanTree, buildAutopilotSystemPrompt } from './system-prompt';
+export { autopilotPlanTree };
 import { readAutopilotRun, updateAutopilotRun } from './store';
 import type { AutopilotDecision, AutopilotModelRoundInput, AutopilotModelUsage, AutopilotRun } from './types';
 export type { AutopilotModelRoundInput } from './types';
@@ -69,71 +71,6 @@ export interface AutopilotRunnerDependencies {
 
 function toolManifest(dependencies: AutopilotRunnerDependencies) {
   return buildAutopilotToolManifest(dependencies.toolDefinitions);
-}
-
-export function autopilotPlanTree(requirementId: string, plans: ReturnType<typeof listPlanContracts>) {
-  const ownedPlans = plans.filter((plan) => plan.requirementId === requirementId);
-  return ownedPlans.slice(0, 32).map((plan) => {
-    const semantic = planSemanticView(plan);
-    return {
-      planId: plan.planId,
-      parentPlanId: plan.parentPlanId,
-      goal: semantic.goal,
-      items: semantic.items.slice(0, 12).map((item) => ({
-        id: item.id,
-        objective: item.objective,
-        dependencies: item.dependencies,
-      })),
-      itemsTruncated: semantic.items.length > 12,
-    };
-  });
-}
-
-function systemPrompt(
-  run: AutopilotRun,
-  requirement: ReturnType<typeof requirementSemanticView>,
-  plans: ReturnType<typeof listPlanContracts>,
-): string {
-  const requirementContext = {
-    requirementId: requirement.requirementId,
-    revision: requirement.revision,
-    title: requirement.title,
-    outcomeStatement: requirement.outcomeStatement,
-    acceptanceCriteria: requirement.acceptanceCriteria,
-    requiredDeliveryReferences: requirement.requiredDeliveryReferences,
-    remainingWork: requirement.remainingWork,
-    state: requirement.state,
-  };
-  const tree = autopilotPlanTree(run.requirementId, plans);
-  const ownedPlanCount = plans.filter((plan) => plan.requirementId === run.requirementId).length;
-  return [
-    'You are Forge Autopilot, an autonomous implementation agent operating inside one explicitly authorized repository checkout.',
-    'Requirement and Plan are semantic context only. Never invent or mutate their completion/progress state through repository tools.',
-    'Git/Process/Repository owners remain authoritative for concrete execution facts.',
-    'Use repository tools to inspect, edit, validate, and make local commits after focused validation of each coherent slice. Include verified commit:<sha> in evidence_refs when calling forge_autopilot_decision.',
-    'Never perform remote-write or destructive actions. Never push, publish, delete remotes, deploy, release, install, activate, rollback, or change Runtime.',
-    'Prefer coherent small batches and focused validation. Do not create a second task/progress ledger.',
-    'Check requirement.acceptanceCriteria before editing. If acceptanceCriteria is empty on a non-trivial task, call forge_autopilot_decision with action=blocked and state that verifiable acceptance criteria are required first.',
-    'Before calling forge_autopilot_decision with action=complete, inspect git diff and all callers/consumers of modified symbols or contracts, run focused regression checks for affected modules, and report exact evidence_refs without hiding gaps.',
-    'When you need a terminal/build/test command, execute_command is allowed only when Forge classifies it readonly or workspace_write.',
-    'Use at most 6 consecutive read-only discovery calls. Inspect only the files needed for one concrete remaining-work slice; do not repeat broad find/grep/git-history scans.',
-    'After that bounded inspection, either make a workspace change, run a targeted workspace-write validation, or call forge_autopilot_decision with complete/blocked/pause.',
-    'For execute_command, pass command as a shell string or an actual string array; never JSON-encode an argv array inside a string.',
-    'After meaningful progress or when a stop condition is reached, call forge_autopilot_decision.',
-    'action=complete means this autonomous run believes the authorized implementation slice is complete; it does NOT complete the Requirement.',
-    JSON.stringify({
-      repository: { repoId: run.repoId, checkoutId: run.checkoutId },
-      requirement: requirementContext,
-      planTree: tree,
-      planTreeTruncated: ownedPlanCount > tree.length,
-      checkpointPlanIds: run.policy.checkpointPlanIds,
-      budgets: {
-        maxTotalTokens: run.policy.maxTotalTokens,
-        maxTurns: run.policy.maxTurns,
-        maxToolCalls: run.policy.maxToolCalls,
-      },
-    }),
-  ].join('\n\n');
 }
 
 function budgetUsage(run: AutopilotRun): { totalTokens: number; turns: number; toolCalls: number } {
@@ -601,7 +538,7 @@ export async function runAutopilotLoop(
   }
   const plans = listPlanContracts({ controllerHome, repoId, status: 'active', limit: 100 });
   const messages: ModelMessage[] = [
-    { role: 'system', content: systemPrompt(initialRecord.value, requirement, plans) },
+    { role: 'system', content: buildAutopilotSystemPrompt(controllerHome, initialRecord.value, requirement, plans) },
     {
       role: 'user',
       content:

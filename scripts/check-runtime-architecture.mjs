@@ -13,6 +13,7 @@ import {
   forbiddenIdentifierOrLiteralPatternViolationsFromSources,
   forbiddenIdentifierReferenceViolationsFromSources,
 } from './lib/semantic-symbol-guard.mjs';
+import { runAutonomyArchitectureGuardrails } from './lib/autonomy-architecture-guard.mjs';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
 const failures = [];
@@ -55,7 +56,6 @@ function forbidBetween(path, startNeedle, endNeedle, expression, description) {
   if (expression.test(source.slice(start, end))) failures.push(`${path} violates ${description}`);
 }
 // The duplicate iOS MCP aliases were retired after typed ios plugin cutover.
-// Do not recreate a second execution schema for these names.
 forbid(
   'adapters/mcp/runtime-gateway/runtime-tool-definitions.ts',
   /definition\('ios_(?:xcode_status|simulators_list|project_discover|schemes_list|simulator_boot|app_build|app_install|app_launch|simulator_screenshot|simulator_log_tail|ui_smoke_test)'/,
@@ -3084,7 +3084,7 @@ forbid(
   /export\s+const\s+browserPluginAdapter/,
   'Browser action implementation must not also own first-party plugin registration',
 );
-
+runAutonomyArchitectureGuardrails({ requireMissing, requireText, forbid, sourceFiles, failures });
 if (failures.length) {
   console.error('[runtime-architecture] FAILED');
   for (const failure of failures) console.error(`- ${failure}`);

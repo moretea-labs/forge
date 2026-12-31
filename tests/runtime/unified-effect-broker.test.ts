@@ -356,9 +356,7 @@ describe('Unified Effect Broker & 3-Layer Extension Architecture', () => {
         serverId: 'linear_docs',
         targetCapabilityId: 'controller.extensions',
       });
-      expect(
-        getExternalConnectorCapabilitySchema('connector.statuspage.get_incidents', controllerHome),
-      ).toMatchObject({
+      expect(getExternalConnectorCapabilitySchema('connector.statuspage.get_incidents', controllerHome)).toMatchObject({
         connectorKind: 'declarative_connector',
         pluginId: 'statuspage',
         actionName: 'get_incidents',
@@ -467,6 +465,13 @@ describe('Unified Effect Broker & 3-Layer Extension Architecture', () => {
           action: 'send_message',
         }).allowed,
       ).toBe(true);
+      // Manifest-declared destructive action stays blocked even under remote_write ceiling.
+      expect(
+        evaluateAutopilotPluginActionExecution(controllerHome, repoId, {
+          plugin_id: 'gmail',
+          action: 'trash_message',
+        }),
+      ).toMatchObject({ allowed: false, reason: 'destructive_action_disallowed_in_autopilot' });
     });
   });
 
@@ -609,7 +614,11 @@ describe('Unified Effect Broker & 3-Layer Extension Architecture', () => {
       );
 
       const settingsView = projectClientSettingsServiceGroups(controllerHome);
-      expect(settingsView.groups.connectedServices.some((s) => s.id === 'mcp:linear_docs' && s.connectorKind === 'external_mcp')).toBe(true);
+      expect(
+        settingsView.groups.connectedServices.some(
+          (s) => s.id === 'mcp:linear_docs' && s.connectorKind === 'external_mcp',
+        ),
+      ).toBe(true);
       expect(settingsView.architectureLayers.drivers.length).toBe(7);
       expect(settingsView.architectureLayers.connectors.externalMcpIds).toEqual(['mcp:linear_docs']);
       expect(settingsView.architectureLayers.connectors.declarativeConnectorIds).toEqual(['statuspage']);

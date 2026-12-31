@@ -12,111 +12,46 @@ import {
   listPlaybooks,
   resolveBotForPlaybook,
   type BotPlaybook,
-  type BotPlaybookEffectClass,
   type BotPlaybookWorkMode,
 } from './playbooks';
 import { DEFAULT_CONDUCTOR_FRESHNESS_MS, sharedConductorHistoryPath } from '../shared/delegation-guard';
 import { recordBotOutcomeTelemetry } from './evolution';
+import {
+  aggregateUnitOutcomes,
+  CONDUCTOR_SCHEMA_VERSION,
+  isUnitTerminal,
+  selectActiveConductorDispatchUnit,
+  type BotConductorAdmittedUnit,
+  type BotConductorDecisionRecord,
+  type BotConductorDeferredItem,
+  type BotConductorEscalation,
+  type BotConductorOutcome,
+  type BotConductorOutcomeMetrics,
+  type BotConductorRejectedUnit,
+  type BotConductorWorkUnitInput,
+  type ConductorOutcomeVerdict,
+  type ConductorUnitStatus,
+} from './conductor-units';
 import { getBotRepoPolicy, listBotProfiles, listBotSessionRuns } from './store';
 import { recordSuccessfulWorkflowMemory } from './workflow-memory';
-import type { BotDispatchLane, BotResourceProfile, HostResourceSnapshot } from './types';
+import type { BotDispatchLane, HostResourceSnapshot } from './types';
 
-export const CONDUCTOR_SCHEMA_VERSION = 1;
+export {
+  CONDUCTOR_SCHEMA_VERSION,
+  type BotConductorAdmittedUnit,
+  type BotConductorDecisionRecord,
+  type BotConductorDeferredItem,
+  type BotConductorEscalation,
+  type BotConductorOutcome,
+  type BotConductorOutcomeMetrics,
+  type BotConductorRejectedUnit,
+  type BotConductorWorkUnitInput,
+  type ConductorOutcomeVerdict,
+  type ConductorUnitStatus,
+};
+
 const MAX_DECISION_HISTORY = 50;
 const DEFAULT_DECISION_FRESHNESS_MS = DEFAULT_CONDUCTOR_FRESHNESS_MS;
-
-export type ConductorOutcomeVerdict = 'delivered' | 'progressed' | 'no_effect' | 'regressed' | 'blocked';
-
-export interface BotConductorWorkUnitInput {
-  unitId?: string;
-  playbookId: string;
-  botId?: string;
-  requirementId?: string | null;
-  rationale: string;
-  claims?: string[];
-  expectedEvidence?: string[];
-  priority?: 'urgent' | 'high' | 'normal' | 'low';
-}
-
-export interface BotConductorDeferredItem {
-  playbookId?: string;
-  requirementId?: string;
-  reason: string;
-  until?: string;
-}
-
-export interface BotConductorAdmittedUnit {
-  unitId: string;
-  playbookId: string;
-  workMode: BotPlaybookWorkMode;
-  effectClass: BotPlaybookEffectClass;
-  resourceProfile: BotResourceProfile;
-  lane: BotDispatchLane;
-  botId: string;
-  requirementId: string | null;
-  rationale: string;
-  claims: string[];
-  expectedEvidence: string[];
-  priority: 'urgent' | 'high' | 'normal' | 'low';
-  executionPrompt: string;
-}
-
-export interface BotConductorRejectedUnit {
-  unitId: string;
-  playbookId: string;
-  requirementId: string | null;
-  code: string;
-  reason: string;
-  requiresUserApproval: boolean;
-  escalationScope?: string;
-}
-
-export interface BotConductorEscalation {
-  unitId: string;
-  playbookId: string;
-  code: string;
-  reason: string;
-  escalationScope: string;
-  requiresUserApproval: true;
-}
-
-export interface BotConductorOutcome {
-  recordedAt: string;
-  verdict: ConductorOutcomeVerdict;
-  summary: string;
-  evidenceRefs?: string[];
-  userVisibleValue?: boolean;
-}
-
-export interface BotConductorDecisionRecord {
-  schemaVersion: 1;
-  decisionId: string;
-  repoId: string;
-  decidedAt: string;
-  decidedBy: string;
-  orchestrationMode: 'model_owned_auto' | 'configured_stage';
-  summary: string;
-  reviewOutcome?: string;
-  units: BotConductorWorkUnitInput[];
-  deferred?: BotConductorDeferredItem[];
-  admittedUnits: BotConductorAdmittedUnit[];
-  rejectedUnits: BotConductorRejectedUnit[];
-  escalations: BotConductorEscalation[];
-  outcome?: BotConductorOutcome;
-}
-
-export interface BotConductorOutcomeMetrics {
-  totalDecisions: number;
-  evaluatedCount: number;
-  deliveredCount: number;
-  progressedCount: number;
-  noEffectCount: number;
-  regressedCount: number;
-  blockedCount: number;
-  userVisibleValueCount: number;
-  consecutiveNoEffect: number;
-  escalationCount: number;
-}
 
 interface ConductorStoreFile {
   schemaVersion: 1;
@@ -217,6 +152,7 @@ function normalizeClaims(raw: unknown): string[] {
 
 function buildExecutionBrief(input: {
   repoId: string;
+  unitId: string;
   playbook: BotPlaybook;
   botId: string;
   requirementId: string | null;
@@ -228,6 +164,7 @@ function buildExecutionBrief(input: {
 }): string {
   const header = [
     `Conductor Decision [${input.repoId}]`,
+    `Unit:${input.unitId}`,
     `Playbook:${input.playbook.id} (${input.playbook.title})`,
     `Bot:${input.botId}`,
     ...(input.requirementId ? [`Req:${input.requirementId}`] : []),
@@ -242,7 +179,7 @@ function buildExecutionBrief(input: {
       : []),
     `Guidance: ${input.playbook.guidance}`,
     ...(input.expectedEvidence.length > 0 ? [`ExpectedEvidence: ${input.expectedEvidence.join(', ')}.`] : []),
-    'When finished, record observed evidence and call bot.control(action="conductor_outcome") with the real outcome verdict.',
+    `When finished, record observed evidence and call bot.control(action="conductor_outcome", unit_id="${input.unitId}") with the real outcome verdict.`,
   ];
   return parts.join(' ');
 }
@@ -464,8 +401,10 @@ export function admitConductorDecision(
   const totalAdmitted = admittedUnits.length;
   for (const unit of admittedUnits) {
     const playbook = playbookMap.get(unit.playbookId) ?? getPlaybook(controllerHome, unit.playbookId, input.repoRoot)!;
+    unit.status = 'pending';
     unit.executionPrompt = buildExecutionBrief({
       repoId,
+      unitId: unit.unitId,
       playbook,
       botId: unit.botId,
       requirementId: unit.requirementId,
@@ -530,11 +469,50 @@ export interface ConductorFeedbackSync {
   workflowMemoriesRecorded: string[];
 }
 
+export function claimConductorUnit(
+  controllerHome: string,
+  repoId: string,
+  decisionId: string,
+  unitId: string,
+  claimedBy: string,
+  now: Date = new Date(),
+): BotConductorAdmittedUnit {
+  const cleanRepo = repoId.trim();
+  const cleanDecisionId = decisionId.trim();
+  const cleanUnitId = unitId.trim();
+  const cleanClaimer = claimedBy.trim() || 'worker';
+  if (!cleanRepo) throw new Error('BOT_CONDUCTOR_REPO_ID_REQUIRED');
+  if (!cleanDecisionId) throw new Error('BOT_CONDUCTOR_DECISION_ID_REQUIRED');
+  if (!cleanUnitId) throw new Error('BOT_CONDUCTOR_UNIT_ID_REQUIRED');
+  const store = readConductorStore(controllerHome, cleanRepo);
+  const idx = store.decisions.findIndex((d) => d.decisionId === cleanDecisionId);
+  if (idx < 0) throw new Error(`BOT_CONDUCTOR_DECISION_NOT_FOUND: ${cleanDecisionId}`);
+  const decision = store.decisions[idx]!;
+  const unitIdx = decision.admittedUnits.findIndex((u) => u.unitId === cleanUnitId);
+  if (unitIdx < 0) throw new Error(`BOT_CONDUCTOR_UNIT_NOT_FOUND: ${cleanUnitId}`);
+  const unit = decision.admittedUnits[unitIdx]!;
+  if (isUnitTerminal(unit)) throw new Error(`BOT_CONDUCTOR_UNIT_ALREADY_TERMINAL: ${cleanUnitId}`);
+  const nowIso = now.toISOString();
+  const claimedUnit: BotConductorAdmittedUnit = {
+    ...unit,
+    status: 'claimed',
+    claimedBy: cleanClaimer,
+    claimedAt: nowIso,
+  };
+  const nextUnits = [...decision.admittedUnits];
+  nextUnits[unitIdx] = claimedUnit;
+  store.decisions[idx] = { ...decision, admittedUnits: nextUnits };
+  store.updatedAt = nowIso;
+  writeConductorStore(controllerHome, cleanRepo, store);
+  return claimedUnit;
+}
+
 export function recordConductorOutcome(
   controllerHome: string,
   input: {
     repoId: string;
     decisionId: string;
+    unitId?: string;
     verdict: ConductorOutcomeVerdict;
     summary: string;
     evidenceRefs?: string[];
@@ -553,6 +531,7 @@ export function recordConductorOutcome(
 } {
   const repoId = input.repoId.trim();
   const decisionId = input.decisionId.trim();
+  const targetUnitId = input.unitId?.trim() || undefined;
   if (!repoId) throw new Error('BOT_CONDUCTOR_REPO_ID_REQUIRED');
   if (!decisionId) throw new Error('BOT_CONDUCTOR_DECISION_ID_REQUIRED');
   if (!VALID_VERDICTS.has(input.verdict)) {
@@ -568,16 +547,49 @@ export function recordConductorOutcome(
   if (idx < 0) throw new Error(`BOT_CONDUCTOR_DECISION_NOT_FOUND: ${decisionId}`);
 
   const evidenceRefs = normalizeClaims(input.evidenceRefs);
-  const updated: BotConductorDecisionRecord = {
-    ...store.decisions[idx]!,
-    outcome: {
-      recordedAt: nowIso,
-      verdict: input.verdict,
-      summary,
-      ...(evidenceRefs.length > 0 ? { evidenceRefs } : {}),
-      ...(typeof input.userVisibleValue === 'boolean' ? { userVisibleValue: input.userVisibleValue } : {}),
-    },
+  const unitOutcome: BotConductorOutcome = {
+    recordedAt: nowIso,
+    verdict: input.verdict,
+    summary,
+    ...(evidenceRefs.length > 0 ? { evidenceRefs } : {}),
+    ...(typeof input.userVisibleValue === 'boolean' ? { userVisibleValue: input.userVisibleValue } : {}),
   };
+  const terminalStatus: ConductorUnitStatus =
+    input.verdict === 'blocked' || input.verdict === 'regressed' ? 'failed' : 'completed';
+
+  const currentDecision = store.decisions[idx]!;
+  let updated: BotConductorDecisionRecord;
+  let affectedUnits: BotConductorAdmittedUnit[];
+
+  if (targetUnitId) {
+    const unitIdx = currentDecision.admittedUnits.findIndex((u) => u.unitId === targetUnitId);
+    if (unitIdx < 0) throw new Error(`BOT_CONDUCTOR_UNIT_NOT_FOUND: ${targetUnitId}`);
+    const nextUnits = [...currentDecision.admittedUnits];
+    const updatedUnit: BotConductorAdmittedUnit = {
+      ...nextUnits[unitIdx]!,
+      status: terminalStatus,
+      outcome: unitOutcome,
+    };
+    nextUnits[unitIdx] = updatedUnit;
+    const allTerminal = nextUnits.length > 0 && nextUnits.every((u) => isUnitTerminal(u));
+    updated = {
+      ...currentDecision,
+      admittedUnits: nextUnits,
+      ...(allTerminal ? { outcome: aggregateUnitOutcomes(nextUnits, nowIso) } : {}),
+    };
+    affectedUnits = [updatedUnit];
+  } else {
+    const nextUnits = currentDecision.admittedUnits.map((u) =>
+      isUnitTerminal(u) ? u : { ...u, status: terminalStatus, outcome: unitOutcome },
+    );
+    updated = {
+      ...currentDecision,
+      admittedUnits: nextUnits,
+      outcome: unitOutcome,
+    };
+    affectedUnits = nextUnits;
+  }
+
   store.decisions[idx] = updated;
   store.updatedAt = nowIso;
   writeConductorStore(controllerHome, repoId, store);
@@ -596,7 +608,7 @@ export function recordConductorOutcome(
   const profilesById = new Map(listBotProfiles(controllerHome).map((profile) => [profile.botId, profile]));
 
   if (telemetryOutcome) {
-    for (const unit of updated.admittedUnits) {
+    for (const unit of affectedUnits) {
       if (seenBots.has(unit.botId)) continue;
       seenBots.add(unit.botId);
       if (!profilesById.has(unit.botId)) continue;
@@ -610,7 +622,7 @@ export function recordConductorOutcome(
   }
 
   if (input.verdict === 'delivered' && input.userVisibleValue === true) {
-    for (const unit of updated.admittedUnits) {
+    for (const unit of affectedUnits) {
       const profile = profilesById.get(unit.botId);
       if (!profile) continue;
       try {
@@ -710,36 +722,15 @@ export function findActiveConductorDispatchUnit(
   repoId: string,
   options: {
     peerLanes?: BotDispatchLane[];
+    activeUnitIds?: string[];
+    claimTtlMs?: number;
     hostPressure?: HostResourceSnapshot;
     now?: Date;
     freshnessMs?: number;
   } = {},
 ): { decision: BotConductorDecisionRecord; unit: BotConductorAdmittedUnit } | null {
-  const recent = listConductorDecisions(controllerHome, repoId, 5);
-  if (recent.length === 0) return null;
-  const nowMs = (options.now ?? new Date()).getTime();
-  const freshnessMs = options.freshnessMs ?? DEFAULT_DECISION_FRESHNESS_MS;
-  const peerLaneCounts = new Map<BotDispatchLane, number>();
-  for (const lane of options.peerLanes ?? []) {
-    peerLaneCounts.set(lane, (peerLaneCounts.get(lane) ?? 0) + 1);
-  }
-
-  for (const decision of recent) {
-    if (decision.outcome) continue;
-    const decidedMs = Date.parse(decision.decidedAt);
-    if (!Number.isFinite(decidedMs) || nowMs - decidedMs > freshnessMs || nowMs - decidedMs < -60_000) {
-      continue;
-    }
-    for (const unit of decision.admittedUnits) {
-      if (options.hostPressure?.heavyLocalBusy && unit.resourceProfile === 'heavy_local') continue;
-      if (options.hostPressure?.writePressureHigh && unit.effectClass === 'workspace_write') continue;
-      // Avoid double-assigning identical single-slot lanes when another peer is already running that lane,
-      // unless the Conductor explicitly admitted multiple units on that lane (parallel disjoint work).
-      const admittedOnLane = decision.admittedUnits.filter((u) => u.lane === unit.lane).length;
-      const peerCountOnLane = peerLaneCounts.get(unit.lane) ?? 0;
-      if (peerCountOnLane >= admittedOnLane) continue;
-      return { decision, unit };
-    }
-  }
-  return null;
+  return selectActiveConductorDispatchUnit(listConductorDecisions(controllerHome, repoId, 5), {
+    ...options,
+    freshnessMs: options.freshnessMs ?? DEFAULT_DECISION_FRESHNESS_MS,
+  });
 }

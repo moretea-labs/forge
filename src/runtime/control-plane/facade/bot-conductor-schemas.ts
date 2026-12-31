@@ -107,6 +107,7 @@ export function botConductorActionSchemas(): Record<string, unknown> {
         properties: {
           repo_id: { type: 'string', minLength: 1, maxLength: 128 },
           decision_id: { type: 'string', minLength: 1, maxLength: 128 },
+          unit_id: { type: 'string', minLength: 1, maxLength: 128 },
           verdict: { type: 'string', enum: ['delivered', 'progressed', 'no_effect', 'regressed', 'blocked'] },
           summary: { type: 'string', minLength: 1, maxLength: 1000 },
           evidence_refs: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 240 } },
