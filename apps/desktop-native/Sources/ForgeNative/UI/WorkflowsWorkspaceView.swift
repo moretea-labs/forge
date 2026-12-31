@@ -44,6 +44,7 @@ struct WorkflowsWorkspaceView: View {
   @State private var showAddPopover = false
   @State private var showMemoryPickerSheet = false
   @State private var scheduleEditorWorkflow: WorkflowCatalogItem?
+  @State private var pendingReconcileWorkflowIds: Set<String> = []
   @SceneStorage("forge.v4.workflowViewMode") private var viewModeRaw: String = WorkflowViewMode.list
     .rawValue
   private var viewMode: WorkflowViewMode {
@@ -250,6 +251,7 @@ struct WorkflowsWorkspaceView: View {
               onOpenOriginRun: { runId in
                 model.openLaunchedBotRun(botId: nil, runId: runId)
               },
+              pendingReconcileWorkflowIds: pendingReconcileWorkflowIds,
               onContinueInBot: onContinueInBot
             )
             if viewMode == .list {
@@ -322,6 +324,9 @@ struct WorkflowsWorkspaceView: View {
             summary: summary,
             inputsSummary: inputsSummary
           )
+        },
+        onReceiptChanged: {
+          pendingReconcileWorkflowIds = WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds()
         }
       )
     }
@@ -435,6 +440,7 @@ struct WorkflowsWorkspaceView: View {
       async let governance: Void = model.loadWorkflowGovernance()
       async let globalActivity: Void = model.loadGlobalActivityIfNeeded()
       async let workflowMemories: Void = botControlStore.refreshWorkflowMemoriesAsync()
+      pendingReconcileWorkflowIds = WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds()
       _ = await (governance, globalActivity, workflowMemories)
       guard !Task.isCancelled, tab == .workflows else { return }
       await model.refreshSchedulesForBot()

@@ -61,6 +61,127 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertFalse(explicitFail.requiresReconciliation)
   }
 
+  func testExecutionOutcomeExtractsExternalReceiptIdAndValidHTTPUrl() {
+    let raw: [String: Any] = [
+      "run": [
+        "runId": "run-x-post-42",
+        "status": "completed",
+        "receipt": [
+          "postId": "1998877665544",
+          "postUrl": "https://x.com/moretealab/status/1998877665544",
+        ],
+      ]
+    ]
+    let outcome = WorkflowExecutionOutcome.parse(from: raw)
+    XCTAssertTrue(outcome.ok)
+    XCTAssertEqual(outcome.externalId, "1998877665544")
+    XCTAssertEqual(outcome.externalUrl, "https://x.com/moretealab/status/1998877665544")
+
+    let invalidUrl = WorkflowExecutionOutcome.parse(from: [
+      "status": "completed",
+      "externalUrl": "javascript:alert(1)",
+      "externalId": "   ",
+    ])
+    XCTAssertNil(invalidUrl.externalUrl)
+    XCTAssertNil(invalidUrl.externalId)
+  }
+
+  func testRunReceiptStorePersistsAndClearsPendingReconcileSafely() {
+    let wf = "x.publish.post"
+    let otherWf = "appstore.observe"
+    let t1 = Date(timeIntervalSince1970: 1_735_600_000)
+
+    let uncertain = WorkflowExecutionOutcome(
+      ok: false,
+      summary: "Run run-x-99 · Needs reconciliation",
+      runId: "run-x-99",
+      status: "reconcile_required",
+      requiresReconciliation: true
+    )
+    let saved = WorkflowRunReceiptStore.record(
+      workflowId: wf,
+      outcome: uncertain,
+      inputsSummary: "account=moretealab",
+      defaults: defaults,
+      now: t1
+    )
+    XCTAssertNotNil(saved)
+    XCTAssertEqual(WorkflowRunReceiptStore.loadPendingReconcile(workflowId: wf, defaults: defaults)?.runId, "run-x-99")
+    XCTAssertEqual(WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds(defaults: defaults), Set([wf]))
+
+    // A different run completing must NOT silently clear the unresolved reconcile lock
+    let unrelated = WorkflowExecutionOutcome(
+      ok: true,
+      summary: "Run run-x-100 · completed",
+      runId: "run-x-100",
+      status: "completed"
+    )
+    WorkflowRunReceiptStore.record(
+      workflowId: wf,
+      outcome: unrelated,
+      inputsSummary: nil,
+      defaults: defaults,
+      now: t1.addingTimeInterval(30)
+    )
+    XCTAssertEqual(WorkflowRunReceiptStore.loadLatest(workflowId: wf, defaults: defaults)?.runId, "run-x-100")
+    XCTAssertEqual(WorkflowRunReceiptStore.loadPendingReconcile(workflowId: wf, defaults: defaults)?.runId, "run-x-99")
+
+    // Verified terminal outcome for the SAME runId clears the lock automatically
+    let resolvedSameRun = WorkflowExecutionOutcome(
+      ok: true,
+      summary: "Run run-x-99 · completed",
+      runId: "run-x-99",
+      status: "completed",
+      externalId: "post-99",
+      externalUrl: "https://x.com/moretealab/status/99"
+    )
+    WorkflowRunReceiptStore.record(
+      workflowId: wf,
+      outcome: resolvedSameRun,
+      inputsSummary: nil,
+      defaults: defaults,
+      now: t1.addingTimeInterval(60)
+    )
+    XCTAssertNil(WorkflowRunReceiptStore.loadPendingReconcile(workflowId: wf, defaults: defaults))
+    XCTAssertTrue(WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds(defaults: defaults).isEmpty)
+
+    // Corrupt JSON returns nil/empty safely
+    defaults.set(
+      Data("bad-json".utf8),
+      forKey: WorkflowRunReceiptStore.storageKey(
+        prefix: WorkflowRunReceiptStore.latestKeyPrefix, workflowId: otherWf)
+    )
+    defaults.set(
+      Data("bad-json".utf8),
+      forKey: WorkflowRunReceiptStore.storageKey(
+        prefix: WorkflowRunReceiptStore.pendingReconcileKeyPrefix, workflowId: otherWf)
+    )
+    XCTAssertNil(WorkflowRunReceiptStore.loadLatest(workflowId: otherWf, defaults: defaults))
+    XCTAssertNil(WorkflowRunReceiptStore.loadPendingReconcile(workflowId: otherWf, defaults: defaults))
+
+    let reconcilePrompt = WorkflowExecutionOutcome.reconcileBotPrompt(
+      workflowId: wf,
+      title: "Publish X Post",
+      runId: "run-x-99",
+      status: "reconcile_required",
+      inputsSummary: "account=moretealab"
+    )
+    XCTAssertTrue(reconcilePrompt.contains("x.publish.post"))
+    XCTAssertTrue(reconcilePrompt.contains("run-x-99"))
+    XCTAssertTrue(reconcilePrompt.contains("account=moretealab"))
+
+    let diagnosePrompt = WorkflowExecutionOutcome.diagnoseBotPrompt(
+      workflowId: wf,
+      title: "Publish X Post",
+      runId: "run-x-77",
+      status: "failed",
+      summary: "network timeout",
+      inputsSummary: "account=moretealab"
+    )
+    XCTAssertTrue(diagnosePrompt.contains("run-x-77"))
+    XCTAssertTrue(diagnosePrompt.contains("network timeout"))
+  }
+
   func testExecutionOutcomeFlagsReconcileRequiredAndOutcomeUnknown() {
     let reconcileByStatus = WorkflowExecutionOutcome.parse(from: [
       "run": ["runId": "run-x-post-1", "status": "reconcile_required"]

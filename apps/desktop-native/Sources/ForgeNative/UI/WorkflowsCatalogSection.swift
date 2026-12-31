@@ -28,6 +28,7 @@ struct WorkflowsCatalogSection: View {
   let onRequestUninstallWorkflow: (WorkflowCatalogItem) -> Void
   var onOpenOriginMemory: ((String) -> Void)? = nil
   var onOpenOriginRun: ((String) -> Void)? = nil
+  var pendingReconcileWorkflowIds: Set<String> = []
   let onContinueInBot: (String) -> Void
 
   @Environment(\.forgeTheme) private var theme
@@ -264,11 +265,13 @@ struct WorkflowsCatalogSection: View {
                   HStack(spacing: 6) {
                     Circle()
                       .fill(
-                        isSelected
-                          ? theme.semantic.primaryButtonForeground.color.opacity(wf.isActive ? 0.95 : 0.5)
-                          : (wf.isActive
-                            ? theme.semantic.delivered.color
-                            : theme.ink.tertiary.color.opacity(0.45))
+                        pendingReconcileWorkflowIds.contains(wf.workflowId)
+                          ? theme.semantic.decision.color
+                          : (isSelected
+                            ? theme.semantic.primaryButtonForeground.color.opacity(wf.isActive ? 0.95 : 0.5)
+                            : (wf.isActive
+                              ? theme.semantic.delivered.color
+                              : theme.ink.tertiary.color.opacity(0.45)))
                       )
                       .frame(width: 6, height: 6)
                     Text(wf.displayTitle)
@@ -357,12 +360,17 @@ struct WorkflowsCatalogSection: View {
       if let desc = wf.localizedDescription, !desc.isEmpty { return desc }
       return wf.scopeLabel
     }()
+    let needsReconcile = pendingReconcileWorkflowIds.contains(wf.workflowId)
+    let rowBadge: (text: String, tone: ForgeNeutralTone)? =
+      needsReconcile
+      ? (L10n.t("workflow.catalog.reconcileRequired"), .caution)
+      : (wf.hasMissingDependencies ? (L10n.t("workflow.catalog.bindingRequired"), .caution) : nil)
     return ForgeOpenGridItem(
       title: wf.displayTitle,
       subtitle: subtitleText,
       symbol: "point.3.connected.trianglepath.dotted",
-      tone: wf.isActive ? .accent : .neutral,
-      badge: wf.hasMissingDependencies ? (L10n.t("workflow.catalog.bindingRequired"), .caution) : nil
+      tone: needsReconcile ? .caution : (wf.isActive ? .accent : .neutral),
+      badge: rowBadge
     ) {
       HStack(spacing: 2) {
         if let originMemoryId = wf.originMemoryId, !originMemoryId.isEmpty,

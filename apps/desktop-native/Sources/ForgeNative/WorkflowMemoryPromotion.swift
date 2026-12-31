@@ -8,6 +8,8 @@ struct WorkflowExecutionOutcome: Equatable, Sendable {
   let runId: String?
   let status: String?
   let requiresReconciliation: Bool
+  let externalId: String?
+  let externalUrl: String?
 
   private static let reconcileStatuses: Set<String> = [
     "reconcile_required",
@@ -31,7 +33,9 @@ struct WorkflowExecutionOutcome: Equatable, Sendable {
     summary: String,
     runId: String? = nil,
     status: String? = nil,
-    requiresReconciliation: Bool = false
+    requiresReconciliation: Bool = false,
+    externalId: String? = nil,
+    externalUrl: String? = nil
   ) {
     self.ok = ok
     self.summary = summary
@@ -40,10 +44,45 @@ struct WorkflowExecutionOutcome: Equatable, Sendable {
     let trimmedStatus = status?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.status = (trimmedStatus?.isEmpty == false) ? trimmedStatus : nil
     self.requiresReconciliation = requiresReconciliation
+    let trimmedExtId = externalId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.externalId = (trimmedExtId?.isEmpty == false) ? trimmedExtId : nil
+    self.externalUrl = Self.validatedHTTPURLString(externalUrl)
+  }
+
+  static func validatedHTTPURLString(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !trimmed.isEmpty,
+      let url = URL(string: trimmed),
+      let scheme = url.scheme?.lowercased(),
+      scheme == "http" || scheme == "https",
+      url.host?.isEmpty == false
+    else {
+      return nil
+    }
+    return trimmed
+  }
+
+  private static func firstNonEmptyString(
+    in dicts: [[String: Any]],
+    keys: [String]
+  ) -> String? {
+    for dict in dicts {
+      for key in keys {
+        if let value = dict[key] as? String {
+          let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !trimmed.isEmpty { return trimmed }
+        }
+      }
+    }
+    return nil
   }
 
   static func parse(from dict: [String: Any]) -> WorkflowExecutionOutcome {
     let run = dict["run"] as? [String: Any]
+    let runReceipt = run?["receipt"] as? [String: Any]
+    let topReceipt = dict["receipt"] as? [String: Any]
+    let sources: [[String: Any]] = [runReceipt, topReceipt, run, dict].compactMap { $0 }
+
     let rawStatus = (run?["status"] as? String) ?? (dict["status"] as? String) ?? "completed"
     let status = rawStatus.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalizedStatus = status.lowercased()
@@ -63,6 +102,15 @@ struct WorkflowExecutionOutcome: Equatable, Sendable {
     let isFailure = failureStatuses.contains(normalizedStatus)
     let isOk = (explicitOk ?? true) && !needsReconcile && !isFailure
 
+    let externalId = firstNonEmptyString(
+      in: sources,
+      keys: ["externalId", "postId", "receiptId", "tweetId"]
+    )
+    let rawExternalUrl = firstNonEmptyString(
+      in: sources,
+      keys: ["externalUrl", "postUrl", "receiptUrl", "url"]
+    )
+
     let detail: String
     if needsReconcile && !trimmedRunId.isEmpty {
       detail = L10n.t("workflow.governance.runReconcileSummary", "\(trimmedRunId)", "\(status)")
@@ -76,8 +124,201 @@ struct WorkflowExecutionOutcome: Equatable, Sendable {
       summary: detail,
       runId: trimmedRunId.isEmpty ? nil : trimmedRunId,
       status: status.isEmpty ? nil : status,
-      requiresReconciliation: needsReconcile
+      requiresReconciliation: needsReconcile,
+      externalId: externalId,
+      externalUrl: rawExternalUrl
     )
+  }
+
+  static func reconcileBotPrompt(
+    workflowId: String,
+    title: String,
+    runId: String?,
+    status: String?,
+    inputsSummary: String?
+  ) -> String {
+    let inputsSuffix: String
+    if let inputsSummary, !inputsSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      inputsSuffix = L10n.t(
+        "workflow.runSheet.reconcileInputsSuffix",
+        "\(inputsSummary.trimmingCharacters(in: .whitespacesAndNewlines))"
+      )
+    } else {
+      inputsSuffix = ""
+    }
+    return L10n.t(
+      "workflow.runSheet.reconcileBotPrompt",
+      "\(title)",
+      "\(workflowId)",
+      "\(runId ?? "unknown")",
+      "\(status ?? "reconcile_required")",
+      "\(inputsSuffix)"
+    )
+  }
+
+  static func diagnoseBotPrompt(
+    workflowId: String,
+    title: String,
+    runId: String?,
+    status: String?,
+    summary: String,
+    inputsSummary: String?
+  ) -> String {
+    let inputsSuffix: String
+    if let inputsSummary, !inputsSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      inputsSuffix = L10n.t(
+        "workflow.runSheet.reconcileInputsSuffix",
+        "\(inputsSummary.trimmingCharacters(in: .whitespacesAndNewlines))"
+      )
+    } else {
+      inputsSuffix = ""
+    }
+    return L10n.t(
+      "workflow.runSheet.diagnoseBotPrompt",
+      "\(title)",
+      "\(workflowId)",
+      "\(runId ?? "n/a")",
+      "\(status ?? "failed")",
+      "\(inputsSuffix)",
+      "\(summary)"
+    )
+  }
+}
+
+/// Persistent receipt captured after executing a workflow from `WorkflowRunSheet`.
+/// Unresolved `requiresReconciliation` receipts are stored separately so reopening
+/// the sheet or restarting Forge keeps the duplicate-write safety lock active.
+struct WorkflowRunReceipt: Codable, Equatable, Sendable {
+  let workflowId: String
+  let runId: String?
+  let status: String?
+  let summary: String
+  let ok: Bool
+  let requiresReconciliation: Bool
+  let inputsSummary: String?
+  let externalId: String?
+  let externalUrl: String?
+  let recordedAt: Date
+
+  func toOutcome() -> WorkflowExecutionOutcome {
+    WorkflowExecutionOutcome(
+      ok: ok,
+      summary: summary,
+      runId: runId,
+      status: status,
+      requiresReconciliation: requiresReconciliation,
+      externalId: externalId,
+      externalUrl: externalUrl
+    )
+  }
+}
+
+enum WorkflowRunReceiptStore {
+  static let latestKeyPrefix = "forge.workflow.receipts.latest.v1."
+  static let pendingReconcileKeyPrefix = "forge.workflow.receipts.pendingReconcile.v1."
+  static let pendingReconcileIndexKey = "forge.workflow.receipts.pendingReconcileIndex.v1"
+
+  static func storageKey(prefix: String, workflowId: String) -> String {
+    prefix + workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  @discardableResult
+  static func record(
+    workflowId: String,
+    outcome: WorkflowExecutionOutcome,
+    inputsSummary: String?,
+    defaults: UserDefaults = .standard,
+    now: Date = Date()
+  ) -> WorkflowRunReceipt? {
+    let trimmedId = workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedId.isEmpty else { return nil }
+    let cleanInputs = inputsSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let receipt = WorkflowRunReceipt(
+      workflowId: trimmedId,
+      runId: outcome.runId,
+      status: outcome.status,
+      summary: outcome.summary,
+      ok: outcome.ok,
+      requiresReconciliation: outcome.requiresReconciliation,
+      inputsSummary: (cleanInputs?.isEmpty == false) ? cleanInputs : nil,
+      externalId: outcome.externalId,
+      externalUrl: outcome.externalUrl,
+      recordedAt: now
+    )
+    if let data = try? JSONEncoder().encode(receipt) {
+      defaults.set(data, forKey: storageKey(prefix: latestKeyPrefix, workflowId: trimmedId))
+      if outcome.requiresReconciliation {
+        defaults.set(
+          data,
+          forKey: storageKey(prefix: pendingReconcileKeyPrefix, workflowId: trimmedId)
+        )
+        var ids = loadPendingReconcileWorkflowIds(defaults: defaults)
+        ids.insert(trimmedId)
+        defaults.set(Array(ids).sorted(), forKey: pendingReconcileIndexKey)
+      } else if let pending = loadPendingReconcile(workflowId: trimmedId, defaults: defaults),
+        let resolvedRunId = outcome.runId,
+        !resolvedRunId.isEmpty,
+        pending.runId == resolvedRunId
+      {
+        clearPendingReconcile(workflowId: trimmedId, defaults: defaults)
+      }
+    }
+    return receipt
+  }
+
+  static func loadLatest(
+    workflowId: String,
+    defaults: UserDefaults = .standard
+  ) -> WorkflowRunReceipt? {
+    let trimmedId = workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedId.isEmpty,
+      let data = defaults.data(forKey: storageKey(prefix: latestKeyPrefix, workflowId: trimmedId)),
+      let decoded = try? JSONDecoder().decode(WorkflowRunReceipt.self, from: data)
+    else {
+      return nil
+    }
+    return decoded
+  }
+
+  static func loadPendingReconcile(
+    workflowId: String,
+    defaults: UserDefaults = .standard
+  ) -> WorkflowRunReceipt? {
+    let trimmedId = workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedId.isEmpty,
+      let data = defaults.data(
+        forKey: storageKey(prefix: pendingReconcileKeyPrefix, workflowId: trimmedId)
+      ),
+      let decoded = try? JSONDecoder().decode(WorkflowRunReceipt.self, from: data),
+      decoded.requiresReconciliation
+    else {
+      return nil
+    }
+    return decoded
+  }
+
+  static func loadPendingReconcileWorkflowIds(
+    defaults: UserDefaults = .standard
+  ) -> Set<String> {
+    guard let list = defaults.stringArray(forKey: pendingReconcileIndexKey) else {
+      return []
+    }
+    let valid = list.filter { loadPendingReconcile(workflowId: $0, defaults: defaults) != nil }
+    return Set(valid)
+  }
+
+  static func clearPendingReconcile(
+    workflowId: String,
+    defaults: UserDefaults = .standard
+  ) {
+    let trimmedId = workflowId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedId.isEmpty else { return }
+    defaults.removeObject(
+      forKey: storageKey(prefix: pendingReconcileKeyPrefix, workflowId: trimmedId)
+    )
+    var ids = (defaults.stringArray(forKey: pendingReconcileIndexKey) ?? [])
+    ids.removeAll { $0 == trimmedId }
+    defaults.set(Array(Set(ids)).sorted(), forKey: pendingReconcileIndexKey)
   }
 }
 

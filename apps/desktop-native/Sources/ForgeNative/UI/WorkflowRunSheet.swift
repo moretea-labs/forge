@@ -10,6 +10,7 @@ struct WorkflowRunSheet: View {
   let onContinueInBot: (String) -> Void
   var onOpenRun: ((_ runId: String) -> Void)? = nil
   var onSaveOutcomeToMemory: ((_ summary: String, _ runId: String?, _ inputsSummary: String?) async -> Bool)? = nil
+  var onReceiptChanged: (() -> Void)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
@@ -23,6 +24,9 @@ struct WorkflowRunSheet: View {
   @State private var savingOutcomeToMemory = false
   @State private var savedOutcomeToMemory = false
   @State private var lastExecutedInputsSummary: String?
+  @State private var latestReceipt: WorkflowRunReceipt?
+  @State private var restoredFromPendingReconcile = false
+  @State private var showUnlockReconcileConfirm = false
 
   private var missingRequiredFields: [String] {
     workflow.inputContract.compactMap { field in
@@ -176,14 +180,72 @@ struct WorkflowRunSheet: View {
           }
 
           if banner.requiresReconciliation {
-            Text(L10n.t("workflow.runSheet.reconcileOutcomeHint"))
-              .font(.system(size: 11))
-              .foregroundStyle(theme.semantic.decision.color)
-              .fixedSize(horizontal: false, vertical: true)
-              .accessibilityIdentifier("workflow.runSheet.reconcileOutcomeHint")
+            VStack(alignment: .leading, spacing: 5) {
+              Text(L10n.t("workflow.runSheet.reconcileOutcomeHint"))
+                .font(.system(size: 11))
+                .foregroundStyle(theme.semantic.decision.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("workflow.runSheet.reconcileOutcomeHint")
+              if restoredFromPendingReconcile,
+                let recordedAt = latestReceipt?.recordedAt,
+                let rel = TaskRelativeTimeFormatter.relativeLabel(for: ISO8601DateFormatter().string(from: recordedAt))
+              {
+                Text(L10n.t("workflow.runSheet.reconcileRestoredNotice", "\(rel)"))
+                  .font(.system(size: 10.5))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                  .accessibilityIdentifier("workflow.runSheet.reconcileRestoredNotice")
+              }
+            }
           }
 
-          if banner.runId != nil || (banner.ok && onSaveOutcomeToMemory != nil) {
+          if let externalUrl = banner.externalUrl, let parsedUrl = URL(string: externalUrl) {
+            HStack(spacing: 6) {
+              if let externalId = banner.externalId, !externalId.isEmpty {
+                Text(externalId)
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .lineLimit(1)
+                  .truncationMode(.middle)
+                  .textSelection(.enabled)
+                Button {
+                  copyFeedback.copy(externalId, key: "ext:\(externalId)")
+                } label: {
+                  ForgeIcon(
+                    copyFeedback.isCopied("ext:\(externalId)") ? .check : .copy, size: 10
+                  )
+                  .foregroundStyle(
+                    copyFeedback.isCopied("ext:\(externalId)")
+                      ? theme.semantic.delivered.color
+                      : theme.ink.tertiary.color
+                  )
+                  .frame(width: 20, height: 20)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("workflow.runSheet.copyExternalId")
+              }
+              Button {
+                NSWorkspace.shared.open(parsedUrl)
+              } label: {
+                HStack(spacing: 3) {
+                  ForgeIcon(systemName: "link", size: 10)
+                  Text(L10n.t("workflow.runSheet.openExternalReceipt"))
+                    .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(theme.semantic.accent.color)
+                .padding(.horizontal, 6)
+                .frame(height: 20)
+                .forgeHoverFill(cornerRadius: 5)
+              }
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("workflow.runSheet.openExternalReceipt")
+              Spacer(minLength: 0)
+            }
+          }
+
+          if banner.runId != nil || banner.requiresReconciliation || !banner.ok
+            || (banner.ok && onSaveOutcomeToMemory != nil)
+          {
             HStack(spacing: 6) {
               if let runId = banner.runId, !runId.isEmpty {
                 Text(runId)
@@ -241,7 +303,59 @@ struct WorkflowRunSheet: View {
 
               Spacer(minLength: 4)
 
-              if banner.ok, let onSaveOutcomeToMemory {
+              if banner.requiresReconciliation {
+                Button {
+                  showUnlockReconcileConfirm.toggle()
+                } label: {
+                  Text(L10n.t("workflow.runSheet.unlockReconcile"))
+                    .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.forgeGhost)
+                .accessibilityIdentifier("workflow.runSheet.unlockReconcile")
+
+                Button {
+                  let prompt = WorkflowExecutionOutcome.reconcileBotPrompt(
+                    workflowId: workflow.workflowId,
+                    title: workflow.displayTitle,
+                    runId: banner.runId,
+                    status: banner.status,
+                    inputsSummary: lastExecutedInputsSummary ?? latestReceipt?.inputsSummary
+                  )
+                  dismiss()
+                  onContinueInBot(prompt)
+                } label: {
+                  HStack(spacing: 3) {
+                    ForgeIcon(.sparkles, size: 10)
+                    Text(L10n.t("workflow.runSheet.reconcileInBot"))
+                      .font(.system(size: 11, weight: .medium))
+                  }
+                }
+                .buttonStyle(.forgePrimary(size: .sm))
+                .help(L10n.t("workflow.runSheet.reconcileInBotHelp"))
+                .accessibilityIdentifier("workflow.runSheet.reconcileInBot")
+              } else if !banner.ok {
+                Button {
+                  let prompt = WorkflowExecutionOutcome.diagnoseBotPrompt(
+                    workflowId: workflow.workflowId,
+                    title: workflow.displayTitle,
+                    runId: banner.runId,
+                    status: banner.status,
+                    summary: banner.summary,
+                    inputsSummary: lastExecutedInputsSummary ?? latestReceipt?.inputsSummary
+                  )
+                  dismiss()
+                  onContinueInBot(prompt)
+                } label: {
+                  HStack(spacing: 3) {
+                    ForgeIcon(.sparkles, size: 10)
+                    Text(L10n.t("workflow.runSheet.diagnoseInBot"))
+                      .font(.system(size: 11, weight: .medium))
+                  }
+                }
+                .buttonStyle(.forgeSecondary(size: .sm))
+                .help(L10n.t("workflow.runSheet.diagnoseInBotHelp"))
+                .accessibilityIdentifier("workflow.runSheet.diagnoseInBot")
+              } else if let onSaveOutcomeToMemory {
                 Button {
                   savingOutcomeToMemory = true
                   Task {
@@ -284,12 +398,73 @@ struct WorkflowRunSheet: View {
               }
             }
           }
+
+          if banner.requiresReconciliation && showUnlockReconcileConfirm {
+            HStack(spacing: 8) {
+              Text(L10n.t("workflow.runSheet.unlockReconcileConfirmPrompt"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.secondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+              Spacer(minLength: 4)
+              Button(L10n.t("workflow.runSheet.unlockReconcileConfirmButton")) {
+                WorkflowRunReceiptStore.clearPendingReconcile(workflowId: workflow.workflowId)
+                showUnlockReconcileConfirm = false
+                restoredFromPendingReconcile = false
+                resultBanner = nil
+                latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
+                onReceiptChanged?()
+              }
+              .buttonStyle(.forgeSecondary(size: .sm))
+              .accessibilityIdentifier("workflow.runSheet.unlockReconcileConfirmButton")
+            }
+            .padding(.top, 2)
+          }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(
           theme.surfaces.canvasRecessed.color,
           in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      }
+
+      if resultBanner == nil, let receipt = latestReceipt {
+        HStack(spacing: 6) {
+          ForgeIcon(receipt.ok ? .checkCircle : .alertTriangle, size: 11)
+            .foregroundStyle(
+              receipt.ok ? theme.semantic.delivered.color : theme.semantic.decision.color
+            )
+          Text(L10n.t("workflow.runSheet.lastReceiptLabel"))
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+          Text(receipt.runId ?? receipt.status ?? "—")
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Spacer(minLength: 4)
+          if let extUrl = receipt.externalUrl, let url = URL(string: extUrl) {
+            Button {
+              NSWorkspace.shared.open(url)
+            } label: {
+              Text(L10n.t("workflow.runSheet.openExternalReceipt"))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(theme.semantic.accent.color)
+            }
+            .buttonStyle(.plain)
+          }
+          if let rel = TaskRelativeTimeFormatter.relativeLabel(for: ISO8601DateFormatter().string(from: receipt.recordedAt)) {
+            Text(rel)
+              .font(.system(size: 10.5))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+          theme.surfaces.canvasRecessed.color,
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .accessibilityIdentifier("workflow.runSheet.lastReceiptStrip")
       }
 
       HStack(spacing: 8) {
@@ -329,6 +504,14 @@ struct WorkflowRunSheet: View {
         if !lastUsed.isEmpty {
           draftValues = lastUsed
         }
+      }
+      if let pending = WorkflowRunReceiptStore.loadPendingReconcile(workflowId: workflow.workflowId) {
+        latestReceipt = pending
+        resultBanner = pending.toOutcome()
+        lastExecutedInputsSummary = pending.inputsSummary
+        restoredFromPendingReconcile = true
+      } else {
+        latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
       }
     }
   }
@@ -471,7 +654,15 @@ struct WorkflowRunSheet: View {
     lastExecutedInputsSummary = summaryParts.isEmpty ? nil : summaryParts.joined(separator: ", ")
 
     let outcome = await onExecute(inputs)
+    restoredFromPendingReconcile = false
+    showUnlockReconcileConfirm = false
     resultBanner = outcome
+    latestReceipt = WorkflowRunReceiptStore.record(
+      workflowId: workflow.workflowId,
+      outcome: outcome,
+      inputsSummary: lastExecutedInputsSummary
+    )
+    onReceiptChanged?()
   }
 
   private func buildBotHandoffPrompt() -> String {
