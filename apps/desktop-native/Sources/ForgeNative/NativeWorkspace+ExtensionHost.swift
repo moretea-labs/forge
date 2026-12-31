@@ -51,6 +51,7 @@ extension NativeWorkspace {
         let entries: LossyDecodableArray<ForgeExtensionRegistryEntry>?
         let components: LossyDecodableArray<ForgeComponentManifest>?
         let subsystems: LossyDecodableArray<ForgeSubsystemManifest>?
+        let externalMcpServers: LossyDecodableArray<ExternalMcpServerItem>?
       }
       let decoded = try JSONDecoder().decode(CatalogResponse.self, from: data)
       guard let entries = decoded.entries?.elements,
@@ -62,6 +63,9 @@ extension NativeWorkspace {
         components: components,
         subsystems: subsystems
       )
+      if let mcpServers = decoded.externalMcpServers?.elements {
+        extensionsStore.externalMcpServers = mcpServers
+      }
       let cacheURL = extensionCatalogCacheURL
       let snapshot = ExtensionCatalogDiskSnapshot(
         entries: entries,

@@ -293,6 +293,10 @@ struct ExtensionsWorkspaceView: View {
           }
         }
 
+        if pluginStatusFilter == .all && trimmedQuery.isEmpty {
+          ExternalMcpServersSection(model: model)
+        }
+
         if !hasVisibleGroups && catalogOfficialItems.isEmpty {
           HStack(spacing: 12) {
             Text(

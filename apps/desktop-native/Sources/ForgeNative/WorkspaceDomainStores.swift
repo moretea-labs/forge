@@ -41,6 +41,9 @@ final class ExtensionsWorkspaceStore: ObservableObject {
   @Published var agentExtensionsLoading = false
   @Published var agentExtensionsError: String?
   @Published var extensionCatalogLoading = false
+  @Published var externalMcpServers: [ExternalMcpServerItem] = []
+  @Published var externalMcpLoading = false
+  @Published var externalMcpError: String?
   @Published var pluginAuthorizationSnapshot: PluginAuthorizationSnapshot?
   @Published var pluginAuthorizationRequestedPluginId: String?
   @Published var pluginAuthorizationLoading = false

@@ -56,6 +56,24 @@ pub(super) async fn dispatch(operation: &str, args: &Value) -> Result<Value, Str
             )
             .await
         }
+        "ext_mcp_read" => {
+            let ext_action = required_bounded(args, "action", 64)?;
+            match ext_action.as_str() {
+                "list_mcp_servers" | "probe_mcp_server" | "list_mcp_tools" => {
+                    call_runtime_tool(
+                        "capability_execute",
+                        json!({
+                            "capability_id": "controller.extensions",
+                            "action": ext_action,
+                            "arguments": args,
+                            "request_id": request_id("native-ext-mcp-read")
+                        }),
+                    )
+                    .await
+                }
+                _ => Err("FORGE_NATIVE_BRIDGE_EXT_MCP_READ_UNSUPPORTED".into()),
+            }
+        }
         "ext_mutate_def" => {
             let ext_action = required_bounded(args, "action", 64)?;
             match ext_action.as_str() {
@@ -67,7 +85,10 @@ pub(super) async fn dispatch(operation: &str, args: &Value) -> Result<Value, Str
                 | "rollback_subsystem"
                 | "revoke_subsystem_capabilities"
                 | "uninstall_extension"
-                | "install_preset" => {
+                | "install_preset"
+                | "upsert_mcp_server"
+                | "set_mcp_server_enabled"
+                | "remove_mcp_server" => {
                     call_runtime_tool(
                         "capability_execute",
                         json!({

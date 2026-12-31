@@ -35,7 +35,7 @@ enum ForgeBridge {
     "refresh_brokered_credential", "revoke_brokered_credential",
     "read_local_vault_state", "local_vault_control",
     "run_local_security_scan",
-    "ext_catalog", "ext_subsystem_ui", "ext_invoke", "ext_mutate_def", "ext_backup",
+    "ext_catalog", "ext_subsystem_ui", "ext_invoke", "ext_mutate_def", "ext_backup", "ext_mcp_read",
     "global_backup",
     "archive_requirement", "unarchive_requirement", "delete_requirement",
     "history_cleanup_preview", "history_cleanup_apply",
