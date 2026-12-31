@@ -361,17 +361,16 @@ struct BotChatView: View {
 
                   if windowModel.isAnchoredToTail && model.isActiveThreadBusy {
                     BotStreamingRowView(
-                      botName: model.activeBot.name,
-                      selectReply: { model.draft = $0 },
-                      handleAction: { model.handleExtensionAction(action: $0, payload: $1) },
-                      invoke: {
-                        try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
+                      botName: model.activeBot.name, requirementId: model.thread?.requirementId,
+                      selectReply: { model.draft = $0 }, handleAction: { model.handleExtensionAction(action: $0, payload: $1) },
+                      invoke: { try await model.invokeExtensionHostBridge(actionName: $0, params: $1) },
+                      onComponentRepair: { id, payload in
+                        model.draft = L10n.t("botAssistantRow.componentFallbackPrompt", id, String(payload.prefix(500)))
+                        Task { await model.sendOrAppendInBot() }
                       },
-                      mascotStyle: model.activeBotMascotStyle,
-                      streamState: model.streamState(for: model.selectedThreadId),
-                      extensionHost: extensionHost,
-                      hasPendingDecision: !currentPendingDecisionCards.isEmpty,
-                      namespace: botStageNamespace
+                      onStopAndTakeOver: { Task { await model.cancel() } },
+                      mascotStyle: model.activeBotMascotStyle, streamState: model.streamState(for: model.selectedThreadId),
+                      extensionHost: extensionHost, hasPendingDecision: !currentPendingDecisionCards.isEmpty, namespace: botStageNamespace
                     )
                     .id("streaming")
                   }

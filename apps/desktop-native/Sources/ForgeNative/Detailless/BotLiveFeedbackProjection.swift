@@ -252,6 +252,70 @@ enum BotLiveFeedbackProjection {
     let followUpPrompt: String
   }
 
+  enum LiveExecutionStepStatus: Equatable, Sendable {
+    case running
+    case completed
+    case failed
+  }
+
+  struct LiveExecutionStep: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let status: LiveExecutionStepStatus
+  }
+
+  /// Projects raw live tool events into a compact, deduplicated human-readable step trail
+  /// for progressive feedback in `BotStreamingRowView` (zero raw tool IDs or log spam).
+  static func liveExecutionSteps(
+    from events: [AgentLiveActivityEvent]?,
+    limit: Int = 5
+  ) -> [LiveExecutionStep] {
+    guard let events, !events.isEmpty, limit > 0 else { return [] }
+    var orderedTitles: [String] = []
+    var statusByTitle: [String: LiveExecutionStepStatus] = [:]
+    for event in events where event.phase == "tool" {
+      if event.status == "failed" && nonBlockingAdvisoryTools.contains(event.label) {
+        continue
+      }
+      let title = userFacingStageTitle(for: event.label)
+      guard !title.isEmpty else { continue }
+      let mappedStatus: LiveExecutionStepStatus = {
+        switch event.status {
+        case "running", "output": return .running
+        case "failed": return .failed
+        default: return .completed
+        }
+      }()
+      if statusByTitle[title] == nil {
+        orderedTitles.append(title)
+      }
+      statusByTitle[title] = mappedStatus
+    }
+    let tailTitles = orderedTitles.suffix(limit)
+    return tailTitles.map { title in
+      LiveExecutionStep(
+        id: title,
+        title: title,
+        status: statusByTitle[title] ?? .completed
+      )
+    }
+  }
+
+  /// Returns a compact single-line preview of live reasoning text for collapsed thinking disclosure.
+  static func condensedReasoningPreview(from rawReasoning: String, maxChars: Int = 140) -> String? {
+    let lines = rawReasoning
+      .split(whereSeparator: \.isNewline)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard let latest = lines.last, !latest.isEmpty else { return nil }
+    let flattened = latest
+      .replacingOccurrences(of: "**", with: "")
+      .replacingOccurrences(of: "`", with: "")
+    guard !flattened.isEmpty else { return nil }
+    if flattened.count <= maxChars { return flattened }
+    return String(flattened.prefix(max(1, maxChars - 1))) + "…"
+  }
+
   /// Deduplicates raw tool events into at most 3 concise human-readable activity titles.
   /// Never returns raw tool identifiers, CLI command strings, or repetitive step sequences.
   static func naturalLanguageHighlights(

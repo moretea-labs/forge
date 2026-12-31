@@ -456,4 +456,54 @@ final class BotLiveFeedbackTests: XCTestCase {
       .unavailable
     )
   }
+
+  func testLiveExecutionStepsDeduplicateSanitizeFilterAdvisoryAndCap() {
+    let events: [AgentLiveActivityEvent] = [
+      AgentLiveActivityEvent(
+        phase: "tool", label: "read_repository_file", detail: nil, status: "running",
+        startedAt: "2026-12-31T12:00:00Z", completedAt: nil, toolCallId: "c1", eventId: "e1"
+      ),
+      AgentLiveActivityEvent(
+        phase: "tool", label: "read_repository_file", detail: nil, status: "completed",
+        startedAt: "2026-12-31T12:00:00Z", completedAt: nil, toolCallId: "c2", eventId: "e2"
+      ),
+      AgentLiveActivityEvent(
+        phase: "tool", label: "record_learning", detail: nil, status: "failed",
+        startedAt: "2026-12-31T12:00:00Z", completedAt: nil, toolCallId: "c3", eventId: "e3"
+      ),
+      AgentLiveActivityEvent(
+        phase: "tool", label: "mcp__custom_unknown", detail: nil, status: "completed",
+        startedAt: "2026-12-31T12:00:00Z", completedAt: nil, toolCallId: "c4", eventId: "e4"
+      ),
+      AgentLiveActivityEvent(
+        phase: "tool", label: "ios.xcode_test", detail: nil, status: "running",
+        startedAt: "2026-12-31T12:00:00Z", completedAt: nil, toolCallId: "c5", eventId: "e5"
+      ),
+    ]
+
+    let steps = BotLiveFeedbackProjection.liveExecutionSteps(from: events)
+    XCTAssertEqual(steps.count, 3)
+    XCTAssertEqual(steps[0].title, BotLiveFeedbackProjection.userFacingStageTitle(for: "read_repository_file"))
+    XCTAssertEqual(steps[0].status, .completed)
+    XCTAssertEqual(steps[1].title, BotLiveFeedbackProjection.userFacingStageTitle(for: "mcp__custom_unknown"))
+    XCTAssertFalse(steps[1].title.contains("mcp__"))
+    XCTAssertEqual(steps[2].title, BotLiveFeedbackProjection.userFacingStageTitle(for: "ios.xcode_test"))
+    XCTAssertEqual(steps[2].status, .running)
+
+    let capped = BotLiveFeedbackProjection.liveExecutionSteps(from: events, limit: 2)
+    XCTAssertEqual(capped.count, 2)
+    XCTAssertEqual(capped.last?.status, .running)
+  }
+
+  func testCondensedReasoningPreviewExtractsLatestLineAndTruncates() {
+    XCTAssertNil(BotLiveFeedbackProjection.condensedReasoningPreview(from: "   \n  "))
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.condensedReasoningPreview(from: "First line\n**Checking** `BotStreamingRowView`"),
+      "Checking BotStreamingRowView"
+    )
+    let longLine = String(repeating: "a", count: 200)
+    let truncated = BotLiveFeedbackProjection.condensedReasoningPreview(from: longLine, maxChars: 20)
+    XCTAssertEqual(truncated?.count, 20)
+    XCTAssertTrue(truncated?.hasSuffix("…") == true)
+  }
 }
