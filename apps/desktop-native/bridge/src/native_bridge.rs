@@ -11,7 +11,7 @@ use api_turn::SilentNativeApiHost;
 use api_turn::{native_tool_script_for_executable, parse_api_turn_request};
 use std::io::Read;
 
-fn required_bounded(arguments: &Value, field: &str, max_len: usize) -> Result<String, String> {
+pub(super) fn required_bounded(arguments: &Value, field: &str, max_len: usize) -> Result<String, String> {
     let value = arguments
         .get(field)
         .and_then(Value::as_str)
@@ -875,57 +875,14 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
-        "read_workflow_catalog" => {
-            read_workflow_catalog(optional_project_text(args, "projectId", 512)?).await
-        }
-        "execute_workflow" => {
-            execute_workflow(
-                required_bounded(args, "workflowId", 160)?,
-                optional_project_text(args, "projectId", 512)?,
-                args.get("inputs").cloned(),
-            )
-            .await
-        }
-        "set_workflow_lifecycle" => {
-            set_workflow_lifecycle(
-                required_bounded(args, "workflowId", 160)?,
-                required_bounded(args, "action", 32)?,
-                optional_project_text(args, "projectId", 512)?,
-                args.get("expectedRevision").and_then(Value::as_u64),
-            )
-            .await
-        }
-        "uninstall_workflow" => {
-            uninstall_workflow(
-                required_bounded(args, "workflowId", 160)?,
-                optional_project_text(args, "projectId", 512)?,
-                args.get("expectedRevision").and_then(Value::as_u64),
-            )
-            .await
-        }
-        "install_workflow_package" => {
-            install_workflow_package(
-                args.get("bundle").cloned().unwrap_or(Value::Null),
-                optional_project_text(args, "projectId", 512)?,
-            )
-            .await
-        }
-        "read_workflow_config" => {
-            read_workflow_config(
-                required_bounded(args, "workflowId", 160)?,
-                optional_project_text(args, "projectId", 512)?,
-            )
-            .await
-        }
-        "save_workflow_config" => {
-            save_workflow_config(
-                required_bounded(args, "workflowId", 160)?,
-                args.get("values").cloned(),
-                args.get("bindings").cloned(),
-                optional_project_text(args, "projectId", 512)?,
-            )
-            .await
-        }
+        "read_workflow_catalog"
+        | "execute_workflow"
+        | "reconcile_workflow"
+        | "set_workflow_lifecycle"
+        | "uninstall_workflow"
+        | "install_workflow_package"
+        | "read_workflow_config"
+        | "save_workflow_config" => dispatch_workflow_bridge_command(operation, args).await,
         "read_event_rules" => read_event_rules(args.get("limit").and_then(Value::as_u64)).await,
         "read_workflow_policies" => tokio::task::spawn_blocking(read_workflow_policies)
             .await

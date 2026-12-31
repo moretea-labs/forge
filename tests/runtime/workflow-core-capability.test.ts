@@ -404,4 +404,39 @@ describe('workflow.control core capability', () => {
     );
     expect(JSON.stringify(output)).toContain('WORKFLOW_INVOCATION_BLOCKED:WORKFLOW_NOT_ACTIVE');
   });
+
+  test('reconcile is exposed on workflow.control and requires a valid run_id without replaying', async () => {
+    const schema = getCoreCapabilityExecutionSchema('workflow.control');
+    const actions = schema?.actions as Record<string, { argumentsSchema?: { required?: string[] } }> | undefined;
+    expect(actions?.reconcile?.argumentsSchema?.required).toEqual(['workflow_id', 'run_id']);
+
+    const h = home();
+    install(h);
+    const repository = { repoId: 'repo-1', activeCheckoutId: 'checkout-1' };
+    const runtimeCtx = {
+      controllerHome: h,
+      sessionId: 'test',
+      principalId: 'test',
+      controllerInstanceId: 'test',
+      repositories: [],
+      repositoryAccess: {
+        resolve: () => repository,
+        list: () => [repository],
+      },
+    } as never;
+    const missingRunId = content(
+      await callCoreCapabilityAdapter(runtimeCtx, 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'reconcile',
+        request_id: 'r12',
+        repo_id: 'repo-1',
+        checkout_id: 'checkout-1',
+        arguments: {
+          workflow_id: 'cap.demo',
+          run_id: '   ',
+        },
+      }),
+    );
+    expect(JSON.stringify(missingRunId)).toContain('WORKFLOW_CAPABILITY_RUN_ID_REQUIRED');
+  });
 });

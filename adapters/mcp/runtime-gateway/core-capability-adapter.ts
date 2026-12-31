@@ -63,6 +63,10 @@ import {
 } from '../../../src/runtime/workflows/package-config-store';
 import { FORGE_VERSION } from '../../../src/runtime/shared/runtime-config';
 import { executeRegisteredWorkflowFeature } from '../../../src/runtime/workflows/feature-runtime';
+import {
+  observeAndReconcileRegisteredWorkflow,
+  reconcileRegisteredWorkflow,
+} from '../../../src/runtime/workflows/runtime';
 import { resumeDueWorkflowGraphWaits } from '../../../src/runtime/workflows/timeout-resume';
 import { executionIdentityForRepository } from '../../../src/runtime/control-plane/execution/execution-identity';
 import { currentPermissionSnapshotVersion } from '../../../src/runtime/control-plane/execution/session-repository-binding';
@@ -548,6 +552,52 @@ export async function callCoreCapabilityAdapter(
             },
           }),
         });
+      }
+      if (action === 'reconcile') {
+        const repository = selected(ctx, args);
+        const executionIdentity = executionIdentityForRepository(repository);
+        const session = startOrResumeSession(ctx);
+        const id = workflowId(input);
+        const runId = typeof input.run_id === 'string' ? input.run_id.trim() : '';
+        if (!runId) throw new Error('WORKFLOW_CAPABILITY_RUN_ID_REQUIRED');
+        const reconciliationRequestId =
+          typeof input.reconciliation_request_id === 'string' && input.reconciliation_request_id.trim()
+            ? input.reconciliation_request_id.trim()
+            : `reconcile-${runId}-${Date.now()}`;
+        const reconcileInput = {
+          controllerHome: ctx.controllerHome,
+          repository,
+          executionIdentity,
+          scopeId: `repository:${repository.repoId}:checkout:${repository.activeCheckoutId}:workflow:${id}`,
+          ...(typeof input.requirement_id === 'string' && input.requirement_id.trim()
+            ? { requirementId: input.requirement_id.trim() }
+            : {}),
+          runId,
+          registryScope: scope,
+          workflowId: id,
+          inputs: workflowInputs(input),
+          ...(typeof input.timeout_ms === 'number' ? { timeoutMs: input.timeout_ms } : {}),
+          reconciliationRequestId,
+        };
+        const reconciled = await observeAndReconcileRegisteredWorkflow(reconcileInput).catch((error: unknown) => {
+          if (error instanceof Error && error.message === 'WORKFLOW_RECONCILIATION_CAPABILITY_REQUIRED') {
+            return reconcileRegisteredWorkflow(reconcileInput);
+          }
+          throw error;
+        });
+        if (reconciled.status === 'running') {
+          const resumed = await executeRegisteredWorkflowFeature({
+            ...reconcileInput,
+            origin: { kind: 'user', id: 'workflow.control.reconcile' },
+            approvalContext: {
+              sessionId: session.sessionId,
+              principalId: principalFor(ctx),
+              permissionSnapshotVersion: currentPermissionSnapshotVersion(ctx.controllerHome, repository.repoId),
+            },
+          });
+          return result({ workflow: resumed, reconciled: true });
+        }
+        return result({ workflow: reconciled, reconciled: true });
       }
       if (action === 'activate' || action === 'deactivate') {
         const expectedRevision =

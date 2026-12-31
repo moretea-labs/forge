@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_bridge::required_bounded;
 
 const WORKFLOW_POLICIES_SCHEMA_VERSION: u64 = 1;
 
@@ -349,6 +350,110 @@ pub(super) async fn execute_workflow(
         }),
     )
     .await
+}
+
+pub(super) async fn reconcile_workflow(
+    workflow_id: String,
+    run_id: String,
+    project_id: Option<String>,
+) -> Result<Value, String> {
+    let workflow_id = workflow_id.trim().to_string();
+    if !valid_workflow_policy_id(&workflow_id) {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
+    }
+    let run_id = run_id.trim().to_string();
+    if run_id.is_empty() || run_id.len() > 256 {
+        return Err("FORGE_DESKTOP_WORKFLOW_RUN_ID_INVALID".into());
+    }
+    let mut arguments = json!({
+        "workflow_id": workflow_id,
+        "run_id": run_id,
+        "reconciliation_request_id": request_id("wf-reconcile")
+    });
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "reconcile",
+            "arguments": arguments,
+            "request_id": request_id("workflow-reconcile")
+        }),
+    )
+    .await
+}
+
+pub(super) async fn dispatch_workflow_bridge_command(
+    op: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    match op {
+        "read_workflow_catalog" => {
+            read_workflow_catalog(optional_project_text(args, "projectId", 512)?).await
+        }
+        "execute_workflow" => {
+            execute_workflow(
+                required_bounded(args, "workflowId", 160)?,
+                optional_project_text(args, "projectId", 512)?,
+                args.get("inputs").cloned(),
+            )
+            .await
+        }
+        "reconcile_workflow" => {
+            reconcile_workflow(
+                required_bounded(args, "workflowId", 160)?,
+                required_bounded(args, "runId", 256)?,
+                optional_project_text(args, "projectId", 512)?,
+            )
+            .await
+        }
+        "set_workflow_lifecycle" => {
+            set_workflow_lifecycle(
+                required_bounded(args, "workflowId", 160)?,
+                required_bounded(args, "action", 32)?,
+                optional_project_text(args, "projectId", 512)?,
+                args.get("expectedRevision").and_then(Value::as_u64),
+            )
+            .await
+        }
+        "uninstall_workflow" => {
+            uninstall_workflow(
+                required_bounded(args, "workflowId", 160)?,
+                optional_project_text(args, "projectId", 512)?,
+                args.get("expectedRevision").and_then(Value::as_u64),
+            )
+            .await
+        }
+        "install_workflow_package" => {
+            install_workflow_package(
+                args.get("bundle").cloned().unwrap_or(Value::Null),
+                optional_project_text(args, "projectId", 512)?,
+            )
+            .await
+        }
+        "read_workflow_config" => {
+            read_workflow_config(
+                required_bounded(args, "workflowId", 160)?,
+                optional_project_text(args, "projectId", 512)?,
+            )
+            .await
+        }
+        "save_workflow_config" => {
+            save_workflow_config(
+                required_bounded(args, "workflowId", 160)?,
+                args.get("values").cloned(),
+                args.get("bindings").cloned(),
+                optional_project_text(args, "projectId", 512)?,
+            )
+            .await
+        }
+        _ => Err("FORGE_DESKTOP_WORKFLOW_COMMAND_UNKNOWN".into()),
+    }
 }
 
 pub(super) async fn uninstall_workflow(
