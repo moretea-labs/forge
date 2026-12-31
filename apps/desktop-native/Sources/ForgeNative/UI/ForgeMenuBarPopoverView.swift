@@ -112,15 +112,14 @@ struct ForgeMenuBarPopoverView: View {
                   .font(.system(size: 12, weight: .medium))
                   .foregroundStyle(theme.ink.primary.color)
                   Text(
-                    BotLiveFeedbackProjection.liveStatusLine(
-                      busy: true,
+                    BotCompactLiveFeedback.statusText(
                       liveActivity: runningStream.liveActivity,
-                      admissionReceipt: nil,
                       hasPendingDecision: !pendingDecisions.isEmpty,
                       hasStreamedAnswer: !runningStream.streamedAnswer.trimmingCharacters(
                         in: .whitespacesAndNewlines
-                      ).isEmpty
-                    ) ?? L10n.t("menubar.processing")
+                      ).isEmpty,
+                      fallback: L10n.t("menubar.processing")
+                    )
                   )
                   .font(.system(size: 11))
                   .foregroundStyle(theme.ink.secondary.color)

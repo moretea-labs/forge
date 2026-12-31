@@ -1,6 +1,13 @@
 import ForgeExtensionHost
 import SwiftUI
 
+private struct DockTailMaxYKey: PreferenceKey {
+  static var defaultValue: CGFloat = 0
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    value = nextValue()
+  }
+}
+
 /// Floating Bot feedback & Q&A overlay anchored on top of an active Subsystem workspace.
 /// Streams live step status and progressive Markdown bubbles directly in context.
 struct SubsystemFloatingBotDock: View {
@@ -24,7 +31,10 @@ struct SubsystemFloatingBotDock: View {
   @State private var promptText = ""
   @State private var sentQuestion: String?
   @State private var baselineAssistantMessageId: String?
+  @State private var isNearBottom = true
+  @State private var scrollViewportHeight: CGFloat = 220
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// Resolves the reply text to display for the active dock question without flashing
   /// a stale pre-submit assistant reply while the new turn is starting or running.
@@ -54,14 +64,19 @@ struct SubsystemFloatingBotDock: View {
     )
   }
 
+  private var liveSteps: [BotLiveFeedbackProjection.LiveExecutionStep] {
+    Array(
+      BotLiveFeedbackProjection.liveExecutionSteps(from: streamState.liveActivity?.events).suffix(3)
+    )
+  }
+
   private var liveStatusText: String {
-    BotLiveFeedbackProjection.liveStatusLine(
-      busy: true,
+    BotCompactLiveFeedback.statusText(
       liveActivity: streamState.liveActivity,
-      admissionReceipt: nil,
       hasPendingDecision: false,
-      hasStreamedAnswer: displayedReply != nil
-    ) ?? L10n.t("subsystem.botDock.thinkingWithData")
+      hasStreamedAnswer: displayedReply != nil,
+      fallback: L10n.t("subsystem.botDock.thinkingWithData")
+    )
   }
 
   var body: some View {
@@ -93,6 +108,7 @@ struct SubsystemFloatingBotDock: View {
       sentQuestion = nil
       baselineAssistantMessageId = nil
       promptText = ""
+      isNearBottom = true
     }
   }
 
@@ -158,11 +174,37 @@ struct SubsystemFloatingBotDock: View {
 
       if isBusy {
         HStack(spacing: 6) {
-          ProgressView().controlSize(.mini)
+          Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 6, height: 6)
           Text(liveStatusText)
-            .font(.system(size: 11))
-            .foregroundStyle(theme.ink.tertiary.color)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
+
+        BotCompactLiveStepsList(steps: liveSteps)
+
+        if displayedReply == nil && liveSteps.isEmpty {
+          HStack(spacing: 6) {
+            ProgressView().controlSize(.mini)
+            Text(liveStatusText)
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 7)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(
+            theme.surfaces.card.color,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .strokeBorder(theme.strokes.hairline.color.opacity(0.82), lineWidth: 0.5)
+          )
         }
       }
 
@@ -190,18 +232,61 @@ struct SubsystemFloatingBotDock: View {
                   theme.surfaces.card.color,
                   in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(theme.strokes.hairline.color.opacity(0.82), lineWidth: 0.5)
+                )
               }
               Color.clear
                 .frame(height: 1)
+                .background(
+                  GeometryReader { tailGeo in
+                    Color.clear.preference(
+                      key: DockTailMaxYKey.self,
+                      value: tailGeo.frame(in: .named("dock-reply-scroll")).maxY
+                    )
+                  }
+                )
                 .id("dock-reply-tail")
             }
           }
-          .frame(maxHeight: 220)
-          .onChange(of: reply.count) { _ in
-            guard isBusy else { return }
-            DispatchQueue.main.async {
-              proxy.scrollTo("dock-reply-tail", anchor: .bottom)
+          .coordinateSpace(name: "dock-reply-scroll")
+          .background(
+            GeometryReader { vpGeo in
+              Color.clear
+                .onAppear { scrollViewportHeight = max(1, vpGeo.size.height) }
+                .onChange(of: vpGeo.size.height) { scrollViewportHeight = max(1, $0) }
             }
+          )
+          .onPreferenceChange(DockTailMaxYKey.self) { tailMaxY in
+            let near = tailMaxY <= scrollViewportHeight + 56
+            if isNearBottom != near {
+              isNearBottom = near
+            }
+          }
+          .overlay(alignment: .bottom) {
+            if !isNearBottom {
+              BotJumpToLatestPill(
+                isStreaming: isBusy,
+                hiddenAfter: 0
+              ) {
+                isNearBottom = true
+                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                  proxy.scrollTo("dock-reply-tail", anchor: .bottom)
+                }
+              }
+              .padding(.bottom, 6)
+              .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+          }
+          .frame(maxHeight: 220)
+          .onReceive(
+            streamState.$streamedAnswer
+              .dropFirst()
+              .throttle(for: .milliseconds(140), scheduler: RunLoop.main, latest: true)
+          ) { answer in
+            guard isBusy, isNearBottom, !answer.isEmpty else { return }
+            proxy.scrollTo("dock-reply-tail", anchor: .bottom)
           }
         }
       }
@@ -305,6 +390,7 @@ struct SubsystemFloatingBotDock: View {
     baselineAssistantMessageId = latestAssistantMessage?.id
     sentQuestion = trimmed
     promptText = ""
+    isNearBottom = true
     onSubmitQuestion(trimmed)
   }
 }

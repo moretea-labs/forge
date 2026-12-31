@@ -121,4 +121,58 @@ final class ConversationWindowEngineTests: XCTestCase {
       "## 最新结果\n已完成更新"
     )
   }
+
+  func testBotCompactLiveFeedbackAndCompactSurfaceParity() throws {
+    // Uses canonical BotLiveFeedbackProjection status when liveActivity is nil
+    XCTAssertEqual(
+      BotCompactLiveFeedback.statusText(
+        liveActivity: nil,
+        hasPendingDecision: false,
+        hasStreamedAnswer: false,
+        fallback: "fallback-status"
+      ),
+      L10n.t("feedback.live.waitingForModel")
+    )
+    XCTAssertEqual(
+      BotCompactLiveFeedback.statusText(
+        liveActivity: nil,
+        hasPendingDecision: true,
+        hasStreamedAnswer: false,
+        fallback: "fallback-status"
+      ),
+      L10n.t("task.decision.bannerTitle")
+    )
+    XCTAssertEqual(
+      BotCompactLiveFeedback.statusText(
+        liveActivity: nil,
+        hasPendingDecision: false,
+        hasStreamedAnswer: true,
+        fallback: "fallback-status"
+      ),
+      L10n.t("feedback.live.generatingReply")
+    )
+
+    // Verify SubsystemFloatingBotDock and ForgeMenuBarPopoverView share compact streaming parity
+    let uiDir = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+
+    let dockSrc = try String(
+      contentsOf: uiDir.appendingPathComponent("SubsystemFloatingBotDock.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(dockSrc.contains("BotCompactLiveFeedback.statusText"))
+    XCTAssertTrue(dockSrc.contains("BotCompactLiveStepsList"))
+    XCTAssertTrue(dockSrc.contains("BotJumpToLatestPill"))
+    XCTAssertTrue(dockSrc.contains("throttle(for: .milliseconds(140)"))
+    XCTAssertFalse(dockSrc.contains("DispatchQueue.main.async"))
+
+    let menuBarSrc = try String(
+      contentsOf: uiDir.appendingPathComponent("ForgeMenuBarPopoverView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(menuBarSrc.contains("BotCompactLiveFeedback.statusText"))
+  }
 }

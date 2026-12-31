@@ -9,6 +9,73 @@ struct SpotlightTailMaxYKey: PreferenceKey {
   }
 }
 
+/// Shared compact status & execution-step helpers across Spotlight, Subsystem Bot Dock, and Menu Bar.
+enum BotCompactLiveFeedback {
+  static func statusText(
+    liveActivity: AgentLiveActivity?,
+    hasPendingDecision: Bool,
+    hasStreamedAnswer: Bool,
+    fallback: String
+  ) -> String {
+    if let computerUseLabel = ComputerUseFeedbackProjection.compactLiveLabel(
+      from: liveActivity?.events
+    ) {
+      return computerUseLabel
+    }
+    return BotLiveFeedbackProjection.liveStatusLine(
+      busy: true,
+      liveActivity: liveActivity,
+      admissionReceipt: nil,
+      hasPendingDecision: hasPendingDecision,
+      hasStreamedAnswer: hasStreamedAnswer
+    ) ?? fallback
+  }
+}
+
+struct BotCompactLiveStepsList: View {
+  let steps: [BotLiveFeedbackProjection.LiveExecutionStep]
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    if !steps.isEmpty {
+      VStack(alignment: .leading, spacing: 4) {
+        ForEach(steps) { step in
+          HStack(spacing: 6) {
+            switch step.status {
+            case .running:
+              ProgressView().controlSize(.mini).frame(width: 11, height: 11)
+            case .completed:
+              ForgeIcon(systemName: "checkmark.circle.fill", size: 10.5)
+                .foregroundStyle(theme.semantic.delivered.color)
+                .frame(width: 11, height: 11)
+            case .failed:
+              ForgeIcon(systemName: "exclamationmark.circle.fill", size: 10.5)
+                .foregroundStyle(theme.semantic.decision.color)
+                .frame(width: 11, height: 11)
+            }
+            Text(step.title)
+              .font(.system(size: 11.5, weight: step.status == .running ? .medium : .regular))
+              .foregroundStyle(
+                step.status == .running ? theme.ink.primary.color : theme.ink.secondary.color
+              )
+              .lineLimit(1)
+          }
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 7)
+      .background(
+        theme.surfaces.canvasRecessed.color,
+        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5)
+      )
+    }
+  }
+}
+
 /// Shared multi-bubble card renderer for Spotlight replies (both completed and live streaming).
 struct BotSpotlightMessageBubbles: View {
   let text: String
@@ -65,18 +132,12 @@ struct BotSpotlightStreamingRow: View {
   }
 
   private var humanizedStatus: String {
-    if let computerUseLabel = ComputerUseFeedbackProjection.compactLiveLabel(
-      from: streamState.liveActivity?.events
-    ) {
-      return computerUseLabel
-    }
-    return BotLiveFeedbackProjection.liveStatusLine(
-      busy: true,
+    BotCompactLiveFeedback.statusText(
       liveActivity: streamState.liveActivity,
-      admissionReceipt: nil,
       hasPendingDecision: hasPendingDecision,
-      hasStreamedAnswer: !trimmedAnswer.isEmpty
-    ) ?? L10n.t("botSpotlight.thinking")
+      hasStreamedAnswer: !trimmedAnswer.isEmpty,
+      fallback: L10n.t("botSpotlight.thinking")
+    )
   }
 
   var body: some View {
@@ -92,42 +153,7 @@ struct BotSpotlightStreamingRow: View {
       .padding(.vertical, 3)
       .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
 
-      if !liveSteps.isEmpty {
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(liveSteps) { step in
-            HStack(spacing: 6) {
-              switch step.status {
-              case .running:
-                ProgressView().controlSize(.mini).frame(width: 11, height: 11)
-              case .completed:
-                ForgeIcon(systemName: "checkmark.circle.fill", size: 10.5)
-                  .foregroundStyle(theme.semantic.delivered.color)
-                  .frame(width: 11, height: 11)
-              case .failed:
-                ForgeIcon(systemName: "exclamationmark.circle.fill", size: 10.5)
-                  .foregroundStyle(theme.semantic.decision.color)
-                  .frame(width: 11, height: 11)
-              }
-              Text(step.title)
-                .font(.system(size: 11.5, weight: step.status == .running ? .medium : .regular))
-                .foregroundStyle(
-                  step.status == .running ? theme.ink.primary.color : theme.ink.secondary.color
-                )
-                .lineLimit(1)
-            }
-          }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-          theme.surfaces.canvasRecessed.color,
-          in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5)
-        )
-      }
+      BotCompactLiveStepsList(steps: liveSteps)
 
       if !trimmedAnswer.isEmpty {
         BotSpotlightMessageBubbles(
