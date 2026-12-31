@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import ForgeExtensionHost
 import SwiftUI
@@ -13,6 +14,8 @@ struct BotSpotlightView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var inputFocused: Bool
   @State private var botSwitcherPresented = false
+  @State private var isNearBottom: Bool = true
+  @State private var scrollViewportHeight: CGFloat = 312
 
   let isPinned: Bool
   let pinnedBotId: String?
@@ -245,20 +248,23 @@ struct BotSpotlightView: View {
                   }
                   .id(msg.id)
                 } else {
-                  ForgeContentRenderView(
+                  BotSpotlightMessageBubbles(
                     text: msg.text,
-                    style: .from(theme),
-                    componentResolver: { id in
-                      workspace.extensionHost.resolveActiveComponent(id: id)
-                    },
-                    onComponentAction: { action, payload in
-                      workspace.handleExtensionAction(action: action, payload: payload)
-                    },
-                    onComponentInvoke: { actionName, params in
-                      try await workspace.invokeExtensionHostBridge(
-                        actionName: actionName, params: params)
+                    workspace: workspace,
+                    onReplySelection: { reply in
+                      activeDraftBinding.wrappedValue = reply
+                      inputFocused = true
                     }
                   )
+                  .contextMenu {
+                    Button(L10n.t("agentMessageRow.copy")) {
+                      NSPasteboard.general.clearContents()
+                      NSPasteboard.general.setString(msg.text, forType: .string)
+                    }
+                    Button(L10n.t("botSpotlight.continueInMainWindow")) {
+                      onExpandToMain()
+                    }
+                  }
                   .id(msg.id)
                 }
                 if let cards = anchoredByMsg[msg.id] {
@@ -293,27 +299,78 @@ struct BotSpotlightView: View {
               if isEffectiveThreadBusy {
                 BotSpotlightStreamingRow(
                   workspace: workspace,
-                  streamState: workspace.streamState(for: effectiveThreadId)
+                  streamState: workspace.streamState(for: effectiveThreadId),
+                  hasPendingDecision: !currentPendingDecisions.isEmpty,
+                  onReplySelection: { reply in
+                    activeDraftBinding.wrappedValue = reply
+                    inputFocused = true
+                  }
                 )
                 .id("spotlight-streaming")
               }
+
+              Color.clear
+                .frame(height: 1)
+                .background(
+                  GeometryReader { tailGeo in
+                    Color.clear.preference(
+                      key: SpotlightTailMaxYKey.self,
+                      value: tailGeo.frame(in: .named("spotlight-scroll")).maxY
+                    )
+                  }
+                )
+                .id("spotlight-tail")
             }
             .padding(18)
           }
-          .onChange(of: messages.count) { _ in
-            if isEffectiveThreadBusy {
-              proxy.scrollTo("spotlight-streaming", anchor: .bottom)
-            } else if let lastId = messages.last?.id {
-              proxy.scrollTo(lastId, anchor: .bottom)
+          .coordinateSpace(name: "spotlight-scroll")
+          .background(
+            GeometryReader { vpGeo in
+              Color.clear
+                .onAppear { scrollViewportHeight = max(1, vpGeo.size.height) }
+                .onChange(of: vpGeo.size.height) { scrollViewportHeight = max(1, $0) }
+            }
+          )
+          .onPreferenceChange(SpotlightTailMaxYKey.self) { tailMaxY in
+            let near = tailMaxY <= scrollViewportHeight + 72
+            if isNearBottom != near {
+              isNearBottom = near
             }
           }
-          .onReceive(
-            workspace.streamState(for: effectiveThreadId).$streamedAnswer.dropFirst()
-          ) {
-            _ in
-            if executionRegistry.isRunning(threadId: effectiveThreadId) {
-              proxy.scrollTo("spotlight-streaming", anchor: .bottom)
+          .overlay(alignment: .bottom) {
+            if !isNearBottom {
+              BotJumpToLatestPill(
+                isStreaming: isEffectiveThreadBusy,
+                hiddenAfter: 0
+              ) {
+                isNearBottom = true
+                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                  proxy.scrollTo("spotlight-tail", anchor: .bottom)
+                }
+              }
+              .padding(.bottom, 10)
+              .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
+          }
+          .onChange(of: effectiveThreadId) { _ in
+            isNearBottom = true
+            proxy.scrollTo("spotlight-tail", anchor: .bottom)
+          }
+          .onChange(of: messages.count) { _ in
+            let userJustSent = messages.last?.role == "user"
+            guard userJustSent || isNearBottom else { return }
+            if userJustSent { isNearBottom = true }
+            proxy.scrollTo("spotlight-tail", anchor: .bottom)
+          }
+          .onReceive(
+            workspace.streamState(for: effectiveThreadId).$streamedAnswer
+              .dropFirst()
+              .throttle(for: .milliseconds(140), scheduler: RunLoop.main, latest: true)
+          ) { answer in
+            guard !answer.isEmpty, isNearBottom, executionRegistry.isRunning(threadId: effectiveThreadId) else {
+              return
+            }
+            proxy.scrollTo("spotlight-tail", anchor: .bottom)
           }
         }
         .frame(maxHeight: 312)
@@ -437,48 +494,6 @@ struct BotSpotlightView: View {
         threadId: targetThreadId,
         switchSelection: switchSel
       )
-    }
-  }
-}
-
-private struct BotSpotlightStreamingRow: View {
-  let workspace: NativeWorkspace
-  @ObservedObject var streamState: AgentStreamState
-  @Environment(\.forgeTheme) private var theme
-
-  private var humanizedStatus: String {
-    if !streamState.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return L10n.t("botSpotlight.replying")
-    }
-    switch streamState.liveActivity?.phase {
-    case "tool": return L10n.t("botSpotlight.verifying")
-    case "thinking", "model": return L10n.t("botSpotlight.organizing")
-    default: return L10n.t("botSpotlight.thinking")
-    }
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 7) {
-        Circle().fill(theme.semantic.accent.color.opacity(0.85)).frame(width: 6, height: 6)
-        Text(humanizedStatus)
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-          .lineLimit(1)
-      }
-      if !streamState.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        ForgeContentRenderView(
-          text: streamState.streamedAnswer,
-          style: .from(theme),
-          componentResolver: { workspace.extensionHost.resolveActiveComponent(id: $0) },
-          onComponentAction: { action, payload in
-            workspace.handleExtensionAction(action: action, payload: payload)
-          },
-          onComponentInvoke: { actionName, params in
-            try await workspace.invokeExtensionHostBridge(actionName: actionName, params: params)
-          }
-        )
-      }
     }
   }
 }
