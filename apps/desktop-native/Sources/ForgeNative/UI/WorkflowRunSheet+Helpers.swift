@@ -246,6 +246,48 @@ extension WorkflowRunSheet {
     )
   }
 
+  func triggerSyncFirstParty() async {
+    guard let onSyncFirstPartyWorkflows, !syncingFirstParty else { return }
+    syncingFirstParty = true
+    defer { syncingFirstParty = false }
+    _ = await onSyncFirstPartyWorkflows()
+    onReceiptChanged?()
+  }
+
+  @ViewBuilder
+  func missingFollowUpTargetView(compact: Bool) -> some View {
+    HStack(spacing: 5) {
+      ForgeMetaBadge(
+        text: L10n.t("workflow.runSheet.followUpTargetMissingShort"),
+        tone: .caution
+      )
+      .accessibilityIdentifier(
+        compact
+          ? "workflow.runSheet.lastReceiptFollowUpMissing"
+          : "workflow.runSheet.followUpTargetMissing"
+      )
+      if onSyncFirstPartyWorkflows != nil {
+        Button {
+          Task { await triggerSyncFirstParty() }
+        } label: {
+          HStack(spacing: 3) {
+            if syncingFirstParty {
+              ProgressView().controlSize(.mini).frame(width: 10, height: 10)
+            } else {
+              ForgeIcon(systemName: "arrow.down.circle", size: 10)
+            }
+            Text(L10n.t("workflow.runSheet.installBuiltInWorkflows"))
+              .font(.system(size: compact ? 10.5 : 11, weight: .medium))
+          }
+        }
+        .buttonStyle(.forgeSecondary(size: .sm))
+        .disabled(syncingFirstParty)
+        .help(L10n.t("workflow.runSheet.installBuiltInWorkflowsHelp"))
+        .accessibilityIdentifier("workflow.runSheet.installBuiltInWorkflows")
+      }
+    }
+  }
+
   func followUpButtonTitle(for handoff: WorkflowFollowUpHandoff) -> String {
     if handoff.targetWorkflowId == "x.observe-post-metrics" {
       return L10n.t("workflow.runSheet.openObserveMetrics")
@@ -306,7 +348,8 @@ extension WorkflowRunSheet {
       onReceiptChanged: onReceiptChanged,
       initialDraftValues: initialDraftValues,
       availableWorkflowIds: availableWorkflowIds,
-      onOpenFollowUpWorkflow: onOpenFollowUpWorkflow
+      onOpenFollowUpWorkflow: onOpenFollowUpWorkflow,
+      onSyncFirstPartyWorkflows: { await model.syncFirstPartyWorkflows().ok }
     )
   }
 }

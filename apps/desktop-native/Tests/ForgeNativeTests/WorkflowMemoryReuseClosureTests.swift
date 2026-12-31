@@ -1072,8 +1072,41 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertTrue(runSheetHelpers.contains("WorkflowFollowUpHandoff.activeFrom(receipt: receipt)"))
     XCTAssertTrue(runSheet.contains("WorkflowExecutionOutcome.validatedHTTPURLString(receipt.externalUrl)"))
     XCTAssertTrue(runSheet.contains("isFollowUpTargetAvailable(handoff.targetWorkflowId)"))
-    XCTAssertTrue(runSheet.contains("workflow.runSheet.followUpTargetMissingShort"))
+    XCTAssertTrue(runSheet.contains("missingFollowUpTargetView(compact: false)"))
+    XCTAssertTrue(runSheet.contains("missingFollowUpTargetView(compact: true)"))
+    XCTAssertTrue(runSheetHelpers.contains("workflow.runSheet.followUpTargetMissingShort"))
+    XCTAssertTrue(runSheetHelpers.contains("workflow.runSheet.installBuiltInWorkflows"))
+    XCTAssertTrue(runSheetHelpers.contains("onSyncFirstPartyWorkflows: { await model.syncFirstPartyWorkflows().ok }"))
     XCTAssertFalse(runSheet.contains("let url = URL(string: extUrl)"))
+  }
+
+  func testSyncFirstPartyWorkflowsBridgeAllowlistAndResultParsing() {
+    XCTAssertTrue(ForgeBridge.allowed.contains("sync_first_party_workflows"))
+
+    let nested = WorkflowFirstPartySyncResult.parse(from: [
+      "status": "ok",
+      "data": [
+        "installed": [
+          ["workflowId": "agentmail.mail-watch-event"],
+          ["workflowId": "appstore.observe-release"],
+          ["workflowId": "x.observe-post-metrics"],
+          ["workflowId": "x.publish-post"],
+          ["workflowId": "x.reply-to-comment"],
+        ]
+      ],
+    ])
+    XCTAssertTrue(nested.ok)
+    XCTAssertEqual(nested.installedCount, 5)
+    XCTAssertEqual(nested.installedWorkflowIds.last, "x.reply-to-comment")
+    XCTAssertNil(nested.errorMessage)
+
+    let failed = WorkflowFirstPartySyncResult.parse(from: [
+      "status": "error",
+      "error": "WORKFLOW_SYNC_FAILED",
+    ])
+    XCTAssertFalse(failed.ok)
+    XCTAssertEqual(failed.installedCount, 0)
+    XCTAssertEqual(failed.errorMessage, "WORKFLOW_SYNC_FAILED")
   }
 
   func testFollowUpTargetAvailabilityGuardMatchesCatalogCaseInsensitively() {

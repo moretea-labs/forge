@@ -875,14 +875,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
-        "read_workflow_catalog"
-        | "execute_workflow"
-        | "reconcile_workflow"
-        | "set_workflow_lifecycle"
-        | "uninstall_workflow"
-        | "install_workflow_package"
-        | "read_workflow_config"
-        | "save_workflow_config" => dispatch_workflow_bridge_command(operation, args).await,
+        op if is_workflow_bridge_command(op) => dispatch_workflow_bridge_command(op, args).await,
         "read_event_rules" => read_event_rules(args.get("limit").and_then(Value::as_u64)).await,
         "read_workflow_policies" => tokio::task::spawn_blocking(read_workflow_policies)
             .await

@@ -15,6 +15,7 @@ struct WorkflowRunSheet: View {
   var initialDraftValues: [String: WorkflowConfigValue] = [:]
   var availableWorkflowIds: Set<String>? = nil
   var onOpenFollowUpWorkflow: ((_ targetWorkflowId: String, _ prefill: [String: WorkflowConfigValue]) -> Void)? = nil
+  var onSyncFirstPartyWorkflows: (() async -> Bool)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) var theme
@@ -24,6 +25,7 @@ struct WorkflowRunSheet: View {
   @State var newPresetName = ""
   @State var running = false
   @State var reconciling = false
+  @State var syncingFirstParty = false
   @State var resultBanner: WorkflowExecutionOutcome?
   @StateObject var copyFeedback = ForgeCopyFeedbackController()
   @State private var savingOutcomeToMemory = false
@@ -276,11 +278,7 @@ struct WorkflowRunSheet: View {
                 .buttonStyle(.forgeSecondary(size: .sm))
                 .accessibilityIdentifier("workflow.runSheet.openFollowUpWorkflow")
               } else {
-                ForgeMetaBadge(
-                  text: L10n.t("workflow.runSheet.followUpTargetMissingShort"),
-                  tone: .caution
-                )
-                .accessibilityIdentifier("workflow.runSheet.followUpTargetMissing")
+                missingFollowUpTargetView(compact: false)
               }
             }
           }
@@ -526,11 +524,7 @@ struct WorkflowRunSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("workflow.runSheet.lastReceiptFollowUp")
               } else {
-                ForgeMetaBadge(
-                  text: L10n.t("workflow.runSheet.followUpTargetMissingShort"),
-                  tone: .caution
-                )
-                .accessibilityIdentifier("workflow.runSheet.lastReceiptFollowUpMissing")
+                missingFollowUpTargetView(compact: true)
               }
             }
           }

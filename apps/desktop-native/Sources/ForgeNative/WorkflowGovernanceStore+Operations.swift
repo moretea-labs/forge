@@ -454,4 +454,50 @@ extension WorkflowGovernanceStore {
       return false
     }
   }
+
+  func syncFirstPartyWorkflows(projectId: String?) async -> WorkflowFirstPartySyncResult {
+    loading = true
+    defer { loading = false }
+    do {
+      let dict = try await ForgeBridge.request("sync_first_party_workflows", [:])
+      let parsed = WorkflowFirstPartySyncResult.parse(from: dict)
+      error = nil
+      errorDiagnostic = nil
+      await loadWorkflowGovernance(projectId: projectId)
+      return parsed
+    } catch {
+      let notice = Self.localizedOperationNotice(
+        error, templateKey: "workflow.governance.syncFirstPartyFailed")
+      self.error = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
+      return WorkflowFirstPartySyncResult(ok: false, installedWorkflowIds: [], errorMessage: notice.message)
+    }
+  }
+}
+
+struct WorkflowFirstPartySyncResult: Equatable, Sendable {
+  let ok: Bool
+  let installedWorkflowIds: [String]
+  let errorMessage: String?
+
+  var installedCount: Int { installedWorkflowIds.count }
+
+  static func parse(from dict: [String: Any]) -> WorkflowFirstPartySyncResult {
+    let data = dict["data"] as? [String: Any]
+    let explicitOk = (dict["ok"] as? Bool) ?? (data?["ok"] as? Bool)
+    let rawStatus = (dict["status"] as? String) ?? (data?["status"] as? String)
+    let statusFailed = rawStatus?.lowercased() == "error" || rawStatus?.lowercased() == "failed"
+    let installedRaw =
+      (dict["installed"] as? [[String: Any]])
+      ?? (data?["installed"] as? [[String: Any]])
+      ?? []
+    let ids = installedRaw.compactMap { entry -> String? in
+      let id = (entry["workflowId"] as? String) ?? (entry["workflow_id"] as? String)
+      let trimmed = id?.trimmingCharacters(in: .whitespacesAndNewlines)
+      return (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+    let errorMsg = (dict["error"] as? String) ?? (data?["error"] as? String)
+    let isOk = (explicitOk ?? !statusFailed) && !statusFailed
+    return WorkflowFirstPartySyncResult(ok: isOk, installedWorkflowIds: ids, errorMessage: isOk ? nil : errorMsg)
+  }
 }

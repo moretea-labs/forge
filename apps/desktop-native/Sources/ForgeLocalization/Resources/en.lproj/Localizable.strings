@@ -2143,6 +2143,7 @@
 "workflow.workspace.enabledRatio" = "%@ / %@ Enabled";
 "workflow.workspace.uninstallWarning" = "Uninstalling removes this workflow package's configuration. Related schedules must be managed separately.";
 "workflow.workspace.installPackageEllipsis" = "Install Workflow Package…";
+"workflow.workspace.syncFirstParty" = "Sync Built-in Workflows";
 "workflow.workspace.filterByStatus" = "Filter Workflows by Status";
 "workflow.workspace.searchWorkflows" = "Search Workflows";
 "workflow.workspace.add" = "Add";
@@ -2168,6 +2169,7 @@
 "workflow.governance.installPackageFailed" = "Failed to install workflow package: %@";
 "workflow.governance.executionFailed" = "Execution failed: %@";
 "workflow.governance.reconcileFailed" = "Reconciliation failed: %@";
+"workflow.governance.syncFirstPartyFailed" = "Failed to sync built-in workflows: %@";
 "workflow.governance.loadConfigFailed" = "Failed to load workflow settings: %@";
 "workflow.governance.runStatusSummary" = "Run %@ · Status: %@";
 "workflow.graph.nodeType.humanApproval" = "Human Approval";
@@ -2617,6 +2619,8 @@
 "workflow.runSheet.openObserveMetrics" = "Observe 12h Metrics";
 "workflow.runSheet.openReplyComment" = "Reply to Comment";
 "workflow.runSheet.followUpTargetMissingShort" = "Target Not Installed";
+"workflow.runSheet.installBuiltInWorkflows" = "Install Built-in";
+"workflow.runSheet.installBuiltInWorkflowsHelp" = "Install or update Forge built-in workflows so this follow-up action is ready";
 "workflow.runSheet.followUpDueShort" = "12h Due";
 "workflow.runSheet.followUpInShort" = "12h in %@";
 "workflow.runSheet.followUpDueBanner" = "12h follow-up is due for the latest published post.";

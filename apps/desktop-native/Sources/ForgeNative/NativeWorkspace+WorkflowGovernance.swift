@@ -64,6 +64,12 @@ extension NativeWorkspace {
   }
 
   @MainActor
+  @discardableResult
+  func syncFirstPartyWorkflows() async -> WorkflowFirstPartySyncResult {
+    await governanceStore.syncFirstPartyWorkflows(projectId: project?.id)
+  }
+
+  @MainActor
   func readWorkflowConfig(workflowId: String) async -> WorkflowConfigDetail? {
     await governanceStore.readWorkflowConfig(workflowId: workflowId)
   }

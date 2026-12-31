@@ -2143,6 +2143,7 @@
 "workflow.workspace.enabledRatio" = "%@ / %@ 已启用";
 "workflow.workspace.uninstallWarning" = "卸载后将移除该工作流包配置，相关定时任务需单独处理。";
 "workflow.workspace.installPackageEllipsis" = "安装工作流包…";
+"workflow.workspace.syncFirstParty" = "同步内置工作流";
 "workflow.workspace.filterByStatus" = "按状态筛选工作流";
 "workflow.workspace.searchWorkflows" = "搜索工作流";
 "workflow.workspace.add" = "添加";
@@ -2168,6 +2169,7 @@
 "workflow.governance.installPackageFailed" = "安装工作流包失败：%@";
 "workflow.governance.executionFailed" = "执行失败：%@";
 "workflow.governance.reconcileFailed" = "对账失败：%@";
+"workflow.governance.syncFirstPartyFailed" = "同步内置工作流失败：%@";
 "workflow.governance.loadConfigFailed" = "读取工作流配置失败：%@";
 "workflow.governance.runStatusSummary" = "运行 %@ · 状态：%@";
 "workflow.graph.nodeType.humanApproval" = "人工确认";
@@ -2617,6 +2619,8 @@
 "workflow.runSheet.openObserveMetrics" = "12h 回访数据";
 "workflow.runSheet.openReplyComment" = "回复评论";
 "workflow.runSheet.followUpTargetMissingShort" = "下游未安装";
+"workflow.runSheet.installBuiltInWorkflows" = "安装内置工作流";
+"workflow.runSheet.installBuiltInWorkflowsHelp" = "安装或更新 Forge 内置工作流以启用此回访操作";
 "workflow.runSheet.followUpDueShort" = "12h 已到";
 "workflow.runSheet.followUpInShort" = "%@ 后回访";
 "workflow.runSheet.followUpDueBanner" = "上一篇已发布帖子的 12 小时回访时间已到。";

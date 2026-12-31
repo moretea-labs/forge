@@ -158,6 +158,13 @@ struct WorkflowsWorkspaceView: View {
                   showAddPopover = false
                   showInstallSheet = true
                 }
+                workflowAddRow(icon: .rotateCw, title: L10n.t("workflow.workspace.syncFirstParty")) {
+                  showAddPopover = false
+                  Task {
+                    _ = await model.syncFirstPartyWorkflows()
+                    refreshReceiptStates()
+                  }
+                }
               }
               .padding(6)
               .frame(minWidth: 256)
@@ -323,12 +330,12 @@ struct WorkflowsWorkspaceView: View {
         workflow: wf,
         model: model,
         initialDraftValues: runningWorkflowPrefill,
-        availableWorkflowIds: Set(catalog.map { $0.workflowId.lowercased() }),
+        availableWorkflowIds: Set(governanceStore.workflowCatalog.map { $0.workflowId.lowercased() }),
         onDismiss: { runningWorkflow = nil },
         onContinueInBot: onContinueInBot,
         onReceiptChanged: { refreshReceiptStates() },
         onOpenFollowUpWorkflow: { targetWorkflowId, prefill in
-          guard let target = catalog.first(where: {
+          guard let target = governanceStore.workflowCatalog.first(where: {
             $0.workflowId.caseInsensitiveCompare(targetWorkflowId) == .orderedSame
           }) else { return }
           runningWorkflow = nil

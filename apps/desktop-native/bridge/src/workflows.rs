@@ -388,6 +388,34 @@ pub(super) async fn reconcile_workflow(
     .await
 }
 
+pub(super) async fn sync_first_party_workflows() -> Result<Value, String> {
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "sync_first_party",
+            "arguments": {},
+            "request_id": request_id("workflow-sync-first-party")
+        }),
+    )
+    .await
+}
+
+pub(super) fn is_workflow_bridge_command(op: &str) -> bool {
+    matches!(
+        op,
+        "read_workflow_catalog"
+            | "sync_first_party_workflows"
+            | "execute_workflow"
+            | "reconcile_workflow"
+            | "set_workflow_lifecycle"
+            | "uninstall_workflow"
+            | "install_workflow_package"
+            | "read_workflow_config"
+            | "save_workflow_config"
+    )
+}
+
 pub(super) async fn dispatch_workflow_bridge_command(
     op: &str,
     args: &Value,
@@ -396,6 +424,7 @@ pub(super) async fn dispatch_workflow_bridge_command(
         "read_workflow_catalog" => {
             read_workflow_catalog(optional_project_text(args, "projectId", 512)?).await
         }
+        "sync_first_party_workflows" => sync_first_party_workflows().await,
         "execute_workflow" => {
             execute_workflow(
                 required_bounded(args, "workflowId", 160)?,
@@ -616,4 +645,28 @@ pub(super) async fn set_workflow_lifecycle(
         }),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_workflow_bridge_command;
+
+    #[test]
+    fn workflow_bridge_command_matcher_includes_sync_first_party() {
+        for op in [
+            "read_workflow_catalog",
+            "sync_first_party_workflows",
+            "execute_workflow",
+            "reconcile_workflow",
+            "set_workflow_lifecycle",
+            "uninstall_workflow",
+            "install_workflow_package",
+            "read_workflow_config",
+            "save_workflow_config",
+        ] {
+            assert!(is_workflow_bridge_command(op), "expected {op} to match");
+        }
+        assert!(!is_workflow_bridge_command("read_event_rules"));
+        assert!(!is_workflow_bridge_command("unknown_workflow_op"));
+    }
 }
