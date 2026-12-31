@@ -30,6 +30,14 @@ enum BotCompactLiveFeedback {
       hasStreamedAnswer: hasStreamedAnswer
     ) ?? fallback
   }
+
+  static func recentSteps(
+    from events: [AgentLiveActivityEvent]?,
+    limit: Int = 3
+  ) -> [BotLiveFeedbackProjection.LiveExecutionStep] {
+    guard limit > 0 else { return [] }
+    return Array(BotLiveFeedbackProjection.liveExecutionSteps(from: events).suffix(limit))
+  }
 }
 
 struct BotCompactLiveStepsList: View {
@@ -126,9 +134,7 @@ struct BotSpotlightStreamingRow: View {
   }
 
   private var liveSteps: [BotLiveFeedbackProjection.LiveExecutionStep] {
-    Array(
-      BotLiveFeedbackProjection.liveExecutionSteps(from: streamState.liveActivity?.events).suffix(3)
-    )
+    BotCompactLiveFeedback.recentSteps(from: streamState.liveActivity?.events)
   }
 
   private var humanizedStatus: String {
@@ -142,16 +148,18 @@ struct BotSpotlightStreamingRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 6) {
-        Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 6, height: 6)
-        Text(humanizedStatus)
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-          .lineLimit(1)
+      if !liveSteps.isEmpty || !trimmedAnswer.isEmpty {
+        HStack(spacing: 6) {
+          Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 6, height: 6)
+          Text(humanizedStatus)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3)
+        .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
       }
-      .padding(.horizontal, 9)
-      .padding(.vertical, 3)
-      .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
 
       BotCompactLiveStepsList(steps: liveSteps)
 

@@ -65,9 +65,7 @@ struct SubsystemFloatingBotDock: View {
   }
 
   private var liveSteps: [BotLiveFeedbackProjection.LiveExecutionStep] {
-    Array(
-      BotLiveFeedbackProjection.liveExecutionSteps(from: streamState.liveActivity?.events).suffix(3)
-    )
+    BotCompactLiveFeedback.recentSteps(from: streamState.liveActivity?.events)
   }
 
   private var liveStatusText: String {
@@ -109,6 +107,11 @@ struct SubsystemFloatingBotDock: View {
       baselineAssistantMessageId = nil
       promptText = ""
       isNearBottom = true
+    }
+    .onChange(of: isBusy) { nowBusy in
+      if nowBusy {
+        isNearBottom = true
+      }
     }
   }
 
@@ -173,16 +176,18 @@ struct SubsystemFloatingBotDock: View {
         .lineLimit(2)
 
       if isBusy {
-        HStack(spacing: 6) {
-          Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 6, height: 6)
-          Text(liveStatusText)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(theme.ink.secondary.color)
-            .lineLimit(1)
+        if !liveSteps.isEmpty || displayedReply != nil {
+          HStack(spacing: 6) {
+            Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 6, height: 6)
+            Text(liveStatusText)
+              .font(.system(size: 11, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(1)
+          }
+          .padding(.horizontal, 8)
+          .padding(.vertical, 3)
+          .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
 
         BotCompactLiveStepsList(steps: liveSteps)
 

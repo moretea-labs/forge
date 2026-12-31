@@ -159,11 +159,21 @@ final class ConversationWindowEngineTests: XCTestCase {
       .deletingLastPathComponent()
       .appendingPathComponent("Sources/ForgeNative/UI")
 
+    let spotlightSrc = try String(
+      contentsOf: uiDir.appendingPathComponent("BotSpotlightStreamingRow.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(spotlightSrc.contains("static func recentSteps("))
+    XCTAssertTrue(spotlightSrc.contains("if !liveSteps.isEmpty || !trimmedAnswer.isEmpty"))
+
     let dockSrc = try String(
       contentsOf: uiDir.appendingPathComponent("SubsystemFloatingBotDock.swift"),
       encoding: .utf8
     )
     XCTAssertTrue(dockSrc.contains("BotCompactLiveFeedback.statusText"))
+    XCTAssertTrue(dockSrc.contains("BotCompactLiveFeedback.recentSteps"))
+    XCTAssertTrue(dockSrc.contains("if !liveSteps.isEmpty || displayedReply != nil"))
+    XCTAssertTrue(dockSrc.contains(".onChange(of: isBusy)"))
     XCTAssertTrue(dockSrc.contains("BotCompactLiveStepsList"))
     XCTAssertTrue(dockSrc.contains("BotJumpToLatestPill"))
     XCTAssertTrue(dockSrc.contains("throttle(for: .milliseconds(140)"))
@@ -174,5 +184,15 @@ final class ConversationWindowEngineTests: XCTestCase {
       encoding: .utf8
     )
     XCTAssertTrue(menuBarSrc.contains("BotCompactLiveFeedback.statusText"))
+    XCTAssertTrue(menuBarSrc.contains("ForgeMenuBarRunningRow"))
+    XCTAssertTrue(menuBarSrc.contains("@ObservedObject var streamState: AgentStreamState"))
+
+    let inlineStripSrc = try String(
+      contentsOf: uiDir.appendingPathComponent("AgentInlineActivityStrip.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(inlineStripSrc.contains("BotCompactLiveFeedback.statusText"))
+    XCTAssertTrue(BotCompactLiveFeedback.recentSteps(from: nil).isEmpty)
+    XCTAssertTrue(BotCompactLiveFeedback.recentSteps(from: [], limit: 0).isEmpty)
   }
 }

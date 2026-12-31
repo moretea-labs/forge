@@ -31,12 +31,24 @@ struct AgentInlineActivityStrip: View {
         } else {
           ForgeStatusDot(status: activeAutopilotItems.first?.status ?? .running)
         }
-        Text(
-          activity?.lastActivity
+        let stripTitle: String = {
+          if isBusy, activity != nil {
+            return BotCompactLiveFeedback.statusText(
+              liveActivity: activity,
+              hasPendingDecision: false,
+              hasStreamedAnswer: !streamState.streamedAnswer.trimmingCharacters(
+                in: .whitespacesAndNewlines
+              ).isEmpty,
+              fallback: activeAutopilotItems.first?.title
+                ?? L10n.t("agentActivityStrip.backgroundRunning")
+            )
+          }
+          return activity?.lastActivity
             ?? activity?.phase
             ?? activeAutopilotItems.first?.title
             ?? L10n.t("agentActivityStrip.backgroundRunning")
-        )
+        }()
+        Text(stripTitle)
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(theme.ink.primary.color)
         .lineLimit(1)

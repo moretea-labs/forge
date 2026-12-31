@@ -98,46 +98,12 @@ struct ForgeMenuBarPopoverView: View {
               workspace.selectedThreadId.flatMap { workspace.isThreadRunning($0) ? $0 : nil }
               ?? workspace.runningThreadIds.first
             let runningStream = workspace.streamState(for: runningThreadId)
-            Button {
-              onOpenMainWindow(.bot, nil)
-            } label: {
-              HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(
-                    workspace.runningThreadIds.count > 1
-                      ? L10n.t("menubar.runningMultiple", workspace.runningThreadIds.count)
-                      : L10n.t("menubar.currentBotChat")
-                  )
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(theme.ink.primary.color)
-                  Text(
-                    BotCompactLiveFeedback.statusText(
-                      liveActivity: runningStream.liveActivity,
-                      hasPendingDecision: !pendingDecisions.isEmpty,
-                      hasStreamedAnswer: !runningStream.streamedAnswer.trimmingCharacters(
-                        in: .whitespacesAndNewlines
-                      ).isEmpty,
-                      fallback: L10n.t("menubar.processing")
-                    )
-                  )
-                  .font(.system(size: 11))
-                  .foregroundStyle(theme.ink.secondary.color)
-                  .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-              }
-              .padding(9)
-              .background(
-                theme.surfaces.card.color,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-              )
-              .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                  .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-              )
-            }
-            .buttonStyle(.plain)
+            ForgeMenuBarRunningRow(
+              streamState: runningStream,
+              runningThreadCount: workspace.runningThreadIds.count,
+              hasPendingDecision: !pendingDecisions.isEmpty,
+              onOpenMainWindow: { onOpenMainWindow(.bot, nil) }
+            )
           }
 
           if !activeTasks.isEmpty {
@@ -277,6 +243,57 @@ struct ForgeMenuBarPopoverView: View {
       .padding(.vertical, 4)
       .forgeHoverFill(cornerRadius: 6)
       .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+/// Isolated observer row so live streaming updates refresh Menu Bar status text in real time
+/// without re-rendering the entire popover on every token.
+private struct ForgeMenuBarRunningRow: View {
+  @ObservedObject var streamState: AgentStreamState
+  let runningThreadCount: Int
+  let hasPendingDecision: Bool
+  let onOpenMainWindow: () -> Void
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    Button(action: onOpenMainWindow) {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(
+            runningThreadCount > 1
+              ? L10n.t("menubar.runningMultiple", runningThreadCount)
+              : L10n.t("menubar.currentBotChat")
+          )
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(theme.ink.primary.color)
+          Text(
+            BotCompactLiveFeedback.statusText(
+              liveActivity: streamState.liveActivity,
+              hasPendingDecision: hasPendingDecision,
+              hasStreamedAnswer: !streamState.streamedAnswer.trimmingCharacters(
+                in: .whitespacesAndNewlines
+              ).isEmpty,
+              fallback: L10n.t("menubar.processing")
+            )
+          )
+          .font(.system(size: 11))
+          .foregroundStyle(theme.ink.secondary.color)
+          .lineLimit(1)
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(9)
+      .background(
+        theme.surfaces.card.color,
+        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+      )
     }
     .buttonStyle(.plain)
   }
