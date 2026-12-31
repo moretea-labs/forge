@@ -195,10 +195,15 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(DetaillessDestination.libraryCases.isEmpty)
 
-    let inspectorSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("UI/BotInspectorPanel.swift"),
-      encoding: .utf8
-    )
+    let inspectorSource =
+      try String(
+        contentsOf: sourceRoot.appendingPathComponent("UI/BotInspectorPanel.swift"),
+        encoding: .utf8
+      ) + "\n"
+      + (try String(
+        contentsOf: sourceRoot.appendingPathComponent("UI/BotInspectorPanel+Progress.swift"),
+        encoding: .utf8
+      ))
     let composerSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/BotComposerPanel.swift"),
       encoding: .utf8
