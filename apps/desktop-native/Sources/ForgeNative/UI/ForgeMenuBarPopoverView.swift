@@ -11,6 +11,7 @@ struct ForgeMenuBarPopoverView: View {
   @State private var scopeRevision: UInt64 = 0
   @State private var showAllActiveTasks = false
   @State private var showAllPendingDecisions = false
+  @State private var resolvingDecisionIds: Set<String> = []
 
   private static let collapsedActiveTaskLimit = 6
   private static let collapsedPendingDecisionLimit = 4
@@ -162,6 +163,16 @@ struct ForgeMenuBarPopoverView: View {
             }
           }
 
+          if let error = userRequestsStatusStore.error, !error.isEmpty {
+            ForgeRecoverableErrorBanner(
+              message: error,
+              diagnosticDetail: userRequestsStatusStore.errorDiagnostic,
+              isLoading: userRequestsStatusStore.loading,
+              onRetry: { Task { await workspace.loadUserRequests(includeAllProjects: true) } },
+              copyAccessibilityId: "menubar.decisions.copyErrorDiagnostics"
+            )
+          }
+
           if !pendingDecisions.isEmpty {
             Text(L10n.t("menubar.pendingDecisions", pendingDecisions.count))
               .font(.system(size: 10.5, weight: .semibold))
@@ -173,23 +184,72 @@ struct ForgeMenuBarPopoverView: View {
               ? pendingDecisions
               : Array(pendingDecisions.prefix(Self.collapsedPendingDecisionLimit))
             ForEach(visiblePendingDecisions) { item in
-              Button {
-                workspace.openRequestInOwningBot(item.primaryRequest)
-                onOpenMainWindow(.bot, nil)
-              } label: {
-                HStack(spacing: 8) {
-                  ForgeStatusDot(status: .waitingDecision, size: 7)
-                  Text(item.primaryRequest.title)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.ink.primary.color)
+              let req = item.primaryRequest
+              let isResolving =
+                resolvingDecisionIds.contains(req.requestId)
+                || userRequestsStatusStore.loading
+                || userRequestsStatusStore.resolving
+              VStack(alignment: .leading, spacing: 6) {
+                Button {
+                  workspace.openRequestInOwningBot(req)
+                  onOpenMainWindow(.bot, nil)
+                } label: {
+                  HStack(spacing: 7) {
+                    ForgeStatusDot(status: .waitingDecision, size: 7)
+                    Text(req.title)
+                      .font(.system(size: 11.5, weight: .medium))
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                    if item.occurrenceCount > 1 {
+                      ForgeMetaBadge(text: "×\(item.occurrenceCount)", tone: .neutral)
+                    }
+                    Spacer(minLength: 0)
+                    ForgeIcon(.chevronRight, size: 9)
+                      .foregroundStyle(theme.ink.tertiary.color)
+                  }
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if !req.summary.isEmpty {
+                  Text(req.summary)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.ink.secondary.color)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                if !req.actionRequired.isEmpty {
+                  Text(req.localizedActionRequired)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(theme.semantic.decision.color)
                     .lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                  UserRequestDecisionActions(
+                    request: req,
+                    isBusy: isResolving,
+                    compact: true,
+                    onOpenSettings: { tab in
+                      onOpenMainWindow(.bot, nil)
+                      ForgeWindowRouter.shared.openSettings(tab)
+                    }
+                  ) { decision in
+                    resolveMenuBarDecision(req, decision: decision)
+                  }
                   Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .forgeHoverFill(cornerRadius: 7)
               }
-              .buttonStyle(.plain)
+              .padding(.horizontal, 9)
+              .padding(.vertical, 8)
+              .background(
+                theme.surfaces.card.color,
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                  .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+              )
+              .accessibilityIdentifier("menubar.decision.\(req.requestId)")
             }
             if pendingDecisions.count > Self.collapsedPendingDecisionLimit {
               expandToggleButton(
@@ -223,6 +283,16 @@ struct ForgeMenuBarPopoverView: View {
       .receive(on: RunLoop.main)
     ) { _ in
       scopeRevision &+= 1
+    }
+  }
+
+  private func resolveMenuBarDecision(_ req: UserRequestDetail, decision: String) {
+    resolvingDecisionIds.insert(req.requestId)
+    Task {
+      _ = await workspace.resolveUserRequest(
+        req, decision: decision, dismiss: false, source: .botStream
+      )
+      resolvingDecisionIds.remove(req.requestId)
     }
   }
 

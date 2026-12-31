@@ -13,6 +13,9 @@ struct BotDecisionCardsSection: View {
   var waitingDecisionTasks: [DetaillessActivityItem] = []
   var isBotMode: Bool = true
   var compactCollapsedByDefault: Bool = false
+  var onQuoteDecision: ((BotQuotedDecision) -> Void)? = nil
+  var onHandleWaitingTask: ((String) -> Void)? = nil
+  var onOpenSettings: ((SettingsTab) -> Void)? = nil
 
   @ObservedObject private var botStreamStore = BotStreamStore.shared
   @State private var resolvingDecisionIds: Set<String> = []
@@ -28,7 +31,10 @@ struct BotDecisionCardsSection: View {
     pendingDecisionCards: [DetaillessInboxDedupeItem],
     waitingDecisionTasks: [DetaillessActivityItem] = [],
     isBotMode: Bool = true,
-    compactCollapsedByDefault: Bool = false
+    compactCollapsedByDefault: Bool = false,
+    onQuoteDecision: ((BotQuotedDecision) -> Void)? = nil,
+    onHandleWaitingTask: ((String) -> Void)? = nil,
+    onOpenSettings: ((SettingsTab) -> Void)? = nil
   ) {
     self.model = model
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
@@ -39,6 +45,17 @@ struct BotDecisionCardsSection: View {
     self.waitingDecisionTasks = waitingDecisionTasks
     self.isBotMode = isBotMode
     self.compactCollapsedByDefault = compactCollapsedByDefault
+    self.onQuoteDecision = onQuoteDecision
+    self.onHandleWaitingTask = onHandleWaitingTask
+    self.onOpenSettings = onOpenSettings
+  }
+
+  private func emitQuoteDecision(_ decision: BotQuotedDecision) {
+    if let onQuoteDecision {
+      onQuoteDecision(decision)
+    } else {
+      model.composerState.quoteDecision(decision)
+    }
   }
 
   private var totalDecisionCount: Int {
@@ -193,7 +210,7 @@ struct BotDecisionCardsSection: View {
       Spacer(minLength: 4)
       if let topQuote {
         Button(L10n.t("bot.decision.quoteReply")) {
-          model.composerState.quoteDecision(topQuote)
+          emitQuoteDecision(topQuote)
         }
         .buttonStyle(.forgeSecondary)
         .accessibilityIdentifier("bot.decisions.compactQuoteReply")
@@ -284,7 +301,9 @@ struct BotDecisionCardsSection: View {
       let isResolving = resolvingDecisionIds.contains(req.requestId)
       HStack(spacing: 8) {
         UserRequestDecisionActions(
-          request: req, isBusy: isResolving || userRequestsStatusStore.loading
+          request: req,
+          isBusy: isResolving || userRequestsStatusStore.loading || userRequestsStatusStore.resolving,
+          onOpenSettings: onOpenSettings
         ) { decision in
           resolveDecision(
             req, decision: decision, dismiss: false,
@@ -299,7 +318,7 @@ struct BotDecisionCardsSection: View {
               expandedInActiveChat = false
             }
           }
-          model.composerState.quoteDecision(
+          emitQuoteDecision(
             BotQuotedDecision(
               id: req.requestId,
               title: req.title,
@@ -359,7 +378,7 @@ struct BotDecisionCardsSection: View {
               expandedInActiveChat = false
             }
           }
-          model.composerState.quoteDecision(
+          emitQuoteDecision(
             BotQuotedDecision(
               id: task.requirementId,
               title: task.title,
@@ -374,7 +393,11 @@ struct BotDecisionCardsSection: View {
         .accessibilityIdentifier("bot.decision.quoteReply.\(task.requirementId)")
 
         Button(L10n.t("task.decision.handleInChatButton")) {
-          Task { await model.prepareGlobalTaskConversation(task.requirementId) }
+          if let onHandleWaitingTask {
+            onHandleWaitingTask(task.requirementId)
+          } else {
+            Task { await model.prepareGlobalTaskConversation(task.requirementId) }
+          }
         }
         .buttonStyle(.forgeGhost)
         Spacer()

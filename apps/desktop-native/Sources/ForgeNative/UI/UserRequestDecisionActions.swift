@@ -5,28 +5,45 @@ import SwiftUI
 struct UserRequestDecisionActions: View {
   let request: UserRequestDetail
   let isBusy: Bool
+  var compact: Bool = false
+  var onOpenSettings: ((SettingsTab) -> Void)? = nil
   let onDecision: (String) -> Void
   @Environment(\.forgeTheme) private var theme
+
+  private func openSettings(_ tab: SettingsTab) {
+    if let onOpenSettings {
+      onOpenSettings(tab)
+    } else {
+      ForgeWindowRouter.shared.openSettings(tab)
+    }
+  }
 
   var body: some View {
     if request.status == "pending" {
       if request.supportsGenericDecision {
-        Button(isBusy ? L10n.t("botActivityStrip.processing") : L10n.t("userRequest.decision.approve")) { onDecision("approved") }
-          .buttonStyle(.forgePrimary)
-          .disabled(isBusy)
-        Button(L10n.t("userRequest.decision.reject")) { onDecision("rejected") }
-          .buttonStyle(.forgeSecondary)
-          .disabled(isBusy)
+        Button(isBusy ? L10n.t("botActivityStrip.processing") : L10n.t("userRequest.decision.approve")) {
+          onDecision("approved")
+        }
+        .buttonStyle(.forgePrimary(size: compact ? .sm : .md))
+        .disabled(isBusy)
+        .accessibilityIdentifier("userRequest.decision.approve")
+
+        Button(L10n.t("userRequest.decision.reject")) {
+          onDecision("rejected")
+        }
+        .buttonStyle(.forgeSecondary)
+        .disabled(isBusy)
+        .accessibilityIdentifier("userRequest.decision.reject")
       } else {
         switch request.actionRequired {
         case "login":
           Button(L10n.t("userRequest.decision.openConnectionSettings")) {
-            ForgeWindowRouter.shared.openSettings(SettingsTab.credentials)
+            openSettings(SettingsTab.credentials)
           }
           .buttonStyle(.forgeSecondary)
         case "grant_permission":
           Button(L10n.t("userRequest.decision.openPermissionSettings")) {
-            ForgeWindowRouter.shared.openSettings(SettingsTab.security)
+            openSettings(SettingsTab.security)
           }
           .buttonStyle(.forgeSecondary)
         case "confirm_destructive":

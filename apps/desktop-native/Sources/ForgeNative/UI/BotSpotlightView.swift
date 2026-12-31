@@ -7,8 +7,11 @@ struct BotSpotlightView: View {
   let workspace: NativeWorkspace
   let focusTrigger: PassthroughSubject<Void, Never>
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
+  @ObservedObject private var globalActivityStore: GlobalActivityStore
   @ObservedObject private var botStreamStore = BotStreamStore.shared
   @State private var draftsByBotId: [String: String] = [:]
+  @State private var quotedDecisionByBotId: [String: BotQuotedDecision] = [:]
   @State private var scopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -47,6 +50,8 @@ struct BotSpotlightView: View {
     self.workspace = workspace
     self.focusTrigger = focusTrigger
     self._executionRegistry = ObservedObject(wrappedValue: workspace.executionRegistry)
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: workspace.userRequestsStatusStore)
+    self._globalActivityStore = ObservedObject(wrappedValue: workspace.globalActivityStore)
     self.onDraftChange = onDraftChange
     self.isPinned = isPinned
     self.pinnedBotId = pinnedBotId
@@ -107,13 +112,21 @@ struct BotSpotlightView: View {
     workspace.cachedPendingDecisionCards(forBot: effectiveBotId)
   }
 
+  private var waitingDecisionTasks: [DetaillessActivityItem] {
+    workspace.waitingDecisionTasks(forBot: effectiveBotId, limit: 5)
+  }
+
+  private var activeQuotedDecision: BotQuotedDecision? {
+    quotedDecisionByBotId[effectiveBotId]
+  }
+
   private var pendingFollowUps: [ForgeBotFollowUpItem] {
     workspace.pendingBotFollowUps(forBot: effectiveBotId, threadId: effectiveThreadId)
   }
 
   private var hasExpandedContent: Bool {
     !messages.isEmpty || isEffectiveThreadBusy || !inlineSystemItems.isEmpty
-      || !pendingDecisionCards.isEmpty || !pendingFollowUps.isEmpty
+      || !pendingDecisionCards.isEmpty || !waitingDecisionTasks.isEmpty || !pendingFollowUps.isEmpty
   }
 
   private var canSend: Bool {
@@ -123,6 +136,38 @@ struct BotSpotlightView: View {
   var body: some View {
     let _ = scopeRevision
     VStack(spacing: 0) {
+      if let quoted = activeQuotedDecision {
+        HStack(alignment: .center, spacing: 8) {
+          RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            .fill(theme.semantic.accent.color)
+            .frame(width: 3, height: 22)
+          Text(L10n.t("bot.decision.quoteReply"))
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(theme.semantic.accent.color)
+          Text(quoted.title)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.primary.color)
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          Button {
+            quotedDecisionByBotId.removeValue(forKey: effectiveBotId)
+          } label: {
+            ForgeIcon(.x, size: 10.5)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 20, height: 20)
+              .forgeHoverFill(cornerRadius: 5)
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t("bot.composer.clearQuotedDecision"))
+          .accessibilityLabel(L10n.t("bot.composer.clearQuotedDecision"))
+          .accessibilityIdentifier("botSpotlight.clearQuotedDecision")
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+        .accessibilityIdentifier("botSpotlight.quotedDecisionStrip")
+      }
+
       HStack(spacing: 10) {
         ForgeBotMascotView(
           isTyping: isEffectiveThreadBusy, overrideStyle: effectiveBot.mascotStyle,
@@ -228,6 +273,7 @@ struct BotSpotlightView: View {
               $0.afterMessageId.map(visibleIds.contains) != true
             }
             let currentPendingDecisions = pendingDecisionCards
+            let currentWaitingDecisions = waitingDecisionTasks
             LazyVStack(alignment: .leading, spacing: 14) {
               ForEach(visibleMessages, id: \.id) { msg in
                 if msg.role == "user" {
@@ -301,14 +347,29 @@ struct BotSpotlightView: View {
                 .id(card.id)
               }
 
-              if !currentPendingDecisions.isEmpty {
+              if !currentPendingDecisions.isEmpty || !currentWaitingDecisions.isEmpty {
                 BotDecisionCardsSection(
                   model: workspace,
                   botId: effectiveBotId,
                   botName: effectiveBot.name,
                   botMascotStyle: effectiveBot.mascotStyle,
                   pendingDecisionCards: currentPendingDecisions,
-                  isBotMode: true
+                  waitingDecisionTasks: currentWaitingDecisions,
+                  isBotMode: true,
+                  onQuoteDecision: { decision in
+                    quotedDecisionByBotId[effectiveBotId] = decision
+                    inputFocused = true
+                  },
+                  onHandleWaitingTask: { reqId in
+                    Task {
+                      await workspace.prepareGlobalTaskConversation(reqId)
+                      onExpandToMain()
+                    }
+                  },
+                  onOpenSettings: { tab in
+                    onExpandToMain()
+                    ForgeWindowRouter.shared.openSettings(tab)
+                  }
                 )
                 .id("spotlight-decisions")
               }
@@ -466,7 +527,9 @@ struct BotSpotlightView: View {
             runningBotIds: workspace.runningBotIds,
             pendingDecisionCountByBot: Dictionary(
               uniqueKeysWithValues: workspace.bots.compactMap { bot in
-                let count = workspace.cachedPendingDecisionCards(forBot: bot.id).count
+                let count =
+                  workspace.cachedPendingDecisionCards(forBot: bot.id).count
+                  + workspace.waitingDecisionTasks(forBot: bot.id, limit: 5).count
                 return count > 0 ? (bot.id, count) : nil
               }
             ),
@@ -538,12 +601,14 @@ struct BotSpotlightView: View {
     guard !text.isEmpty else { return }
     draftsByBotId[effectiveBotId] = ""
     onDraftChange("")
+    let quoted = quotedDecisionByBotId.removeValue(forKey: effectiveBotId)
+    let promptText = quoted.map { $0.formattedPromptPrefix + text } ?? text
     let targetBotId = effectiveBotId
     let targetThreadId = effectiveThreadId
     let switchSel = !(isPinned && targetThreadId != workspace.selectedThreadId)
     Task {
       await workspace.sendPromptInBot(
-        text,
+        promptText,
         botId: targetBotId,
         threadId: targetThreadId,
         switchSelection: switchSel
