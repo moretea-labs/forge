@@ -158,7 +158,9 @@ struct BotStreamingRowView: View {
     }
     .onChange(of: trimmedAnswer.isEmpty) { isEmpty in
       if !isEmpty && !userToggledReasoning {
-        reasoningExpanded = false
+        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+          reasoningExpanded = false
+        }
       }
     }
   }

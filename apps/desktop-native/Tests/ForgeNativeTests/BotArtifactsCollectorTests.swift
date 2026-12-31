@@ -151,4 +151,40 @@ final class BotArtifactsCollectorTests: XCTestCase {
     XCTAssertFalse(docs.first?.content?.contains("Here is your requested spec:") ?? true)
     XCTAssertFalse(docs.first?.content?.contains("```markdown") ?? true)
   }
+
+  func testArtifactSearchMatchesURLAndContentAndBotName() {
+    let artifact = ForgeCollectedArtifact(
+      id: "art-1",
+      kindId: "externalDesign",
+      category: "designs",
+      iconName: "globe",
+      title: "Landing Mockup",
+      subtitle: "Preview",
+      content: "Includes interactive timeline drawer spec.",
+      url: "https://www.figma.com/file/xyz987/Forge-V4",
+      botName: "Designer",
+      badge: "Figma",
+      actions: []
+    )
+    XCTAssertTrue(BotArtifactsPanelContent.matchesQuery(artifact, query: "xyz987"))
+    XCTAssertTrue(BotArtifactsPanelContent.matchesQuery(artifact, query: "timeline drawer"))
+    XCTAssertTrue(BotArtifactsPanelContent.matchesQuery(artifact, query: "designer"))
+    XCTAssertFalse(BotArtifactsPanelContent.matchesQuery(artifact, query: "nonexistent-token"))
+  }
+
+  func testAssistantInlineDocumentActionGatingMatchesPromotionRule() {
+    XCTAssertFalse(
+      BotAssistantMessageRow.shouldShowInlineDocumentAction(
+        for: "Sure, I updated the build script and verified the output."
+      )
+    )
+    let htmlReply = """
+    Here is the mockup:
+    ```html
+    <!DOCTYPE html>
+    <html><head><title>Preview</title></head><body><h1>Hello</h1></body></html>
+    ```
+    """
+    XCTAssertTrue(BotAssistantMessageRow.shouldShowInlineDocumentAction(for: htmlReply))
+  }
 }

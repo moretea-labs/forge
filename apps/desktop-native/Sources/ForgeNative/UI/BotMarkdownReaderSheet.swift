@@ -340,7 +340,7 @@ struct BotMarkdownReaderSheet: View {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(markdown, forType: .string)
           copied = true
-          Task {
+          Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
             copied = false
           }

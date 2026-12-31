@@ -157,8 +157,10 @@ struct BotAssistantMessageRow: View {
           Button(action: copyMessage) {
             ForgeLabel(L10n.t("agentMessageRow.copy"), icon: .copy)
           }
-          Button(action: openInDocumentWorkspace) {
-            ForgeLabel(L10n.t("docWorkspace.openInWorkspace"), icon: .fileText)
+          if Self.shouldShowInlineDocumentAction(for: message.text) {
+            Button(action: openInDocumentWorkspace) {
+              ForgeLabel(L10n.t("docWorkspace.openInWorkspace"), icon: .fileText)
+            }
           }
           Button {
             let actId = BotLiveFeedbackProjection.attributedActivityId(for: message)
@@ -211,34 +213,39 @@ struct BotAssistantMessageRow: View {
             .foregroundStyle(theme.ink.tertiary.color)
             .fixedSize(horizontal: false, vertical: true)
         }
-        HStack(spacing: 8) {
-          if let failoverNote { BotFailoverRouteNotice(note: failoverNote) }
-          if message.incomplete == true || hasDetachedHandle {
-            if message.incomplete == true {
-              Button(message.effectOutcomeUnknown == true ? L10n.t("agentMessageRow.verifyExecution") : L10n.t("botAssistantRow.continueVerify")) {
-                _ = model.prepareInterruptedTurnReview(message)
+        let showRecoveryActions = message.incomplete == true || hasDetachedHandle
+        if failoverNote != nil || showRecoveryActions {
+          ForgeFlowLayout(alignment: .leading, spacing: 6) {
+            if let failoverNote { BotFailoverRouteNotice(note: failoverNote) }
+            if showRecoveryActions {
+              if message.incomplete == true {
+                Button(message.effectOutcomeUnknown == true ? L10n.t("agentMessageRow.verifyExecution") : L10n.t("botAssistantRow.continueVerify")) {
+                  _ = model.prepareInterruptedTurnReview(message)
+                }
+                .buttonStyle(.forgeSecondary)
+                .disabled(isBusy || !isLastMessageInThread)
               }
-              .buttonStyle(.forgeSecondary)
-              .disabled(isBusy || !isLastMessageInThread)
-            }
-            if message.effectOutcomeUnknown == true || hasDetachedHandle {
-              Button(L10n.t("botAssistantRow.acknowledgeAndContinue")) {
-                model.acknowledgeUnrecoverableProcess(in: message)
+              if message.effectOutcomeUnknown == true || hasDetachedHandle {
+                Button(L10n.t("botAssistantRow.acknowledgeAndContinue")) {
+                  model.acknowledgeUnrecoverableProcess(in: message)
+                }
+                .buttonStyle(.forgeSecondary)
+                .disabled(isBusy || !isLastMessageInThread)
               }
-              .buttonStyle(.forgeSecondary)
-              .disabled(isBusy || !isLastMessageInThread)
-            }
-            if message.incomplete == true && message.effectOutcomeUnknown != true {
-              Button(L10n.t("bot.intent.switchModel.title")) {
-                model.openInlineModelSwitcher(
-                  afterMessageId: message.id,
-                  retryPrompt: NativeWorkspace.incompleteTurnContinuationPrompt
-                )
+              if message.incomplete == true && message.effectOutcomeUnknown != true {
+                Button(L10n.t("bot.intent.switchModel.title")) {
+                  model.openInlineModelSwitcher(
+                    afterMessageId: message.id,
+                    retryPrompt: NativeWorkspace.incompleteTurnContinuationPrompt
+                  )
+                }
+                .buttonStyle(.forgeSecondary)
+                .disabled(isBusy)
               }
-              .buttonStyle(.forgeSecondary).disabled(isBusy)
             }
           }
-
+        }
+        HStack(spacing: 8) {
           HStack(spacing: 2) {
             Button {
               quoteThisMessage()
@@ -345,7 +352,7 @@ struct BotAssistantMessageRow: View {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(message.text, forType: .string)
     copied = true
-    Task {
+    Task { @MainActor in
       try? await Task.sleep(for: .seconds(1.5))
       copied = false
     }

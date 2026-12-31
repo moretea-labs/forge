@@ -155,10 +155,34 @@ struct BotArtifactsPanelContent: View {
     return artifacts.filter { item in
       guard filter.matches(item) else { return false }
       guard !query.isEmpty else { return true }
-      return item.title.localizedCaseInsensitiveContains(query)
-        || item.subtitle.localizedCaseInsensitiveContains(query)
-        || item.badge.localizedCaseInsensitiveContains(query)
+      return Self.matchesQuery(item, query: query)
     }
+  }
+
+  static func matchesQuery(_ item: ForgeCollectedArtifact, query: String) -> Bool {
+    let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return true }
+    if item.title.localizedCaseInsensitiveContains(clean)
+      || item.subtitle.localizedCaseInsensitiveContains(clean)
+      || item.badge.localizedCaseInsensitiveContains(clean)
+      || item.botName.localizedCaseInsensitiveContains(clean)
+    {
+      return true
+    }
+    if let url = item.url, url.localizedCaseInsensitiveContains(clean) {
+      return true
+    }
+    if let content = item.content, content.localizedCaseInsensitiveContains(clean) {
+      return true
+    }
+    return false
+  }
+
+  private func count(for tab: ForgeArtifactFilter) -> Int {
+    let query = normalizedQuery
+    return artifacts.filter { item in
+      tab.matches(item) && (query.isEmpty || Self.matchesQuery(item, query: query))
+    }.count
   }
 
   var body: some View {
@@ -167,20 +191,29 @@ struct BotArtifactsPanelContent: View {
         HStack(spacing: 4) {
           ForEach(ForgeArtifactFilter.allCases) { tab in
             let active = filter == tab
+            let tabCount = count(for: tab)
             Button { filter = tab } label: {
-              Text(tab.title)
-                .font(.system(size: 11.5, weight: active ? .medium : .regular))
-                .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                  active ? theme.surfaces.canvasRecessed.color : .clear,
-                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
+              HStack(spacing: 4) {
+                Text(tab.title)
+                  .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                  .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
+                  .lineLimit(1)
+                if tabCount > 0 {
+                  Text("\(tabCount)")
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(active ? theme.ink.secondary.color : theme.ink.tertiary.color.opacity(0.85))
+                }
+              }
+              .fixedSize(horizontal: true, vertical: false)
+              .padding(.horizontal, 8)
+              .padding(.vertical, 4)
+              .background(
+                active ? theme.surfaces.canvasRecessed.color : .clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+              )
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("artifacts.filter.\(tab.rawValue)")
           }
         }
         .padding(.horizontal, 14)
@@ -211,6 +244,12 @@ struct BotArtifactsPanelContent: View {
         Text(L10n.t("artifacts.emptySearchTitle", normalizedQuery))
           .font(.system(size: 12.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
+        if filter != .all && count(for: .all) > 0 {
+          Button(L10n.t("artifacts.showAllFilter")) {
+            filter = .all
+          }
+          .buttonStyle(.forgeSecondary(size: .sm))
+        }
       } else if filter != .all && !artifacts.isEmpty {
         Text(L10n.t("artifacts.emptyFilterTitle"))
           .font(.system(size: 12.5, weight: .medium))

@@ -477,7 +477,7 @@ struct BotUserMessageRow: View {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(message.text, forType: .string)
           copied = true
-          Task {
+          Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
             copied = false
           }
