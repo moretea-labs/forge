@@ -295,13 +295,7 @@ struct ForgeExtensionsGalleryView: View {
 
       Button {
         Task {
-          await importBlueprint(
-            mutatingKeys: $mutatingKeys,
-            loading: $loading,
-            catalogReadFailed: $catalogReadFailed,
-            statusBanner: $statusBanner,
-            exportedBundlePath: $exportedBundlePath
-          )
+          await importBlueprint(mutatingKeys: $mutatingKeys, loading: $loading, catalogReadFailed: $catalogReadFailed, statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath)
         }
       } label: {
         HStack(spacing: 5) {
@@ -605,19 +599,9 @@ struct ForgeExtensionsGalleryView: View {
       .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5))
       .contentShape(shape)
     } else {
-      let summaryText: String = {
-        if let desc = subsystem?.description.trimmingCharacters(in: .whitespacesAndNewlines),
-          !desc.isEmpty
-        {
-          return desc
-        }
-        if let desc = component?.description.trimmingCharacters(in: .whitespacesAndNewlines),
-          !desc.isEmpty
-        {
-          return desc
-        }
-        return entry.id
-      }()
+      let summaryText = [subsystem?.description, component?.description]
+        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .first { !$0.isEmpty } ?? entry.id
       let linkedCount = subsystem?.linkedComponentIds.count ?? 0
       let grantedPermissionsCount = subsystem?.permissions?.allowedCapabilities.count ?? 0
 
@@ -626,24 +610,13 @@ struct ForgeExtensionsGalleryView: View {
 
         VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 6) {
-            ForgeIcon(
-              systemName: filterKind == .component ? "square.grid.2x2" : "square.stack.3d.up",
-              size: 15
-            )
-            .foregroundStyle(
-              entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color
-            )
+            ForgeIcon(systemName: filterKind == .component ? "square.grid.2x2" : "square.stack.3d.up", size: 15)
+              .foregroundStyle(entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
             if linkedCount > 0 {
-              ForgeMetaBadge(
-                text: L10n.t("extensionsHub.linkedComponentsCount", "\(linkedCount)"),
-                tone: .neutral
-              )
+              ForgeMetaBadge(text: L10n.t("extensionsHub.linkedComponentsCount", "\(linkedCount)"), tone: .neutral)
             }
             if grantedPermissionsCount > 0 {
-              ForgeMetaBadge(
-                text: L10n.t("extensionsHub.grantedPermissionsCount", "\(grantedPermissionsCount)"),
-                tone: .neutral
-              )
+              ForgeMetaBadge(text: L10n.t("extensionsHub.grantedPermissionsCount", "\(grantedPermissionsCount)"), tone: .neutral)
             }
             Spacer(minLength: 0)
           }

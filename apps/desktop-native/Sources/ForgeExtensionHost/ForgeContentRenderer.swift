@@ -639,20 +639,11 @@ private struct ForgeRenderedImageBlock: View {
             .font(.system(size: 10.5))
             .foregroundStyle(style.secondaryInk)
         }
-        Button(L10n.t("extension.renderer.open")) {
-          NSWorkspace.shared.open(url)
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(style.accent)
-
-        Button(downloading ? L10n.t("extension.renderer.downloading") : L10n.t("enum.browserToolsPanel.downloads")) {
-          downloadImage()
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(style.accent)
-        .disabled(downloading)
+        Button(L10n.t("extension.renderer.open")) { NSWorkspace.shared.open(url) }
+          .buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(style.accent)
+        Button(downloading ? L10n.t("extension.renderer.downloading") : L10n.t("enum.browserToolsPanel.downloads")) { downloadImage() }
+          .buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(style.accent)
+          .disabled(downloading)
       }
     }
   }
