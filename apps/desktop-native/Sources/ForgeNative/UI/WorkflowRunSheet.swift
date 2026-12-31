@@ -164,7 +164,7 @@ struct WorkflowRunSheet: View {
               .foregroundStyle(
                 banner.ok ? theme.semantic.delivered.color : theme.semantic.decision.color)
             Text(
-              banner.ok
+              (banner.ok || banner.requiresReconciliation)
                 ? banner.summary
                 : ForgeBridgeErrorLocalizer.presentableNotice(banner.summary).message
             )
@@ -173,6 +173,14 @@ struct WorkflowRunSheet: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
+          }
+
+          if banner.requiresReconciliation {
+            Text(L10n.t("workflow.runSheet.reconcileOutcomeHint"))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.semantic.decision.color)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("workflow.runSheet.reconcileOutcomeHint")
           }
 
           if banner.runId != nil || (banner.ok && onSaveOutcomeToMemory != nil) {
@@ -302,10 +310,13 @@ struct WorkflowRunSheet: View {
         }
         .buttonStyle(.forgePrimary)
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(running || !missingRequiredFields.isEmpty)
+        .disabled(running || !missingRequiredFields.isEmpty || (resultBanner?.requiresReconciliation == true))
         .help(
-          missingRequiredFields.isEmpty
-            ? L10n.t("workflow.runSheet.triggerDirectly") : L10n.t("workflow.runSheet.fillRequiredFields", "\(missingRequiredFields.joined(separator: "、"))"))
+          resultBanner?.requiresReconciliation == true
+            ? L10n.t("workflow.runSheet.reconcileBeforeRerunHelp")
+            : (missingRequiredFields.isEmpty
+              ? L10n.t("workflow.runSheet.triggerDirectly")
+              : L10n.t("workflow.runSheet.fillRequiredFields", "\(missingRequiredFields.joined(separator: "、"))")))
       }
     }
     .padding(18)

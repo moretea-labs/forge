@@ -38,6 +38,44 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertTrue(outcome.ok)
     XCTAssertNil(outcome.runId)
     XCTAssertEqual(outcome.status, "completed")
+    XCTAssertFalse(outcome.requiresReconciliation)
+  }
+
+  func testExecutionOutcomeMarksFailedAndCancelledStatusesNotOk() {
+    for status in ["failed", "error", "cancelled", "timed_out", "rejected", "blocked"] {
+      let outcome = WorkflowExecutionOutcome.parse(from: [
+        "run": ["runId": "run-fail-1", "status": status]
+      ])
+      XCTAssertFalse(outcome.ok, "Expected ok=false for status \(status)")
+      XCTAssertFalse(outcome.requiresReconciliation)
+      XCTAssertEqual(outcome.runId, "run-fail-1")
+      XCTAssertEqual(outcome.status, status)
+    }
+
+    let explicitFail = WorkflowExecutionOutcome.parse(from: [
+      "ok": false,
+      "runId": "run-explicit-fail",
+      "status": "completed",
+    ])
+    XCTAssertFalse(explicitFail.ok)
+    XCTAssertFalse(explicitFail.requiresReconciliation)
+  }
+
+  func testExecutionOutcomeFlagsReconcileRequiredAndOutcomeUnknown() {
+    let reconcileByStatus = WorkflowExecutionOutcome.parse(from: [
+      "run": ["runId": "run-x-post-1", "status": "reconcile_required"]
+    ])
+    XCTAssertFalse(reconcileByStatus.ok)
+    XCTAssertTrue(reconcileByStatus.requiresReconciliation)
+    XCTAssertEqual(reconcileByStatus.runId, "run-x-post-1")
+    XCTAssertTrue(reconcileByStatus.summary.contains("run-x-post-1"))
+
+    let reconcileByFlag = WorkflowExecutionOutcome.parse(from: [
+      "run": ["runId": "run-x-reply-2", "status": "running", "outcomeUnknown": true]
+    ])
+    XCTAssertFalse(reconcileByFlag.ok)
+    XCTAssertTrue(reconcileByFlag.requiresReconciliation)
+    XCTAssertEqual(reconcileByFlag.runId, "run-x-reply-2")
   }
 
   func testInputPresetStorePersistsLastUsedAndNamedPresetsPerWorkflow() {

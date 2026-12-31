@@ -7,34 +7,76 @@ struct WorkflowExecutionOutcome: Equatable, Sendable {
   let summary: String
   let runId: String?
   let status: String?
+  let requiresReconciliation: Bool
 
-  init(ok: Bool, summary: String, runId: String? = nil, status: String? = nil) {
+  private static let reconcileStatuses: Set<String> = [
+    "reconcile_required",
+    "outcome_unknown",
+    "unknown",
+  ]
+
+  private static let failureStatuses: Set<String> = [
+    "failed",
+    "error",
+    "cancelled",
+    "canceled",
+    "timed_out",
+    "timeout",
+    "rejected",
+    "blocked",
+  ]
+
+  init(
+    ok: Bool,
+    summary: String,
+    runId: String? = nil,
+    status: String? = nil,
+    requiresReconciliation: Bool = false
+  ) {
     self.ok = ok
     self.summary = summary
     let trimmedRun = runId?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.runId = (trimmedRun?.isEmpty == false) ? trimmedRun : nil
     let trimmedStatus = status?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.status = (trimmedStatus?.isEmpty == false) ? trimmedStatus : nil
+    self.requiresReconciliation = requiresReconciliation
   }
 
   static func parse(from dict: [String: Any]) -> WorkflowExecutionOutcome {
     let run = dict["run"] as? [String: Any]
-    let status = (run?["status"] as? String) ?? (dict["status"] as? String) ?? "completed"
+    let rawStatus = (run?["status"] as? String) ?? (dict["status"] as? String) ?? "completed"
+    let status = rawStatus.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedStatus = status.lowercased()
     let rawRunId =
       (run?["runId"] as? String)
       ?? (run?["id"] as? String)
       ?? (dict["runId"] as? String)
       ?? ""
     let trimmedRunId = rawRunId.trimmingCharacters(in: .whitespacesAndNewlines)
-    let detail =
-      trimmedRunId.isEmpty
-      ? L10n.t("requirementDetail.statusValue", "\(status)")
-      : L10n.t("workflow.governance.runStatusSummary", "\(trimmedRunId)", "\(status)")
+    let explicitOk = dict["ok"] as? Bool
+    let explicitReconcile =
+      (run?["reconcileRequired"] as? Bool ?? false)
+      || (dict["reconcileRequired"] as? Bool ?? false)
+      || (run?["outcomeUnknown"] as? Bool ?? false)
+      || (dict["outcomeUnknown"] as? Bool ?? false)
+    let needsReconcile = explicitReconcile || reconcileStatuses.contains(normalizedStatus)
+    let isFailure = failureStatuses.contains(normalizedStatus)
+    let isOk = (explicitOk ?? true) && !needsReconcile && !isFailure
+
+    let detail: String
+    if needsReconcile && !trimmedRunId.isEmpty {
+      detail = L10n.t("workflow.governance.runReconcileSummary", "\(trimmedRunId)", "\(status)")
+    } else if !trimmedRunId.isEmpty {
+      detail = L10n.t("workflow.governance.runStatusSummary", "\(trimmedRunId)", "\(status)")
+    } else {
+      detail = L10n.t("requirementDetail.statusValue", "\(status)")
+    }
     return WorkflowExecutionOutcome(
-      ok: true,
+      ok: isOk,
       summary: detail,
       runId: trimmedRunId.isEmpty ? nil : trimmedRunId,
-      status: status
+      status: status.isEmpty ? nil : status,
+      requiresReconciliation: needsReconcile
     )
   }
 }

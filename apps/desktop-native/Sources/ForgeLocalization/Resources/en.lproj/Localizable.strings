@@ -2595,6 +2595,9 @@
 "workflow.catalog.builtin.xReplyToComment.title" = "Reply to Verified X Comment";
 "workflow.catalog.builtin.xReplyToComment.desc" = "Post an approved reply once to an exact parent post and comment URL.";
 "workflow.runSheet.remoteWriteSafetyHint" = "Remote write action: confirm the account and exact copy before running. If submission status is uncertain, reconcile the existing run instead of re-submitting.";
+"workflow.governance.runReconcileSummary" = "Run %@ · Needs reconciliation (%@)";
+"workflow.runSheet.reconcileOutcomeHint" = "Submission outcome is uncertain. Open the existing run or ask Bot to reconcile before submitting again to avoid duplicate remote writes.";
+"workflow.runSheet.reconcileBeforeRerunHelp" = "Reconcile the existing run before running this workflow again";
 "knowledgeWorkspace.allTags" = "All Tags";
 "knowledgeWorkspace.reviseWithBot" = "Revise with Assistant";
 "knowledgeWorkspace.revisePrompt" = "Please review and revise this knowledge entry (update it if anything is outdated or incomplete):\n\n%@";
