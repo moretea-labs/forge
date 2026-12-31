@@ -1,14 +1,33 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { listAllProjectIdentities } from '../control-plane/workspace/workspace-store';
 import type { BotDispatchLane, BotResourceProfile, HostResourceSnapshot } from '../bots/lane-scheduler';
+import {
+  buildDispatcherConductorOverview,
+  claimConductorUnitForLease,
+  completeConductorUnitForLease,
+  hasRemainingConductorUnitsForRepo,
+  releaseConductorUnitForLease,
+  syncFollowUpConductorClaimTransition,
+  type DispatchConductorProjectSummary,
+} from './executor-dispatch-conductor';
+import {
+  buildAssignmentPrompt,
+  DEFAULT_MAX_ACCOUNTS_PER_PROJECT,
+  DEFAULT_MAX_CONCURRENT_PER_ACCOUNT,
+  defaultLoadForgeProjects,
+  isAccountExcluded,
+  normalizeMaxAccountsPerProject,
+  normalizeMaxConcurrentPerAccount,
+  normalizeProjectKey,
+  normalizeStringList,
+} from './executor-dispatch-catalog';
+import type { ConductorOutcomeVerdict } from '../bots/conductor-units';
 import {
   buildLaneAssignmentFields,
   buildLaneLeaseFields,
   canonicalizeProjectCatalog,
   collectPeerProjectContext,
   collectProjectLookupKeys,
-  discoverStandaloneAssistantProjects,
   evaluateLeaseFollowUp,
   hasHostPressureSignal,
   HEAVY_LOCAL_DEFER_MS,
@@ -16,6 +35,7 @@ import {
   type DispatchFollowUpRequest,
   type DispatchFollowUpResponse,
 } from './executor-dispatch-lanes';
+export { DEFAULT_MAX_ACCOUNTS_PER_PROJECT, DEFAULT_MAX_CONCURRENT_PER_ACCOUNT, isAccountExcluded, normalizeProjectKey };
 export type {
   DispatchExecutorType,
   DispatchFollowUpRequest,
@@ -25,7 +45,6 @@ export type {
 } from './executor-dispatch-lanes';
 import type { DispatchExecutorType, DispatchLease, DispatchProject } from './executor-dispatch-lanes';
 import { releaseAllows, releaseScope } from '../bots/release';
-import { listRepositories } from '../repositories/registry';
 import {
   canonicalExactDispatchWorkAuthority,
   sealExactDispatchWork,
@@ -36,8 +55,6 @@ import {
 
 export const FORGE_DISPATCH_PROTOCOL_VERSION = '1.0';
 export const DEFAULT_DISPATCH_LEASE_TTL_MS = 10 * 60 * 1000;
-export const DEFAULT_MAX_CONCURRENT_PER_ACCOUNT = 2;
-export const DEFAULT_MAX_ACCOUNTS_PER_PROJECT = 2;
 export const DEFAULT_FAIRNESS_FRESHNESS_MS = 90_000;
 export type DispatchWorkerStatus = 'idle' | 'busy' | 'quota_cooldown' | 'security_paused' | 'paused';
 export interface DispatchSharedConfig {
@@ -151,6 +168,9 @@ export interface DispatchCompleteRequest {
   projectId?: string;
   accountId?: string;
   status?: 'completed' | 'checkpoint';
+  outcomeVerdict?: ConductorOutcomeVerdict;
+  evidenceRefs?: string[];
+  userVisibleValue?: boolean;
   summary?: string;
   conversationUrl?: string;
   now?: number;
@@ -183,157 +203,6 @@ export interface ForgeExecutorDispatcherOptions {
   exactWorkAuthority?: ExactDispatchWorkAuthority;
   overwriteSharedConfig?: boolean;
   hostPressureOverride?: Partial<HostResourceSnapshot>;
-}
-
-function normalizeMaxConcurrentPerAccount(value: unknown, fallback = DEFAULT_MAX_CONCURRENT_PER_ACCOUNT): number {
-  const parsed = Number(value);
-  if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 5) {
-    return Math.floor(parsed);
-  }
-  return fallback;
-}
-
-function normalizeMaxAccountsPerProject(value: unknown, fallback = DEFAULT_MAX_ACCOUNTS_PER_PROJECT): number {
-  const parsed = Number(value);
-  if (parsed === 0) return 0;
-  if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 10) {
-    return Math.floor(parsed);
-  }
-  return fallback;
-}
-
-export function normalizeProjectKey(value: string): string {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff._-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-function normalizeStringList(values?: string[]): string[] {
-  if (!Array.isArray(values)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of values) {
-    const trimmed = String(raw || '').trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    out.push(trimmed);
-  }
-  return out;
-}
-
-export function isAccountExcluded(accountId: string, excludedPatterns: string[]): boolean {
-  if (!Array.isArray(excludedPatterns) || excludedPatterns.length === 0) return false;
-  const normId = String(accountId || '')
-    .trim()
-    .toLowerCase();
-  if (!normId) return false;
-  const email = normId.replace(/^google:/, '');
-  const localPart = email.includes('@') ? email.split('@')[0]! : email;
-  for (const rawPattern of excludedPatterns) {
-    const pattern = String(rawPattern || '')
-      .trim()
-      .toLowerCase();
-    if (!pattern) continue;
-    if (pattern === normId || pattern === email || pattern === localPart) return true;
-    if (pattern.endsWith('*')) {
-      const prefix = pattern.slice(0, -1);
-      if (prefix && (normId.startsWith(prefix) || email.startsWith(prefix) || localPart.startsWith(prefix))) {
-        return true;
-      }
-      continue;
-    }
-    if (!pattern.includes('@') && !pattern.startsWith('google:') && localPart.startsWith(pattern)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function defaultLoadForgeProjects(controllerHome?: string): DispatchProject[] {
-  const discovered: DispatchProject[] = [];
-  if (controllerHome) {
-    try {
-      const identities = listAllProjectIdentities(controllerHome);
-      for (const record of identities) {
-        const val = record?.value;
-        const name = String(val?.displayName || val?.projectId || '').trim();
-        const id = normalizeProjectKey(val?.projectId || name);
-        if (!id) continue;
-        const aliases = normalizeStringList([...(Array.isArray(val?.aliases) ? val.aliases : []), val?.projectId]);
-        discovered.push({
-          id,
-          name: name || id,
-          ...(aliases.length > 0 ? { aliases } : {}),
-          connectorName: 'Forge MCP',
-          status: 'ready',
-          priority: 10,
-        });
-      }
-    } catch {
-      // Fall back to repository registry if workspace store is uninitialized
-    }
-  }
-
-  try {
-    const repos = listRepositories(controllerHome);
-    for (const repo of repos) {
-      if (repo?.enabled === false) continue;
-      const rawName = String(repo?.displayName || repo?.repoId || '').trim();
-      const id = normalizeProjectKey(rawName || repo?.repoId || '');
-      if (!id) continue;
-      const rootPath = String(repo?.localRoot || repo?.canonicalRoot || '');
-      discovered.push({
-        id,
-        name: rawName || id,
-        connectorName: 'Forge MCP',
-        status: 'ready',
-        priority: 10,
-        repositoryId: String(repo?.repoId || ''),
-        rootPath,
-      });
-    }
-  } catch {
-    // Graceful degradation when no Forge repository registry exists yet
-  }
-
-  return canonicalizeProjectCatalog(
-    controllerHome ? [...discovered, ...discoverStandaloneAssistantProjects(controllerHome)] : discovered,
-  );
-}
-
-function buildAssignmentPrompt(
-  project: DispatchProject,
-  checkpoint?: DispatchCheckpoint,
-  activeAccountCount = 0,
-): string {
-  const projectLabel = project.name || project.id;
-  const repoHint = project.rootPath ? `（本地目录：${project.rootPath}）` : '';
-  const concurrencyHint =
-    activeAccountCount > 0
-      ? `并发协同提示：当前已有 ${activeAccountCount} 个其他账号正在推进本项目，请先检查最新状态并避免重复修改同一文件。`
-      : '';
-  if (checkpoint?.summary) {
-    const reasonHint =
-      checkpoint.releaseReason === 'quota_exhausted'
-        ? '上一账号因 Gemini 额度耗尽自动交接'
-        : checkpoint.releaseReason === 'security_stop'
-          ? '上一账号因触发安全校验自动隔离交接'
-          : '由上一执行槽位交接';
-    return [
-      `继续自动推进 Forge 项目「${projectLabel}」${repoHint}。`,
-      `交接说明：${reasonHint}。`,
-      `上次进度检查点：${checkpoint.summary}`,
-      ...(concurrencyHint ? [concurrencyHint] : []),
-      '请先通过 Forge 检查当前仓库 git status、未完成计划与测试状态，从断点继续推进直至完成本阶段目标并回报最新进度。',
-    ].join('\n');
-  }
-  return [
-    `开始自动推进 Forge 项目「${projectLabel}」${repoHint}。`,
-    ...(concurrencyHint ? [concurrencyHint] : []),
-    '请先通过 Forge 检查该项目的当前分支、待办计划/Issue 与最新提交状态，按优先级持续推进并运行验证。',
-  ].join('\n');
 }
 
 export class ForgeExecutorDispatcher {
@@ -535,9 +404,15 @@ export class ForgeExecutorDispatcher {
   }
 
   private pruneExpiredLeases(now: number): boolean {
-    const before = this.leases.length;
+    const expired = this.leases.filter((lease) => !lease.exactWorkPendingReceipt && Number(lease.expiresAt) <= now);
+    if (expired.length === 0) return false;
+    const projects = this.resolveProjectPool();
+    const aliasMap = this.buildAliasToCanonicalMap(projects);
+    const resolveCanonical = (id: string) => this.resolveCanonicalProjectId(id, aliasMap);
+    for (const lease of expired)
+      releaseConductorUnitForLease(this.controllerHome, projects, resolveCanonical, lease, now);
     this.leases = this.leases.filter((lease) => lease.exactWorkPendingReceipt || Number(lease.expiresAt) > now);
-    return this.leases.length !== before;
+    return true;
   }
 
   private resolveProjectPool(enabledProjects?: string[]): DispatchProject[] {
@@ -669,6 +544,14 @@ export class ForgeExecutorDispatcher {
     };
   }
 
+  getConductorOverview(now = Date.now()): { ok: true; projects: DispatchConductorProjectSummary[] } {
+    if (this.pruneExpiredLeases(now)) this.persistState();
+    return {
+      ok: true,
+      projects: buildDispatcherConductorOverview(this.controllerHome, this.resolveProjectPool(), now),
+    };
+  }
+
   sync(request: DispatchSyncRequest = {}, authorizedWork?: AuthorizedExactDispatchWork): DispatchSyncResponse {
     const now = Number.isFinite(request.now) ? Number(request.now) : Date.now();
     const executorId = String(request.executorId || 'chrome-ext-default').trim() || 'chrome-ext-default';
@@ -780,6 +663,13 @@ export class ForgeExecutorDispatcher {
       }
       if (lease.executorId !== executorId) {
         if (isAccountExcluded(lease.accountId, effectiveExcluded)) {
+          releaseConductorUnitForLease(
+            this.controllerHome,
+            catalogProjects,
+            (id) => this.resolveCanonicalProjectId(id, aliasMap),
+            lease,
+            now,
+          );
           dirty = true;
           continue;
         }
@@ -799,6 +689,13 @@ export class ForgeExecutorDispatcher {
 
       if (!workerHealthy || !projectStillEnabled) {
         dirty = true;
+        releaseConductorUnitForLease(
+          this.controllerHome,
+          catalogProjects,
+          (id) => this.resolveCanonicalProjectId(id, aliasMap),
+          lease,
+          now,
+        );
         const releaseReason = excluded
           ? 'account_excluded'
           : worker?.status === 'quota_cooldown'
@@ -1047,6 +944,7 @@ export class ForgeExecutorDispatcher {
         ...(laneDecision ? buildLaneLeaseFields(laneDecision) : {}),
       };
       this.leases.push(lease);
+      claimConductorUnitForLease(this.controllerHome, project, laneDecision, `${executorId}:${worker.accountId}`, now);
       this.lastAssignedAtByProject[project.id] = now;
       addLeasedAccount(project.id, worker.accountId);
       if (exactWork) exactLockedProjectIds.add(project.id);
@@ -1138,7 +1036,17 @@ export class ForgeExecutorDispatcher {
     }
 
     this.leases = remaining;
+    const releaseProjects = released.length > 0 ? this.resolveProjectPool() : [];
+    const releaseAliasMap =
+      released.length > 0 ? this.buildAliasToCanonicalMap(releaseProjects) : new Map<string, string>();
     for (const lease of released) {
+      releaseConductorUnitForLease(
+        this.controllerHome,
+        releaseProjects,
+        (id) => this.resolveCanonicalProjectId(id, releaseAliasMap),
+        lease,
+        now,
+      );
       const existingCp = this.checkpoints[lease.projectId];
       this.checkpoints[lease.projectId] = {
         projectId: lease.projectId,
@@ -1200,6 +1108,8 @@ export class ForgeExecutorDispatcher {
       (l) => this.resolveCanonicalProjectId(l.projectId, aliasMap) === project.id,
       lease.leaseId,
     );
+    const prevDecisionId = lease.conductorDecisionId;
+    const prevUnitId = lease.conductorUnitId;
     const outcome = evaluateLeaseFollowUp({
       controllerHome: this.controllerHome,
       lease,
@@ -1211,7 +1121,19 @@ export class ForgeExecutorDispatcher {
       request,
       now,
     });
-    if (outcome.mutatedLease) this.persistState();
+    if (outcome.mutatedLease) {
+      syncFollowUpConductorClaimTransition(
+        this.controllerHome,
+        project,
+        prevDecisionId,
+        prevUnitId,
+        lease.conductorDecisionId,
+        lease.conductorUnitId,
+        `${lease.executorId}:${lease.accountId}`,
+        now,
+      );
+      this.persistState();
+    }
     return outcome.response;
   }
 
@@ -1248,6 +1170,7 @@ export class ForgeExecutorDispatcher {
 
     let resolvedProjectId = canonicalTargetProjectId;
     let resolvedProjectName = request.projectId || canonicalTargetProjectId;
+    const matchedLeases: DispatchLease[] = [];
     const remaining: DispatchLease[] = [];
     for (const lease of this.leases) {
       const match =
@@ -1258,14 +1181,36 @@ export class ForgeExecutorDispatcher {
       if (match) {
         resolvedProjectId = lease.projectId;
         resolvedProjectName = lease.projectName;
+        matchedLeases.push(lease);
       } else {
         remaining.push(lease);
       }
     }
     this.leases = remaining;
 
+    const completeProjects = this.resolveProjectPool();
+    const completeAliasMap = this.buildAliasToCanonicalMap(completeProjects);
+    const resolveCanonical = (id: string) => this.resolveCanonicalProjectId(id, completeAliasMap);
+    let hasRemainingUnits = false;
+    for (const lease of matchedLeases) {
+      const synced = completeConductorUnitForLease(
+        this.controllerHome,
+        completeProjects,
+        resolveCanonical,
+        lease,
+        request,
+        now,
+      );
+      if (synced.hasRemainingUnits) hasRemainingUnits = true;
+    }
+
     if (resolvedProjectId) {
-      if (request.status !== 'checkpoint') {
+      const resolvedCanonical = resolveCanonical(resolvedProjectId);
+      const repoId = completeProjects.find((p) => p.id === resolvedCanonical)?.repositoryId;
+      const stillHasPeerLease = this.leases.some((l) => resolveCanonical(l.projectId) === resolvedCanonical);
+      const keepProjectOpen =
+        hasRemainingUnits || stillHasPeerLease || hasRemainingConductorUnitsForRepo(this.controllerHome, repoId, now);
+      if (request.status !== 'checkpoint' && !keepProjectOpen) {
         this.completedProjectIds.add(resolvedProjectId);
       }
       this.checkpoints[resolvedProjectId] = {

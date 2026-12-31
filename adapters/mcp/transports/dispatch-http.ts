@@ -65,6 +65,10 @@ export function registerForgeDispatchHttpRoutes(
     res.json(dispatcher.getState());
   });
 
+  router.get('/conductor', (_req: Request, res: Response) => {
+    res.json(dispatcher.getConductorOverview());
+  });
+
   router.post('/sync', (req: Request, res: Response) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as DispatchSyncRequest;
     res.json(dispatcher.sync(body));

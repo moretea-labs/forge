@@ -178,6 +178,7 @@ export {
 export {
   admitConductorDecision,
   claimConductorUnit,
+  releaseConductorUnit,
   computeConductorOutcomeMetrics,
   CONDUCTOR_SCHEMA_VERSION,
   conductorHistoryPath,

@@ -142,15 +142,6 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/BotChatView.swift"),
       encoding: .utf8
     )
-    let agentSessionSource =
-      try String(
-        contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView.swift"),
-        encoding: .utf8
-      ) + "\n"
-      + (try String(
-        contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView+MessageRow.swift"),
-        encoding: .utf8
-      ))
     let capabilitiesSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/BotInspectorCapabilitiesTab.swift"),
       encoding: .utf8
@@ -169,7 +160,6 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(
       botChatSource.contains("resolveActiveComponent")
         || botAssistantRowSource.contains("resolveActiveComponent"))
-    XCTAssertTrue(agentSessionSource.contains("resolveActiveComponent"))
     XCTAssertTrue(
       capabilitiesSource.contains("openSubsystem(")
         || capabilitiesSource.contains("forgeOpenSubsystem"))
@@ -205,10 +195,6 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(DetaillessDestination.libraryCases.isEmpty)
 
-    let agentSessionSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView.swift"),
-      encoding: .utf8
-    )
     let inspectorSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/BotInspectorPanel.swift"),
       encoding: .utf8
@@ -219,7 +205,11 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertEqual(
       BotInspectorTab.allCases, [.progress, .attachments, .changes, .knowledge, .capabilities])
-    XCTAssertTrue(agentSessionSource.contains("inlineActivityStrip"))
+    XCTAssertFalse(
+      FileManager.default.fileExists(
+        atPath: sourceRoot.appendingPathComponent("UI/AgentSessionView.swift").path),
+      "Retired dual-mode AgentSessionView.swift must remain physically deleted"
+    )
     XCTAssertTrue(composerSource.contains("handleDroppedFileProviders"))
     XCTAssertTrue(composerSource.contains("isDropTargeted"))
     XCTAssertTrue(inspectorSource.contains("latestTurnActivityEvents"))
@@ -260,9 +250,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/AgentInlineActivityStrip.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(
-      agentSessionSource.contains("openTaskItem(")
-        || agentStripSource.contains("openTaskItem("))
+    XCTAssertTrue(agentStripSource.contains("openTaskItem("))
 
     let settingsSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/SettingsWorkspaceView.swift"),

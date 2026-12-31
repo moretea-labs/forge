@@ -39,7 +39,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
     let updated = try await controller.handle(
       method: "settings.update",
       params: [
-        "clientMode": "agent",
+        "clientMode": "bot",
         "appearance": "dark",
         "buttonColorPreset": "cobalt",
         "language": "en",
@@ -50,7 +50,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
     ) as? [String: Any]
 
     XCTAssertEqual(updated?["ok"] as? Bool, true)
-    XCTAssertEqual(updated?["clientMode"] as? String, ForgeClientMode.agent.rawValue)
+    XCTAssertEqual(updated?["clientMode"] as? String, "bot")
     XCTAssertEqual(updated?["appearance"] as? String, "dark")
     XCTAssertEqual(updated?["buttonColorPreset"] as? String, "cobalt")
     XCTAssertEqual(updated?["language"] as? String, "en")
@@ -102,6 +102,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
     XCTAssertEqual(trimmedBrowserNav?["navigated"] as? String, "browser:close")
 
     let invalidUpdateCases: [[String: Any]] = [
+      ["clientMode": "agent"],
       ["clientMode": "nonexistent"],
       ["appearance": "neon"],
       ["buttonColorPreset": "rainbow"],
@@ -131,7 +132,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
       // Expected fail-closed validation error
     }
     let afterFailedMixed = try await controller.handle(method: "settings.get_all", params: [:]) as? [String: Any]
-    XCTAssertEqual(afterFailedMixed?["clientMode"] as? String, ForgeClientMode.agent.rawValue)
+    XCTAssertEqual(afterFailedMixed?["clientMode"] as? String, "bot")
 
     let unknown = try await controller.handle(method: "settings.unknown", params: [:])
     XCTAssertNil(unknown)
@@ -156,7 +157,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
       DetaillessRoutingPolicyStore.shared.policy = origPolicy
     }
 
-    defaults.set(ForgeClientMode.agent.rawValue, forKey: "forge.v3.clientMode")
+    defaults.set("bot", forKey: "forge.v3.clientMode")
     defaults.set(false, forKey: "forge.v4.showProjectsInSidebar")
 
     let workspace = NativeWorkspace()
@@ -295,7 +296,7 @@ final class WaveMProductUpgradeTests: XCTestCase {
     }
 
     // Local settings must remain untouched.
-    XCTAssertEqual(defaults.string(forKey: "forge.v3.clientMode"), ForgeClientMode.agent.rawValue)
+    XCTAssertEqual(defaults.string(forKey: "forge.v3.clientMode"), "bot")
     XCTAssertEqual(defaults.bool(forKey: "forge.v4.showProjectsInSidebar"), false)
     // Trimmed repoId/checkoutId were forwarded and isolationPolicy was rolled back to "current".
     XCTAssertEqual(accessCalls.count, 1)

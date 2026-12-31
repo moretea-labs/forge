@@ -25,7 +25,6 @@ struct ForgeShellView: View {
 
   @SceneStorage("forge.v3.destination") var destinationRaw = DetaillessDestination.bot
     .rawValue
-  @AppStorage("forge.v3.clientMode") var clientModeRaw = ForgeClientMode.bot.rawValue
   @SceneStorage("forge.v3.libraryExpanded") private var libraryExpanded = false
   @State private var activeSubsystemId: String?
   @State private var settingsTab: SettingsTab = .general
@@ -52,7 +51,6 @@ struct ForgeShellView: View {
   @State private var activityPanelSelectedId: String?
   @State private var activityPanelJumpToken: UInt64 = 0
   @State private var activityReturnMessageId: String?
-  @State private var activityReturnClientMode: ForgeClientMode?
   @State private var commandPaletteShown = false
   @State private var summonBotRequest: ForgeBotSummonRequest? = nil
   @State private var quickComposerTriggeredActivity = false
@@ -69,10 +67,6 @@ struct ForgeShellView: View {
 
   var destination: DetaillessDestination {
     DetaillessDestination(rawValue: destinationRaw) ?? .bot
-  }
-
-  private var clientMode: ForgeClientMode {
-    ForgeClientMode(rawValue: clientModeRaw) ?? .bot
   }
 
   var isSettingsSurface: Bool {
@@ -127,27 +121,6 @@ struct ForgeShellView: View {
   }
 
   private var isActivityPanelOpen: Bool { rightRailPane == .activity }
-
-  var clientModeBinding: Binding<ForgeClientMode> {
-    Binding(
-      get: { clientMode },
-      set: { nextMode in
-        navigationStore.botReturnAnchor = ForgePaneLayoutState.resolvedModeToggleAnchor(
-          currentMode: clientMode,
-          nextMode: nextMode,
-          existingAnchor: navigationStore.botReturnAnchor,
-          botId: model.selectedBotId,
-          botName: model.activeBot.name,
-          threadId: model.selectedThreadId
-        )
-        clientModeRaw = nextMode.rawValue
-        rightRailPane = ForgePaneLayoutState.rightRailPaneAfterModeSwitch(
-          current: rightRailPane,
-          nextMode: nextMode
-        )
-      }
-    )
-  }
 
   private var activeLiveActivity: AgentLiveActivity? {
     model.streamState(for: model.activeConversationId).liveActivity ?? model.liveActivity
@@ -234,19 +207,17 @@ struct ForgeShellView: View {
             jumpToken: activityPanelJumpToken,
             onRefreshAutopilot: { await model.refreshPlanningAutopilotStatuses() },
             onClose: {
-              rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
+              rightRailPane = .none; activityReturnMessageId = nil
             },
             onReturnToMessage: activityReturnMessageId.map { messageId in {
-              let returnMode = activityReturnClientMode ?? .bot
-              rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
-              if returnMode == .bot { clientModeBinding.wrappedValue = .bot }
+              rightRailPane = .none; activityReturnMessageId = nil
               selectDestination(.bot, nav: navigationBindings); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
             }},
             onLocateMessage: { messageId in
               selectDestination(.bot, nav: navigationBindings); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
             },
             onFollowUpActivity: { prompt in
-              activityReturnMessageId = nil; activityReturnClientMode = nil
+              activityReturnMessageId = nil
               selectDestination(.bot, nav: navigationBindings); model.draft = prompt
             },
             onSendSteeringNote: { runId, text in
@@ -259,7 +230,7 @@ struct ForgeShellView: View {
               try await model.runtimeBotControlStore.fetchSteeringNotesThrowing(runId: runId)
             },
             onContinueInBot: { itemId in
-              rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
+              rightRailPane = .none; activityReturnMessageId = nil
               summonBotRequest = ForgeBotSummonRequest(
                 prompt: L10n.t("shell.continueTaskPrompt", itemId),
                 contextTitle: L10n.t("shell.context.activity")
@@ -352,31 +323,25 @@ struct ForgeShellView: View {
         withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
           if rightRailPane == .activity {
             activityReturnMessageId = nil
-            activityReturnClientMode = nil
           }
           rightRailPane = .inspector
         }
       }
     case .toggleInspector:
       if destination != .bot || activeSubsystemId != nil { selectDestination(.bot, nav: navigationBindings) }
-      let transition = ForgePaneLayoutState.resolvedInspectorToggle(
-        currentMode: clientMode,
-        currentPane: rightRailPane
-      )
+      let nextPane = ForgePaneLayoutState.resolvedInspectorToggle(currentPane: rightRailPane)
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-        if rightRailPane == .activity && transition.nextPane != .activity {
+        if rightRailPane == .activity && nextPane != .activity {
           activityReturnMessageId = nil
-          activityReturnClientMode = nil
         }
-        rightRailPane = transition.nextPane
+        rightRailPane = nextPane
       }
     case .toggleCommandPalette:
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         commandPaletteShown.toggle()
       }
     case .openActivityPanel(let req):
-      activityReturnClientMode = clientMode
-      if clientMode == .bot, let sourceMessageId = req.sourceMessageId {
+      if let sourceMessageId = req.sourceMessageId {
         captureBotReturnAnchor(messageId: sourceMessageId, sourceLabel: req.itemId)
       }
       if let itemId = req.itemId, !itemId.isEmpty {
@@ -421,14 +386,12 @@ struct ForgeShellView: View {
             busy: model.hasAnyRunningExecution,
             liveActivityTitle: activeLiveActivity?.lastActivity ?? activeLiveActivity?.phase,
             onSelectItem: { item in
-              activityReturnClientMode = clientMode
               activityReturnMessageId = nil
               activityPanelSelectedId = item.id
               activityPanelJumpToken &+= 1
               rightRailPane = .activity
             },
             onOpenPanel: {
-              activityReturnClientMode = clientMode
               activityReturnMessageId = nil
               rightRailPane = .activity
             }
@@ -538,7 +501,7 @@ struct ForgeShellView: View {
             commandPaletteShown = true
           }
         },
-        showNewThread: clientMode == .agent,
+        showNewThread: false,
         onNewThread: {
           selectDestination(.bot, nav: navigationBindings)
           if model.thread?.messages.isEmpty != true || !model.draft.isEmpty {

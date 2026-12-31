@@ -5,15 +5,7 @@ import SwiftUI
 /// - 上下文接管: 浏览器改为实时接管抽屉/独立窗（不占平铺一级导航）
 /// - 次级工具 (secondaryCases): 工作区 · 知识 · 扩展（收敛至 ⌘K 命令面板、工具子菜单与设置）
 /// - 系统 (1): 设置
-/// Primary client interaction mode (#649):
-/// - `bot`: global task management, full delegation, and result delivery (with global Activity drawer).
-/// - `agent`: session-scoped engineering workbench with full trace and inspector.
-enum ForgeClientMode: String, CaseIterable, Identifiable, Hashable, Sendable {
-  case bot = "Bot"
-  case agent = "Agent"
-  var id: String { rawValue }
-}
-
+/// Unified Mission + on-demand Inspector (`⌘]`) workbench — the legacy Bot/Agent dual mode is retired.
 enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Sendable {
   case bot
   case requirements
@@ -154,7 +146,6 @@ struct ForgeShellHistoryEntry: Equatable {
   let destination: DetaillessDestination
   let threadId: String?
   let subsystemId: String?
-  var clientMode: ForgeClientMode = .bot
   var rightRailPane: ForgeRightRailPane = .none
 }
 

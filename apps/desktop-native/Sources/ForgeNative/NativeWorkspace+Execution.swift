@@ -311,8 +311,7 @@ extension NativeWorkspace {
           threads[current].requirementId = reqId
         }
       }
-      let recordedClientMode =
-        UserDefaults.standard.string(forKey: "forge.v3.clientMode") ?? ForgeClientMode.bot.rawValue
+      let recordedClientMode = "bot"
       let recordedRoutingMode = DetaillessRoutingPolicyStore.shared.policy.selectionMode.rawValue
       let shouldRefreshExt = Self.turnMayHaveUpdatedExtensions(
         activityEvents: activityEvents, answer: answer)

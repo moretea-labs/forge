@@ -3,9 +3,9 @@ import Combine
 import ForgeExtensionHost
 import SwiftUI
 
-/// Pure Dot / Grok-inspired Detailless Bot surface (`clientMode == .bot`).
+/// Unified Dot / Grok-inspired Detailless Mission surface.
 /// Borderless 40pt header, centered 680pt warm canvas, Dot-style greeting & starter pills,
-/// hover-only message micro-actions, embedded decision cards, and zero engineering clutter.
+/// hover-only message micro-actions, embedded decision cards, and on-demand `⌘]` Inspector.
 struct BotChatView: View {
   let model: NativeWorkspace
   @ObservedObject private var settingsStore: SettingsWorkspaceStore
@@ -14,7 +14,6 @@ struct BotChatView: View {
   @ObservedObject private var automationStore: AutomationWorkspaceStore
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Binding var sidebarCollapsed: Bool
-  @Binding var clientMode: ForgeClientMode
   let onChooseContextFiles: () -> Void
   let onChooseImages: () -> Void
 
@@ -22,7 +21,6 @@ struct BotChatView: View {
     model: NativeWorkspace,
     extensionHost: ForgeExtensionHostCoordinator,
     sidebarCollapsed: Binding<Bool>,
-    clientMode: Binding<ForgeClientMode>,
     onChooseContextFiles: @escaping () -> Void,
     onChooseImages: @escaping () -> Void
   ) {
@@ -33,7 +31,6 @@ struct BotChatView: View {
     self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)
     self._sidebarCollapsed = sidebarCollapsed
-    self._clientMode = clientMode
     self.onChooseContextFiles = onChooseContextFiles
     self.onChooseImages = onChooseImages
   }
@@ -626,7 +623,6 @@ struct BotChatView: View {
   private var composerDock: some View {
     BotComposerPanel(
       model: model,
-      clientMode: $clientMode,
       showRoutingPopover: $showRoutingPopover,
       showProjectPopover: $showProjectPopover,
       onChooseContextFiles: onChooseContextFiles,

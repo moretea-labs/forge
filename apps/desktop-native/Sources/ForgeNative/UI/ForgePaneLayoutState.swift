@@ -170,48 +170,10 @@ enum ForgePaneLayoutState {
     return anchor
   }
 
-  /// Computes the symmetric return anchor across Bot/Agent mode switches.
-  static func resolvedModeToggleAnchor(
-    currentMode: ForgeClientMode,
-    nextMode: ForgeClientMode,
-    existingAnchor: BotReturnAnchor?,
-    botId: String,
-    botName: String,
-    threadId: String?
-  ) -> BotReturnAnchor? {
-    if nextMode == .bot { return nil }
-    if currentMode == .bot && nextMode == .agent {
-      return existingAnchor
-        ?? BotReturnAnchor(
-          botId: botId,
-          botName: botName,
-          threadId: threadId,
-          messageId: nil,
-          sourceLabel: nil
-        )
-    }
-    return existingAnchor
-  }
-
-  /// Computes the next right-rail pane when client mode changes.
-  /// Under unified V4 3-Space IA, `.inspector` is an on-demand pane in Mission as well as Agent,
-  /// so all right-rail panes stay open across mode transitions.
-  static func rightRailPaneAfterModeSwitch(
-    current: ForgeRightRailPane,
-    nextMode: ForgeClientMode
-  ) -> ForgeRightRailPane {
-    current
-  }
-
-  /// Computes the right-rail transition for toggling Inspector (`⌘⌥I`) without changing `clientMode`.
+  /// Toggles the on-demand Inspector rail (`⌘⌥I`) in the unified Mission surface.
   static func resolvedInspectorToggle(
-    currentMode: ForgeClientMode,
     currentPane: ForgeRightRailPane
-  ) -> (nextMode: ForgeClientMode, nextPane: ForgeRightRailPane, switchedFromBot: Bool) {
-    (
-      nextMode: currentMode,
-      nextPane: currentPane == .inspector ? .none : .inspector,
-      switchedFromBot: false
-    )
+  ) -> ForgeRightRailPane {
+    currentPane == .inspector ? .none : .inspector
   }
 }

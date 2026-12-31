@@ -87,8 +87,7 @@ final class ForgeClientSettingsRpcController {
   }
 
   func readAllSettings() async -> [String: Any] {
-    let clientMode =
-      userDefaults.string(forKey: "forge.v3.clientMode") ?? ForgeClientMode.bot.rawValue
+    let clientMode = "bot"
     let showProjectsInSidebar = userDefaults.bool(forKey: "forge.v4.showProjectsInSidebar")
     let preferEmbeddedBrowser = userDefaults.bool(forKey: "forge.browser.preferClientWebView")
     let mascotStyle = ForgeMascotStore.shared.style.rawValue
@@ -180,17 +179,14 @@ final class ForgeClientSettingsRpcController {
 
   func applySettingsUpdate(_ params: [String: Any]) async throws -> [String: Any] {
     // Validate all supplied fields before mutating any state so invalid payloads fail closed atomically.
-    var validatedClientMode: ForgeClientMode?
+    // Legacy dual-mode `.agent` is retired; keep clientMode strictly unified to "bot".
+    var validatedClientMode: String?
     if let rawMode = try Self.optionalStringParam(params, key: "clientMode") {
       let trimmed = rawMode.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard
-        let mode = ForgeClientMode.allCases.first(where: {
-          $0.rawValue.caseInsensitiveCompare(trimmed) == .orderedSame
-        })
-      else {
+      guard trimmed.caseInsensitiveCompare("bot") == .orderedSame else {
         throw ForgeBrowserError.unsupportedAction("Invalid clientMode: \(rawMode)")
       }
-      validatedClientMode = mode
+      validatedClientMode = "bot"
     }
 
     var validatedAppearance: ForgeAppearanceMode?
@@ -385,7 +381,7 @@ final class ForgeClientSettingsRpcController {
     var updated: [String] = []
 
     if let mode = validatedClientMode {
-      userDefaults.set(mode.rawValue, forKey: "forge.v3.clientMode")
+      userDefaults.set(mode, forKey: "forge.v3.clientMode")
       updated.append("clientMode")
     }
 

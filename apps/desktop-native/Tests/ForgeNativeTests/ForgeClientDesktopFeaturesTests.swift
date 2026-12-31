@@ -486,8 +486,8 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       contentsOf: uiRoot.appendingPathComponent("BotChatView+Header.swift"), encoding: .utf8)
     let routing = try String(
       contentsOf: uiRoot.appendingPathComponent("BotComposerPanel+Routing.swift"), encoding: .utf8)
-    let agentView = try String(
-      contentsOf: uiRoot.appendingPathComponent("AgentSessionView.swift"), encoding: .utf8)
+    let workspace = try String(
+      contentsOf: uiRoot.appendingPathComponent("BotWorkspaceView.swift"), encoding: .utf8)
     let shell = try String(
       contentsOf: uiRoot.appendingPathComponent("ForgeShellView.swift"), encoding: .utf8)
 
@@ -495,9 +495,8 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertTrue(botHeader.contains("bot.header.newThread"))
     XCTAssertTrue(botHeader.contains("bot.header.threadHistory"))
     XCTAssertFalse(routing.contains("切换到 Agent 工作台"))
-    XCTAssertFalse(agentView.contains("agent.header.modeToggle"))
-    XCTAssertTrue(agentView.contains("if let anchor = navigationStore.botReturnAnchor"))
-    XCTAssertTrue(agentView.contains("AgentReturnToBotPill(botName: anchor.botName)"))
+    XCTAssertFalse(workspace.contains("AgentSessionView"))
+    XCTAssertTrue(workspace.contains("BotInspectorPanel"))
     XCTAssertTrue(shell.contains(#"@SceneStorage("forge.v4.sidebarCollapsed")"#))
   }
 

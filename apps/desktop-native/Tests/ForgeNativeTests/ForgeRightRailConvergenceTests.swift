@@ -97,93 +97,10 @@ final class ForgeRightRailConvergenceTests: XCTestCase {
     )
   }
 
-  func testResolvedModeToggleAnchorIsSymmetric() {
-    let captured = ForgePaneLayoutState.resolvedModeToggleAnchor(
-      currentMode: .bot,
-      nextMode: .agent,
-      existingAnchor: nil,
-      botId: "bot-a",
-      botName: "Builder",
-      threadId: "thread-1"
-    )
-    XCTAssertEqual(captured?.botId, "bot-a")
-    XCTAssertEqual(captured?.threadId, "thread-1")
-    XCTAssertNil(captured?.messageId)
-
-    let existing = BotReturnAnchor(
-      botId: "bot-a",
-      botName: "Builder",
-      threadId: "thread-1",
-      messageId: "msg-42",
-      sourceLabel: "card"
-    )
-    let preserved = ForgePaneLayoutState.resolvedModeToggleAnchor(
-      currentMode: .bot,
-      nextMode: .agent,
-      existingAnchor: existing,
-      botId: "bot-a",
-      botName: "Builder",
-      threadId: "thread-1"
-    )
-    XCTAssertEqual(preserved?.messageId, "msg-42")
-
-    let cleared = ForgePaneLayoutState.resolvedModeToggleAnchor(
-      currentMode: .agent,
-      nextMode: .bot,
-      existingAnchor: existing,
-      botId: "bot-a",
-      botName: "Builder",
-      threadId: "thread-1"
-    )
-    XCTAssertNil(cleared)
-  }
-
-  func testRightRailPaneAfterModeSwitchPreservesParallelPanes() {
-    let sharedPanes: [ForgeRightRailPane] = [.none, .activity, .browser, .document]
-    for pane in sharedPanes {
-      XCTAssertEqual(
-        ForgePaneLayoutState.rightRailPaneAfterModeSwitch(current: pane, nextMode: .bot),
-        pane
-      )
-      XCTAssertEqual(
-        ForgePaneLayoutState.rightRailPaneAfterModeSwitch(current: pane, nextMode: .agent),
-        pane
-      )
-    }
-    XCTAssertEqual(
-      ForgePaneLayoutState.rightRailPaneAfterModeSwitch(current: .inspector, nextMode: .bot),
-      .inspector
-    )
-    XCTAssertEqual(
-      ForgePaneLayoutState.rightRailPaneAfterModeSwitch(current: .inspector, nextMode: .agent),
-      .inspector
-    )
-  }
-
   func testResolvedInspectorToggleMatrix() {
-    let fromBot = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .bot, currentPane: .none)
-    XCTAssertEqual(fromBot.nextMode, .bot)
-    XCTAssertEqual(fromBot.nextPane, .inspector)
-    XCTAssertFalse(fromBot.switchedFromBot)
-
-    let closeBot = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .bot, currentPane: .inspector)
-    XCTAssertEqual(closeBot.nextMode, .bot)
-    XCTAssertEqual(closeBot.nextPane, .none)
-    XCTAssertFalse(closeBot.switchedFromBot)
-
-    let fromBotWithActivity = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .bot, currentPane: .activity)
-    XCTAssertEqual(fromBotWithActivity.nextMode, .bot)
-    XCTAssertEqual(fromBotWithActivity.nextPane, .inspector)
-    XCTAssertFalse(fromBotWithActivity.switchedFromBot)
-
-    let openAgent = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .agent, currentPane: .none)
-    XCTAssertEqual(openAgent.nextMode, .agent)
-    XCTAssertEqual(openAgent.nextPane, .inspector)
-    XCTAssertFalse(openAgent.switchedFromBot)
-
-    let closeAgent = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .agent, currentPane: .inspector)
-    XCTAssertEqual(closeAgent.nextMode, .agent)
-    XCTAssertEqual(closeAgent.nextPane, .none)
-    XCTAssertFalse(closeAgent.switchedFromBot)
+    XCTAssertEqual(ForgePaneLayoutState.resolvedInspectorToggle(currentPane: .none), .inspector)
+    XCTAssertEqual(ForgePaneLayoutState.resolvedInspectorToggle(currentPane: .inspector), .none)
+    XCTAssertEqual(ForgePaneLayoutState.resolvedInspectorToggle(currentPane: .activity), .inspector)
+    XCTAssertEqual(ForgePaneLayoutState.resolvedInspectorToggle(currentPane: .browser), .inspector)
   }
 }

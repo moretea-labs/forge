@@ -507,6 +507,36 @@ export function claimConductorUnit(
   return claimedUnit;
 }
 
+export function releaseConductorUnit(
+  controllerHome: string,
+  repoId: string,
+  decisionId: string,
+  unitId: string,
+  now: Date = new Date(),
+): BotConductorAdmittedUnit | null {
+  const cleanRepo = repoId.trim();
+  const cleanDecisionId = decisionId.trim();
+  const cleanUnitId = unitId.trim();
+  if (!cleanRepo || !cleanDecisionId || !cleanUnitId) return null;
+  const store = readConductorStore(controllerHome, cleanRepo);
+  const idx = store.decisions.findIndex((d) => d.decisionId === cleanDecisionId);
+  if (idx < 0) return null;
+  const decision = store.decisions[idx]!;
+  const unitIdx = decision.admittedUnits.findIndex((u) => u.unitId === cleanUnitId);
+  if (unitIdx < 0) return null;
+  const unit = decision.admittedUnits[unitIdx]!;
+  if (isUnitTerminal(unit) || unit.status !== 'claimed') return unit;
+  const { claimedBy: _by, claimedAt: _at, ...rest } = unit;
+  const releasedUnit: BotConductorAdmittedUnit = { ...rest, status: 'pending' };
+  const nextUnits = [...decision.admittedUnits];
+  nextUnits[unitIdx] = releasedUnit;
+  const nowIso = now.toISOString();
+  store.decisions[idx] = { ...decision, admittedUnits: nextUnits };
+  store.updatedAt = nowIso;
+  writeConductorStore(controllerHome, cleanRepo, store);
+  return releasedUnit;
+}
+
 export function recordConductorOutcome(
   controllerHome: string,
   input: {

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Inline human-in-the-loop decision cards and bidirectionally synced resolution receipts
-/// inside `BotChatView` / `AgentSessionView`.
+/// inside the unified `BotChatView` Mission surface.
 struct BotDecisionCardsSection: View {
   let model: NativeWorkspace
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore

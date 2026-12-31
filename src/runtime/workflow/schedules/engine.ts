@@ -97,7 +97,7 @@ async function stopReason(controllerHome: string, schedule: RepositorySchedule):
   }
   if (schedule.stopConditions.includes('release_ready') && projection.releaseFrozen)
     return 'Repository is in release freeze.';
-  if (schedule.stopConditions.includes('external_blocker')) {
+  if (schedule.stopConditions.includes('external_blocker') && schedule.action.target !== 'controller') {
     try {
       const repository = getRepository(schedule.repoId, controllerHome, { includeRemoved: true });
       if (!repository.enabled || repository.removedAt) return 'Repository is disabled or removed.';
@@ -116,13 +116,10 @@ async function stopReason(controllerHome: string, schedule: RepositorySchedule):
   }
   if (projection.activeJobs.some((job) => job.status === 'waiting_for_release_barrier'))
     return 'Repository is waiting on a release barrier.';
-  if (
-    schedule.action.operation !== LIVE_MAINTENANCE_OPERATION &&
-    schedule.action.resourceClaims?.some((claim) => claim.mode !== 'read') &&
-    (await workspaceDirty(controllerHome, schedule.repoId))
-  ) {
-    return 'Workspace is dirty; automatic write occurrence was suppressed.';
-  }
+  // Semantic-intent concurrency: only suppress dirty repos when claiming exclusive/git-index/git-refs locks.
+  const needsCleanGit = schedule.action.resourceClaims?.some((c) => c.mode === 'exclusive' || c.resourceKey.startsWith('git-index:') || c.resourceKey.startsWith('git-refs:'));
+  if (schedule.action.operation !== LIVE_MAINTENANCE_OPERATION && needsCleanGit && (await workspaceDirty(controllerHome, schedule.repoId)))
+    return 'Workspace is dirty; exclusive Git schedule occurrence was suppressed.';
   return undefined;
 }
 

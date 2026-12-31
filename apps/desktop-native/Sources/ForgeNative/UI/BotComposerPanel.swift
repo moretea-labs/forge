@@ -12,7 +12,6 @@ struct BotComposerPanel: View {
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject var routingStore: DetaillessRoutingPolicyStore = .shared
   @StateObject var voiceDictation = AgentVoiceDictation()
-  @Binding var clientMode: ForgeClientMode
   @Binding var showRoutingPopover: Bool
   @Binding var showProjectPopover: Bool
   let onChooseContextFiles: () -> Void
@@ -20,7 +19,6 @@ struct BotComposerPanel: View {
 
   init(
     model: NativeWorkspace,
-    clientMode: Binding<ForgeClientMode>,
     showRoutingPopover: Binding<Bool>,
     showProjectPopover: Binding<Bool>,
     onChooseContextFiles: @escaping () -> Void,
@@ -30,7 +28,6 @@ struct BotComposerPanel: View {
     self._composerState = ObservedObject(wrappedValue: model.composerState)
     self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
     self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
-    self._clientMode = clientMode
     self._showRoutingPopover = showRoutingPopover
     self._showProjectPopover = showProjectPopover
     self.onChooseContextFiles = onChooseContextFiles
@@ -53,9 +50,7 @@ struct BotComposerPanel: View {
     let text = composerState.text
     guard !slashPopupDismissed, text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     else { return ([], []) }
-    let builtIn = BotLocalIntentRouter.matchingSlashCommands(for: text).filter {
-      clientMode == .bot || $0.command == "/browser"
-    }
+    let builtIn = BotLocalIntentRouter.matchingSlashCommands(for: text)
     let custom = NativeWorkspace.commandSuggestions(
       draft: text, commands: model.currentAgentCommands)
     return (builtIn, custom)
@@ -66,12 +61,12 @@ struct BotComposerPanel: View {
     let totalSuggestions = builtInSpecs.count + customCommands.count
     let showsSuggestions = totalSuggestions > 0
     VStack(alignment: .leading, spacing: 6) {
-      if clientMode == .agent || showProjectPopover {
+      if showProjectPopover {
         BotProjectPickerPopover(
           projects: model.projects, activeRepoId: model.repoId,
           activeProjectName: model.effectiveActiveProjectName,
           showProjectPopover: $showProjectPopover, showRoutingPopover: $showRoutingPopover,
-          showTrigger: clientMode == .agent,
+          showTrigger: false,
           onOpenProject: { model.openProject($0) },
           onSwitchToAssistant: { model.switchToAssistantMainThread() },
           onRemoveProject: { model.removeProjectFromList($0) },
@@ -233,18 +228,16 @@ struct BotComposerPanel: View {
       }
 
       TextField(
-        clientMode == .bot
-          ? L10n.t("botComposer.botInputPlaceholder")
-          : L10n.t("botComposer.agentInputPlaceholder"),
+        L10n.t("botComposer.botInputPlaceholder"),
         text: $composerState.text,
         axis: .vertical
       )
       .textFieldStyle(.plain)
-      .font(.system(size: clientMode == .bot ? 14.5 : 14))
+      .font(.system(size: 14.5))
       .foregroundStyle(theme.ink.primary.color)
       .lineLimit(1...8)
-      .padding(.top, clientMode == .bot ? 3 : 2)
-      .padding(.bottom, clientMode == .bot ? 6 : 4)
+      .padding(.top, 3)
+      .padding(.bottom, 6)
       .focused($isComposerFocused)
       .accessibilityIdentifier("agent.composer")
       .forgeSlashKeyboardNavigation(
@@ -271,20 +264,13 @@ struct BotComposerPanel: View {
         let trimmed = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || (model.selectedProviderSupportsImages && !pendingImages.isEmpty) else { return }
         let turnOverride = oneOffModelOverride
-        if clientMode == .bot {
-          Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
-        } else {
-          guard !model.busy else { return }
-          Task { await model.send(modelOverride: turnOverride) }
-        }
+        Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
       }
 
       HStack(spacing: 6) {
         ForgeFlatMenuTrigger(
           systemName: "plus",
-          helpText: clientMode == .bot
-            ? (model.selectedProviderSupportsImages ? L10n.t("botComposer.attachFilesImagesOrWorkspace") : L10n.t("botComposer.attachFilesOrWorkspace"))
-            : (model.selectedProviderSupportsImages ? L10n.t("botComposer.attachFilesOrImages") : L10n.t("botComposer.attachWorkspaceFile"))
+          helpText: model.selectedProviderSupportsImages ? L10n.t("botComposer.attachFilesImagesOrWorkspace") : L10n.t("botComposer.attachFilesOrWorkspace")
         ) {
           Button(L10n.t("botComposer.attachWorkspaceFileEllipsis")) {
             onChooseContextFiles()
@@ -294,13 +280,11 @@ struct BotComposerPanel: View {
               onChooseImages()
             }
           }
-          if clientMode == .bot {
-            Divider()
-            Button(L10n.t("botComposer.switchWorkspace")) {
-              showRoutingPopover = false
-              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-                showProjectPopover = true
-              }
+          Divider()
+          Button(L10n.t("botComposer.switchWorkspace")) {
+            showRoutingPopover = false
+            withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+              showProjectPopover = true
             }
           }
         }
@@ -312,7 +296,7 @@ struct BotComposerPanel: View {
           }
         } label: {
           HStack(alignment: .center, spacing: 4) {
-            Text(clientMode == .bot ? compactRoutingTitle(oneOffModelOverride: oneOffModelOverride) : activeRoutingTitle(oneOffModelOverride: oneOffModelOverride))
+            Text(compactRoutingTitle(oneOffModelOverride: oneOffModelOverride))
               .font(.system(size: 12, weight: .medium))
               .lineLimit(1)
               .truncationMode(.tail)
@@ -321,15 +305,14 @@ struct BotComposerPanel: View {
           .foregroundStyle(
             (routingTriggerHover || showRoutingPopover)
               ? theme.ink.primary.color
-              : (clientMode == .bot ? theme.ink.tertiary.color : theme.ink.secondary.color)
+              : theme.ink.tertiary.color
           )
           .padding(.horizontal, 9)
           .frame(height: 26)
           .background(
             (routingTriggerHover || showRoutingPopover)
               ? theme.surfaces.controlSecondary.color
-              : (clientMode == .bot
-                ? theme.surfaces.controlSecondary.color.opacity(0.45) : .clear),
+              : theme.surfaces.controlSecondary.color.opacity(0.45),
             in: Capsule()
           )
           .contentShape(Capsule())
@@ -348,46 +331,6 @@ struct BotComposerPanel: View {
           )
         }
 
-        if clientMode == .agent {
-          let isFullAccess = model.repositoryAccessMode == "full_access"
-          Button {
-            let nextMode = isFullAccess ? "request" : "full_access"
-            Task { _ = await model.setRepositoryAccessMode(nextMode) }
-          } label: {
-            HStack(spacing: 4) {
-              ForgeIcon(isFullAccess ? .shieldCheck : .lock, size: 11)
-              Text(isFullAccess ? L10n.t("settings.bot.fullAccess") : L10n.t("settings.bot.askConfirmation"))
-                .font(.system(size: 11.5, weight: .medium))
-                .lineLimit(1)
-            }
-            .foregroundStyle(isFullAccess ? theme.semantic.decision.color : theme.ink.secondary.color)
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(
-              isFullAccess
-                ? theme.semantic.decision.color.opacity(0.12)
-                : theme.surfaces.controlSecondary.color.opacity(0.5),
-              in: Capsule()
-            )
-            .contentShape(Capsule())
-          }
-          .buttonStyle(.plain)
-          .help(L10n.t("botComposer.togglePermissionModeTooltip"))
-          .accessibilityIdentifier("agent.composer.permissionToggle")
-
-          if let branch = model.project?.defaultBranch?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !branch.isEmpty
-          {
-            Text(branch)
-              .font(.system(size: 11, weight: .medium, design: .monospaced))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .lineLimit(1)
-              .padding(.horizontal, 7)
-              .frame(height: 24)
-              .background(theme.surfaces.canvasRecessed.color, in: Capsule())
-          }
-        }
-
         Spacer()
 
         ForgeFlatIconButton(
@@ -400,12 +343,12 @@ struct BotComposerPanel: View {
         .accessibilityLabel(voiceDictation.isRecording ? L10n.t("botComposer.finishVoiceInput") : L10n.t("botComposer.startVoiceInput"))
         .accessibilityIdentifier("agent.voice.toggle")
 
-        let actionButtonSize: CGFloat = clientMode == .bot ? 30 : 28
+        let actionButtonSize: CGFloat = 30
         let canSend =
           !voiceDictation.blocksSend
           && (!composerState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || (model.selectedProviderSupportsImages && !pendingImages.isEmpty))
-        let isStreaming = clientMode == .bot ? model.isActiveThreadBusy : model.busy
+        let isStreaming = model.isActiveThreadBusy
         if isStreaming {
           Button {
             Task { await model.cancel() }
@@ -420,14 +363,10 @@ struct BotComposerPanel: View {
           .accessibilityLabel(L10n.t("botComposer.stop"))
           .accessibilityIdentifier("agent.stop")
         }
-        if !isStreaming || (clientMode == .bot && canSend) {
+        if !isStreaming || canSend {
           Button {
             let turnOverride = oneOffModelOverride
-            if clientMode == .bot {
-              Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
-            } else {
-              Task { await model.send(modelOverride: turnOverride) }
-            }
+            Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
           } label: {
             ForgeIcon(.arrowUp, size: ForgeRhythm.toolbarIconSize)
               .foregroundStyle(
@@ -445,8 +384,8 @@ struct BotComposerPanel: View {
           }
           .buttonStyle(.plain)
           .disabled(!canSend)
-          .help(clientMode == .bot && isStreaming ? L10n.t("botComposer.queueMessageReturn") : L10n.t("botComposer.sendReturn"))
-          .accessibilityLabel(clientMode == .bot && isStreaming ? L10n.t("botComposer.queueMessage") : L10n.t("botComposer.send"))
+          .help(isStreaming ? L10n.t("botComposer.queueMessageReturn") : L10n.t("botComposer.sendReturn"))
+          .accessibilityLabel(isStreaming ? L10n.t("botComposer.queueMessage") : L10n.t("botComposer.send"))
           .accessibilityValue(canSend ? L10n.t("botComposer.readyToSend") : L10n.t("botComposer.cannotSend"))
           .accessibilityIdentifier("agent.send")
         }
@@ -455,7 +394,7 @@ struct BotComposerPanel: View {
     .padding(.horizontal, 18)
     .padding(.vertical, 14)
     .forgeElevatedSurface(
-      cornerRadius: clientMode == .bot ? 22 : 18,
+      cornerRadius: 22,
       surfaceColor: theme.surfaces.input.color,
       isFocused: isDropTargeted || isComposerFocused
     )

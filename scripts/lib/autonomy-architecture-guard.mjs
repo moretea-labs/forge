@@ -28,7 +28,20 @@ export function runAutonomyArchitectureGuardrails({ requireMissing, requireText,
     'AutopilotRunner must not hardcode an implementation-only prompt contradicting DelegationEnvelope',
   );
   requireText('src/runtime/bots/conductor.ts', 'claimConductorUnit');
+  requireText('src/runtime/bots/conductor.ts', 'releaseConductorUnit');
   requireText('src/runtime/bots/conductor.ts', 'activeUnitIds');
+  requireMissing('apps/desktop-native/Sources/ForgeNative/UI/AgentSessionView.swift');
+  requireMissing('apps/desktop-native/Sources/ForgeNative/UI/AgentSessionView+MessageRow.swift');
+  forbid(
+    'apps/desktop-native/Sources/ForgeNative/UI/BotWorkspaceView.swift',
+    /AgentSessionView|clientMode/,
+    'BotWorkspaceView must stay a single unified Mission surface without legacy Bot/Agent dual mode',
+  );
+  forbid(
+    'apps/desktop-native/Sources/ForgeNative/DesignSystem/DetaillessNavigationModel.swift',
+    /enum\s+ForgeClientMode/,
+    'legacy ForgeClientMode dual-mode enum must stay retired',
+  );
   for (const path of [...sourceFiles('src/runtime/plugins'), ...sourceFiles('src/runtime/bots')]) {
     if (/(?:jd-search|taobao|pinduoduo|xiaohongshu|tiktok|douyin|weibo|bilibili|wechat-moments|shopify)/i.test(path)) {
       failures.push(

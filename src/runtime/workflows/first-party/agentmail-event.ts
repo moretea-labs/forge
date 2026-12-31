@@ -160,7 +160,7 @@ export function ensureAgentMailEventWorkflowInstalled(controllerHome: string) {
   if (
     existing &&
     existing.value.version === written.asset.version &&
-    existing.value.contentHash === written.asset.contentHash &&
+    existing.value.contentDigest === written.asset.contentDigest &&
     existing.value.status === 'active' &&
     existing.value.bindings.length === 0
   ) {

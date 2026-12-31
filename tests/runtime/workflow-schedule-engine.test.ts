@@ -123,4 +123,73 @@ describe('Scheduler → first-class Workflow dispatch', () => {
     expect(occurrence?.reason).toContain('WORKFLOW_INVOCATION_BLOCKED');
     expect(getSchedule(controllerHome, schedule.repoId, schedule.scheduleId).consecutiveFailures).toBe(1);
   });
+
+  test('allows non-exclusive write schedules on dirty workspaces and suppresses only exclusive Git claims', async () => {
+    const { controllerHome, repository } = fixture();
+    writeFileSync(join(repository.canonicalRoot, 'src', 'concurrent.ts'), 'export const dirty = true;\n');
+
+    const nonExclusive = createSchedule(controllerHome, {
+      requestId: 'wf-dirty-write-ok',
+      repoId: repository.repoId,
+      name: 'Concurrent write workflow',
+      enabled: true,
+      trigger: { type: 'manual' },
+      policy: {
+        maxActiveOccurrences: 1,
+        maxFailures: 3,
+        cooldownMinutes: 0,
+        dailyBudgetMinutes: 60,
+        shadowMode: false,
+      },
+      action: {
+        operation: WORKFLOW_SCHEDULE_OPERATION,
+        target: 'controller',
+        resourceClaims: [{ resourceKey: 'workspace:docs', mode: 'write' }],
+        arguments: { workflow_id: 'daily.report', inputs: {} },
+      },
+      stopConditions: [],
+    });
+    const okOcc = await evaluateSchedule(
+      controllerHome,
+      nonExclusive,
+      true,
+      { source: 'manual' },
+      {
+        executeScheduledWorkflow: async () => ({
+          schemaVersion: 1,
+          workflowId: 'daily.report',
+          runId: 'schedule:run-dirty-ok',
+          scopeId: 'scope-dirty-ok',
+          status: 'succeeded',
+          workflowResult: { status: 'succeeded' } as never,
+        }),
+      },
+    );
+    expect(okOcc?.status).toBe('dispatched');
+
+    const exclusiveGit = createSchedule(controllerHome, {
+      requestId: 'wf-dirty-git-blocked',
+      repoId: repository.repoId,
+      name: 'Exclusive git index workflow',
+      enabled: true,
+      trigger: { type: 'manual' },
+      policy: {
+        maxActiveOccurrences: 1,
+        maxFailures: 3,
+        cooldownMinutes: 0,
+        dailyBudgetMinutes: 60,
+        shadowMode: false,
+      },
+      action: {
+        operation: WORKFLOW_SCHEDULE_OPERATION,
+        target: 'controller',
+        resourceClaims: [{ resourceKey: `git-index:${repository.repoId}`, mode: 'exclusive' }],
+        arguments: { workflow_id: 'daily.report', inputs: {} },
+      },
+      stopConditions: [],
+    });
+    const blockedOcc = await evaluateSchedule(controllerHome, exclusiveGit, true, { source: 'manual' });
+    expect(blockedOcc?.status).toBe('skipped');
+    expect(blockedOcc?.reason).toContain('exclusive Git');
+  });
 });

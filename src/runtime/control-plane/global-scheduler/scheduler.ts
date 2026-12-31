@@ -16,6 +16,7 @@ import {
   dispatchAuthorizedCrossProjectRequirements,
   type CrossProjectAutopilotDispatchResult,
 } from '../../autopilot/cross-project-dispatch';
+import { tickConductorBrainRepos } from '../../autopilot/conductor-brain';
 import { sampleRepositoryGitStatusForRepositories } from '../../projections/git-status-sampler';
 import {
   refreshSchedulerRepositoryProjections,
@@ -108,6 +109,8 @@ export interface SchedulerRuntimeBinding {
   fatalOnTickError?: boolean;
   /** Test seam for the existing Requirement dispatch stage; production uses the canonical Autopilot adapter. */
   requirementDispatch?: typeof dispatchAuthorizedCrossProjectRequirements;
+  /** Optional seam for the active Conductor Brain planning round on model_owned_auto repos. */
+  conductorBrainTick?: typeof tickConductorBrainRepos;
 }
 
 export class GlobalScheduler {
@@ -120,6 +123,7 @@ export class GlobalScheduler {
   private readonly isolatePeriodicCleanup: boolean;
   private readonly fatalOnTickError: boolean;
   private requirementDispatch = dispatchAuthorizedCrossProjectRequirements;
+  private conductorBrainTick = tickConductorBrainRepos;
   private lastRequirementDispatch = 0;
   private lastDispatchAt?: string;
   private lastScheduleTick = 0;
@@ -130,6 +134,8 @@ export class GlobalScheduler {
   private lastTickAt = this.loopStartedAt;
   private lastReconcileAt: string | undefined;
   private lastModelOwnedReadyRepoIds: string[] | undefined;
+  private lastConductorBrainAt: string | undefined;
+  private lastConductorBrainSummary: string | undefined;
   private lastCleanupAt = 0;
   private runtimeCleanup = cleanupControllerRuntimeState;
   private processGc = gcTerminalProcesses;
@@ -147,6 +153,7 @@ export class GlobalScheduler {
     this.isolatePeriodicCleanup = runtime.isolatePeriodicCleanup === true;
     this.fatalOnTickError = runtime.fatalOnTickError === true;
     this.requirementDispatch = runtime.requirementDispatch ?? dispatchAuthorizedCrossProjectRequirements;
+    this.conductorBrainTick = runtime.conductorBrainTick ?? tickConductorBrainRepos;
   }
 
   private persistState(force = false): void {
@@ -163,6 +170,8 @@ export class GlobalScheduler {
         lastDispatchAt: this.lastDispatchAt,
         lastReconcileAt: this.lastReconcileAt,
         ...(this.lastModelOwnedReadyRepoIds ? { modelOwnedReadyRepoIds: this.lastModelOwnedReadyRepoIds } : {}),
+        ...(this.lastConductorBrainAt ? { lastConductorBrainAt: this.lastConductorBrainAt } : {}),
+        ...(this.lastConductorBrainSummary ? { lastConductorBrainSummary: this.lastConductorBrainSummary } : {}),
       },
       now,
     );
@@ -300,6 +309,26 @@ export class GlobalScheduler {
       ];
       await tickSchedules(this.controllerHome, scheduleScopes);
       this.lastModelOwnedReadyRepoIds = computeModelOwnedReadyRepoIds(this.controllerHome, repositories, now);
+      if (this.lastModelOwnedReadyRepoIds.length > 0) {
+        try {
+          const brainResults = await this.conductorBrainTick(this.controllerHome, this.lastModelOwnedReadyRepoIds, {
+            nowMs: now,
+          });
+          const active = brainResults.filter((r) => r.outcome !== 'skipped');
+          if (active.length > 0) {
+            this.lastConductorBrainAt = new Date(now).toISOString();
+            this.lastConductorBrainSummary = active
+              .map(
+                (r) =>
+                  `${r.repoId}:${r.outcome}${r.admittedCount ? `(${r.admittedCount})` : ''}${r.reason ? `:${r.reason}` : ''}`,
+              )
+              .join(', ')
+              .slice(0, 300);
+          }
+        } catch (error) {
+          console.error('[forge scheduler] Conductor brain tick deferred:', error);
+        }
+      }
       this.lastScheduleTick = now;
     }
     refreshSchedulerRepositoryProjections({

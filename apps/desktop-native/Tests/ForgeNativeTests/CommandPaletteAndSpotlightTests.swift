@@ -68,23 +68,20 @@ final class CommandPaletteAndSpotlightTests: XCTestCase {
     XCTAssertEqual(blank.nextMainDraft, "")
   }
 
-  func testShellHistoryEntryTracksClientModeAndRightRailPane() {
+  func testShellHistoryEntryTracksRightRailPane() {
     let a = ForgeShellHistoryEntry(
       destination: .bot,
       threadId: "t1",
       subsystemId: nil,
-      clientMode: .bot,
       rightRailPane: .none
     )
     let b = ForgeShellHistoryEntry(
       destination: .bot,
       threadId: "t1",
       subsystemId: nil,
-      clientMode: .agent,
       rightRailPane: .inspector
     )
     XCTAssertNotEqual(a, b)
-    XCTAssertEqual(b.clientMode, .agent)
     XCTAssertEqual(b.rightRailPane, .inspector)
   }
 }

@@ -556,7 +556,7 @@ export async function callCoreCapabilityAdapter(
       }
       if (action === 'sync_first_party') {
         const synced = ensureAllFirstPartyWorkflowsInstalled(ctx.controllerHome);
-        return result(synced);
+        return result({ ...synced });
       }
       if (action === 'reconcile') {
         const repository = selected(ctx, args);

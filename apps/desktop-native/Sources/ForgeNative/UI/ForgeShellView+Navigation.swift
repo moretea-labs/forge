@@ -19,7 +19,6 @@ extension ForgeShellView {
       destination: destination,
       threadId: destination == .bot ? model.selectedThreadId : nil,
       subsystemId: nav.activeSubsystemId.wrappedValue,
-      clientMode: ForgeClientMode(rawValue: clientModeRaw) ?? .bot,
       rightRailPane: nav.rightRailPane.wrappedValue
     )
   }
@@ -78,7 +77,6 @@ extension ForgeShellView {
       nav.activeSubsystemId.wrappedValue = sub
       return
     }
-    clientModeRaw = entry.clientMode.rawValue
     selectDestination(entry.destination, nav: nav)
     nav.rightRailPane.wrappedValue = entry.rightRailPane
     if entry.destination == .bot, let threadId = entry.threadId,
@@ -180,8 +178,6 @@ extension ForgeShellView {
       backHistory: backHistory,
       sidebarCollapsed: $sidebarCollapsed,
       inspectorVisible: inspectorVisibleBinding,
-      clientMode: clientModeBinding,
-      clientModeRaw: $clientModeRaw,
       selectedTaskItemId: selectedTaskItemId,
       automationTab: automationTab,
       extensionsTab: extensionsTab,

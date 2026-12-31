@@ -8,7 +8,6 @@ struct ProjectWorkspaceView: View {
   let projects: [ForgeProject]
   let activeProject: ForgeProject?
   let activeProjectDisplayName: String?
-  let clientMode: ForgeClientMode
   @Binding var sidebarCollapsed: Bool
   let onRefresh: () async -> Void
   let onOpenProject: (String) -> Void
@@ -21,7 +20,6 @@ struct ProjectWorkspaceView: View {
     projects: [ForgeProject],
     activeProject: ForgeProject?,
     activeProjectDisplayName: String?,
-    clientMode: ForgeClientMode = .bot,
     sidebarCollapsed: Binding<Bool>,
     onRefresh: @escaping () async -> Void,
     onOpenProject: @escaping (String) -> Void,
@@ -33,7 +31,6 @@ struct ProjectWorkspaceView: View {
     self.projects = projects
     self.activeProject = activeProject
     self.activeProjectDisplayName = activeProjectDisplayName
-    self.clientMode = clientMode
     self._sidebarCollapsed = sidebarCollapsed
     self.onRefresh = onRefresh
     self.onOpenProject = onOpenProject
@@ -81,8 +78,7 @@ struct ProjectWorkspaceView: View {
         ForgeScrollView {
           VStack(alignment: .leading, spacing: 24) {
 
-            if clientMode == .agent,
-              let activeProject,
+            if let activeProject,
               activeProject.isGitRepository,
               let checkoutId = activeProject.checkoutId,
               !checkoutId.isEmpty
@@ -112,7 +108,7 @@ struct ProjectWorkspaceView: View {
 
             WorkspaceGroupsSection(
               projects: projects,
-              activeProjectId: clientMode == .agent ? activeProject?.repoId : nil,
+              activeProjectId: activeProject?.repoId,
               searchQuery: projects.count > 2 ? debouncedSearchQuery : "",
               onOpenProject: onOpenProject,
               onRemoveProject: onRemoveProject

@@ -10,8 +10,6 @@ struct ForgeShellDestinationSurface: View {
   @Binding var backHistory: [ForgeShellHistoryEntry]
   @Binding var sidebarCollapsed: Bool
   let inspectorVisible: Binding<Bool>
-  let clientMode: Binding<ForgeClientMode>
-  @Binding var clientModeRaw: String
   @Binding var selectedTaskItemId: String?
   @Binding var automationTab: AutomationTab
   @Binding var extensionsTab: ExtensionsHubTab
@@ -40,8 +38,7 @@ struct ForgeShellDestinationSurface: View {
       case .bot:
         BotWorkspaceView(
           model: model, sidebarCollapsed: $sidebarCollapsed,
-          inspectorVisible: inspectorVisible,
-          clientMode: clientMode)
+          inspectorVisible: inspectorVisible)
       case .requirements:
         RequirementsWorkspaceView(
           model: model, sidebarCollapsed: $sidebarCollapsed, selectedTaskId: $selectedTaskItemId,
@@ -57,7 +54,6 @@ struct ForgeShellDestinationSurface: View {
           projects: model.projects,
           activeProject: model.project,
           activeProjectDisplayName: model.semanticProject?.displayName,
-          clientMode: clientMode.wrappedValue,
           sidebarCollapsed: $sidebarCollapsed,
           onRefresh: { await model.refresh() },
           onOpenProject: { repoId in model.openProject(repoId) },
