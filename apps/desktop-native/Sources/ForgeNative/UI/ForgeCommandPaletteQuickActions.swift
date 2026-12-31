@@ -14,10 +14,6 @@ extension ForgeCommandPaletteOverlay {
         }
       ),
       (
-        "mode switch bot agent toggle", "rectangle.2.swap", L10n.t("palette.action.toggleClientMode"), "⌘⇧M",
-        { ForgeWindowRouter.shared.send(.toggleClientMode) }
-      ),
-      (
         "sidebar collapse expand panel", "sidebar.left", L10n.t("palette.action.toggleSidebar"), "⌘\\",
         { ForgeWindowRouter.shared.send(.toggleSidebar) }
       ),
@@ -53,23 +49,23 @@ extension ForgeCommandPaletteOverlay {
         { onSelectDestination(.settings) }
       ),
       (
-        "tasks requirements board canvas req autopilot", "checklist", L10n.t("palette.action.openTasks"), "⌘2",
+        "tasks requirements board canvas req autopilot", "checklist", L10n.t("palette.action.openTasks"), DetaillessDestination.requirements.menuShortcutBadge,
         { onSelectDestination(.requirements) }
       ),
       (
-        "workflows canvas automation pipeline", "point.3.connected.trianglepath.dotted", L10n.t("palette.action.openWorkflows"), "⌘3",
+        "workflows canvas automation pipeline", "point.3.connected.trianglepath.dotted", L10n.t("palette.action.openWorkflows"), DetaillessDestination.workflows.menuShortcutBadge,
         { onSelectDestination(.workflows) }
       ),
       (
-        "knowledge memory notes record recall", "book.closed", L10n.t("palette.action.openKnowledge"), "⌘5",
+        "knowledge memory notes record recall", "book.closed", L10n.t("palette.action.openKnowledge"), DetaillessDestination.knowledge.menuShortcutBadge,
         { onSelectDestination(.knowledge) }
       ),
       (
-        "extensions plugins components subsystems", "puzzlepiece.extension", L10n.t("palette.action.openExtensions"), "⌘6",
+        "extensions plugins components subsystems", "puzzlepiece.extension", L10n.t("palette.action.openExtensions"), DetaillessDestination.plugins.menuShortcutBadge,
         { onSelectDestination(.plugins) }
       ),
       (
-        "workspace project directory", "folder", L10n.t("palette.action.manageWorkspaces"), "⌘4",
+        "workspace project directory", "folder", L10n.t("palette.action.manageWorkspaces"), DetaillessDestination.project.menuShortcutBadge,
         { onSelectDestination(.project) }
       ),
       (

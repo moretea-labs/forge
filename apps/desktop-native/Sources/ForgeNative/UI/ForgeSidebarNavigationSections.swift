@@ -1,6 +1,27 @@
 import ForgeExtensionHost
 import SwiftUI
 
+/// Pure runtime signal mapping for the V4 3-Space primary sidebar destinations.
+enum ForgeSidebarSpaceSignalLogic {
+  static func activeDot(
+    for destination: DetaillessDestination,
+    botRunning: Bool,
+    goalsRunning: Bool,
+    workflowsRunning: Bool
+  ) -> Bool {
+    switch destination {
+    case .bot:
+      return botRunning
+    case .requirements:
+      return goalsRunning
+    case .workflows:
+      return workflowsRunning
+    default:
+      return false
+    }
+  }
+}
+
 /// Scrollable navigation tools section (primary destinations, enabled subsystems, collapsible library)
 /// rendered inside the unified sidebar ForgeScrollView.
 struct ForgeSidebarToolsSection: View {
@@ -10,6 +31,8 @@ struct ForgeSidebarToolsSection: View {
   let enabledSubsystems: [ForgeExtensionRegistryEntry]
   let pendingDecisionCount: Int
   let runningCount: Int
+  var botRunning: Bool = false
+  var workflowsRunning: Bool = false
   @Binding var libraryExpanded: Bool
   let onSelectDestination: (DetaillessDestination) -> Void
   let onSelectSubsystem: (String) -> Void
@@ -26,7 +49,12 @@ struct ForgeSidebarToolsSection: View {
         destination: item,
         selected: activeSubsystemId == nil && destination == item,
         badgeCount: item == .bot ? pendingDecisionCount : 0,
-        activeDot: item == .requirements && runningCount > 0
+        activeDot: ForgeSidebarSpaceSignalLogic.activeDot(
+          for: item,
+          botRunning: botRunning,
+          goalsRunning: runningCount > 0,
+          workflowsRunning: workflowsRunning
+        )
       ) {
         onSelectDestination(item)
       }

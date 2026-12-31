@@ -193,28 +193,22 @@ enum ForgePaneLayoutState {
     return existingAnchor
   }
 
-  /// Computes the next right-rail pane when switching between Bot and Agent modes.
-  /// Shared parallel panes (`.activity`, `.browser`, `.document`) stay open so the user's
-  /// observation context is preserved; only the Agent-scoped `.inspector` closes on `.bot`.
+  /// Computes the next right-rail pane when client mode changes.
+  /// Under unified V4 3-Space IA, `.inspector` is an on-demand pane in Mission as well as Agent,
+  /// so all right-rail panes stay open across mode transitions.
   static func rightRailPaneAfterModeSwitch(
     current: ForgeRightRailPane,
     nextMode: ForgeClientMode
   ) -> ForgeRightRailPane {
-    if nextMode == .bot && current == .inspector {
-      return .none
-    }
-    return current
+    current
   }
 
-  /// Computes the symmetric client mode and right-rail transition for toggling Inspector (`⌘⌥I`).
+  /// Computes the right-rail transition for toggling Inspector (`⌘⌥I`) without changing `clientMode`.
   static func resolvedInspectorToggle(
     currentMode: ForgeClientMode,
     currentPane: ForgeRightRailPane
   ) -> (nextMode: ForgeClientMode, nextPane: ForgeRightRailPane, switchedFromBot: Bool) {
-    if currentMode == .bot {
-      return (nextMode: .agent, nextPane: .inspector, switchedFromBot: true)
-    }
-    return (
+    (
       nextMode: currentMode,
       nextPane: currentPane == .inspector ? .none : .inspector,
       switchedFromBot: false

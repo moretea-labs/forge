@@ -152,7 +152,7 @@ final class ForgeRightRailConvergenceTests: XCTestCase {
     }
     XCTAssertEqual(
       ForgePaneLayoutState.rightRailPaneAfterModeSwitch(current: .inspector, nextMode: .bot),
-      .none
+      .inspector
     )
     XCTAssertEqual(
       ForgePaneLayoutState.rightRailPaneAfterModeSwitch(current: .inspector, nextMode: .agent),
@@ -162,14 +162,19 @@ final class ForgeRightRailConvergenceTests: XCTestCase {
 
   func testResolvedInspectorToggleMatrix() {
     let fromBot = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .bot, currentPane: .none)
-    XCTAssertEqual(fromBot.nextMode, .agent)
+    XCTAssertEqual(fromBot.nextMode, .bot)
     XCTAssertEqual(fromBot.nextPane, .inspector)
-    XCTAssertTrue(fromBot.switchedFromBot)
+    XCTAssertFalse(fromBot.switchedFromBot)
+
+    let closeBot = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .bot, currentPane: .inspector)
+    XCTAssertEqual(closeBot.nextMode, .bot)
+    XCTAssertEqual(closeBot.nextPane, .none)
+    XCTAssertFalse(closeBot.switchedFromBot)
 
     let fromBotWithActivity = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .bot, currentPane: .activity)
-    XCTAssertEqual(fromBotWithActivity.nextMode, .agent)
+    XCTAssertEqual(fromBotWithActivity.nextMode, .bot)
     XCTAssertEqual(fromBotWithActivity.nextPane, .inspector)
-    XCTAssertTrue(fromBotWithActivity.switchedFromBot)
+    XCTAssertFalse(fromBotWithActivity.switchedFromBot)
 
     let openAgent = ForgePaneLayoutState.resolvedInspectorToggle(currentMode: .agent, currentPane: .none)
     XCTAssertEqual(openAgent.nextMode, .agent)

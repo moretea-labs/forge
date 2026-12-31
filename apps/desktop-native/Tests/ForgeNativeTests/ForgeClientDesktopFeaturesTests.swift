@@ -491,11 +491,11 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     let shell = try String(
       contentsOf: uiRoot.appendingPathComponent("ForgeShellView.swift"), encoding: .utf8)
 
-    XCTAssertTrue(botHeader.contains("bot.header.modeToggle"))
+    XCTAssertFalse(botHeader.contains("bot.header.modeToggle"))
     XCTAssertTrue(botHeader.contains("bot.header.newThread"))
     XCTAssertTrue(botHeader.contains("bot.header.threadHistory"))
     XCTAssertFalse(routing.contains("切换到 Agent 工作台"))
-    XCTAssertTrue(agentView.contains("agent.header.modeToggle"))
+    XCTAssertFalse(agentView.contains("agent.header.modeToggle"))
     XCTAssertTrue(agentView.contains("if let anchor = navigationStore.botReturnAnchor"))
     XCTAssertTrue(agentView.contains("AgentReturnToBotPill(botName: anchor.botName)"))
     XCTAssertTrue(shell.contains(#"@SceneStorage("forge.v4.sidebarCollapsed")"#))

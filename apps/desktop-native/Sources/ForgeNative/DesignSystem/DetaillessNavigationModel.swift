@@ -52,6 +52,20 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
 
   var accessibilityIdentifier: String { "forge.nav.\(rawValue)" }
 
+  /// Canonical menu keyboard shortcut badge aligned 1:1 with `ForgeNativeApp` Navigate menu.
+  /// Secondary destinations (.project/.knowledge/.plugins) live in the Tools submenu without
+  /// top-level Cmd+4/5/6 shortcuts under the V4 3-Space IA.
+  var menuShortcutBadge: String? {
+    switch self {
+    case .bot: return "⌘1"
+    case .requirements: return "⌘2"
+    case .workflows: return "⌘3"
+    case .project, .knowledge, .plugins: return nil
+    case .browser: return "⌘⌥B"
+    case .settings: return "⌘,"
+    }
+  }
+
   var systemSymbol: String {
     switch self {
     case .bot: return "sparkles"

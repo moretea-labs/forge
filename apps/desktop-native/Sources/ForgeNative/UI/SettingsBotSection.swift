@@ -91,7 +91,6 @@ struct SettingsBotSection: View {
   @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var projectCatalogStore: ProjectCatalogStore
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
-  @AppStorage("forge.v3.clientMode") private var clientModeRaw = ForgeClientMode.bot.rawValue
   @State private var editingBot: ForgeBotProfile?
   @State private var creatingBot = false
   @State private var pendingDeleteBotId: String?
@@ -113,13 +112,6 @@ struct SettingsBotSection: View {
     self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
     self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
-  }
-
-  private var clientModeBinding: Binding<ForgeClientMode> {
-    Binding(
-      get: { ForgeClientMode(rawValue: clientModeRaw) ?? .bot },
-      set: { clientModeRaw = $0.rawValue }
-    )
   }
 
   var body: some View {
@@ -286,18 +278,6 @@ struct SettingsBotSection: View {
       Rectangle()
         .fill(theme.strokes.hairline.color.opacity(0.6))
         .frame(height: 0.5)
-
-      HStack(spacing: 16) {
-        Text(L10n.t("settings.bot.defaultMode"))
-          .font(.system(size: 13.5, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-        Spacer()
-        ForgeSegmentedControl(
-          options: ForgeClientMode.allCases,
-          selection: clientModeBinding,
-          title: { $0 == .bot ? "Bot" : "Agent" }
-        )
-      }
 
       HStack(spacing: 16) {
         Text("Spotlight")

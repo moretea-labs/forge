@@ -259,9 +259,6 @@ struct ForgeNativeApp: App {
         Button(L10n.t("nav.toggleSidebar")) {
           ForgeWindowRouter.shared.send(.toggleSidebar)
         }.keyboardShortcut("\\")
-        Button(L10n.t("nav.toggleClientMode")) {
-          ForgeWindowRouter.shared.send(.toggleClientMode)
-        }.keyboardShortcut("m", modifiers: [.command, .shift])
         Button(L10n.t("nav.toggleInspector")) {
           ForgeWindowRouter.shared.send(.toggleInspector)
         }.keyboardShortcut("i", modifiers: [.command, .option])

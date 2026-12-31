@@ -11,6 +11,7 @@ struct ForgeSidebarContextList: View {
   let model: NativeWorkspace
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
+  @ObservedObject private var automationStore: AutomationWorkspaceStore
   let destination: DetaillessDestination
   let isBrowserOpen: Bool
   let activeSubsystemId: String?
@@ -42,6 +43,7 @@ struct ForgeSidebarContextList: View {
     self.model = model
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
     self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
+    self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self.destination = destination
     self.isBrowserOpen = isBrowserOpen
     self.activeSubsystemId = activeSubsystemId
@@ -96,6 +98,11 @@ struct ForgeSidebarContextList: View {
           .frame(height: 0.5)
           .padding(.horizontal, 6)
           .padding(.vertical, 4)
+        let botRunning = !executionRegistry.runningBotIds.isEmpty || executionRegistry.hasAnyRunning
+        let workflowsRunning = automationStore.schedulesActionLoading
+          || automationStore.schedules.contains {
+            $0.enabled && ($0.pausedReason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+          }
         ForgeSidebarToolsSection(
           destination: destination,
           isBrowserOpen: isBrowserOpen,
@@ -103,6 +110,8 @@ struct ForgeSidebarContextList: View {
           enabledSubsystems: enabledSubsystems,
           pendingDecisionCount: pendingDecisionCount,
           runningCount: runningCount,
+          botRunning: botRunning,
+          workflowsRunning: workflowsRunning,
           libraryExpanded: $libraryExpanded,
           onSelectDestination: onSelectDestination,
           onSelectSubsystem: onSelectSubsystem,

@@ -115,14 +115,6 @@ struct AgentSessionView: View {
       },
       trailing: {
         HStack(spacing: 6) {
-          ForgeSegmentedControl(
-            options: ForgeClientMode.allCases,
-            selection: $clientMode,
-            title: { $0.rawValue }
-          )
-          .help(L10n.t("agentSession.toggleBotAgentMode"))
-          .accessibilityIdentifier("agent.header.modeToggle")
-
           BrowserPaneHeaderToggleButton()
           ForgeFlatIconButton(
             systemName: "sidebar.right",

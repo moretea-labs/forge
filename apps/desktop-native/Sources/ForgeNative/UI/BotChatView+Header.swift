@@ -56,14 +56,6 @@ extension BotChatView {
     let historyThreads = model.activeBotThreads.filter { $0.hasMessages && $0.isArchived != true }
     let canStartNewThread = hasMessages || !model.draft.isEmpty
     return HStack(spacing: 6) {
-      ForgeSegmentedControl(
-        options: ForgeClientMode.allCases,
-        selection: $clientMode,
-        title: { $0.rawValue }
-      )
-      .help(L10n.t("agentSession.toggleBotAgentMode"))
-      .accessibilityIdentifier("bot.header.modeToggle")
-
       if canStartNewThread {
         ForgeFlatIconButton(
           systemName: "square.and.pencil",

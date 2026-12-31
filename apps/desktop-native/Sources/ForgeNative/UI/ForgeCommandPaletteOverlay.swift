@@ -566,18 +566,7 @@ struct ForgeCommandPaletteOverlay: View {
               symbol: dest.systemSymbol,
               title: L10n.t("palette.goTo", dest.title),
               trailingTag: nil,
-              shortcut: {
-                switch dest {
-                case .bot: return "⌘1"
-                case .requirements: return "⌘2"
-                case .workflows: return "⌘3"
-                case .project: return "⌘4"
-                case .knowledge: return "⌘5"
-                case .plugins: return "⌘6"
-                case .browser: return "⌘⌥B"
-                case .settings: return "⌘,"
-                }
-              }(),
+              shortcut: dest.menuShortcutBadge,
               statusDot: .none,
               run: {
                 onSelectDestination(dest)

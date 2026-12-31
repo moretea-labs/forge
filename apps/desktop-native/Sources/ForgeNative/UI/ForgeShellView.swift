@@ -346,29 +346,10 @@ struct ForgeShellView: View {
       selectDestination(.knowledge, nav: navigationBindings)
     case .toggleSidebar:
       toggleSidebarMode()
-    case .toggleClientMode:
-      withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-        clientModeBinding.wrappedValue = (clientMode == .bot ? .agent : .bot)
-      }
     case .openInspector:
       if destination != .bot || activeSubsystemId != nil { selectDestination(.bot, nav: navigationBindings) }
       if rightRailPane != .inspector {
-        let transition = ForgePaneLayoutState.resolvedInspectorToggle(
-          currentMode: clientMode,
-          currentPane: rightRailPane
-        )
         withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-          if transition.switchedFromBot {
-            navigationStore.botReturnAnchor = ForgePaneLayoutState.resolvedModeToggleAnchor(
-              currentMode: clientMode,
-              nextMode: transition.nextMode,
-              existingAnchor: navigationStore.botReturnAnchor,
-              botId: model.selectedBotId,
-              botName: model.activeBot.name,
-              threadId: model.selectedThreadId
-            )
-            clientModeRaw = transition.nextMode.rawValue
-          }
           if rightRailPane == .activity {
             activityReturnMessageId = nil
             activityReturnClientMode = nil
@@ -383,17 +364,6 @@ struct ForgeShellView: View {
         currentPane: rightRailPane
       )
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-        if transition.switchedFromBot {
-          navigationStore.botReturnAnchor = ForgePaneLayoutState.resolvedModeToggleAnchor(
-            currentMode: clientMode,
-            nextMode: transition.nextMode,
-            existingAnchor: navigationStore.botReturnAnchor,
-            botId: model.selectedBotId,
-            botName: model.activeBot.name,
-            threadId: model.selectedThreadId
-          )
-          clientModeRaw = transition.nextMode.rawValue
-        }
         if rightRailPane == .activity && transition.nextPane != .activity {
           activityReturnMessageId = nil
           activityReturnClientMode = nil

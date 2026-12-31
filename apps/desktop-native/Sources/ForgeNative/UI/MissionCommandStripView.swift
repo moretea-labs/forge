@@ -133,9 +133,28 @@ struct MissionCommandStripView: View {
   }
 }
 
+/// Pure partitioning logic for `MissionLiveStatusRibbon` multi-Bot team cluster.
+enum MissionLiveStatusRibbonLogic {
+  static let maxVisibleBots = 5
+
+  static func partitionBots(
+    _ bots: [ForgeBotProfile],
+    maxVisible: Int = maxVisibleBots
+  ) -> (visible: [ForgeBotProfile], overflow: [ForgeBotProfile]) {
+    let clampedLimit = max(0, maxVisible)
+    guard bots.count > clampedLimit else {
+      return (visible: bots, overflow: [])
+    }
+    return (
+      visible: Array(bots.prefix(clampedLimit)),
+      overflow: Array(bots.dropFirst(clampedLimit))
+    )
+  }
+}
+
 /// Compact always-on Mission status ribbon rendered above active conversation streams.
 /// Preserves multi-Bot autonomous team presence, live browser/desktop takeover alerts,
-/// active goals count, and on-demand Inspector access without turning into a SaaS toolbar.
+/// active goals count, Flywheel jump, and on-demand Inspector access without turning into a SaaS toolbar.
 struct MissionLiveStatusRibbon: View {
   let bots: [ForgeBotProfile]
   let selectedBotId: String
@@ -144,10 +163,12 @@ struct MissionLiveStatusRibbon: View {
   let activeGoalsCount: Int
   let onSelectBot: (String) -> Void
   let onOpenGoals: () -> Void
+  let onOpenFlywheel: () -> Void
   let onToggleBrowserTakeover: () -> Void
   let onToggleInspector: () -> Void
 
   @ObservedObject private var browserStore = ForgeBrowserStore.shared
+  @State private var showBotOverflowPopover = false
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -155,12 +176,15 @@ struct MissionLiveStatusRibbon: View {
     let tabCount = browserStore.tabs.count
     let runningCount = runningBotIds.count
     let totalPending = pendingDecisionCountByBot.values.reduce(0, +)
+    let partitionedBots = MissionLiveStatusRibbonLogic.partitionBots(bots)
+    let overflowHasSelection = partitionedBots.overflow.contains { $0.id == selectedBotId }
+    let overflowHasRunning = partitionedBots.overflow.contains { runningBotIds.contains($0.id) }
 
     VStack(spacing: 0) {
       HStack(spacing: 8) {
-        // Compact overlapping multi-Bot team cluster
+        // Compact overlapping multi-Bot team cluster + overflow menu when >5 bots exist
         HStack(spacing: -4) {
-          ForEach(Array(bots.prefix(5)), id: \.id) { bot in
+          ForEach(partitionedBots.visible, id: \.id) { bot in
             let isSelected = bot.id == selectedBotId
             let isRunning = runningBotIds.contains(bot.id)
             Button {
@@ -193,6 +217,90 @@ struct MissionLiveStatusRibbon: View {
             .buttonStyle(.plain)
             .help(bot.name)
             .accessibilityIdentifier("mission.ribbon.bot.\(bot.id)")
+          }
+
+          if !partitionedBots.overflow.isEmpty {
+            Button {
+              showBotOverflowPopover.toggle()
+            } label: {
+              ZStack(alignment: .bottomTrailing) {
+                Text("+\(partitionedBots.overflow.count)")
+                  .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                  .foregroundStyle(overflowHasSelection ? theme.semantic.accent.color : theme.ink.secondary.color)
+                  .frame(width: 22, height: 20)
+                  .background(theme.surfaces.canvasOpaque.color, in: Capsule())
+                  .overlay(
+                    Capsule()
+                      .strokeBorder(
+                        overflowHasSelection ? theme.semantic.accent.color : theme.strokes.hairline.color,
+                        lineWidth: overflowHasSelection ? 1.25 : 0.6
+                      )
+                  )
+                if overflowHasRunning {
+                  Circle()
+                    .fill(theme.semantic.running.color)
+                    .frame(width: 5.5, height: 5.5)
+                    .overlay(Circle().strokeBorder(theme.surfaces.warmCanvas.color, lineWidth: 1))
+                }
+              }
+              .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 6)
+            .help(L10n.t("botChatHeader.switchOrManageBot"))
+            .accessibilityIdentifier("mission.ribbon.botOverflow")
+            .popover(isPresented: $showBotOverflowPopover, arrowEdge: .bottom) {
+              VStack(alignment: .leading, spacing: 2) {
+                ForEach(partitionedBots.overflow, id: \.id) { bot in
+                  let isSelected = bot.id == selectedBotId
+                  let isRunning = runningBotIds.contains(bot.id)
+                  let pending = pendingDecisionCountByBot[bot.id] ?? 0
+                  Button {
+                    showBotOverflowPopover = false
+                    onSelectBot(bot.id)
+                  } label: {
+                    HStack(spacing: 8) {
+                      ForgeBotMascotView(
+                        isTyping: isRunning,
+                        overrideStyle: bot.mascotStyle,
+                        scale: 0.17
+                      )
+                      .frame(width: 18, height: 18)
+                      Text(bot.name)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+                        .lineLimit(1)
+                      Spacer(minLength: 8)
+                      if pending > 0 {
+                        Text("\(pending)")
+                          .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                          .foregroundStyle(theme.ink.primary.color)
+                          .padding(.horizontal, 5)
+                          .padding(.vertical, 1)
+                          .background(theme.semantic.decision.color.opacity(0.22), in: Capsule())
+                      } else if isRunning {
+                        ForgeStatusDot(status: .running, size: 5.5)
+                      }
+                      if isSelected {
+                        ForgeIcon(.check, size: 11)
+                          .foregroundStyle(theme.semantic.accent.color)
+                      }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+                    .background(
+                      isSelected ? theme.surfaces.controlSecondary.color : .clear,
+                      in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityIdentifier("mission.ribbon.botOverflow.\(bot.id)")
+                }
+              }
+              .padding(6)
+              .frame(minWidth: 190)
+            }
           }
         }
 
@@ -248,16 +356,25 @@ struct MissionLiveStatusRibbon: View {
           .accessibilityIdentifier("mission.ribbon.takeover")
         }
 
-        if activeGoalsCount > 0 {
-          MissionQuickPill(
-            icon: .layers,
-            label: L10n.t("mission.goalsActive", "\(activeGoalsCount)"),
-            tint: theme.semantic.accent.color,
-            helpText: L10n.t("mission.goalsHelp"),
-            action: onOpenGoals
-          )
-          .accessibilityIdentifier("mission.ribbon.goals")
-        }
+        MissionQuickPill(
+          icon: .layers,
+          label: activeGoalsCount > 0
+            ? L10n.t("mission.goalsActive", "\(activeGoalsCount)")
+            : L10n.t("nav.requirements"),
+          tint: activeGoalsCount > 0 ? theme.semantic.accent.color : nil,
+          helpText: L10n.t("mission.goalsHelp"),
+          action: onOpenGoals
+        )
+        .accessibilityIdentifier("mission.ribbon.goals")
+
+        MissionQuickPill(
+          icon: .zap,
+          label: L10n.t("nav.workflows"),
+          tint: nil,
+          helpText: L10n.t("mission.flywheelHelp"),
+          action: onOpenFlywheel
+        )
+        .accessibilityIdentifier("mission.ribbon.flywheel")
 
         MissionQuickPill(
           icon: .panelRight,
@@ -410,6 +527,7 @@ extension MissionLiveStatusRibbon {
       activeGoalsCount: activeGoalsCount,
       onSelectBot: { botId in model.selectBot(botId) },
       onOpenGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) },
+      onOpenFlywheel: { ForgeWindowRouter.shared.navigate(to: .workflows) },
       onToggleBrowserTakeover: { ForgeWindowRouter.shared.send(.toggleBrowserSplit) },
       onToggleInspector: { ForgeWindowRouter.shared.send(.toggleInspector) }
     )

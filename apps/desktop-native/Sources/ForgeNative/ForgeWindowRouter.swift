@@ -19,7 +19,6 @@ enum ForgeWindowRoute: Equatable, Sendable {
   case navigateDestination(DetaillessDestination)
   case toggleCommandPalette
   case toggleSidebar
-  case toggleClientMode
   case toggleInspector
   case openInspector
   case toggleBrowserSplit
