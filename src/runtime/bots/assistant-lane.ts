@@ -71,12 +71,14 @@ export function resolveAssistantLaneDispatch(
   if (chosenRun?.activePhaseId) headerParts.push(`Phase:${chosenRun.activePhaseId}`);
   const peerNote =
     peerAccountCount > 0 ? `并发分工：另有${peerAccountCount}个账号在其他轨道推进，专注本轨道勿冲突。` : '';
+  const profileMandate = (directive?.objective || profile.roleSummary || '').trim().slice(0, 160);
+  const mandateNote = profileMandate ? `当前目标：${profileMandate}。` : '';
   const body =
     lane === 'growth'
-      ? `${peerNote}无仓库独立推广与ASO助手轨道：先读 ledger/growth-assistant-tasks.json 与 growth-ledger.json 并调 rh_context 关联记忆，结束时提交 learning_feedback 持续训练排序头；用 growth_mode 决定 learn/evaluate/act，定期用 growth_ranks_record 与 growth_competitor_keywords 做ASO分析，主动逐项尝试已记录推广方式与积压草稿，自主安排夜间录制TempoVela节拍器洞箫视频发布（内置曲库录完后探索导入更多曲谱继续录）；微信需逐篇审批、抖音不发、V2EX禁用、ASC关键词仅提提案。`
-      : `${peerNote}独立助手任务轨道（不依赖单一代码仓库）：先调 rh_context 检索跨项目与个人记忆上下文，按当前助手指令(${directive?.writePolicy ?? 'readonly'})推进任务；结束时回传 learning_feedback 持续训练认知排序头，并将可复用经验沉淀为记忆。`;
+      ? `${peerNote}${mandateNote}自主增长决策轨道：以 Bot Profile 为唯一规则源，先调 rh_context 召回记忆并结合最新实盘/外部数据自主判断当前最高回报的 1 件事，可随时通过 targetPhaseId 自由切换阶段（调研/策略/执行/复盘）或拆分并行子任务，按需调用 growth_ranks_record 与 growth_competitor_keywords；结束后回报 learning_feedback 训练排序头。`
+      : `${peerNote}${mandateNote}独立助手自主轨道：先调 rh_context 检索跨项目与个人记忆，以 Bot Profile 为唯一规则源自主判断最佳工作方式(${directive?.writePolicy ?? 'open'})，必要时通过 targetPhaseId 随时切换阶段或并行推进；结束时回传 learning_feedback 并沉淀可复用记忆。`;
   const footer =
-    '请先调 Forge MCP 同步 BotRun 状态；本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。';
+    '请先调 Forge MCP 同步 BotRun 状态；由你自主判断并随时切换阶段推进，本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。';
   const full = `${headerParts.join(' | ')}。 ${body} ${footer}`.replace(/\s+/g, ' ').trim();
   const prompt = full.length <= maxLength ? full : `${full.slice(0, maxLength - 1).trimEnd()}…`;
 

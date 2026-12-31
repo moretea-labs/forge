@@ -298,7 +298,7 @@ function buildLanePrompt(input: {
   } else if (candidate.lane === 'verify') {
     body = `${peerNote}独立视角验收（待验=${funnel.awaitingVerificationCount}）：对已交付切片按验收标准做端到端/UI/真实流程批量验收；全部通过则关单(verificationState=verified)，发现真缺陷记为 acceptance_blocker 高优回流，严禁扩项。`;
   } else if (candidate.lane === 'growth') {
-    body = `${peerNote}推广与ASO持续学习轨道（默认只读learn，不强制每轮发帖）：先调 rh_context 关联已有推广/ASO记忆并在结束时提交 learning_feedback 持续训练排序头；用 growth_mode 确认本轮模式，优先研究目标端用户社区高互动帖特征、用 growth_ranks_record 记录关键词搜索排名、用 growth_competitor_keywords 反查竞品高排名词，按 hypothesis/validated/refuted 沉淀记忆；仅到期回采切 evaluate，冷却期满足且过敏感词/去AI味检查时低频直发非微信渠道（微信需人工审批、抖音不发、V2EX禁用、ASC关键词仅提提案）。`;
+    body = `${peerNote}自主增长决策轨道：以 Bot Profile 为唯一规则源，先调 rh_context 关联记忆并结合实盘与外部样本自主判断本轮最高回报动作，可随时通过 targetPhaseId 自由切换阶段（调研/策略/执行/复盘）或并行推进，按需调用 growth_ranks_record 与 growth_competitor_keywords，结束后回报 learning_feedback 并按 hypothesis/validated/refuted 沉淀记忆。`;
   } else if (candidate.lane === 'backfill') {
     const releaseLocked = stage === 'release_converge' || stage === 'maintenance';
     const pressureConstrained = hostPressure.heavyLocalBusy || hostPressure.writePressureHigh;
@@ -317,7 +317,7 @@ function buildLanePrompt(input: {
   }
 
   const footer =
-    '请先调 Forge MCP 同步 BotRun 与最新需求状态；本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。';
+    '请先调 Forge MCP 同步 BotRun 与最新状态；由你基于全局态势自主判断最佳工作方式，必要时通过 targetPhaseId 随时切换阶段或并行推进；本轮达标另起一行输出 TASK_STATUS: COMPLETE，阻塞输出 TASK_STATUS: BLOCKED。';
   return compactPrompt(header, body, footer, maxLength);
 }
 

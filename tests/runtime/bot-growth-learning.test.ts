@@ -539,6 +539,9 @@ describe('Structured ASO keyword rank time-series store', () => {
       expect(growth?.resourceProfile).toBe('zero_build_readonly');
       expect(growth?.reason).toBe('standalone_growth_assistant_task');
       expect(growth?.prompt).toContain('learning_feedback');
+      expect(growth?.prompt).toContain('targetPhaseId');
+      expect(growth?.prompt).toContain('Cross-product growth assistant');
+      expect(growth?.prompt).not.toContain('TempoVela');
 
       const general = resolveAssistantLaneDispatch(home, 'Personal Research', 'research-assistant');
       expect(general?.lane).toBe('assistant');
