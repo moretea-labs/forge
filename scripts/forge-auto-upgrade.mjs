@@ -13,7 +13,7 @@
  *   node scripts/forge-auto-upgrade.mjs --apply   [--commit <sha>] [--min-lag <n>]
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -192,16 +192,29 @@ function main() {
     return;
   }
 
-  const prep = callLocalRecoveryHelper(args.repoRoot, 'prepare_runtime_release_session', {
+  const lockPath = join(args.controllerHome, 'locks', 'auto-upgrade.lock');
+  mkdirSync(dirname(lockPath), { recursive: true });
+  if (existsSync(lockPath)) {
+    const msg = 'AUTO_UPGRADE_LOCKED: another upgrade run appears active';
+    appendAudit(args.controllerHome, { ...summary, outcome: 'skipped', reason: msg });
+    console.log(JSON.stringify({ ...summary, outcome: 'skipped', reason: msg }, null, 2));
+    return;
+  }
+  writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), targetCommit }), 'utf8');
+  try {
+    const prep = callLocalRecoveryHelper(args.repoRoot, 'prepare_runtime_release_session', {
     repo_id: FORGE_REPO_ID,
     commit: targetCommit,
   });
   const adv = callLocalRecoveryHelper(args.repoRoot, 'advance_runtime_release_session', {
     session_id: prep?.sessionId || prep?.session?.sessionId,
   });
-  const result = { ...summary, outcome: 'advanced', prepare: prep, advance: adv };
-  appendAudit(args.controllerHome, result);
-  console.log(JSON.stringify(result, null, 2));
+    const result = { ...summary, outcome: 'advanced', prepare: prep, advance: adv };
+    appendAudit(args.controllerHome, result);
+    console.log(JSON.stringify(result, null, 2));
+  } finally {
+    rmSync(lockPath, { force: true });
+  }
 }
 
 main();
