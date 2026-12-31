@@ -129,6 +129,12 @@ final class ForgeRightRailConvergenceTests: XCTestCase {
     XCTAssertNil(
       BotInspectorTabBadgeLogic.badgeCount(for: .knowledge, pendingAttachmentsCount: 3, changedFilesCount: 5)
     )
+    XCTAssertEqual(
+      BotInspectorTabBadgeLogic.badgeCount(
+        for: .knowledge, pendingAttachmentsCount: 0, changedFilesCount: 0, pendingFlywheelCount: 4
+      ),
+      4
+    )
 
     XCTAssertEqual(
       BotInspectorTabBadgeLogic.headerIndicator(isThreadBusy: true, pendingAttachmentsCount: 0, changedFilesCount: 0),
@@ -143,9 +149,37 @@ final class ForgeRightRailConvergenceTests: XCTestCase {
       .attention
     )
     XCTAssertEqual(
+      BotInspectorTabBadgeLogic.headerIndicator(
+        isThreadBusy: false, pendingAttachmentsCount: 0, changedFilesCount: 0, pendingFlywheelCount: 2
+      ),
+      .attention
+    )
+    XCTAssertEqual(
       BotInspectorTabBadgeLogic.headerIndicator(isThreadBusy: false, pendingAttachmentsCount: 0, changedFilesCount: 0),
       .none
     )
+  }
+
+  func testInspectorFlywheelClosureAndRightRailSwitcherParity() throws {
+    let uiDir = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+
+    let inspectorSrc = try String(contentsOf: uiDir.appendingPathComponent("BotInspectorPanel.swift"), encoding: .utf8)
+    let knowledgeSrc = try String(contentsOf: uiDir.appendingPathComponent("BotInspectorPanel+Knowledge.swift"), encoding: .utf8)
+    let missionSrc = try String(contentsOf: uiDir.appendingPathComponent("MissionCommandStripView.swift"), encoding: .utf8)
+
+    XCTAssertTrue(inspectorSrc.contains("bot.inspector.switchToActivity"))
+    XCTAssertTrue(inspectorSrc.contains("bot.inspector.switchToBrowser"))
+    XCTAssertTrue(inspectorSrc.contains("workflowPromotionSheet(for:"))
+    XCTAssertTrue(knowledgeSrc.contains("WorkflowPromotionSheet("))
+    XCTAssertTrue(knowledgeSrc.contains("FlywheelPromotionBannerView("))
+    XCTAssertTrue(knowledgeSrc.contains("promotingWorkflowDraft = .fromWorkflowMemory(item)"))
+    XCTAssertTrue(knowledgeSrc.contains("ForgeWindowRouter.shared.navigate(to: .knowledge)"))
+    XCTAssertFalse(knowledgeSrc.contains("model.page = .knowledge"))
+    XCTAssertFalse(missionSrc.contains("mission.quick.inspector"))
   }
 
   @MainActor

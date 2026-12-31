@@ -17,7 +17,6 @@ struct MissionCommandStripView: View {
   let onOpenFlywheel: () -> Void
   let onToggleBrowserTakeover: () -> Void
   var onOpenDesktopTakeover: (() -> Void)? = nil
-  let onToggleInspector: () -> Void
 
   @ObservedObject private var browserStore = ForgeBrowserStore.shared
   @Environment(\.forgeTheme) private var theme
@@ -123,15 +122,6 @@ struct MissionCommandStripView: View {
           action: onOpenFlywheel
         )
         .accessibilityIdentifier("mission.quick.flywheel")
-
-        MissionQuickPill(
-          icon: .panelRight,
-          label: L10n.t("mission.inspector"),
-          tint: nil,
-          helpText: L10n.t("mission.inspectorHelp"),
-          action: onToggleInspector
-        )
-        .accessibilityIdentifier("mission.quick.inspector")
       }
     }
     .padding(.vertical, 6)

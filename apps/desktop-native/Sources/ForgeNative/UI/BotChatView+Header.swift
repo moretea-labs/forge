@@ -10,14 +10,17 @@ enum BotInspectorTabBadgeLogic {
   static func badgeCount(
     for tab: BotInspectorTab,
     pendingAttachmentsCount: Int,
-    changedFilesCount: Int
+    changedFilesCount: Int,
+    pendingFlywheelCount: Int = 0
   ) -> Int? {
     switch tab {
     case .attachments:
       return pendingAttachmentsCount > 0 ? pendingAttachmentsCount : nil
     case .changes:
       return changedFilesCount > 0 ? changedFilesCount : nil
-    case .progress, .knowledge, .capabilities:
+    case .knowledge:
+      return pendingFlywheelCount > 0 ? pendingFlywheelCount : nil
+    case .progress, .capabilities:
       return nil
     }
   }
@@ -29,10 +32,11 @@ enum BotInspectorTabBadgeLogic {
   static func headerIndicator(
     isThreadBusy: Bool,
     pendingAttachmentsCount: Int,
-    changedFilesCount: Int
+    changedFilesCount: Int,
+    pendingFlywheelCount: Int = 0
   ) -> BotInspectorHeaderIndicatorState {
     if isThreadBusy { return .running }
-    if changedFilesCount > 0 || pendingAttachmentsCount > 0 { return .attention }
+    if changedFilesCount > 0 || pendingAttachmentsCount > 0 || pendingFlywheelCount > 0 { return .attention }
     return .none
   }
 }
@@ -179,7 +183,8 @@ extension BotChatView {
         indicator: BotInspectorTabBadgeLogic.headerIndicator(
           isThreadBusy: model.isActiveThreadBusy,
           pendingAttachmentsCount: model.pendingImageURLs.count + model.pendingContextPaths.count,
-          changedFilesCount: model.agentChanges?.nameOnly.count ?? 0
+          changedFilesCount: model.agentChanges?.nameOnly.count ?? 0,
+          pendingFlywheelCount: unpromotedWorkflowMemories.count
         )
       )
 

@@ -7,6 +7,8 @@ import SwiftUI
 struct BotInspectorPanel: View {
   let model: NativeWorkspace
   @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
+  @ObservedObject var botControlStore: RuntimeBotControlStore
+  @ObservedObject var governanceStore: WorkflowGovernanceStore
   @ObservedObject var gitContextStore: GitContextStore
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
@@ -21,7 +23,8 @@ struct BotInspectorPanel: View {
   @State private var truncatedPerFilePaths: Set<String> = []
   @State private var diffScopeGeneration = 0
   @State private var expandedEventOutputIds: Set<String> = []
-  @State private var showAllKnowledgeItems = false
+  @State var showAllKnowledgeItems = false
+  @State var promotingWorkflowDraft: WorkflowPromotionDraft? = nil
   @State private var showAllAutopilotItems = false
 
   init(
@@ -36,6 +39,8 @@ struct BotInspectorPanel: View {
   ) {
     self.model = model
     self._knowledgeStore = ObservedObject(wrappedValue: model.knowledgeStore)
+    self._botControlStore = ObservedObject(wrappedValue: model.runtimeBotControlStore)
+    self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self._gitContextStore = ObservedObject(wrappedValue: model.gitContextStore)
     self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)
@@ -56,6 +61,11 @@ struct BotInspectorPanel: View {
       HStack(spacing: 6) {
         let pendingAttachmentCount = model.pendingImageURLs.count + model.pendingContextPaths.count
         let changedFileCount = model.agentChanges?.nameOnly.count ?? 0
+        let pendingFlywheelCount = MissionLiveStatusRibbonLogic.flywheelPendingCount(
+          recalled: botControlStore.recalledWorkflowMemories,
+          all: botControlStore.workflowMemories,
+          catalog: governanceStore.workflowCatalog
+        )
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 2) {
             ForEach(BotInspectorTab.allCases) { tab in
@@ -63,7 +73,8 @@ struct BotInspectorPanel: View {
               let badgeCount = BotInspectorTabBadgeLogic.badgeCount(
                 for: tab,
                 pendingAttachmentsCount: pendingAttachmentCount,
-                changedFilesCount: changedFileCount
+                changedFilesCount: changedFileCount,
+                pendingFlywheelCount: pendingFlywheelCount
               )
               let showRunningDot = BotInspectorTabBadgeLogic.showsRunningDot(
                 for: tab,
@@ -107,6 +118,14 @@ struct BotInspectorPanel: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         HStack(spacing: 2) {
+          ForgeFlatIconButton(icon: .clock, helpText: L10n.t("botInspector.globalActivity")) {
+            ForgeWindowRouter.shared.openActivityPanel()
+          }
+          .accessibilityIdentifier("bot.inspector.switchToActivity")
+          ForgeFlatIconButton(icon: .globe, helpText: L10n.t("activityCorner.switchToBrowser")) {
+            ForgeWindowRouter.shared.send(.toggleBrowserSplit)
+          }
+          .accessibilityIdentifier("bot.inspector.switchToBrowser")
           ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: L10n.t("botInspector.refreshInspector")) {
             loadInspectorData(for: inspectorTab)
           }
@@ -178,6 +197,7 @@ struct BotInspectorPanel: View {
       resetDiffCaches()
     }
     .sheet(isPresented: $diffState.showFullDiffSheet) { fullDiffViewerSheet }
+    .sheet(item: $promotingWorkflowDraft) { workflowPromotionSheet(for: $0) }
   }
 
   func confirmRevertTarget(_ target: AgentGitDiff) {
@@ -1074,44 +1094,7 @@ struct BotInspectorPanel: View {
     return sections
   }
 
-  @ViewBuilder
-  private var inspectorKnowledgeBody: some View {
-    let items = model.knowledgeResult?.items.map(\.memory) ?? []
-    if model.knowledgeLoading {
-      ForgeInlineEmptyNotice(L10n.t("botInspector.searchingMemories"))
-    } else if items.isEmpty {
-      ForgeInlineEmptyNotice(L10n.t("botInspector.noLinkedMemories")) {
-        Button(L10n.t("botInspector.search")) {
-          model.page = .knowledge
-          Task { await model.searchKnowledge() }
-        }
-        .buttonStyle(.forgeGhost)
-      }
-    } else {
-      ForgeSectionHeader(L10n.t("botInspector.projectMemory"), count: items.count)
-      let visibleItems =
-        showAllKnowledgeItems ? items : Array(items.prefix(12))
-      ForgeListContainer {
-        ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, item in
-          ForgeListRow(showDivider: idx < visibleItems.count - 1, verticalPadding: 7) {
-            VStack(alignment: .leading, spacing: 4) {
-              Text(item.canonicalText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.primary.color)
-                .lineLimit(3)
-              Button(L10n.t("botInspector.quoteToInput")) {
-                model.useKnowledgeInCurrentConversation(item)
-              }
-              .buttonStyle(.forgeGhost)
-            }
-          }
-        }
-      }
-      if items.count > 12 { expandToggle($showAllKnowledgeItems, count: items.count).padding(.top, -4) }
-    }
-  }
-
-  private func expandToggle(_ expanded: Binding<Bool>, count: Int) -> some View {
+  func expandToggle(_ expanded: Binding<Bool>, count: Int) -> some View {
     HStack {
       Button { expanded.wrappedValue.toggle() } label: {
         HStack(spacing: 4) {
@@ -1134,8 +1117,7 @@ struct BotInspectorPanel: View {
       resetDiffCaches()
       Task { await model.refreshAgentChanges(staged: showStagedChanges) }
     case .knowledge:
-      showAllKnowledgeItems = false
-      Task { await model.searchKnowledge(requireKnowledgePage: false, forceCurrentProject: true) }
+      loadInspectorKnowledgeData()
     case .capabilities:
       Task {
         await model.loadAgentCapabilities()

@@ -78,7 +78,7 @@ struct BotChatView: View {
     botStreamStore.items(for: model.selectedThreadId)
   }
 
-  private var unpromotedWorkflowMemories: [RuntimeBotWorkflowMemoryItem] {
+  var unpromotedWorkflowMemories: [RuntimeBotWorkflowMemoryItem] {
     WorkflowMemoryPromotionLookup.deduplicatedCandidates(
       recalled: botControlStore.recalledWorkflowMemories,
       all: botControlStore.workflowMemories,
@@ -169,8 +169,7 @@ struct BotChatView: View {
                 onOpenGoals: { ForgeWindowRouter.shared.navigate(to: .requirements) },
                 onOpenFlywheel: { ForgeWindowRouter.shared.navigate(to: .workflows) },
                 onToggleBrowserTakeover: { ForgeWindowRouter.shared.send(.toggleBrowserSplit) },
-                onOpenDesktopTakeover: { ForgeWindowRouter.shared.openActivityPanel(itemId: nil) },
-                onToggleInspector: { ForgeWindowRouter.shared.send(.toggleInspector) }
+                onOpenDesktopTakeover: { ForgeWindowRouter.shared.openActivityPanel(itemId: nil) }
               )
               .frame(maxWidth: contentMaxWidth).padding(.horizontal, 24)
               if !pulseOutcomes.isEmpty {
