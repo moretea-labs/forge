@@ -284,6 +284,35 @@ struct WorkflowsCatalogSection: View {
                       .frame(width: 6, height: 6)
                     Text(wf.displayTitle)
                       .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    if let pillBadgeText: String = pillNeedsReconcile
+                      ? L10n.t("workflow.catalog.reconcileRequired")
+                      : pillFollowUp?.label
+                    {
+                      Text(pillBadgeText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(
+                          isSelected
+                            ? theme.semantic.primaryButtonForeground.color.opacity(0.92)
+                            : (pillNeedsReconcile
+                              ? theme.semantic.decision.color
+                              : (pillFollowUp?.isDue == true
+                                ? theme.semantic.delivered.color
+                                : theme.semantic.accent.color))
+                        )
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                          isSelected
+                            ? theme.semantic.primaryButtonForeground.color.opacity(0.16)
+                            : (pillNeedsReconcile
+                              ? theme.semantic.decision.color.opacity(theme.isDark ? 0.2 : 0.12)
+                              : (pillFollowUp?.isDue == true
+                                ? theme.semantic.delivered.color.opacity(theme.isDark ? 0.2 : 0.12)
+                                : theme.semantic.accent.color.opacity(theme.isDark ? 0.2 : 0.12))),
+                          in: Capsule()
+                        )
+                        .lineLimit(1)
+                    }
                   }
                 }
                 .buttonStyle(isSelected ? .forgePrimary : .forgeSecondary)

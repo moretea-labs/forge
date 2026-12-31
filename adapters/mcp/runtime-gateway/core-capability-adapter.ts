@@ -68,6 +68,7 @@ import {
   reconcileRegisteredWorkflow,
 } from '../../../src/runtime/workflows/runtime';
 import { resumeDueWorkflowGraphWaits } from '../../../src/runtime/workflows/timeout-resume';
+import { ensureAllFirstPartyWorkflowsInstalled } from '../../../src/runtime/workflows/first-party/sync';
 import { executionIdentityForRepository } from '../../../src/runtime/control-plane/execution/execution-identity';
 import { currentPermissionSnapshotVersion } from '../../../src/runtime/control-plane/execution/session-repository-binding';
 import { principalFor } from '../../../src/runtime/control-plane/execution/session-execution-support';
@@ -552,6 +553,10 @@ export async function callCoreCapabilityAdapter(
             },
           }),
         });
+      }
+      if (action === 'sync_first_party') {
+        const synced = ensureAllFirstPartyWorkflowsInstalled(ctx.controllerHome);
+        return result(synced);
       }
       if (action === 'reconcile') {
         const repository = selected(ctx, args);

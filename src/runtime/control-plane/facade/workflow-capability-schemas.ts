@@ -205,6 +205,15 @@ export function workflowControlCapabilitySchema(): Record<string, unknown> {
           },
         },
       },
+      sync_first_party: {
+        readOnly: false,
+        risk: 'workspace_write',
+        argumentsSchema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {},
+        },
+      },
       save_config: {
         readOnly: false,
         risk: 'workspace_write',

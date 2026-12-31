@@ -66,7 +66,17 @@ function bindingsFor(asset: WorkflowAssetDefinition): WorkflowCapabilityBinding[
 export function ensureReleaseGrowthWorkflowInstalled(controllerHome: string, workflowId: string) {
   const written = writeWorkflowAssetContent({ kind: 'controller', controllerHome }, readReleaseGrowthWorkflowDraft(workflowId));
   const scope = { kind: 'controller' } as const;
+  const expectedBindings = bindingsFor(written.asset);
   const existing = readWorkflowRegistryEntry(controllerHome, scope, workflowId);
+  if (
+    existing &&
+    existing.value.version === written.asset.version &&
+    existing.value.contentHash === written.asset.contentHash &&
+    existing.value.status === 'active' &&
+    JSON.stringify(existing.value.bindings) === JSON.stringify(expectedBindings)
+  ) {
+    return existing;
+  }
   const registered = registerWorkflowAsset({
     controllerHome, scope, asset: written.asset,
     contentLocation: { kind: 'controller', path: written.path },
@@ -75,7 +85,7 @@ export function ensureReleaseGrowthWorkflowInstalled(controllerHome: string, wor
   });
   return recordWorkflowBindings({
     controllerHome, scope, expectedIdentity: written.asset,
-    bindings: bindingsFor(written.asset),
+    bindings: expectedBindings,
     expectedRevision: registered.revision,
   });
 }

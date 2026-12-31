@@ -439,4 +439,41 @@ describe('workflow.control core capability', () => {
     );
     expect(JSON.stringify(missingRunId)).toContain('WORKFLOW_CAPABILITY_RUN_ID_REQUIRED');
   });
+
+  test('sync_first_party is exposed on workflow.control and installs all 5 first-party workflows idempotently', async () => {
+    const schema = getCoreCapabilityExecutionSchema('workflow.control');
+    const actions = schema?.actions as Record<string, { readOnly?: boolean }> | undefined;
+    expect(actions?.sync_first_party).toMatchObject({ readOnly: false });
+
+    const h = home();
+    const first = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'sync_first_party',
+        request_id: 'sync-1',
+        arguments: {},
+      }),
+    );
+    expect(first.installed).toHaveLength(5);
+    const ids = first.installed.map((entry: { workflowId: string }) => entry.workflowId);
+    expect(ids).toEqual([
+      'agentmail.mail-watch-event',
+      'appstore.observe-release',
+      'x.observe-post-metrics',
+      'x.publish-post',
+      'x.reply-to-comment',
+    ]);
+
+    const second = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'sync_first_party',
+        request_id: 'sync-2',
+        arguments: {},
+      }),
+    );
+    expect(second.installed.map((entry: { revision: number }) => entry.revision)).toEqual(
+      first.installed.map((entry: { revision: number }) => entry.revision),
+    );
+  });
 });

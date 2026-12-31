@@ -157,6 +157,15 @@ export function ensureAgentMailEventWorkflowInstalled(controllerHome: string) {
   const written = writeWorkflowAssetContent({ kind: 'controller', controllerHome }, draft);
   const scope = { kind: 'controller' } as const;
   const existing = readWorkflowRegistryEntry(controllerHome, scope, AGENTMAIL_EVENT_WORKFLOW_ID);
+  if (
+    existing &&
+    existing.value.version === written.asset.version &&
+    existing.value.contentHash === written.asset.contentHash &&
+    existing.value.status === 'active' &&
+    existing.value.bindings.length === 0
+  ) {
+    return existing;
+  }
   const registered = registerWorkflowAsset({
     controllerHome,
     scope,
