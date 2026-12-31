@@ -315,6 +315,13 @@ struct WorkflowRunSheet: View {
                       : "settings.workflowMemories.copyRunIdHelp"
                   )
                 )
+                .accessibilityLabel(
+                  L10n.t(
+                    copyFeedback.isCopied(runId)
+                      ? "settings.workflowMemories.copiedRunId"
+                      : "settings.workflowMemories.copyRunIdHelp"
+                  )
+                )
                 .accessibilityIdentifier("workflow.runSheet.copyRunId")
 
                 Button {

@@ -33,6 +33,7 @@ struct BrowserPaneHeaderToggleButton: View {
     }
     .buttonStyle(.plain)
     .help(hasHandoff ? L10n.t("browser.splitDrawerSlot.awaitingTakeover") : L10n.t("browser.splitDrawerSlot.toggleDrawer"))
+    .accessibilityLabel(hasHandoff ? L10n.t("browser.splitDrawerSlot.awaitingTakeover") : L10n.t("browser.splitDrawerSlot.toggleDrawer"))
     .accessibilityIdentifier("content.header.browserPaneToggle")
   }
 }

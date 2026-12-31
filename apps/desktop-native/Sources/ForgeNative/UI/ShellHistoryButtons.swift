@@ -21,6 +21,7 @@ struct ShellHistoryButtons: View {
     .buttonStyle(.plain)
     .disabled(backDisabled)
     .help(L10n.t("nav.backHelp"))
+    .accessibilityLabel(L10n.t("nav.backHelp"))
     .accessibilityIdentifier(backID)
 
     Button(action: navigateForward) {
@@ -35,6 +36,7 @@ struct ShellHistoryButtons: View {
     .buttonStyle(.plain)
     .disabled(forwardDisabled)
     .help(L10n.t("nav.forwardHelp"))
+    .accessibilityLabel(L10n.t("nav.forwardHelp"))
     .accessibilityIdentifier(forwardID)
   }
 }

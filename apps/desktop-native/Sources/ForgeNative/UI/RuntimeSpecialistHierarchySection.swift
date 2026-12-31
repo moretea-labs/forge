@@ -103,6 +103,7 @@ struct RuntimeSpecialistHierarchySection: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("settings.specialists.syncHelp"))
+        .accessibilityLabel(L10n.t("settings.specialists.syncHelp"))
         .accessibilityIdentifier("settings.bot.specialists.refresh")
       }
 

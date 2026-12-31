@@ -289,6 +289,7 @@ struct SettingsPermissionsSection: View {
       }
       .buttonStyle(.plain)
       .help(L10n.t("settings.permissions.macos.refreshHelp"))
+      .accessibilityLabel(L10n.t("settings.permissions.macos.refreshHelp"))
       .accessibilityIdentifier("settings.permissions.macos.refresh")
 
       Spacer(minLength: 4)

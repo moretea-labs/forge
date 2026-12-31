@@ -77,6 +77,7 @@ struct MissionCommandStripView: View {
             }
             .buttonStyle(.plain)
             .help((bot.roleSummary?.isEmpty == false ? bot.roleSummary : nil) ?? bot.name)
+            .accessibilityLabel(pendingCount > 0 ? "\(bot.name), \(pendingCount)" : bot.name)
             .accessibilityIdentifier("mission.team.bot.\(bot.id)")
           }
         }
@@ -215,6 +216,7 @@ struct MissionLiveStatusRibbon: View {
             }
             .buttonStyle(.plain)
             .help(bot.name)
+            .accessibilityLabel(bot.name)
             .accessibilityIdentifier("mission.ribbon.bot.\(bot.id)")
           }
 
@@ -247,6 +249,7 @@ struct MissionLiveStatusRibbon: View {
             .buttonStyle(.plain)
             .padding(.leading, 6)
             .help(L10n.t("botChatHeader.switchOrManageBot"))
+            .accessibilityLabel(L10n.t("botChatHeader.switchOrManageBot"))
             .accessibilityIdentifier("mission.ribbon.botOverflow")
             .popover(isPresented: $showBotOverflowPopover, arrowEdge: .bottom) {
               VStack(alignment: .leading, spacing: 2) {
@@ -343,6 +346,7 @@ struct MissionLiveStatusRibbon: View {
           }
           .buttonStyle(.plain)
           .help(L10n.t("mission.takeoverHelp"))
+          .accessibilityLabel(signal.ribbonAlertLabel)
           .accessibilityIdentifier("mission.ribbon.handoffAlert")
         } else {
           MissionQuickPill(
@@ -516,6 +520,7 @@ struct MissionOutcomesPulseView: View {
               .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(item.title), \(MissionOutcomesPulseLogic.statusLabel(for: item.status))")
             .accessibilityIdentifier("mission.outcomes.item.\(item.id)")
           }
         }
@@ -562,6 +567,7 @@ private struct MissionQuickPill: View {
     }
     .buttonStyle(.plain)
     .help(helpText)
+    .accessibilityLabel(label)
     .onHover { hovering = $0 }
   }
 }

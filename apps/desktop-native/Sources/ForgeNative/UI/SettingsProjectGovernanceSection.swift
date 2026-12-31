@@ -83,6 +83,7 @@ struct SettingsProjectGovernanceSection: View {
         .buttonStyle(.plain)
         .disabled(isLoading || uniqueProjects.isEmpty)
         .help(L10n.t("stageGovernance.refreshHelp"))
+        .accessibilityLabel(L10n.t("stageGovernance.refreshHelp"))
         .accessibilityIdentifier("settings.bot.stageGovernance.refresh")
       }
 

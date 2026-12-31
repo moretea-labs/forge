@@ -191,6 +191,7 @@ struct BotInlineSystemCardView: View {
                     .forgeHoverFill(cornerRadius: 6)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("designSystem.card.dismissNotice"))
                 .accessibilityIdentifier("bot.localCard.dismiss")
               }
               cardBody

@@ -40,6 +40,7 @@ struct ComputerUsePermissionBanner: View {
           }
           .buttonStyle(.plain)
           .help(L10n.t("settings.permissions.macos.refreshHelp"))
+          .accessibilityLabel(L10n.t("settings.permissions.macos.refreshHelp"))
           .accessibilityIdentifier("computerUse.permissions.refresh")
           if permissionMonitor.isRunningFromAppBundle {
             ForgeAppDragPill(permissionMonitor: permissionMonitor, accessibilityId: "computerUse.permissions.drag")

@@ -95,6 +95,7 @@ struct RuntimeWorkflowMemoriesSection: View {
         .buttonStyle(.plain)
         .disabled(store.isLoadingWorkflowMemories)
         .help(L10n.t("settings.workflowMemories.refreshHelp"))
+        .accessibilityLabel(L10n.t("settings.workflowMemories.refreshHelp"))
         .accessibilityIdentifier("settings.bot.workflowMemories.refresh")
       }
 
@@ -127,6 +128,13 @@ struct RuntimeWorkflowMemoriesSection: View {
             }
             .buttonStyle(.plain)
             .help(
+              L10n.t(
+                copyFeedback.isCopied(runId)
+                  ? "settings.workflowMemories.copiedRunId"
+                  : "settings.workflowMemories.copyRunIdHelp"
+              )
+            )
+            .accessibilityLabel(
               L10n.t(
                 copyFeedback.isCopied(runId)
                   ? "settings.workflowMemories.copiedRunId"
@@ -167,6 +175,7 @@ struct RuntimeWorkflowMemoriesSection: View {
           }
           .buttonStyle(.plain)
           .help(L10n.t("designSystem.card.dismissNotice"))
+          .accessibilityLabel(L10n.t("designSystem.card.dismissNotice"))
           .accessibilityIdentifier("settings.bot.workflowMemories.launched.dismiss")
         }
         .padding(.leading, 18)

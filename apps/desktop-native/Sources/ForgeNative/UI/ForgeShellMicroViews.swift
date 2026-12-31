@@ -256,6 +256,7 @@ struct ForgeShellActivityCornerView: View {
       }
       .buttonStyle(.plain)
       .help(L10n.t("agentActivityStrip.viewActivity"))
+      .accessibilityLabel(L10n.t("agentActivityStrip.viewActivity"))
       .accessibilityIdentifier("forge.shell.activityCorner")
       .onHover { hovering in
         hoveringIcon = hovering
@@ -472,6 +473,7 @@ struct SidebarModeToggleButton: View {
     }
     .buttonStyle(.plain)
     .help(sidebarCollapsed ? L10n.t("nav.expandSidebarHelp") : L10n.t("nav.collapseSidebarHelp"))
+    .accessibilityLabel(sidebarCollapsed ? L10n.t("nav.expandSidebarHelp") : L10n.t("nav.collapseSidebarHelp"))
     .accessibilityIdentifier("forge.shell.modeToggle")
   }
 }
