@@ -170,6 +170,75 @@ extension WorkflowRunSheet {
     onReceiptChanged?()
   }
 
+  var hasActiveCountdown: Bool {
+    if let handoff = availableInboundHandoff, handoff.dueAt != nil, !handoff.isDue(now: countdownNow) {
+      return true
+    }
+    if let receipt = latestReceipt,
+      let handoff = WorkflowFollowUpHandoff.activeFrom(receipt: receipt),
+      handoff.dueAt != nil,
+      !handoff.isDue(now: countdownNow)
+    {
+      return true
+    }
+    return false
+  }
+
+  func activeFollowUpHandoff(for receipt: WorkflowRunReceipt) -> WorkflowFollowUpHandoff? {
+    WorkflowFollowUpHandoff.activeFrom(receipt: receipt)
+  }
+
+  @ViewBuilder
+  func externalReceiptRow(externalId: String?, externalUrl: String?) -> some View {
+    let trimmedId = externalId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let hasId = (trimmedId?.isEmpty == false)
+    let parsedUrl = WorkflowExecutionOutcome.validatedHTTPURLString(externalUrl).flatMap(URL.init(string:))
+    if hasId || parsedUrl != nil {
+      HStack(spacing: 6) {
+        if let id = trimmedId, !id.isEmpty {
+          Text(id)
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .textSelection(.enabled)
+          Button {
+            copyFeedback.copy(id, key: "ext:\(id)")
+          } label: {
+            ForgeIcon(copyFeedback.isCopied("ext:\(id)") ? .check : .copy, size: 10)
+              .foregroundStyle(
+                copyFeedback.isCopied("ext:\(id)")
+                  ? theme.semantic.delivered.color
+                  : theme.ink.tertiary.color
+              )
+              .frame(width: 20, height: 20)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("workflow.runSheet.copyExternalId")
+        }
+        if let parsedUrl {
+          Button {
+            NSWorkspace.shared.open(parsedUrl)
+          } label: {
+            HStack(spacing: 3) {
+              ForgeIcon(systemName: "link", size: 10)
+              Text(L10n.t("workflow.runSheet.openExternalReceipt"))
+                .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(theme.semantic.accent.color)
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .forgeHoverFill(cornerRadius: 5)
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("workflow.runSheet.openExternalReceipt")
+        }
+        Spacer(minLength: 0)
+      }
+    }
+  }
+
   func followUpButtonTitle(for handoff: WorkflowFollowUpHandoff) -> String {
     if handoff.targetWorkflowId == "x.observe-post-metrics" {
       return L10n.t("workflow.runSheet.openObserveMetrics")

@@ -24,14 +24,15 @@ struct WorkflowRunSheet: View {
   @State var running = false
   @State var reconciling = false
   @State var resultBanner: WorkflowExecutionOutcome?
-  @StateObject private var copyFeedback = ForgeCopyFeedbackController()
+  @StateObject var copyFeedback = ForgeCopyFeedbackController()
   @State private var savingOutcomeToMemory = false
   @State var savedOutcomeToMemory = false
   @State var lastExecutedInputsSummary: String?
   @State var latestReceipt: WorkflowRunReceipt?
   @State var restoredFromPendingReconcile = false
   @State var showUnlockReconcileConfirm = false
-  @State private var availableInboundHandoff: WorkflowFollowUpHandoff?
+  @State var availableInboundHandoff: WorkflowFollowUpHandoff?
+  @State var countdownNow = Date()
 
   private var missingRequiredFields: [String] {
     workflow.inputContract.compactMap { field in
@@ -156,14 +157,14 @@ struct WorkflowRunSheet: View {
         HStack(spacing: 8) {
           ForgeIcon(.clock, size: 11.5)
             .foregroundStyle(
-              handoff.isDue() ? theme.semantic.delivered.color : theme.semantic.accent.color
+              handoff.isDue(now: countdownNow) ? theme.semantic.delivered.color : theme.semantic.accent.color
             )
           VStack(alignment: .leading, spacing: 1) {
             Text(
               handoff.dueAt != nil
-                ? (handoff.isDue()
+                ? (handoff.isDue(now: countdownNow)
                   ? L10n.t("workflow.runSheet.followUpDueBanner")
-                  : L10n.t("workflow.runSheet.followUpCountdownBanner", handoff.remainingDurationLabel()))
+                  : L10n.t("workflow.runSheet.followUpCountdownBanner", handoff.remainingDurationLabel(now: countdownNow)))
                 : L10n.t("workflow.runSheet.inboundReceiptBanner")
             )
             .font(.system(size: 11.5, weight: .medium))
@@ -244,63 +245,20 @@ struct WorkflowRunSheet: View {
             }
           }
 
-          if let externalUrl = banner.externalUrl, let parsedUrl = URL(string: externalUrl) {
-            HStack(spacing: 6) {
-              if let externalId = banner.externalId, !externalId.isEmpty {
-                Text(externalId)
-                  .font(.system(size: 10.5, design: .monospaced))
-                  .foregroundStyle(theme.ink.secondary.color)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-                  .textSelection(.enabled)
-                Button {
-                  copyFeedback.copy(externalId, key: "ext:\(externalId)")
-                } label: {
-                  ForgeIcon(
-                    copyFeedback.isCopied("ext:\(externalId)") ? .check : .copy, size: 10
-                  )
-                  .foregroundStyle(
-                    copyFeedback.isCopied("ext:\(externalId)")
-                      ? theme.semantic.delivered.color
-                      : theme.ink.tertiary.color
-                  )
-                  .frame(width: 20, height: 20)
-                  .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("workflow.runSheet.copyExternalId")
-              }
-              Button {
-                NSWorkspace.shared.open(parsedUrl)
-              } label: {
-                HStack(spacing: 3) {
-                  ForgeIcon(systemName: "link", size: 10)
-                  Text(L10n.t("workflow.runSheet.openExternalReceipt"))
-                    .font(.system(size: 11, weight: .medium))
-                }
-                .foregroundStyle(theme.semantic.accent.color)
-                .padding(.horizontal, 6)
-                .frame(height: 20)
-                .forgeHoverFill(cornerRadius: 5)
-              }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("workflow.runSheet.openExternalReceipt")
-              Spacer(minLength: 0)
-            }
-          }
+          externalReceiptRow(externalId: banner.externalId, externalUrl: banner.externalUrl)
 
           if banner.ok, !banner.requiresReconciliation,
             let onOpenFollowUpWorkflow,
             let receipt = latestReceipt,
-            let handoff = WorkflowFollowUpHandoff.from(receipt: receipt)
+            let handoff = activeFollowUpHandoff(for: receipt)
           {
             HStack(spacing: 6) {
               if handoff.dueAt != nil {
                 ForgeMetaBadge(
-                  text: handoff.isDue()
+                  text: handoff.isDue(now: countdownNow)
                     ? L10n.t("workflow.runSheet.followUpDueShort")
-                    : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel()),
-                  tone: handoff.isDue() ? .positive : .accent
+                    : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel(now: countdownNow)),
+                  tone: handoff.isDue(now: countdownNow) ? .positive : .accent
                 )
               }
               Spacer(minLength: 0)
@@ -538,13 +496,13 @@ struct WorkflowRunSheet: View {
             .lineLimit(1)
             .truncationMode(.middle)
           Spacer(minLength: 4)
-          if let handoff = WorkflowFollowUpHandoff.from(receipt: receipt) {
+          if let handoff = activeFollowUpHandoff(for: receipt) {
             if handoff.dueAt != nil {
               ForgeMetaBadge(
-                text: handoff.isDue()
+                text: handoff.isDue(now: countdownNow)
                   ? L10n.t("workflow.runSheet.followUpDueShort")
-                  : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel()),
-                tone: handoff.isDue() ? .positive : .accent
+                  : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel(now: countdownNow)),
+                tone: handoff.isDue(now: countdownNow) ? .positive : .accent
               )
             }
             if let onOpenFollowUpWorkflow {
@@ -637,6 +595,14 @@ struct WorkflowRunSheet: View {
         restoredFromPendingReconcile = true
       } else {
         latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
+      }
+    }
+    .task(id: hasActiveCountdown) {
+      guard hasActiveCountdown else { return }
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 60_000_000_000)
+        guard !Task.isCancelled else { return }
+        countdownNow = Date()
       }
     }
   }

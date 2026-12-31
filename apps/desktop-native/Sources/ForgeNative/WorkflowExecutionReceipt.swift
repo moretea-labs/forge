@@ -496,6 +496,19 @@ struct WorkflowFollowUpHandoff: Equatable, Sendable {
     return sanitizeHandoffInputs(raw)
   }
 
+  /// Returns a follow-up handoff only when the downstream workflow has not already
+  /// recorded a verified, non-pending receipt for the same post at or after `receipt.recordedAt`.
+  static func activeFrom(
+    receipt: WorkflowRunReceipt,
+    defaults: UserDefaults = .standard
+  ) -> WorkflowFollowUpHandoff? {
+    guard let handoff = from(receipt: receipt) else { return nil }
+    if hasCompletedDownstreamReceipt(for: handoff, defaults: defaults) {
+      return nil
+    }
+    return handoff
+  }
+
   static func from(receipt: WorkflowRunReceipt) -> WorkflowFollowUpHandoff? {
     guard receipt.ok, !receipt.requiresReconciliation else { return nil }
     let sourceId = receipt.workflowId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

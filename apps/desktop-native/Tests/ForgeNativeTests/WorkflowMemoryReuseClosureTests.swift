@@ -1017,4 +1017,58 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
       "1999111222999"
     )
   }
+
+  func testActiveFollowUpFromReceiptClearsAfterDownstreamAndRunSheetWiresLiveCountdown() throws {
+    let t0 = Date(timeIntervalSince1970: 1_735_710_000)
+    let published = try XCTUnwrap(WorkflowRunReceiptStore.record(
+      workflowId: "x.publish-post",
+      outcome: WorkflowExecutionOutcome(
+        ok: true,
+        summary: "Published launch thread",
+        runId: "wf-run-active-from-001",
+        status: "succeeded",
+        requiresReconciliation: false,
+        externalId: "2000111222333",
+        externalUrl: "https://x.com/moretealab/status/2000111222333"
+      ),
+      inputsSummary: nil,
+      defaults: defaults,
+      now: t0
+    ))
+    XCTAssertNotNil(WorkflowFollowUpHandoff.activeFrom(receipt: published, defaults: defaults))
+
+    WorkflowRunReceiptStore.record(
+      workflowId: "x.observe-post-metrics",
+      outcome: WorkflowExecutionOutcome(
+        ok: true,
+        summary: "Observed 12h metrics",
+        runId: "wf-run-active-obs-001",
+        status: "succeeded",
+        requiresReconciliation: false
+      ),
+      inputsSummary: nil,
+      handoffInputs: ["post_url": "https://x.com/moretealab/status/2000111222333"],
+      defaults: defaults,
+      now: t0.addingTimeInterval(12 * 3600 + 30)
+    )
+    XCTAssertNil(WorkflowFollowUpHandoff.activeFrom(receipt: published, defaults: defaults))
+
+    let root = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+    let runSheet = try String(
+      contentsOf: root.appendingPathComponent("Sources/ForgeNative/UI/WorkflowRunSheet.swift"),
+      encoding: .utf8
+    )
+    let runSheetHelpers = try String(
+      contentsOf: root.appendingPathComponent("Sources/ForgeNative/UI/WorkflowRunSheet+Helpers.swift"),
+      encoding: .utf8
+    )
+    XCTAssertLessThanOrEqual(runSheet.components(separatedBy: .newlines).count, 650)
+    XCTAssertTrue(runSheet.contains("activeFollowUpHandoff(for: receipt)"))
+    XCTAssertTrue(runSheet.contains("countdownNow"))
+    XCTAssertTrue(runSheet.contains("externalReceiptRow(externalId: banner.externalId, externalUrl: banner.externalUrl)"))
+    XCTAssertTrue(runSheetHelpers.contains("WorkflowFollowUpHandoff.activeFrom(receipt: receipt)"))
+  }
 }
