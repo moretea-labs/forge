@@ -55,10 +55,13 @@ struct ExtensionsWorkspaceView: View {
     guard !q.isEmpty else { return model.plugins }
     return model.plugins.filter { item in
       let status = PluginServiceDirectory.actionableStatus(for: item)
-      let official = PluginServiceDirectory.matchingOfficialPlugin(for: item, in: model.pluginManagement)
+      let official = PluginServiceDirectory.matchingOfficialPlugin(
+        for: item, in: model.pluginManagement)
       let displayTitle = PluginServiceDirectory.localizedDisplayName(for: item)
-      let subtitle = PluginServiceDirectory.rowSubtitle(for: item, official: official, status: status)
-      let capabilityLabels = PluginServiceDirectory.formattedCapabilityLabels(item.capabilities, limit: 12)
+      let subtitle = PluginServiceDirectory.rowSubtitle(
+        for: item, official: official, status: status)
+      let capabilityLabels = PluginServiceDirectory.formattedCapabilityLabels(
+        item.capabilities, limit: 12)
       return displayTitle.localizedCaseInsensitiveContains(q)
         || item.displayName.localizedCaseInsensitiveContains(q)
         || item.pluginId.localizedCaseInsensitiveContains(q)
@@ -89,12 +92,14 @@ struct ExtensionsWorkspaceView: View {
     let q = debouncedPluginSearchQuery
     guard !q.isEmpty else { return model.pluginManagement }
     return model.pluginManagement.filter { item in
-      let displayTitle = PluginServiceDirectory.localizedDisplayName(pluginId: item.pluginId, fallback: item.name)
-      let displayDesc = PluginServiceDirectory.localizedDescription(
-        pluginId: item.pluginId,
-        fallbackName: item.name,
-        officialDescription: item.description
-      ) ?? item.description
+      let displayTitle = PluginServiceDirectory.localizedDisplayName(
+        pluginId: item.pluginId, fallback: item.name)
+      let displayDesc =
+        PluginServiceDirectory.localizedDescription(
+          pluginId: item.pluginId,
+          fallbackName: item.name,
+          officialDescription: item.description
+        ) ?? item.description
       return displayTitle.localizedCaseInsensitiveContains(q)
         || item.name.localizedCaseInsensitiveContains(q)
         || item.pluginId.localizedCaseInsensitiveContains(q)
@@ -103,16 +108,39 @@ struct ExtensionsWorkspaceView: View {
     }
   }
 
+  private var searchMatchedExternalMcpServers: [ExternalMcpServerItem] {
+    let q = debouncedPluginSearchQuery
+    guard !q.isEmpty else { return extensionsStore.externalMcpServers }
+    return extensionsStore.externalMcpServers.filter { server in
+      server.matchesSearch(q, probe: extensionsStore.externalMcpProbeResults[server.id])
+    }
+  }
+
+  private var filteredExternalMcpServers: [ExternalMcpServerItem] {
+    searchMatchedExternalMcpServers.filter { server in
+      server.matchesStatusFilter(
+        pluginStatusFilter,
+        probe: extensionsStore.externalMcpProbeResults[server.id]
+      )
+    }
+  }
+
   private var enabledPluginCount: Int {
     searchMatchedPlugins.filter(\.enabled).count
+      + searchMatchedExternalMcpServers.filter(\.enabled).count
   }
 
   private var disabledPluginCount: Int {
     searchMatchedPlugins.filter { !$0.enabled }.count
+      + searchMatchedExternalMcpServers.filter { !$0.enabled }.count
   }
 
   private var attentionPluginCount: Int {
-    searchMatchedPlugins.filter { PluginServiceDirectory.actionableStatus(for: $0).needsAttention }.count
+    searchMatchedPlugins.filter { PluginServiceDirectory.actionableStatus(for: $0).needsAttention }
+      .count
+      + searchMatchedExternalMcpServers.filter {
+        extensionsStore.externalMcpProbeResults[$0.id]?.ok == false
+      }.count
   }
 
   var body: some View {
@@ -185,7 +213,8 @@ struct ExtensionsWorkspaceView: View {
     let domainGroups = PluginServiceDirectory.grouped(filteredPlugins)
     let catalogOfficialItems =
       pluginStatusFilter == .all
-      ? PluginServiceDirectory.catalogOnlyOfficialPlugins(filteredOfficialPlugins, connected: model.plugins)
+      ? PluginServiceDirectory.catalogOnlyOfficialPlugins(
+        filteredOfficialPlugins, connected: model.plugins)
       : []
     let trimmedQuery = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasVisibleGroups = groupByArchitectureLayer ? !archGroups.isEmpty : !domainGroups.isEmpty
@@ -211,7 +240,7 @@ struct ExtensionsWorkspaceView: View {
           .background(theme.surfaces.canvasRecessed.color, in: Capsule())
         }
 
-        if !model.plugins.isEmpty {
+        if !model.plugins.isEmpty || !extensionsStore.externalMcpServers.isEmpty {
           pluginStatusFilterBar
         }
 
@@ -293,11 +322,17 @@ struct ExtensionsWorkspaceView: View {
           }
         }
 
-        if pluginStatusFilter == .all && trimmedQuery.isEmpty {
-          ExternalMcpServersSection(model: model)
+        if !filteredExternalMcpServers.isEmpty
+          || (pluginStatusFilter == .all && trimmedQuery.isEmpty)
+        {
+          ExternalMcpServersSection(
+            model: model,
+            filteredServers: filteredExternalMcpServers,
+            isFiltered: !trimmedQuery.isEmpty || pluginStatusFilter != .all
+          )
         }
 
-        if !hasVisibleGroups && catalogOfficialItems.isEmpty {
+        if !hasVisibleGroups && catalogOfficialItems.isEmpty && filteredExternalMcpServers.isEmpty {
           HStack(spacing: 12) {
             Text(
               !trimmedQuery.isEmpty
@@ -334,7 +369,7 @@ struct ExtensionsWorkspaceView: View {
   private var pluginStatusFilterBar: some View {
     let visibleFilters: [(filter: PluginCatalogStatusFilter, count: Int)] = {
       var list: [(PluginCatalogStatusFilter, Int)] = [
-        (.all, searchMatchedPlugins.count),
+        (.all, searchMatchedPlugins.count + searchMatchedExternalMcpServers.count),
         (.enabled, enabledPluginCount),
         (.disabled, disabledPluginCount),
       ]
@@ -419,10 +454,13 @@ struct ExtensionsWorkspaceView: View {
 
   private func connectedPluginGridRow(_ item: ProjectPluginDetail) -> some View {
     let status = PluginServiceDirectory.actionableStatus(for: item)
-    let official = PluginServiceDirectory.matchingOfficialPlugin(for: item, in: model.pluginManagement)
+    let official = PluginServiceDirectory.matchingOfficialPlugin(
+      for: item, in: model.pluginManagement)
     let subtitle = PluginServiceDirectory.rowSubtitle(for: item, official: official, status: status)
     let hasUpdate =
-      official.map { $0.compatible && $0.installedVersion != nil && $0.installedVersion != $0.version }
+      official.map {
+        $0.compatible && $0.installedVersion != nil && $0.installedVersion != $0.version
+      }
       ?? false
     let badge = pluginBadgeStyle(id: item.pluginId)
     let protocolBadge = PluginServiceDirectory.connectorProtocolBadge(for: item)
@@ -472,7 +510,8 @@ struct ExtensionsWorkspaceView: View {
           .frame(width: 7, height: 7)
           .help("\(status.badge) · \(status.summary)")
 
-        ForgeFlatIconButton(systemName: "ellipsis", helpText: L10n.t("designSystem.action.details")) {
+        ForgeFlatIconButton(systemName: "ellipsis", helpText: L10n.t("designSystem.action.details"))
+        {
           openConnectedPluginDetail(item)
         }
       }
@@ -496,8 +535,10 @@ struct ExtensionsWorkspaceView: View {
       officialDescription: item.description
     )
     return ForgeOpenGridItem(
-      title: PluginServiceDirectory.localizedDisplayName(pluginId: item.pluginId, fallback: item.name),
-      subtitle: (officialSummary?.isEmpty == false ? officialSummary! : L10n.t("library.officialPlugins")),
+      title: PluginServiceDirectory.localizedDisplayName(
+        pluginId: item.pluginId, fallback: item.name),
+      subtitle: (officialSummary?.isEmpty == false
+        ? officialSummary! : L10n.t("library.officialPlugins")),
       symbol: badge.symbol,
       tone: badge.tone
     ) {

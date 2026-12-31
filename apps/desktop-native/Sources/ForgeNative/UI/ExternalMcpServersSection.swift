@@ -2,18 +2,29 @@ import SwiftUI
 
 struct ExternalMcpServersSection: View {
   let model: NativeWorkspace
+  let filteredServers: [ExternalMcpServerItem]?
+  let isFiltered: Bool
   @ObservedObject private var extensionsStore: ExtensionsWorkspaceStore
   @Environment(\.forgeTheme) private var theme
 
   @State private var editingServer: ExternalMcpServerItem?
   @State private var showingEditor = false
-  @State private var probingIds: Set<String> = []
-  @State private var probeResults: [String: ExternalMcpProbeResult] = [:]
+  @State private var inspectingServer: ExternalMcpServerItem?
   @State private var pendingRemove: ExternalMcpServerItem?
 
-  init(model: NativeWorkspace) {
+  init(
+    model: NativeWorkspace,
+    filteredServers: [ExternalMcpServerItem]? = nil,
+    isFiltered: Bool = false
+  ) {
     self.model = model
+    self.filteredServers = filteredServers
+    self.isFiltered = isFiltered
     self._extensionsStore = ObservedObject(wrappedValue: model.extensionsStore)
+  }
+
+  private var visibleServers: [ExternalMcpServerItem] {
+    filteredServers ?? extensionsStore.externalMcpServers
   }
 
   var body: some View {
@@ -26,7 +37,7 @@ struct ExternalMcpServersSection: View {
             Text(L10n.t("mcp.section.title"))
               .font(.system(size: 13.5, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
-            Text("\(extensionsStore.externalMcpServers.count)")
+            Text("\(visibleServers.count)")
               .font(.system(size: 11.5, weight: .medium, design: .rounded))
               .foregroundStyle(theme.ink.tertiary.color)
           }
@@ -62,18 +73,20 @@ struct ExternalMcpServersSection: View {
         .padding(.horizontal, 12)
       }
 
-      if extensionsStore.externalMcpServers.isEmpty {
-        Text(L10n.t("mcp.empty"))
-          .font(.system(size: 12))
-          .foregroundStyle(theme.ink.tertiary.color)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 6)
+      if visibleServers.isEmpty {
+        if !isFiltered {
+          Text(L10n.t("mcp.empty"))
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
       } else {
         LazyVGrid(
           columns: [GridItem(.adaptive(minimum: 340, maximum: 520), spacing: 18)],
           spacing: 6
         ) {
-          ForEach(extensionsStore.externalMcpServers) { server in
+          ForEach(visibleServers) { server in
             serverRow(server)
           }
         }
@@ -91,6 +104,11 @@ struct ExternalMcpServersSection: View {
         },
         onCancel: { showingEditor = false }
       )
+    }
+    .sheet(item: $inspectingServer) { server in
+      ExternalMcpToolInspectorSheet(model: model, server: server) {
+        inspectingServer = nil
+      }
     }
     .alert(
       L10n.t("mcp.remove.title"),
@@ -112,8 +130,8 @@ struct ExternalMcpServersSection: View {
   }
 
   private func serverRow(_ server: ExternalMcpServerItem) -> some View {
-    let probe = probeResults[server.id]
-    let isProbing = probingIds.contains(server.id)
+    let probe = extensionsStore.externalMcpProbeResults[server.id]
+    let isProbing = extensionsStore.externalMcpProbingIds.contains(server.id)
     let subtitle = [
       server.endpointSummary,
       probe?.message,
@@ -126,17 +144,23 @@ struct ExternalMcpServersSection: View {
       title: server.title,
       subtitle: subtitle.isEmpty ? (server.description ?? server.id) : subtitle,
       symbol: server.transport.lowercased() == "stdio" ? "terminal" : "globe",
-      tone: server.enabled ? .accent : .neutral,
+      tone: probe?.ok == false ? .caution : (server.enabled ? .accent : .neutral),
       badge: (server.transportLabel, server.transportLabel == "stdio" ? .neutral : .accent)
     ) {
       HStack(spacing: 6) {
         Button {
+          inspectingServer = server
+        } label: {
+          ForgeIcon(systemName: "list.bullet", size: 12)
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("mcp.action.inspectTools"))
+
+        Button {
           guard !isProbing else { return }
-          probingIds.insert(server.id)
           Task {
-            let outcome = await model.probeExternalMcpServer(id: server.id)
-            probeResults[server.id] = outcome
-            probingIds.remove(server.id)
+            _ = await model.probeExternalMcpServer(id: server.id)
           }
         } label: {
           if isProbing {
@@ -168,6 +192,9 @@ struct ExternalMcpServersSection: View {
         .controlSize(.mini)
 
         ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: L10n.t("common.moreActions")) {
+          Button(L10n.t("mcp.action.inspectTools")) {
+            inspectingServer = server
+          }
           Button(L10n.t("mcp.action.edit")) {
             editingServer = server
             showingEditor = true
@@ -244,19 +271,22 @@ private struct ExternalMcpServerEditorSheet: View {
         Button(L10n.t("common.save")) {
           saving = true
           errorMessage = nil
-          let trimmedArgs = argsText
-            .split(whereSeparator: { $0.isWhitespace })
-            .map(String.init)
+          let parsedArgs = ExternalMcpServerItem.parseShellArgs(argsText)
+          let isStdio = transport == "stdio"
           let item = ExternalMcpServerItem(
             id: id,
             title: title.isEmpty ? id : title,
             description: description.isEmpty ? nil : description,
             enabled: initial?.enabled ?? true,
             transport: transport,
-            url: transport == "http" ? url : nil,
-            bearerTokenEnvVar: transport == "http" ? bearerTokenEnvVar : nil,
-            command: transport == "stdio" ? command : nil,
-            args: transport == "stdio" && !trimmedArgs.isEmpty ? trimmedArgs : nil,
+            url: isStdio ? nil : url,
+            bearerTokenEnvVar: isStdio ? nil : bearerTokenEnvVar,
+            bearerTokenFile: isStdio ? nil : initial?.bearerTokenFile,
+            headers: isStdio ? nil : initial?.headers,
+            oauthSupported: isStdio ? nil : initial?.oauthSupported,
+            command: isStdio ? command : nil,
+            args: isStdio && !parsedArgs.isEmpty ? parsedArgs : nil,
+            envKeys: isStdio ? initial?.envKeys : nil,
             requireHumanConfirmationForMutations: requireConfirmation
           )
           Task {
@@ -288,7 +318,7 @@ private struct ExternalMcpServerEditorSheet: View {
       url = initial.url ?? ""
       bearerTokenEnvVar = initial.bearerTokenEnvVar ?? ""
       command = initial.command ?? ""
-      argsText = (initial.args ?? []).joined(separator: " ")
+      argsText = ExternalMcpServerItem.formatShellArgs(initial.args ?? [])
       requireConfirmation = initial.requireHumanConfirmationForMutations
     }
   }

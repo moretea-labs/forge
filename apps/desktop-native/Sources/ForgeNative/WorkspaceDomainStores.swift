@@ -44,6 +44,8 @@ final class ExtensionsWorkspaceStore: ObservableObject {
   @Published var externalMcpServers: [ExternalMcpServerItem] = []
   @Published var externalMcpLoading = false
   @Published var externalMcpError: String?
+  @Published var externalMcpProbeResults: [String: ExternalMcpProbeResult] = [:]
+  @Published var externalMcpProbingIds: Set<String> = []
   @Published var pluginAuthorizationSnapshot: PluginAuthorizationSnapshot?
   @Published var pluginAuthorizationRequestedPluginId: String?
   @Published var pluginAuthorizationLoading = false
