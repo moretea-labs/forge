@@ -680,6 +680,7 @@ export function additionalAscWriteRequest(
       id: versionInlineId,
       ...(deepLink ? { attributes: { deepLink } } : {}),
       relationships: {
+        appCustomProductPage: {},
         appCustomProductPageLocalizations: {
           data: [{ type: 'appCustomProductPageLocalizations', id: localizationInlineId }],
         },

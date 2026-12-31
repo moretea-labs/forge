@@ -1972,6 +1972,7 @@ describe('custom product pages and organic search keywords (v1.16.0)', () => {
               id: '${new-appCustomProductPageVersion-id}',
               attributes: { deepLink: 'leafspan://markdown' },
               relationships: {
+                appCustomProductPage: {},
                 appCustomProductPageLocalizations: {
                   data: [
                     { type: 'appCustomProductPageLocalizations', id: '${new-appCustomProductPageLocalization-id}' },
