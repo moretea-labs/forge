@@ -3304,3 +3304,8 @@
 "extensionsHub.importBlueprint" = "导入蓝图";
 "extensionsHub.action.blueprintImported" = "已导入蓝图 %@";
 "extension.component.pinAsApp" = "固定为应用";
+"common.done" = "完成";
+"common.loading" = "加载中…";
+"bot.composer.clearQuotedDecision" = "清除引用的决策";
+"workflow.runSheet.copyExternalId" = "复制外部 ID";
+"workflow.runSheet.copyRunId" = "复制运行 ID";

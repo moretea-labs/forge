@@ -3304,3 +3304,8 @@
 "extensionsHub.importBlueprint" = "Import Blueprint";
 "extensionsHub.action.blueprintImported" = "Imported blueprint %@";
 "extension.component.pinAsApp" = "Pin as App";
+"common.done" = "Done";
+"common.loading" = "Loading...";
+"bot.composer.clearQuotedDecision" = "Clear quoted decision";
+"workflow.runSheet.copyExternalId" = "Copy external ID";
+"workflow.runSheet.copyRunId" = "Copy run ID";
