@@ -147,75 +147,7 @@ enum ForgeLaunchdInventory {
   }
 
   static func defaultLaunchctlList() -> (exitCode: Int32, stdout: String, stderr: String) {
-    let proc = Process()
-    let launchctlPath = ProcessInfo.processInfo.environment["FORGE_LAUNCHCTL_PATH"]?
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    proc.executableURL = URL(
-      fileURLWithPath: (launchctlPath?.isEmpty == false ? launchctlPath! : "/bin/launchctl")
-    )
-    proc.arguments = ["list"]
-    let outPipe = Pipe()
-    let errPipe = Pipe()
-    proc.standardOutput = outPipe
-    proc.standardError = errPipe
-
-    let exitSemaphore = DispatchSemaphore(value: 0)
-    proc.terminationHandler = { _ in exitSemaphore.signal() }
-
-    do {
-      try proc.run()
-    } catch {
-      proc.terminationHandler = nil
-      return (-1, "", error.localizedDescription)
-    }
-
-    let ioGroup = DispatchGroup()
-    let lock = NSLock()
-    var outData = Data()
-    var errData = Data()
-
-    ioGroup.enter()
-    DispatchQueue.global(qos: .utility).async {
-      let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-      lock.lock()
-      outData = data
-      lock.unlock()
-      ioGroup.leave()
-    }
-
-    ioGroup.enter()
-    DispatchQueue.global(qos: .utility).async {
-      let data = errPipe.fileHandleForReading.readDataToEndOfFile()
-      lock.lock()
-      errData = data
-      lock.unlock()
-      ioGroup.leave()
-    }
-
-    let waitResult = exitSemaphore.wait(timeout: .now() + 5.0)
-    if waitResult == .timedOut {
-      if proc.isRunning { proc.terminate() }
-      _ = exitSemaphore.wait(timeout: .now() + 1.0)
-      if proc.isRunning {
-        kill(proc.processIdentifier, SIGKILL)
-        _ = exitSemaphore.wait(timeout: .now() + 0.5)
-      }
-      _ = ioGroup.wait(timeout: .now() + 1.0)
-      try? outPipe.fileHandleForReading.close()
-      try? errPipe.fileHandleForReading.close()
-      return (-1, "", "launchctl list timed out")
-    }
-
-    proc.waitUntilExit()
-    _ = ioGroup.wait(timeout: .now() + 1.0)
-    try? outPipe.fileHandleForReading.close()
-    try? errPipe.fileHandleForReading.close()
-
-    lock.lock()
-    let stdout = String(data: outData, encoding: .utf8) ?? ""
-    let stderr = String(data: errData, encoding: .utf8) ?? ""
-    lock.unlock()
-    return (proc.terminationStatus, stdout, stderr)
+    ForgeBridge.runLaunchctlWithStderr(["list"])
   }
 
   /// Builds a read-only snapshot from LaunchAgents directory and `launchctl list`.

@@ -317,10 +317,10 @@ enum ForgeBridge {
     return (label: label, path: dir.appendingPathComponent(file).path)
   }
 
-  private static func runLaunchctl(
+  static func runLaunchctlWithStderr(
     _ args: [String],
     timeoutSeconds: TimeInterval = 5.0
-  ) -> (exitCode: Int32, stdout: String) {
+  ) -> (exitCode: Int32, stdout: String, stderr: String) {
     let proc = Process()
     let launchctlPath = ProcessInfo.processInfo.environment["FORGE_LAUNCHCTL_PATH"]?
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -341,25 +341,29 @@ enum ForgeBridge {
       try proc.run()
     } catch {
       proc.terminationHandler = nil
-      return (-1, "")
+      return (-1, "", error.localizedDescription)
     }
 
     let ioGroup = DispatchGroup()
-    let outLock = NSLock()
+    let lock = NSLock()
     var outData = Data()
+    var errData = Data()
 
     ioGroup.enter()
     DispatchQueue.global(qos: .utility).async {
       let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-      outLock.lock()
+      lock.lock()
       outData = data
-      outLock.unlock()
+      lock.unlock()
       ioGroup.leave()
     }
 
     ioGroup.enter()
     DispatchQueue.global(qos: .utility).async {
-      _ = errPipe.fileHandleForReading.readDataToEndOfFile()
+      let data = errPipe.fileHandleForReading.readDataToEndOfFile()
+      lock.lock()
+      errData = data
+      lock.unlock()
       ioGroup.leave()
     }
 
@@ -384,13 +388,23 @@ enum ForgeBridge {
     try? errPipe.fileHandleForReading.close()
 
     if timedOut {
-      return (-1, "")
+      return (-1, "", "launchctl timed out")
     }
-    outLock.lock()
-    let captured = outData
-    outLock.unlock()
-    let text = String(data: captured, encoding: .utf8) ?? ""
-    return (proc.terminationStatus, text)
+    lock.lock()
+    let capturedOut = outData
+    let capturedErr = errData
+    lock.unlock()
+    let stdoutText = String(data: capturedOut, encoding: .utf8) ?? ""
+    let stderrText = String(data: capturedErr, encoding: .utf8) ?? ""
+    return (proc.terminationStatus, stdoutText, stderrText)
+  }
+
+  private static func runLaunchctl(
+    _ args: [String],
+    timeoutSeconds: TimeInterval = 5.0
+  ) -> (exitCode: Int32, stdout: String) {
+    let result = runLaunchctlWithStderr(args, timeoutSeconds: timeoutSeconds)
+    return (result.exitCode, result.stdout)
   }
 
   private static func formatLoopbackEndpoint(host: String, port: Int) -> String {
