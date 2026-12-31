@@ -236,6 +236,29 @@ struct SubsystemDirectWorkspaceView: View {
                 withAnimation(.easeInOut(duration: 0.16)) {
                   showBotDock = false
                 }
+              },
+              workspace: model,
+              botId: model.selectedBotId,
+              pendingDecisionCards: model.cachedPendingDecisionCards(forBot: model.selectedBotId),
+              waitingDecisionTasks: model.waitingDecisionTasks(forBot: model.selectedBotId, limit: 5),
+              pendingFollowUps: model.pendingBotFollowUps(
+                forBot: model.selectedBotId, threadId: model.selectedThreadId
+              ),
+              onEditQueuedFollowUp: { id in
+                model.cancelPendingBotFollowUp(id: id)?.text
+              },
+              onCancelQueuedFollowUp: { id in
+                _ = model.cancelPendingBotFollowUp(id: id)
+              },
+              onHandleWaitingTask: { reqId in
+                Task {
+                  await model.prepareGlobalTaskConversation(reqId)
+                  onClose()
+                }
+              },
+              onOpenSettings: { tab in
+                onClose()
+                ForgeWindowRouter.shared.openSettings(tab)
               }
             )
           }
@@ -253,7 +276,7 @@ struct SubsystemDirectWorkspaceView: View {
       manifest?.permissions?.allowedCapabilities.joined(separator: ", ") ?? "none"
     let structuredPrefix =
       "[Micro-App Context | id=\(subsystemId) | mode=\(manifest?.ui.mode.rawValue ?? "unknown") | actions=\(actionSummary) | caps=\(capSummary)]"
-    model.draft =
+    let fullPrompt =
       "\(structuredPrefix) "
       + L10n.t(
         "subsystem.workspace.feedbackPromptPrefix",
@@ -261,7 +284,14 @@ struct SubsystemDirectWorkspaceView: View {
         "\(subsystemId)",
         "\(question)"
       )
-    Task { await model.sendOrAppendInBot() }
+    Task {
+      await model.sendPromptInBot(
+        fullPrompt,
+        botId: model.selectedBotId,
+        threadId: model.selectedThreadId,
+        switchSelection: true
+      )
+    }
   }
 
   private func askAgentModify(target: String) {

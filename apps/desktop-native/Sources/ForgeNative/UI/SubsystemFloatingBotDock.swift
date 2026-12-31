@@ -26,15 +26,33 @@ struct SubsystemFloatingBotDock: View {
   var onComponentAction: (String, Any?) -> Void = { _, _ in }
   var onComponentInvoke: (String, Any?) async throws -> Any? = { _, _ in nil }
   var onDismiss: (() -> Void)? = nil
+  var workspace: NativeWorkspace? = nil
+  var botId: String? = nil
+  var pendingDecisionCards: [DetaillessInboxDedupeItem] = []
+  var waitingDecisionTasks: [DetaillessActivityItem] = []
+  var pendingFollowUps: [ForgeBotFollowUpItem] = []
+  var onEditQueuedFollowUp: ((UUID) -> String?)? = nil
+  var onCancelQueuedFollowUp: ((UUID) -> Void)? = nil
+  var onHandleWaitingTask: ((String) -> Void)? = nil
+  var onOpenSettings: ((SettingsTab) -> Void)? = nil
 
   @State private var expanded = true
   @State private var promptText = ""
   @State private var sentQuestion: String?
   @State private var baselineAssistantMessageId: String?
+  @State private var quotedDecision: BotQuotedDecision? = nil
   @State private var isNearBottom = true
   @State private var scrollViewportHeight: CGFloat = 220
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  static func shouldOverwriteActiveTurnBaseline(isBusy: Bool) -> Bool {
+    !isBusy
+  }
+
+  private var hasPendingDecision: Bool {
+    !pendingDecisionCards.isEmpty || !waitingDecisionTasks.isEmpty
+  }
 
   /// Resolves the reply text to display for the active dock question without flashing
   /// a stale pre-submit assistant reply while the new turn is starting or running.
@@ -71,7 +89,7 @@ struct SubsystemFloatingBotDock: View {
   private var liveStatusText: String {
     BotCompactLiveFeedback.statusText(
       liveActivity: streamState.liveActivity,
-      hasPendingDecision: false,
+      hasPendingDecision: hasPendingDecision,
       hasStreamedAnswer: displayedReply != nil,
       fallback: L10n.t("subsystem.botDock.thinkingWithData")
     )
@@ -83,8 +101,52 @@ struct SubsystemFloatingBotDock: View {
         VStack(alignment: .leading, spacing: 10) {
           headerRow
 
+          if let workspace, hasPendingDecision {
+            BotDecisionCardsSection(
+              model: workspace,
+              botId: botId ?? workspace.selectedBotId,
+              botName: botName,
+              botMascotStyle: mascotStyle,
+              pendingDecisionCards: pendingDecisionCards,
+              waitingDecisionTasks: waitingDecisionTasks,
+              isBotMode: true,
+              compactCollapsedByDefault: true,
+              onQuoteDecision: { decision in
+                quotedDecision = decision
+              },
+              onHandleWaitingTask: onHandleWaitingTask,
+              onOpenSettings: onOpenSettings
+            )
+            .accessibilityIdentifier("subsystem.botDock.decisions")
+          }
+
           if let sentQuestion {
             conversationCard(sentQuestion: sentQuestion)
+          }
+
+          if !pendingFollowUps.isEmpty {
+            VStack(alignment: .trailing, spacing: 6) {
+              ForEach(pendingFollowUps) { queued in
+                BotQueuedFollowUpRow(
+                  item: queued,
+                  compact: true,
+                  onEdit: {
+                    if let removedText = onEditQueuedFollowUp?(queued.id) {
+                      let existing = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                      promptText = existing.isEmpty ? removedText : "\(existing)\n\(removedText)"
+                    }
+                  },
+                  onCancel: {
+                    onCancelQueuedFollowUp?(queued.id)
+                  }
+                )
+              }
+            }
+            .accessibilityIdentifier("subsystem.botDock.queuedFollowUps")
+          }
+
+          if let quote = quotedDecision {
+            quotedDecisionStrip(quote)
           }
 
           composerRow
@@ -105,6 +167,7 @@ struct SubsystemFloatingBotDock: View {
     .onChange(of: subsystemId) { _ in
       sentQuestion = nil
       baselineAssistantMessageId = nil
+      quotedDecision = nil
       promptText = ""
       isNearBottom = true
     }
@@ -376,6 +439,37 @@ struct SubsystemFloatingBotDock: View {
     )
   }
 
+  private func quotedDecisionStrip(_ quote: BotQuotedDecision) -> some View {
+    HStack(spacing: 6) {
+      ForgeIcon(systemName: "quote.opening", size: 9.5)
+        .foregroundStyle(theme.semantic.accent.color)
+      Text(quote.title)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(theme.ink.secondary.color)
+        .lineLimit(1)
+      Spacer(minLength: 4)
+      Button {
+        quotedDecision = nil
+      } label: {
+        ForgeIcon(.x, size: 9.5)
+          .foregroundStyle(theme.ink.tertiary.color)
+          .frame(width: 18, height: 18)
+          .forgeHoverFill(cornerRadius: 4)
+      }
+      .buttonStyle(.plain)
+      .help(L10n.t("bot.composer.clearQuotedDecision"))
+      .accessibilityLabel(L10n.t("bot.composer.clearQuotedDecision"))
+      .accessibilityIdentifier("subsystem.botDock.clearQuotedDecision")
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 5)
+    .background(
+      theme.surfaces.canvasRecessed.color,
+      in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+    )
+    .accessibilityIdentifier("subsystem.botDock.quotedDecisionStrip")
+  }
+
   private var collapsedPill: some View {
     Button {
       withAnimation(.easeInOut(duration: 0.16)) {
@@ -392,6 +486,10 @@ struct SubsystemFloatingBotDock: View {
         Text(L10n.t("subsystem.botDock.askOrFeedbackButton", "\(botName)"))
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.ink.primary.color)
+        if hasPendingDecision {
+          ForgeStatusDot(status: .waitingDecision, size: 6.5)
+            .accessibilityIdentifier("subsystem.botDock.pendingDecisionDot")
+        }
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 8)
@@ -412,10 +510,14 @@ struct SubsystemFloatingBotDock: View {
   private func submitQuestion() {
     let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
-    baselineAssistantMessageId = latestAssistantMessage?.id
-    sentQuestion = trimmed
+    let outgoing = quotedDecision.map { $0.formattedPromptPrefix + trimmed } ?? trimmed
+    if Self.shouldOverwriteActiveTurnBaseline(isBusy: isBusy) {
+      baselineAssistantMessageId = latestAssistantMessage?.id
+      sentQuestion = trimmed
+      isNearBottom = true
+    }
+    quotedDecision = nil
     promptText = ""
-    isNearBottom = true
-    onSubmitQuestion(trimmed)
+    onSubmitQuestion(outgoing)
   }
 }

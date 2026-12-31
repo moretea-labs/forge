@@ -69,4 +69,30 @@ final class CrossSurfaceDecisionClosureTests: XCTestCase {
     XCTAssertTrue(section.contains("emitQuoteDecision("))
     XCTAssertTrue(section.contains("userRequestsStatusStore.resolving"))
   }
+
+  func testSubsystemFloatingBotDockGuardsActiveBaselineAndAchievesCrossSurfaceParity() throws {
+    XCTAssertTrue(SubsystemFloatingBotDock.shouldOverwriteActiveTurnBaseline(isBusy: false))
+    XCTAssertFalse(SubsystemFloatingBotDock.shouldOverwriteActiveTurnBaseline(isBusy: true))
+
+    let dock = try String(
+      contentsOf: uiDir.appendingPathComponent("SubsystemFloatingBotDock.swift"),
+      encoding: .utf8
+    )
+    XCTAssertFalse(dock.contains("hasPendingDecision: false"))
+    XCTAssertTrue(dock.contains("hasPendingDecision: hasPendingDecision"))
+    XCTAssertTrue(dock.contains("BotDecisionCardsSection("))
+    XCTAssertTrue(dock.contains("BotQueuedFollowUpRow("))
+    XCTAssertTrue(dock.contains("subsystem.botDock.quotedDecisionStrip"))
+    XCTAssertTrue(dock.contains("subsystem.botDock.pendingDecisionDot"))
+    XCTAssertTrue(dock.contains("shouldOverwriteActiveTurnBaseline(isBusy: isBusy)"))
+
+    let hostView = try String(
+      contentsOf: uiDir.appendingPathComponent("SubsystemDirectWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertFalse(hostView.contains("model.draft ="))
+    XCTAssertTrue(hostView.contains("model.sendPromptInBot("))
+    XCTAssertTrue(hostView.contains("pendingDecisionCards: model.cachedPendingDecisionCards(forBot:"))
+    XCTAssertTrue(hostView.contains("pendingFollowUps: model.pendingBotFollowUps("))
+  }
 }
