@@ -1,3 +1,4 @@
+import AppKit
 import ForgeExtensionHost
 import SwiftUI
 
@@ -244,10 +245,7 @@ struct WorkflowsWorkspaceView: View {
                 scheduleEditorWorkflow = wf
               } : nil,
               onConfigureWorkflow: { configuringWorkflow = $0 },
-              onRunWorkflow: {
-                runningWorkflowPrefill = [:]
-                runningWorkflow = $0
-              },
+              onRunWorkflow: { openWorkflowRun($0) },
               onToggleWorkflowLifecycle: toggleWorkflowLifecycle,
               onRequestUninstallWorkflow: { pendingUninstallWorkflow = $0 },
               onOpenOriginMemory: { memoryId in
@@ -277,10 +275,7 @@ struct WorkflowsWorkspaceView: View {
                     viewMode = .canvas
                   }
                 },
-                onRunPromotedWorkflow: { wf in
-                  runningWorkflowPrefill = [:]
-                  runningWorkflow = wf
-                }
+                onRunPromotedWorkflow: { wf in openWorkflowRun(wf) }
               )
             }
           }
@@ -301,6 +296,17 @@ struct WorkflowsWorkspaceView: View {
         if !Task.isCancelled { debouncedSearchQuery = trimmed }
       }
       .onChange(of: navigationStore.pendingCanvasWorkflowId) { _ in applyPendingCanvasDeepLink() }
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        if tab == .workflows { refreshReceiptStates() }
+      }
+      .task(id: tab) {
+        guard tab == .workflows else { return }
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(60))
+          guard !Task.isCancelled else { break }
+          refreshReceiptStates()
+        }
+      }
     }
     .sheet(item: $configuringWorkflow) { wf in
       WorkflowConfigSheet(
@@ -313,38 +319,20 @@ struct WorkflowsWorkspaceView: View {
       )
     }
     .sheet(item: $runningWorkflow) { wf in
-      WorkflowRunSheet(
+      WorkflowRunSheet.forWorkspace(
         workflow: wf,
-        onExecute: { inputs in await model.executeWorkflow(wf, inputs: inputs) },
-        onReconcile: { runId in await model.reconcileWorkflow(wf, runId: runId) },
-        onContinueInBot: { prompt in
-          runningWorkflow = nil
-          onContinueInBot(prompt)
-        },
-        onOpenRun: { runId in
-          runningWorkflow = nil
-          model.openLaunchedBotRun(botId: nil, runId: runId)
-        },
-        onSaveOutcomeToMemory: { summary, runId, inputsSummary in
-          await model.recordWorkflowOutcomeToMemory(
-            workflow: wf,
-            runId: runId,
-            summary: summary,
-            inputsSummary: inputsSummary
-          )
-        },
-        onReceiptChanged: {
-          refreshReceiptStates()
-        },
+        model: model,
         initialDraftValues: runningWorkflowPrefill,
+        onDismiss: { runningWorkflow = nil },
+        onContinueInBot: onContinueInBot,
+        onReceiptChanged: { refreshReceiptStates() },
         onOpenFollowUpWorkflow: { targetWorkflowId, prefill in
           guard let target = catalog.first(where: {
             $0.workflowId.caseInsensitiveCompare(targetWorkflowId) == .orderedSame
           }) else { return }
           runningWorkflow = nil
-          runningWorkflowPrefill = prefill
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            runningWorkflow = target
+            openWorkflowRun(target, prefill: prefill)
           }
         }
       )
@@ -391,7 +379,7 @@ struct WorkflowsWorkspaceView: View {
         },
         onRunWorkflow: { wf in
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            runningWorkflow = wf
+            openWorkflowRun(wf)
           }
         },
         onCreateWithBot: {
@@ -466,6 +454,13 @@ struct WorkflowsWorkspaceView: View {
       await model.refreshSchedulesForBot()
       applyPendingCanvasDeepLink()
     }
+  }
+  private func openWorkflowRun(
+    _ wf: WorkflowCatalogItem,
+    prefill: [String: WorkflowConfigValue] = [:]
+  ) {
+    runningWorkflowPrefill = prefill
+    runningWorkflow = wf
   }
   private func refreshReceiptStates() {
     pendingReconcileWorkflowIds = WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds()

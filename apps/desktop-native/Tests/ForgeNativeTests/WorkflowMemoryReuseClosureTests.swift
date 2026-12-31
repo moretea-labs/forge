@@ -880,4 +880,34 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertEqual(dueStates["x.observe-post-metrics"]?.isDue, true)
     XCTAssertEqual(dueStates["x.observe-post-metrics"]?.isCountdown, false)
   }
+
+  func testAllWorkflowRunSheetCallSitesUseSharedWorkspaceWiring() throws {
+    let sourceRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+
+    for filename in ["WorkflowsWorkspaceView.swift", "KnowledgeWorkspaceView.swift"] {
+      let src = try String(
+        contentsOf: sourceRoot.appendingPathComponent(filename),
+        encoding: .utf8
+      )
+      XCTAssertTrue(
+        src.contains("WorkflowRunSheet.forWorkspace("),
+        "\(filename) must use shared WorkflowRunSheet.forWorkspace wiring so reconcile and follow-up handoff stay in parity"
+      )
+      XCTAssertFalse(
+        src.contains("WorkflowRunSheet("),
+        "\(filename) must not bypass WorkflowRunSheet.forWorkspace("
+      )
+    }
+
+    let workflowsView = try String(
+      contentsOf: sourceRoot.appendingPathComponent("WorkflowsWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(workflowsView.contains("openWorkflowRun(wf)"))
+    XCTAssertTrue(workflowsView.contains("NSApplication.didBecomeActiveNotification"))
+  }
 }

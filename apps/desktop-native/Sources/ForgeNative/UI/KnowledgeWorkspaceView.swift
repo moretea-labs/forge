@@ -48,6 +48,7 @@ struct KnowledgeWorkspaceView: View {
   @State private var addSheetShown = false
   @State private var promotingDraft: WorkflowPromotionDraft?
   @State private var runningWorkflow: WorkflowCatalogItem?
+  @State private var runningWorkflowPrefill: [String: WorkflowConfigValue] = [:]
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -485,7 +486,7 @@ struct KnowledgeWorkspaceView: View {
                   onUseInBot: onUseInBot,
                   onReviseInBot: onReviseInBot,
                   promotedWorkflows: promotedMap[detail.memory.id.lowercased()] ?? [],
-                  onRunWorkflow: { workflow in runningWorkflow = workflow },
+                  onRunWorkflow: { workflow in runningWorkflowPrefill = [:]; runningWorkflow = workflow },
                   onPromoteToWorkflow: { memory in
                     promotingDraft = .fromKnowledgeMemory(memory)
                   },
@@ -548,13 +549,13 @@ struct KnowledgeWorkspaceView: View {
       )
     }
     .sheet(item: $runningWorkflow) { wf in
-      WorkflowRunSheet(
-        workflow: wf,
-        onExecute: { inputs in await model.executeWorkflow(wf, inputs: inputs) },
-        onContinueInBot: { prompt in runningWorkflow = nil; routeToBot(prompt) },
-        onOpenRun: { runId in runningWorkflow = nil; model.openLaunchedBotRun(botId: nil, runId: runId) },
-        onSaveOutcomeToMemory: { summary, runId, inputsSummary in
-          await model.recordWorkflowOutcomeToMemory(workflow: wf, runId: runId, summary: summary, inputsSummary: inputsSummary)
+      WorkflowRunSheet.forWorkspace(
+        workflow: wf, model: model, initialDraftValues: runningWorkflowPrefill,
+        onDismiss: { runningWorkflow = nil }, onContinueInBot: routeToBot,
+        onOpenFollowUpWorkflow: { targetId, prefill in
+          guard let target = governanceStore.workflowCatalog.first(where: { $0.workflowId.caseInsensitiveCompare(targetId) == .orderedSame }) else { return }
+          runningWorkflow = nil
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { runningWorkflowPrefill = prefill; runningWorkflow = target }
         }
       )
     }

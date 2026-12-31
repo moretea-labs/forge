@@ -193,4 +193,42 @@ extension WorkflowRunSheet {
     return
       L10n.t("workflow.runSheet.runWithParamsPrompt", "\(parts.joined(separator: ", "))", "\(workflow.workflowId)", "\(workflow.displayTitle)")
   }
+
+  /// Shared workspace wiring so every `WorkflowRunSheet` entry point inherits
+  /// live reconciliation (`onReconcile`), outcome memory capture, receipt refresh,
+  /// and follow-up workflow handoff without drifting apart.
+  static func forWorkspace(
+    workflow: WorkflowCatalogItem,
+    model: NativeWorkspace,
+    initialDraftValues: [String: WorkflowConfigValue] = [:],
+    onDismiss: @escaping () -> Void,
+    onContinueInBot: @escaping (String) -> Void,
+    onReceiptChanged: (() -> Void)? = nil,
+    onOpenFollowUpWorkflow: @escaping (_ targetWorkflowId: String, _ prefill: [String: WorkflowConfigValue]) -> Void
+  ) -> WorkflowRunSheet {
+    WorkflowRunSheet(
+      workflow: workflow,
+      onExecute: { inputs in await model.executeWorkflow(workflow, inputs: inputs) },
+      onReconcile: { runId in await model.reconcileWorkflow(workflow, runId: runId) },
+      onContinueInBot: { prompt in
+        onDismiss()
+        onContinueInBot(prompt)
+      },
+      onOpenRun: { runId in
+        onDismiss()
+        model.openLaunchedBotRun(botId: nil, runId: runId)
+      },
+      onSaveOutcomeToMemory: { summary, runId, inputsSummary in
+        await model.recordWorkflowOutcomeToMemory(
+          workflow: workflow,
+          runId: runId,
+          summary: summary,
+          inputsSummary: inputsSummary
+        )
+      },
+      onReceiptChanged: onReceiptChanged,
+      initialDraftValues: initialDraftValues,
+      onOpenFollowUpWorkflow: onOpenFollowUpWorkflow
+    )
+  }
 }

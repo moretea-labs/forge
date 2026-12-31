@@ -260,19 +260,24 @@ struct WorkflowsCatalogSection: View {
             HStack(spacing: 8) {
               ForEach(filteredWorkflows) { wf in
                 let isSelected = selectedCanvasId == wf.workflowId
+                let pillNeedsReconcile = pendingReconcileWorkflowIds.contains(wf.workflowId)
+                let pillFollowUp = followUpBadges[wf.workflowId]
+                let pillHelp: String? =
+                  pillNeedsReconcile
+                  ? L10n.t("workflow.catalog.reconcileRequired")
+                  : pillFollowUp?.label
                 Button {
                   canvasWorkflowId = wf.workflowId
                 } label: {
                   HStack(spacing: 6) {
                     Circle()
                       .fill(
-                        pendingReconcileWorkflowIds.contains(wf.workflowId)
+                        pillNeedsReconcile
                           ? theme.semantic.decision.color
                           : (isSelected
                             ? theme.semantic.primaryButtonForeground.color.opacity(wf.isActive ? 0.95 : 0.5)
-                            : (followUpBadges[wf.workflowId] != nil
-                              ? theme.semantic.accent.color
-                              : (wf.isActive
+                            : (pillFollowUp.map { $0.isDue ? theme.semantic.delivered.color : theme.semantic.accent.color }
+                              ?? (wf.isActive
                                 ? theme.semantic.delivered.color
                                 : theme.ink.tertiary.color.opacity(0.45))))
                       )
@@ -282,6 +287,7 @@ struct WorkflowsCatalogSection: View {
                   }
                 }
                 .buttonStyle(isSelected ? .forgePrimary : .forgeSecondary)
+                .help(pillHelp ?? wf.displayTitle)
               }
             }
           }
