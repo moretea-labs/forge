@@ -17,11 +17,14 @@ struct ForgeInstalledComponentPreview: View {
   let manifest: ForgeComponentManifest?
   var onAskBotRepair: ((String) -> Void)? = nil
   var onRollback: ((Int) async -> Void)? = nil
+  var onPinAsMicroApp: (() async -> String?)? = nil
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
   @State private var measuredComponentHeight: CGFloat = 0
   @State private var closeHovering = false
   @State private var rollingBack = false
+  @State private var pinning = false
+  @State private var pinError: String?
 
   private var stageHeight: CGFloat {
     let fallback: CGFloat = 280
@@ -88,15 +91,31 @@ struct ForgeInstalledComponentPreview: View {
 
       // Bottom-right: External floating buttons
       HStack(spacing: 8) {
+        if let pinError, !pinError.isEmpty {
+          Text(pinError)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.semantic.decision.color)
+            .lineLimit(1)
+        }
         Spacer()
+        if let onPinAsMicroApp {
+          Button(
+            pinning
+              ? L10n.t("componentPreview.pinningAsApp")
+              : L10n.t("componentPreview.pinAsApp")
+          ) {
+            triggerPinAsMicroApp(onPinAsMicroApp)
+          }
+          .buttonStyle(.forgePrimary)
+          .disabled(pinning || rollingBack)
+        }
         if entry.activeVersion > 1, let onRollback {
-          Button(rollingBack ? L10n.t("extensionDetail.rollingBack") : L10n.t("componentPreview.rollbackToVersion", "\(entry.activeVersion - 1)")) {
-            rollingBack = true
-            Task {
-              await onRollback(entry.activeVersion - 1)
-              rollingBack = false
-              dismiss()
-            }
+          Button(
+            rollingBack
+              ? L10n.t("extensionDetail.rollingBack")
+              : L10n.t("componentPreview.rollbackToVersion", "\(entry.activeVersion - 1)")
+          ) {
+            triggerRollback(onRollback, targetVersion: entry.activeVersion - 1)
           }
           .buttonStyle(.forgeGhost)
           .disabled(rollingBack)
@@ -105,7 +124,9 @@ struct ForgeInstalledComponentPreview: View {
           Button(L10n.t("componentPreview.aiIterate")) {
             dismiss()
             onAskBotRepair(
-              L10n.t("componentPreview.promptImproveLayout", "\(entry.id)", "\(entry.title)", "\(entry.activeVersion)"))
+              L10n.t(
+                "componentPreview.promptImproveLayout", "\(entry.id)", "\(entry.title)",
+                "\(entry.activeVersion)"))
           }
           .buttonStyle(.forgeSecondary)
         }
@@ -123,7 +144,10 @@ struct ForgeInstalledComponentPreview: View {
     if let manifest {
       if manifest.version != entry.activeVersion {
         ForgeInlineEmptyNotice(L10n.t("componentPreview.versionMismatchRetry")) {
-          repairButton(reason: L10n.t("componentPreview.catalogTemplateMismatch", "\(entry.activeVersion)", "\(manifest.version)"))
+          repairButton(
+            reason: L10n.t(
+              "componentPreview.catalogTemplateMismatch", "\(entry.activeVersion)",
+              "\(manifest.version)"))
         }
       } else if manifest.renderer != .declarativeJSON {
         ForgeInlineEmptyNotice(L10n.t("componentPreview.unsupportedRenderer"))
@@ -145,13 +169,38 @@ struct ForgeInstalledComponentPreview: View {
     }
   }
 
+  private func triggerPinAsMicroApp(_ action: @escaping () async -> String?) {
+    pinning = true
+    pinError = nil
+    Task {
+      let err = await action()
+      pinning = false
+      if let err, !err.isEmpty {
+        pinError = err
+      } else {
+        dismiss()
+      }
+    }
+  }
+
+  private func triggerRollback(_ action: @escaping (Int) async -> Void, targetVersion: Int) {
+    rollingBack = true
+    Task {
+      await action(targetVersion)
+      rollingBack = false
+      dismiss()
+    }
+  }
+
   @ViewBuilder
   private func repairButton(reason: String) -> some View {
     if let onAskBotRepair {
       Button(L10n.t("extension.component.askBotToFix")) {
         dismiss()
         onAskBotRepair(
-          L10n.t("componentPreview.promptFixPreview", "\(entry.id)", "\(entry.title)", "\(entry.activeVersion)", "\(reason)"))
+          L10n.t(
+            "componentPreview.promptFixPreview", "\(entry.id)", "\(entry.title)",
+            "\(entry.activeVersion)", "\(reason)"))
       }
       .buttonStyle(.forgePrimary)
     }
@@ -222,13 +271,22 @@ struct ForgeInstalledComponentPreview: View {
     if lower.contains("rows") {
       return [
         [L10n.t("componentPreview.sampleBuildCheck"), L10n.t("task.status.completed")],
-        [L10n.t("componentPreview.sampleRegressionCheck"), L10n.t("componentPreview.statusInProgress")],
+        [
+          L10n.t("componentPreview.sampleRegressionCheck"),
+          L10n.t("componentPreview.statusInProgress"),
+        ],
       ]
     }
     if lower.contains("items") || lower.contains("checklist") || lower.contains("list") {
       return [
-        ["label": L10n.t("componentPreview.sampleSmokeTest"), "status": L10n.t("componentPreview.statusPassed")],
-        ["label": L10n.t("componentPreview.sampleReleaseNotesCheck"), "status": L10n.t("enum.requirementBoardColumn.attention")],
+        [
+          "label": L10n.t("componentPreview.sampleSmokeTest"),
+          "status": L10n.t("componentPreview.statusPassed"),
+        ],
+        [
+          "label": L10n.t("componentPreview.sampleReleaseNotesCheck"),
+          "status": L10n.t("enum.requirementBoardColumn.attention"),
+        ],
       ]
     }
     if lower.contains("advice") || lower.contains("action") || lower.contains("decision")

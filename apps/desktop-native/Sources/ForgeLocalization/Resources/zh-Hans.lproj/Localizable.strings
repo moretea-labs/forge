@@ -3211,3 +3211,12 @@
 "delegationEnvelope.growthExternalToggle" = "允许自主执行外部推广动作";
 "delegationEnvelope.syncedNotice" = "已同步至 Runtime 托管包络。";
 "delegationEnvelope.syncFailedNotice" = "已保存本地策略，但同步 Runtime 包络失败。";
+"extension.subsystem.availableActions" = "可用动作";
+"sidebar.openExtensionsCatalog" = "应用与扩展…";
+"settings.nav.openMicroApps" = "应用与微子系统";
+"componentPreview.pinAsApp" = "固定为应用";
+"componentPreview.pinningAsApp" = "固定中…";
+"extensionsHub.action.pinnedAsApp" = "已将「%@」固定为独立应用并打开。";
+"extensionDetail.boundActions" = "已绑定动作";
+"extensionDetail.readOnlyBadge" = "只读";
+"subsystem.workspace.grantedCapabilitiesLine" = "已授权能力：%@";

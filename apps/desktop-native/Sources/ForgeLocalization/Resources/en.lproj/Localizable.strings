@@ -3211,3 +3211,12 @@
 "delegationEnvelope.growthExternalToggle" = "Allow autonomous external growth actions";
 "delegationEnvelope.syncedNotice" = "Synced to Runtime Delegation Envelope.";
 "delegationEnvelope.syncFailedNotice" = "Saved locally; failed to sync Runtime Delegation Envelope.";
+"extension.subsystem.availableActions" = "Available Actions";
+"sidebar.openExtensionsCatalog" = "Apps & Extensions…";
+"settings.nav.openMicroApps" = "Micro-Apps & Extensions";
+"componentPreview.pinAsApp" = "Pin as App";
+"componentPreview.pinningAsApp" = "Pinning…";
+"extensionsHub.action.pinnedAsApp" = "Pinned \"%@\" as a standalone Micro-App.";
+"extensionDetail.boundActions" = "Bound Actions";
+"extensionDetail.readOnlyBadge" = "Read-only";
+"subsystem.workspace.grantedCapabilitiesLine" = "Granted capabilities: %@";

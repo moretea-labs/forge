@@ -3,6 +3,48 @@ import ForgeExtensionHost
 import SwiftUI
 
 extension ForgeExtensionsGalleryView {
+  func copyExportPath(
+    _ path: String,
+    copiedExportPath: Binding<Bool>,
+    exportCopyResetTask: Binding<Task<Void, Never>?>
+  ) {
+    ForgeClipboard.write(path)
+    copiedExportPath.wrappedValue = true
+    exportCopyResetTask.wrappedValue?.cancel()
+    exportCopyResetTask.wrappedValue = Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 1_500_000_000)
+      guard !Task.isCancelled else { return }
+      copiedExportPath.wrappedValue = false
+      exportCopyResetTask.wrappedValue = nil
+    }
+  }
+
+  func pinComponentAsMicroApp(
+    _ entry: ForgeExtensionRegistryEntry,
+    statusBanner: Binding<(text: String, isError: Bool)?>
+  ) async -> String? {
+    do {
+      let raw = try await ForgeBridge.request(
+        "ext_mutate_def",
+        [
+          "action": "pin_component_as_subsystem",
+          "componentId": entry.id,
+          "title": entry.title,
+        ]
+      )
+      await model.refreshExtensionCatalog()
+      let subId =
+        ((raw["entry"] as? [String: Any])?["id"] as? String) ?? "\(entry.id)-app"
+      statusBanner.wrappedValue = (
+        L10n.t("extensionsHub.action.pinnedAsApp", entry.title), false
+      )
+      ForgeWindowRouter.shared.openSubsystem(subId)
+      return nil
+    } catch {
+      return ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+    }
+  }
+
   func openInBotDraft(_ prompt: String, contextTitle: String? = nil) {
     ForgeWindowRouter.shared.summonBot(
       ForgeBotSummonRequest(prompt: prompt, contextTitle: contextTitle))
@@ -123,7 +165,8 @@ extension ForgeExtensionsGalleryView {
       )
       await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed, showSpinner: false)
       statusBanner.wrappedValue = (
-        L10n.t("extensionsHub.action.rolledBack", "\(kindLabel)", "\(entry.id)", "\(targetVersion)"),
+        L10n.t(
+          "extensionsHub.action.rolledBack", "\(kindLabel)", "\(entry.id)", "\(targetVersion)"),
         false
       )
       return nil
@@ -250,7 +293,9 @@ extension ForgeExtensionsGalleryView {
       )
       if let path = raw["bundleDir"] as? String, !path.isEmpty {
         exportedBundlePath.wrappedValue = path
-        statusBanner.wrappedValue = (L10n.t("extensionsHub.action.blueprintExportedPath", "\(path)"), false)
+        statusBanner.wrappedValue = (
+          L10n.t("extensionsHub.action.blueprintExportedPath", "\(path)"), false
+        )
       } else {
         exportedBundlePath.wrappedValue = nil
         statusBanner.wrappedValue = (L10n.t("extensionsHub.action.blueprintExportedTitle"), false)

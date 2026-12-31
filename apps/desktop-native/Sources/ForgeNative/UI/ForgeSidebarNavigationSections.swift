@@ -60,42 +60,68 @@ struct ForgeSidebarToolsSection: View {
       }
     }
 
-    if !enabledSubsystems.isEmpty {
-      HStack(spacing: 4) {
-        Button {
-          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-            subsystemsExpanded.toggle()
-          }
-        } label: {
-          HStack(spacing: 5) {
-            Text(L10n.t("sidebar.subsystems"))
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(theme.ink.tertiary.color)
-            ForgeIcon(subsystemsExpanded ? .chevronDown : .chevronRight, size: 9)
-              .foregroundStyle(theme.ink.tertiary.color.opacity(0.75))
-          }
-          .contentShape(Rectangle())
+    HStack(spacing: 4) {
+      Button {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+          subsystemsExpanded.toggle()
         }
-        .buttonStyle(.plain)
+      } label: {
+        HStack(spacing: 5) {
+          Text(L10n.t("sidebar.subsystems"))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(theme.ink.tertiary.color)
+          ForgeIcon(subsystemsExpanded ? .chevronDown : .chevronRight, size: 9)
+            .foregroundStyle(theme.ink.tertiary.color.opacity(0.75))
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
 
-        Spacer(minLength: 4)
+      Spacer(minLength: 4)
 
+      Button {
+        onOpenSubsystemsCatalog()
+      } label: {
+        ForgeIcon(.plus, size: 12)
+          .foregroundStyle(theme.ink.tertiary.color)
+          .frame(width: 22, height: 22)
+          .forgeHoverFill(cornerRadius: 6)
+      }
+      .buttonStyle(.plain)
+      .help(L10n.t("sidebar.manageSubsystemsHelp"))
+    }
+    .padding(.horizontal, 10)
+    .padding(.top, 10)
+    .padding(.bottom, 2)
+
+    if subsystemsExpanded {
+      if enabledSubsystems.isEmpty {
         Button {
           onOpenSubsystemsCatalog()
         } label: {
-          ForgeIcon(.plus, size: 12)
-            .foregroundStyle(theme.ink.tertiary.color)
-            .frame(width: 22, height: 22)
-            .forgeHoverFill(cornerRadius: 6)
+          HStack(spacing: ForgeRhythm.navIconTextGap) {
+            ForgeIcon(.cube, size: ForgeRhythm.compactIconSize)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
+            Text(L10n.t("sidebar.openExtensionsCatalog"))
+              .font(.system(size: ForgeRhythm.compactTextSize))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 10)
+          .frame(height: 28)
+          .background(
+            activeSubsystemId == nil && destination == .plugins
+              ? theme.surfaces.sidebarSelection.color : .clear,
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+          )
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(L10n.t("sidebar.manageSubsystemsHelp"))
-      }
-      .padding(.horizontal, 10)
-      .padding(.top, 10)
-      .padding(.bottom, 2)
-
-      if subsystemsExpanded {
+        .forgeHoverFill(cornerRadius: 7)
+        .accessibilityIdentifier("sidebar.extensions.open")
+      } else {
         ForEach(enabledSubsystems, id: \.id) { sub in
           let isSelected = activeSubsystemId == sub.id
           Button {

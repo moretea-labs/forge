@@ -24,11 +24,7 @@ import { installControllerOfficialPlugin, readControllerPluginManagement } from 
 import { executeControllerExtensionsActionAsync } from './controller-extensions';
 import { executeControllerBackupAction } from './controller-backup';
 import { executeControllerCredentialsAction } from './controller-credentials';
-import {
-  attachBotGovernanceAdvisory,
-  executeBotControlAction,
-  guardBotDirectEditApply,
-} from './bot-control';
+import { attachBotGovernanceAdvisory, executeBotControlAction, guardBotDirectEditApply } from './bot-control';
 import {
   getWorkflowCatalogEntry,
   listWorkflowCatalog,
@@ -189,7 +185,51 @@ export async function callCoreCapabilityAdapter(
       );
     }
     if (capabilityId === 'controller.extensions') {
-      return await executeControllerExtensionsActionAsync(ctx.controllerHome, action, input);
+      return await executeControllerExtensionsActionAsync(ctx.controllerHome, action, input, {
+        subsystemDeps: {
+          executeCapability: async (req) => {
+            if (req.capabilityId === 'controller.extensions') {
+              throw new Error(`SUBSYSTEM_SELF_CAPABILITY_FORBIDDEN: ${req.subsystemId}.${req.actionName}`);
+            }
+            const res = await callCoreCapabilityAdapter(ctx, 'capability_execute', {
+              capability_id: req.capabilityId,
+              action: req.action,
+              arguments: req.arguments,
+            });
+            if (!res) {
+              throw new Error(`SUBSYSTEM_CAPABILITY_UNAVAILABLE: ${req.capabilityId}.${req.action}`);
+            }
+            if (res.isError) {
+              const errMsg =
+                (res.structuredContent as { error?: { message?: string } } | undefined)?.error?.message ??
+                `SUBSYSTEM_CAPABILITY_FAILED: ${req.capabilityId}.${req.action}`;
+              throw new Error(errMsg);
+            }
+            return res.structuredContent ?? null;
+          },
+          executeWorkflow: async (req) => {
+            const res = await callCoreCapabilityAdapter(ctx, 'capability_execute', {
+              capability_id: 'workflow.run',
+              action: 'invoke',
+              arguments: {
+                workflow_id: req.workflowId,
+                inputs: req.arguments,
+                origin: { kind: 'subsystem', id: req.subsystemId },
+              },
+            });
+            if (!res) {
+              throw new Error(`SUBSYSTEM_WORKFLOW_UNAVAILABLE: ${req.workflowId}`);
+            }
+            if (res.isError) {
+              const errMsg =
+                (res.structuredContent as { error?: { message?: string } } | undefined)?.error?.message ??
+                `SUBSYSTEM_WORKFLOW_FAILED: ${req.workflowId}`;
+              throw new Error(errMsg);
+            }
+            return res.structuredContent ?? null;
+          },
+        },
+      });
     }
     if (capabilityId === 'controller.backup') {
       return executeControllerBackupAction(ctx.controllerHome, action, input);

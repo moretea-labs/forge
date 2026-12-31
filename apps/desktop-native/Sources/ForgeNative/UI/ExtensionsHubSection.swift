@@ -112,22 +112,23 @@ struct ForgeExtensionsGalleryView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
               }
               .buttonStyle(.forgeGhost)
-              Button(copiedExportPath ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("projectAction.copyPath")) {
-                ForgeClipboard.write(path)
-                copiedExportPath = true
-                exportCopyResetTask?.cancel()
-                exportCopyResetTask = Task { @MainActor in
-                  try? await Task.sleep(nanoseconds: 1_500_000_000)
-                  guard !Task.isCancelled else { return }
-                  copiedExportPath = false
-                  exportCopyResetTask = nil
-                }
+              Button(
+                copiedExportPath
+                  ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("projectAction.copyPath")
+              ) {
+                copyExportPath(
+                  path,
+                  copiedExportPath: $copiedExportPath,
+                  exportCopyResetTask: $exportCopyResetTask
+                )
               }
               .buttonStyle(.forgeGhost)
             }
             if let undo = undoToggle {
               Button(L10n.t("botInlineCard.revoke")) {
-                undoToggle = nil; statusBanner = nil; exportedBundlePath = nil
+                undoToggle = nil
+                statusBanner = nil
+                exportedBundlePath = nil
                 Task {
                   await setEnabled(
                     undo.entry, enabled: undo.previousEnabled, recordUndo: false, filter: filter,
@@ -140,14 +141,20 @@ struct ForgeExtensionsGalleryView: View {
               .buttonStyle(.forgeGhost)
             }
             Button(L10n.t("botComposerRouting.close")) {
-              exportCopyResetTask?.cancel(); exportCopyResetTask = nil
-              undoToggle = nil; statusBanner = nil; exportedBundlePath = nil; copiedExportPath = false
+              exportCopyResetTask?.cancel()
+              exportCopyResetTask = nil
+              undoToggle = nil
+              statusBanner = nil
+              exportedBundlePath = nil
+              copiedExportPath = false
             }
             .buttonStyle(.forgeGhost)
           }
           .padding(.horizontal, 12)
           .padding(.vertical, 8)
-          .background(theme.surfaces.canvasRecessed.color, in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous))
+          .background(
+            theme.surfaces.canvasRecessed.color,
+            in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous))
         }
 
         if catalogReadFailed {
@@ -155,7 +162,7 @@ struct ForgeExtensionsGalleryView: View {
             Button(L10n.t("task.action.retry")) {
               Task { await loadCatalog(loading: $loading, catalogReadFailed: $catalogReadFailed) }
             }
-              .buttonStyle(.forgeSecondary)
+            .buttonStyle(.forgeSecondary)
           }
         }
         installedGallerySection
@@ -167,7 +174,8 @@ struct ForgeExtensionsGalleryView: View {
     }
     .task { await loadCatalog(loading: $loading, catalogReadFailed: $catalogReadFailed) }
     .sheet(item: $previewComponent) { entry in
-      let liveEntry = coordinator.entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) ?? entry
+      let liveEntry =
+        coordinator.entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) ?? entry
       ForgeInstalledComponentPreview(
         entry: liveEntry,
         manifest: coordinator.componentsByID[liveEntry.id],
@@ -179,11 +187,15 @@ struct ForgeExtensionsGalleryView: View {
             liveEntry, targetVersion: version, mutatingKeys: $mutatingKeys, loading: $loading,
             catalogReadFailed: $catalogReadFailed, statusBanner: $statusBanner,
             exportedBundlePath: $exportedBundlePath)
+        },
+        onPinAsMicroApp: {
+          await pinComponentAsMicroApp(liveEntry, statusBanner: $statusBanner)
         }
       )
     }
     .sheet(item: $detailEntry) { entry in
-      let liveEntry = coordinator.entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) ?? entry
+      let liveEntry =
+        coordinator.entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) ?? entry
       let liveKey = "\(liveEntry.kind.rawValue):\(liveEntry.id)"
       ForgeExtensionDetailSheet(
         entry: liveEntry,
@@ -191,10 +203,14 @@ struct ForgeExtensionsGalleryView: View {
         subsystem: coordinator.subsystemsByID[liveEntry.id],
         loading: mutatingKeys.contains(liveKey),
         onAskBot: {
-          let kindLabel = liveEntry.kind == .component ? L10n.t("extensionsHub.action.component") : L10n.t("sidebar.subsystems")
+          let kindLabel =
+            liveEntry.kind == .component
+            ? L10n.t("extensionsHub.action.component") : L10n.t("sidebar.subsystems")
           detailEntry = nil
           openInBotDraft(
-            L10n.t("extensionsHub.promptOptimizeExtension", "\(kindLabel)", "\(liveEntry.id)", "\(liveEntry.title)"),
+            L10n.t(
+              "extensionsHub.promptOptimizeExtension", "\(kindLabel)", "\(liveEntry.id)",
+              "\(liveEntry.title)"),
             contextTitle: liveEntry.title
           )
         },
@@ -225,7 +241,9 @@ struct ForgeExtensionsGalleryView: View {
   private var toolbarStrip: some View {
     HStack(spacing: 10) {
       ForgeSearchField(
-        placeholder: filterKind == .component ? L10n.t("extensionsHub.searchComponentsPlaceholder") : L10n.t("extensionsHub.searchSubsystemsPlaceholder"),
+        placeholder: filterKind == .component
+          ? L10n.t("extensionsHub.searchComponentsPlaceholder")
+          : L10n.t("extensionsHub.searchSubsystemsPlaceholder"),
         text: $searchQuery
       )
       .frame(width: 220)
@@ -280,7 +298,8 @@ struct ForgeExtensionsGalleryView: View {
           filterKind == .component
             ? L10n.t("extensionsHub.promptCreateComponent")
             : L10n.t("extensionsHub.promptCreateSubsystem"),
-          contextTitle: filterKind == .component ? L10n.t("enum.extensionsHubTab.components") : L10n.t("sidebar.subsystems")
+          contextTitle: filterKind == .component
+            ? L10n.t("enum.extensionsHubTab.components") : L10n.t("sidebar.subsystems")
         )
       } label: {
         HStack(spacing: 6) {
@@ -366,9 +385,11 @@ struct ForgeExtensionsGalleryView: View {
           .lineLimit(1)
 
         if entry.pendingRestart {
-          ForgeMetaBadge(text: L10n.t("extensionsHub.restartRequired"), tone: .caution, showDot: true)
+          ForgeMetaBadge(
+            text: L10n.t("extensionsHub.restartRequired"), tone: .caution, showDot: true)
         } else if !entry.enabled {
-          ForgeMetaBadge(text: L10n.t("enum.workflowFilterTab.inactive"), tone: .neutral, showDot: true)
+          ForgeMetaBadge(
+            text: L10n.t("enum.workflowFilterTab.inactive"), tone: .neutral, showDot: true)
         }
 
         Spacer(minLength: 4)
@@ -409,8 +430,11 @@ struct ForgeExtensionsGalleryView: View {
                 : "arrow.up.right.square",
               size: 10.5
             )
-            Text(filterKind == .component ? L10n.t("extension.component.preview") : L10n.t("extension.renderer.open"))
-              .font(.system(size: 10.5, weight: .medium))
+            Text(
+              filterKind == .component
+                ? L10n.t("extension.component.preview") : L10n.t("extension.renderer.open")
+            )
+            .font(.system(size: 10.5, weight: .medium))
           }
           .foregroundStyle(theme.ink.primary.color)
           .padding(.horizontal, 8)
@@ -448,7 +472,8 @@ struct ForgeExtensionsGalleryView: View {
             Task {
               await uninstallExtension(
                 entry, mutatingKeys: $mutatingKeys, loading: $loading,
-                catalogReadFailed: $catalogReadFailed, confirmingUninstallKey: $confirmingUninstallKey,
+                catalogReadFailed: $catalogReadFailed,
+                confirmingUninstallKey: $confirmingUninstallKey,
                 detailEntry: $detailEntry, previewComponent: $previewComponent,
                 statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath)
             }
@@ -461,14 +486,20 @@ struct ForgeExtensionsGalleryView: View {
           }
           .buttonStyle(.forgeGhost)
         } else {
-          ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: L10n.t("extensionsHub.moreActions")) {
+          ForgeFlatMenuTrigger(
+            systemName: "ellipsis", helpText: L10n.t("extensionsHub.moreActions")
+          ) {
             Button(L10n.t("extensionsHub.detailsAndNotes")) {
               detailEntry = entry
             }
             Button(L10n.t("extensionsHub.aiTune")) {
-              let kindLabel = filterKind == .component ? L10n.t("extensionsHub.action.component") : L10n.t("sidebar.subsystems")
+              let kindLabel =
+                filterKind == .component
+                ? L10n.t("extensionsHub.action.component") : L10n.t("sidebar.subsystems")
               openInBotDraft(
-                L10n.t("extensionsHub.promptOptimizeExtension", "\(kindLabel)", "\(entry.id)", "\(entry.title)"),
+                L10n.t(
+                  "extensionsHub.promptOptimizeExtension", "\(kindLabel)", "\(entry.id)",
+                  "\(entry.title)"),
                 contextTitle: entry.title
               )
             }
@@ -532,10 +563,12 @@ struct ForgeExtensionsGalleryView: View {
         Color.clear
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .overlay(alignment: .topLeading) {
-            ForgeComponentHostBlockView(payload: payload, manifest: previewManifest, showHeader: false)
-              .allowsHitTesting(false)
-              .padding(10)
-              .frame(maxWidth: .infinity, alignment: .topLeading)
+            ForgeComponentHostBlockView(
+              payload: payload, manifest: previewManifest, showHeader: false
+            )
+            .allowsHitTesting(false)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
           }
       }
       .frame(maxWidth: .infinity)

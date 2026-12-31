@@ -22,11 +22,30 @@ final class ForgeExtensionHostTests: XCTestCase {
       tier: .tier2Restart,
       title: "Investment Tracker",
       description: "Portfolio subsystem",
-      ui: ForgeSubsystemUISpec(
-        mode: .nativeBundle, entry: "main", nativeBundleId: "com.forge.invest"),
+      ui: ForgeSubsystemUISpec(mode: .sdui, entry: "view.json"),
+      actions: [
+        ForgeSubsystemActionSpec(
+          name: "fetch_snapshot",
+          description: "Read state",
+          readOnly: true,
+          capabilityId: "bot.control",
+          capabilityAction: "orchestration_snapshot"
+        ),
+        ForgeSubsystemActionSpec(
+          name: "run_flow",
+          description: "Run workflow",
+          readOnly: false,
+          workflowId: "wf.release.verify"
+        ),
+      ],
       updatedAt: "2026-12-10T00:00:00.000Z"
     )
+    XCTAssertEqual(subsystem.actions.map(\.backendKind), ["capability", "workflow"])
     coordinator.applyCatalog(entries: [entry], components: [], subsystems: [subsystem])
+
+    let legacyNativeJSON = #"{"mode":"native_bundle","entry":"main"}"#.data(using: .utf8)!
+    XCTAssertThrowsError(
+      try JSONDecoder().decode(ForgeSubsystemUISpec.self, from: legacyNativeJSON))
 
     XCTAssertEqual(coordinator.pendingRestartIDs, ["investment-tracker"])
     XCTAssertThrowsError(try coordinator.resolveSubsystemForDisplay(id: "investment-tracker")) {
@@ -314,7 +333,8 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertTrue(ForgeInlineDiffHelper.isDiffBlock(language: "patch", code: "x"))
     XCTAssertTrue(ForgeInlineDiffHelper.isDiffBlock(language: nil, code: diff))
     XCTAssertFalse(ForgeInlineDiffHelper.isDiffBlock(language: "swift", code: diff))
-    XCTAssertFalse(ForgeInlineDiffHelper.isDiffBlock(language: nil, code: "let a = 1 + 2\nlet b = 3 - 1"))
+    XCTAssertFalse(
+      ForgeInlineDiffHelper.isDiffBlock(language: nil, code: "let a = 1 + 2\nlet b = 3 - 1"))
 
     XCTAssertEqual(ForgeInlineDiffHelper.classifyLine("diff --git a/x b/x"), .metaHeader)
     XCTAssertEqual(ForgeInlineDiffHelper.classifyLine("--- a/x"), .metaHeader)
@@ -346,27 +366,33 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(hint: "tsx"), .typescript)
     XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(hint: "py"), .python)
     XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(filePath: "src/app/index.ts"), .typescript)
-    XCTAssertEqual(ForgeSyntaxHighlighter.detectLanguage(filePath: "apps/Native/Main.swift"), .swift)
+    XCTAssertEqual(
+      ForgeSyntaxHighlighter.detectLanguage(filePath: "apps/Native/Main.swift"), .swift)
     XCTAssertNil(ForgeSyntaxHighlighter.detectLanguage(hint: "unknownlang"))
     XCTAssertEqual(
-      ForgeSyntaxHighlighter.updatedFilePath(fromDiffHeaderLine: "+++ b/Sources/App.swift", current: nil),
+      ForgeSyntaxHighlighter.updatedFilePath(
+        fromDiffHeaderLine: "+++ b/Sources/App.swift", current: nil),
       "Sources/App.swift"
     )
     XCTAssertEqual(
-      ForgeSyntaxHighlighter.updatedFilePath(fromDiffHeaderLine: "+++ /dev/null", current: "Sources/Old.swift"),
+      ForgeSyntaxHighlighter.updatedFilePath(
+        fromDiffHeaderLine: "+++ /dev/null", current: "Sources/Old.swift"),
       "Sources/Old.swift"
     )
   }
 
   func testSyntaxHighlighterTokenizesSwiftAndDiffLines() {
-    let tokens = ForgeSyntaxHighlighter.tokenize("public func greet() { let msg = \"hi\" // note", language: .swift)
+    let tokens = ForgeSyntaxHighlighter.tokenize(
+      "public func greet() { let msg = \"hi\" // note", language: .swift)
     XCTAssertTrue(tokens.contains(ForgeSyntaxHighlighter.Token(kind: .keyword, text: "public")))
     XCTAssertTrue(tokens.contains(ForgeSyntaxHighlighter.Token(kind: .keyword, text: "func")))
     XCTAssertTrue(tokens.contains(ForgeSyntaxHighlighter.Token(kind: .string, text: "\"hi\"")))
     XCTAssertTrue(tokens.contains(ForgeSyntaxHighlighter.Token(kind: .comment, text: "// note")))
 
-    let attrTokens = ForgeSyntaxHighlighter.tokenize("@MainActor final class ViewModel { var count = 42 }", language: .swift)
-    XCTAssertTrue(attrTokens.contains(ForgeSyntaxHighlighter.Token(kind: .directive, text: "@MainActor")))
+    let attrTokens = ForgeSyntaxHighlighter.tokenize(
+      "@MainActor final class ViewModel { var count = 42 }", language: .swift)
+    XCTAssertTrue(
+      attrTokens.contains(ForgeSyntaxHighlighter.Token(kind: .directive, text: "@MainActor")))
     XCTAssertTrue(attrTokens.contains(ForgeSyntaxHighlighter.Token(kind: .type, text: "ViewModel")))
     XCTAssertTrue(attrTokens.contains(ForgeSyntaxHighlighter.Token(kind: .number, text: "42")))
 

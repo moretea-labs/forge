@@ -63,6 +63,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
         install_preset: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
         save_component: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
         save_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
+        pin_component_as_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
         scaffold_plugin: { readOnly: true, risk: 'readonly', argumentsSchema: ANY_OBJECT },
         save_plugin: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
         query_plugin: { readOnly: true, risk: 'readonly', argumentsSchema: ANY_OBJECT },

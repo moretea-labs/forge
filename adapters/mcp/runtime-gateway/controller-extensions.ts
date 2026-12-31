@@ -21,10 +21,12 @@ import {
   importExtensionBackup,
   invokeBotExtensionTool,
   invokeSubsystemAction,
+  invokeSubsystemActionAsync,
   invokeUserPluginAction,
   listExtensions,
   listExternalMcpServers,
   listExternalMcpTools,
+  pinComponentAsSubsystem,
   probeExternalMcpServer,
   listUnifiedExtensionServiceStatuses,
   removeExternalMcpServer,
@@ -41,6 +43,7 @@ import {
   uninstallExtension,
   upsertExternalMcpServer,
   verifyAndIngestUserPluginWebhook,
+  type SubsystemExternalExecutionDeps,
 } from '../../../src/runtime/extensions';
 import type { HttpConnectorFetch } from '../../../src/runtime/plugins/http-api-connector';
 import type { CredentialChallengeState } from '../../../src/runtime/safe-tooling/brokered-connection-authorization';
@@ -53,6 +56,7 @@ export interface ControllerExtensionsRuntimeDeps {
   resolveSecret?: (credentialRef: string) => Promise<string> | string;
   resolveWebhookSecret?: (pluginId: string) => Promise<string> | string;
   fetchImpl?: HttpConnectorFetch;
+  subsystemDeps?: SubsystemExternalExecutionDeps;
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -235,6 +239,15 @@ export function executeControllerExtensionsAction(
         ),
       );
     }
+    case 'pin_component_as_subsystem': {
+      const componentId = String(input.componentId ?? input.id ?? '').trim();
+      const subsystemId = typeof input.subsystemId === 'string' ? input.subsystemId : undefined;
+      const title = typeof input.title === 'string' ? input.title : undefined;
+      const allowedCapabilities = Array.isArray(input.allowedCapabilities)
+        ? input.allowedCapabilities.filter((item): item is string => typeof item === 'string')
+        : undefined;
+      return result(pinComponentAsSubsystem({ componentId, subsystemId, title, allowedCapabilities }, controllerHome));
+    }
     case 'scaffold_plugin': {
       const id = String(input.id ?? '').trim();
       const title = String(input.title ?? '').trim();
@@ -342,9 +355,10 @@ export function executeControllerExtensionsAction(
       return result({ servers: listExternalMcpServers(controllerHome, { enabledOnly }) });
     }
     case 'upsert_mcp_server': {
-      const raw = input.server && typeof input.server === 'object' && !Array.isArray(input.server)
-        ? (input.server as Record<string, unknown>)
-        : input;
+      const raw =
+        input.server && typeof input.server === 'object' && !Array.isArray(input.server)
+          ? (input.server as Record<string, unknown>)
+          : input;
       const transport = raw.transport === 'stdio' ? 'stdio' : 'http';
       const server = upsertExternalMcpServer(
         {
@@ -368,7 +382,9 @@ export function executeControllerExtensionsAction(
           headers: asStringRecord(raw.headers),
           oauthSupported: typeof raw.oauthSupported === 'boolean' ? raw.oauthSupported : undefined,
           command: typeof raw.command === 'string' ? raw.command : undefined,
-          args: Array.isArray(raw.args) ? raw.args.filter((item): item is string => typeof item === 'string') : undefined,
+          args: Array.isArray(raw.args)
+            ? raw.args.filter((item): item is string => typeof item === 'string')
+            : undefined,
           envKeys: Array.isArray(raw.envKeys)
             ? raw.envKeys.filter((item): item is string => typeof item === 'string')
             : undefined,
@@ -480,6 +496,16 @@ export async function executeControllerExtensionsActionAsync(
     });
     return result(outcome as unknown as Record<string, unknown>);
   }
+  if (action === 'query_subsystem' || action === 'invoke_subsystem') {
+    const id = String(input.id ?? input.extensionId ?? '').trim();
+    const actionName = String(input.actionName ?? input.action ?? '').trim();
+    const params = parseActionParams(input.params);
+    const data = await invokeSubsystemActionAsync(id, actionName, params, controllerHome, {
+      requireReadOnly: action === 'query_subsystem',
+      deps: deps?.subsystemDeps,
+    });
+    return result({ id, actionName, data });
+  }
   if (action === 'query_bot_tool' || action === 'invoke_bot_tool') {
     const toolName = String(input.toolName ?? input.tool ?? '').trim();
     const challengeState =
@@ -505,6 +531,7 @@ export async function executeControllerExtensionsActionAsync(
       challengeState,
       resolveSecret: deps?.resolveSecret,
       fetchImpl: deps?.fetchImpl,
+      subsystemDeps: deps?.subsystemDeps,
     });
     return result(invocation as unknown as Record<string, unknown>);
   }

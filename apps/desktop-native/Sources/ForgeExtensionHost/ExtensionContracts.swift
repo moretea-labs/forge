@@ -20,7 +20,6 @@ public enum ForgeComponentRendererKind: String, Codable, Sendable, Equatable {
 public enum ForgeSubsystemUIMode: String, Codable, Sendable, Equatable {
   case sdui
   case sandboxedWeb = "sandboxed_web"
-  case nativeBundle = "native_bundle"
 }
 
 public struct ForgeExtensionRegistryEntry: Codable, Sendable, Equatable, Identifiable {
@@ -133,12 +132,10 @@ public struct ForgeComponentManifest: Codable, Sendable, Equatable, Identifiable
 public struct ForgeSubsystemUISpec: Codable, Sendable, Equatable {
   public let mode: ForgeSubsystemUIMode
   public let entry: String
-  public let nativeBundleId: String?
 
-  public init(mode: ForgeSubsystemUIMode, entry: String, nativeBundleId: String? = nil) {
+  public init(mode: ForgeSubsystemUIMode, entry: String) {
     self.mode = mode
     self.entry = entry
-    self.nativeBundleId = nativeBundleId
   }
 }
 
@@ -147,6 +144,77 @@ public struct ForgeSubsystemPermissions: Codable, Sendable, Equatable {
 
   public init(allowedCapabilities: [String] = []) {
     self.allowedCapabilities = allowedCapabilities
+  }
+}
+
+public struct ForgeSubsystemActionSpec: Codable, Sendable, Equatable, Identifiable {
+  public let name: String
+  public let description: String
+  public let readOnly: Bool
+  public let sqlTemplate: String?
+  public let workflowId: String?
+  public let capabilityId: String?
+  public let capabilityAction: String?
+
+  public var id: String { name }
+
+  public var backendKind: String {
+    if capabilityId != nil { return "capability" }
+    if workflowId != nil { return "workflow" }
+    return "sql"
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case name, description, readOnly, sqlTemplate, workflowId, capability
+  }
+
+  private struct CapabilityPayload: Codable {
+    let capabilityId: String
+    let action: String
+  }
+
+  public init(
+    name: String,
+    description: String = "",
+    readOnly: Bool = true,
+    sqlTemplate: String? = nil,
+    workflowId: String? = nil,
+    capabilityId: String? = nil,
+    capabilityAction: String? = nil
+  ) {
+    self.name = name
+    self.description = description
+    self.readOnly = readOnly
+    self.sqlTemplate = sqlTemplate
+    self.workflowId = workflowId
+    self.capabilityId = capabilityId
+    self.capabilityAction = capabilityAction
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.name = try c.decode(String.self, forKey: .name)
+    self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+    self.readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? true
+    self.sqlTemplate = try c.decodeIfPresent(String.self, forKey: .sqlTemplate)
+    self.workflowId = try c.decodeIfPresent(String.self, forKey: .workflowId)
+    let cap = try c.decodeIfPresent(CapabilityPayload.self, forKey: .capability)
+    self.capabilityId = cap?.capabilityId
+    self.capabilityAction = cap?.action
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(name, forKey: .name)
+    try c.encode(description, forKey: .description)
+    try c.encode(readOnly, forKey: .readOnly)
+    try c.encodeIfPresent(sqlTemplate, forKey: .sqlTemplate)
+    try c.encodeIfPresent(workflowId, forKey: .workflowId)
+    if let capabilityId, let capabilityAction {
+      try c.encode(
+        CapabilityPayload(capabilityId: capabilityId, action: capabilityAction), forKey: .capability
+      )
+    }
   }
 }
 
@@ -162,6 +230,7 @@ public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable
   public var ui: ForgeSubsystemUISpec
   public var linkedComponentIds: [String]
   public var permissions: ForgeSubsystemPermissions?
+  public var actions: [ForgeSubsystemActionSpec]
   public var updatedAt: String
 
   public init(
@@ -176,6 +245,7 @@ public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable
     ui: ForgeSubsystemUISpec,
     linkedComponentIds: [String] = [],
     permissions: ForgeSubsystemPermissions? = nil,
+    actions: [ForgeSubsystemActionSpec] = [],
     updatedAt: String
   ) {
     self.schemaVersion = schemaVersion
@@ -189,6 +259,7 @@ public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable
     self.ui = ui
     self.linkedComponentIds = linkedComponentIds
     self.permissions = permissions
+    self.actions = actions
     self.updatedAt = updatedAt
   }
 
@@ -206,6 +277,7 @@ public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable
     self.linkedComponentIds =
       try c.decodeIfPresent([String].self, forKey: .linkedComponentIds) ?? []
     self.permissions = try c.decodeIfPresent(ForgeSubsystemPermissions.self, forKey: .permissions)
+    self.actions = try c.decodeIfPresent([ForgeSubsystemActionSpec].self, forKey: .actions) ?? []
     self.updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
   }
 }

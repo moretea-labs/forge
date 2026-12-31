@@ -74,6 +74,13 @@ In autonomous operation, **the LLM owns strategic decisions** (switching between
 - **Unified Delegation Envelope** (`get_delegation_envelope` / `set_delegation_envelope` / `set_repo_policy`): single authority for autonomy mode (`supervised` / `bounded_auto` / `full_delegation`), effect ceiling (`readonly` / `workspace_write` / `remote_write`), parallel unit cap, release policy, growth external-action permission, autopilot budget, and expiry (degrading fail-closed to `readonly`).
 - **Deterministic Admission & Fallback** (`conductor_decide` / `conductor_outcome`): admits parallel disjoint work units, rejects conflicting path/requirement claims or overloaded heavy-local units, escalates policy-boundary requests for user approval, and keeps deterministic lane scheduling only as an advisory/offline fallback.
 
+## Extensibility & Micro-App Subsystems
+
+Forge converges extensibility around two clear pillars (see [ADR 0006](../adr/0006-micro-app-subsystems-and-extension-convergence.md)):
+
+- **Core host bridges + external MCP/CLI**: Forge Core focuses on irreplaceable local physical capabilities (Git, Process, Browser, iOS, Desktop), credential brokering, Delegation Envelopes, and durable receipts. External SaaS integrations use external MCP servers or standard CLIs rather than growing core adapters.
+- **Capability-backed Micro-Apps & Generative UI**: Subsystems run strictly as `sdui` or `sandboxed_web` (no `native_bundle` stub) and each action binds to one governed backend: isolated SQLite (`sqlTemplate`), a granted Forge capability (`capability`), or a governed Workflow (`workflowId`). Saved Generative UI components promote into standalone sidebar Micro-Apps in one click via `pin_component_as_subsystem`.
+
 ## Concurrency model
 
 - Different repositories can run independently under global capacity limits.

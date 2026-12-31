@@ -11,16 +11,17 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type {
-  BotExtensionToolDescriptor,
-  ComponentManifest,
-  ExtensionBackupBundle,
-  ExtensionBackupEntry,
-  ExtensionBackupMode,
-  ExtensionKind,
-  ExtensionRegistryEntry,
-  SubsystemManifest,
-  UserPluginManifest,
+import {
+  isSubsystemCapabilityGranted,
+  type BotExtensionToolDescriptor,
+  type ComponentManifest,
+  type ExtensionBackupBundle,
+  type ExtensionBackupEntry,
+  type ExtensionBackupMode,
+  type ExtensionKind,
+  type ExtensionRegistryEntry,
+  type SubsystemManifest,
+  type UserPluginManifest,
 } from '../../../packages/protocols/client/extensions-contract';
 import {
   assertValidExtensionId,
@@ -753,13 +754,7 @@ export function assertSubsystemCapabilityAllowed(id: string, capabilityId: strin
   if (!normalizedCap) {
     throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${id} empty capability`);
   }
-  const allowed = manifest.permissions.allowedCapabilities.some((grant) => {
-    const trimmed = grant.trim();
-    if (!trimmed) return false;
-    if (trimmed.endsWith('.')) return normalizedCap.startsWith(trimmed);
-    return normalizedCap === trimmed || normalizedCap.startsWith(`${trimmed}.`);
-  });
-  if (!allowed) {
+  if (!isSubsystemCapabilityGranted(manifest.permissions.allowedCapabilities, normalizedCap)) {
     throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${id} is not granted "${normalizedCap}"`);
   }
 }

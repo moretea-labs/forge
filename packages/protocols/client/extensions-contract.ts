@@ -13,7 +13,7 @@ export type ExtensionTier = 'tier1_hot' | 'tier2_restart';
 
 export type ComponentRendererKind = 'declarative_json' | 'mermaid' | 'sandboxed_web';
 
-export type SubsystemUIMode = 'sdui' | 'sandboxed_web' | 'native_bundle';
+export type SubsystemUIMode = 'sdui' | 'sandboxed_web';
 
 export type ExtensionBackupMode = 'design_only' | 'full_backup';
 
@@ -54,6 +54,15 @@ export interface SubsystemMigrationSpec {
   sql: string;
 }
 
+export interface SubsystemCapabilityActionSpec {
+  /** Target Forge capability ID (e.g. 'bot.control', 'workflow.run', 'browser.session'). */
+  capabilityId: string;
+  /** Target action name within the capability. */
+  action: string;
+  /** Optional static default arguments merged beneath caller-supplied params. */
+  staticArguments?: Record<string, unknown>;
+}
+
 export interface SubsystemActionSpec {
   name: string;
   description: string;
@@ -61,14 +70,18 @@ export interface SubsystemActionSpec {
   inputSchema: Record<string, unknown>;
   /** Optional JSON Schema describing the expected output row or object shape. */
   outputSchema?: Record<string, unknown>;
-  /** Declarative SQL query or named handler executed inside the subsystem's sandbox. */
+  /** Declarative SQL query or named handler executed inside the subsystem's isolated SQLite store. */
   sqlTemplate?: string;
+  /** Governed Forge capability action executed within `manifest.permissions.allowedCapabilities`. */
+  capability?: SubsystemCapabilityActionSpec;
+  /** Governed Workflow ID executed when `manifest.permissions.allowedCapabilities` grants `workflow.`. */
+  workflowId?: string;
 }
 
-export interface NativeBundleTrustSpec {
-  /** SHA-256 hex digest of the reviewed native bundle artifact. */
+export interface ExtensionTrustSpec {
+  /** SHA-256 hex digest of the reviewed extension artifact. */
   sha256: string;
-  /** Explicit signer / reviewer identity that attested this native bundle. */
+  /** Explicit signer / reviewer identity that attested this artifact. */
   signer: string;
   /** Optional minimum compatible host client version. */
   minHostVersion?: string;
@@ -76,12 +89,8 @@ export interface NativeBundleTrustSpec {
 
 export interface SubsystemUISpec {
   mode: SubsystemUIMode;
-  /** Entry HTML/JSON/bundle identifier relative to the subsystem's `ui/` directory. */
+  /** Entry HTML/JSON identifier relative to the subsystem's `ui/` directory. */
   entry: string;
-  /** Optional native bundle identifier when `tier === 'tier2_restart'`. */
-  nativeBundleId?: string;
-  /** Explicit trust & signature attestation required when `mode === 'native_bundle'`. */
-  nativeBundleTrust?: NativeBundleTrustSpec;
 }
 
 export interface SubsystemManifest {
@@ -174,11 +183,7 @@ export function assertValidExtensionId(id: string): void {
   }
 }
 
-const VALID_COMPONENT_RENDERERS: ReadonlySet<string> = new Set([
-  'declarative_json',
-  'mermaid',
-  'sandboxed_web',
-]);
+const VALID_COMPONENT_RENDERERS: ReadonlySet<string> = new Set(['declarative_json', 'mermaid', 'sandboxed_web']);
 
 export function validateComponentManifest(manifest: ComponentManifest): void {
   assertValidExtensionId(manifest.id);
@@ -243,6 +248,19 @@ export function validateComponentPayload(
   }
 }
 
+const VALID_SUBSYSTEM_UI_MODES: ReadonlySet<string> = new Set(['sdui', 'sandboxed_web']);
+
+export function isSubsystemCapabilityGranted(allowedCapabilities: readonly string[], capabilityId: string): boolean {
+  const normalizedCap = capabilityId.trim();
+  if (!normalizedCap) return false;
+  return allowedCapabilities.some((grant) => {
+    const trimmed = grant.trim();
+    if (!trimmed || trimmed === '*' || trimmed === '**' || trimmed.startsWith('*')) return false;
+    if (trimmed.endsWith('.')) return normalizedCap.startsWith(trimmed);
+    return normalizedCap === trimmed || normalizedCap.startsWith(`${trimmed}.`);
+  });
+}
+
 export function validateSubsystemManifest(manifest: SubsystemManifest): void {
   assertValidExtensionId(manifest.id);
   if (manifest.schemaVersion !== 1) {
@@ -254,16 +272,39 @@ export function validateSubsystemManifest(manifest: SubsystemManifest): void {
   if (!manifest.title.trim()) {
     throw new Error('SUBSYSTEM_TITLE_REQUIRED');
   }
-  if (manifest.ui.mode === 'native_bundle') {
-    if (manifest.tier !== 'tier2_restart') {
-      throw new Error(`NATIVE_BUNDLE_REQUIRES_TIER2_RESTART: ${manifest.id}`);
+  if (!VALID_SUBSYSTEM_UI_MODES.has(manifest.ui.mode)) {
+    throw new Error(`UNSUPPORTED_SUBSYSTEM_UI_MODE: ${String(manifest.ui.mode)}`);
+  }
+  for (const action of manifest.actions) {
+    const kindCount =
+      Number(Boolean(action.sqlTemplate)) + Number(Boolean(action.capability)) + Number(Boolean(action.workflowId));
+    if (kindCount > 1) {
+      throw new Error(`SUBSYSTEM_ACTION_MULTIPLE_BACKENDS: ${manifest.id}.${action.name}`);
     }
-    if (!manifest.ui.nativeBundleId?.trim()) {
-      throw new Error(`NATIVE_BUNDLE_ID_REQUIRED: ${manifest.id}`);
+    if (action.capability) {
+      const capId = action.capability.capabilityId?.trim() ?? '';
+      const capAction = action.capability.action?.trim() ?? '';
+      if (!capId || !capAction) {
+        throw new Error(`SUBSYSTEM_CAPABILITY_ACTION_INVALID: ${manifest.id}.${action.name}`);
+      }
+      if (capId === 'controller.extensions') {
+        throw new Error(`SUBSYSTEM_SELF_CAPABILITY_FORBIDDEN: ${manifest.id}.${action.name}`);
+      }
+      if (!isSubsystemCapabilityGranted(manifest.permissions.allowedCapabilities, capId)) {
+        throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${manifest.id} is not granted "${capId}"`);
+      }
     }
-    const trust = manifest.ui.nativeBundleTrust;
-    if (!trust || !/^[a-f0-9]{64}$/i.test(trust.sha256) || !trust.signer.trim()) {
-      throw new Error(`NATIVE_BUNDLE_TRUST_REQUIRED: ${manifest.id}`);
+    if (action.workflowId !== undefined) {
+      const wfId = action.workflowId.trim();
+      if (!wfId) {
+        throw new Error(`SUBSYSTEM_WORKFLOW_ID_REQUIRED: ${manifest.id}.${action.name}`);
+      }
+      if (
+        !isSubsystemCapabilityGranted(manifest.permissions.allowedCapabilities, 'workflow.run') &&
+        !isSubsystemCapabilityGranted(manifest.permissions.allowedCapabilities, `workflow.${wfId}`)
+      ) {
+        throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${manifest.id} is not granted "workflow.run"`);
+      }
     }
   }
   let previousMigrationVersion = 0;
@@ -327,7 +368,7 @@ export interface UserPluginManifest {
   permissions: ExtensionPermissionScope;
   actions: UserPluginActionSpec[];
   webhook?: UserPluginWebhookSpec;
-  trust?: NativeBundleTrustSpec;
+  trust?: ExtensionTrustSpec;
   updatedAt: string;
 }
 
@@ -368,7 +409,14 @@ export function validateUserPluginManifest(manifest: UserPluginManifest): void {
       } catch {
         throw new Error(`USER_PLUGIN_INVALID_ORIGIN: ${rawOrigin}`);
       }
-      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.username ||
+        parsed.password ||
+        parsed.pathname !== '/' ||
+        parsed.search ||
+        parsed.hash
+      ) {
         throw new Error(`USER_PLUGIN_INSECURE_OR_INVALID_ORIGIN: ${rawOrigin}`);
       }
     }
@@ -427,9 +475,7 @@ export function createUserPluginScaffold(input: {
     title: input.title,
     description: input.description ?? `${input.title} user-authored Forge plugin`,
     pluginRuntime: runtime,
-    ...(runtime === 'http_connector'
-      ? { allowedOrigins: input.allowedOrigins ?? ['https://api.example.com'] }
-      : {}),
+    ...(runtime === 'http_connector' ? { allowedOrigins: input.allowedOrigins ?? ['https://api.example.com'] } : {}),
     ...(input.credentialRef ? { credentialRef: input.credentialRef } : {}),
     permissions: {
       storageScope: 'none',

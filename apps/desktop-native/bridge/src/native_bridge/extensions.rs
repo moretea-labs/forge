@@ -61,6 +61,7 @@ pub(super) async fn dispatch(operation: &str, args: &Value) -> Result<Value, Str
             match ext_action.as_str() {
                 "save_component"
                 | "save_subsystem"
+                | "pin_component_as_subsystem"
                 | "set_enabled"
                 | "rollback_component"
                 | "rollback_subsystem"

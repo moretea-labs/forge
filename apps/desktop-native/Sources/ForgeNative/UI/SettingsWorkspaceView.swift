@@ -141,7 +141,8 @@ struct SettingsWorkspaceView: View {
     switch tab {
     case .general, .bot, .usage: return false
     case .models: return settingsStore.loading
-    case .credentials: return settingsStore.brokeredCredentialsLoading || settingsStore.localVaultLoading
+    case .credentials:
+      return settingsStore.brokeredCredentialsLoading || settingsStore.localVaultLoading
     case .security: return governanceStore.loading || governanceStore.securityScanLoading
     case .backup: return backupLoading
     case .runtime: return runtimeStore.runtimeLoading || runtimeStore.connectionLoading
@@ -255,15 +256,17 @@ struct SettingsWorkspaceView: View {
       .help(L10n.t("settings.backToAppHelp"))
       .accessibilityIdentifier("settings.backToApp")
 
-      ForgeSearchField(placeholder: L10n.t("settings.searchPlaceholder"), text: $settingsSearchQuery)
-        .onSubmit {
-          if let first = matches.first {
-            tab = first
-          }
+      ForgeSearchField(
+        placeholder: L10n.t("settings.searchPlaceholder"), text: $settingsSearchQuery
+      )
+      .onSubmit {
+        if let first = matches.first {
+          tab = first
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
+      }
+      .padding(.horizontal, 12)
+      .padding(.top, 8)
+      .padding(.bottom, 10)
 
       ForgeScrollView {
         VStack(alignment: .leading, spacing: 16) {
@@ -337,6 +340,32 @@ struct SettingsWorkspaceView: View {
                     ) {
                       tab = item
                     }
+                  }
+
+                  if group == .aiAndConnections && trimmed.isEmpty {
+                    Button {
+                      onBackToApp()
+                      ForgeWindowRouter.shared.openExtensions(.subsystems)
+                    } label: {
+                      HStack(alignment: .center, spacing: 8) {
+                        ForgeIcon(.cube, size: 13)
+                          .foregroundStyle(theme.ink.secondary.color)
+                          .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
+                        Text(L10n.t("settings.nav.openMicroApps"))
+                          .font(.system(size: ForgeRhythm.navTextSize, weight: .regular))
+                          .foregroundStyle(theme.ink.secondary.color)
+                          .lineLimit(1)
+                        Spacer(minLength: 4)
+                        ForgeIcon(.arrowUpRight, size: 11)
+                          .foregroundStyle(theme.ink.tertiary.color)
+                      }
+                      .padding(.horizontal, 10)
+                      .frame(height: 30)
+                      .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .forgeHoverFill(cornerRadius: theme.radii.control)
+                    .accessibilityIdentifier("settings.nav.openMicroApps")
                   }
                 }
               }

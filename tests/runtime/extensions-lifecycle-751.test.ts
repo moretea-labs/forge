@@ -12,6 +12,8 @@ import {
   getSubsystemUiFile,
   importExtensionBackup,
   invokeSubsystemAction,
+  invokeSubsystemActionAsync,
+  pinComponentAsSubsystem,
   revokeSubsystemCapabilities,
   saveComponent,
   saveSubsystem,
@@ -213,43 +215,150 @@ describe('Forge Extensions lifecycle, CAS, permissions & output contract (#751)'
     );
   });
 
-  test('enforces native_bundle trust/signature attestation and tier2_restart contract', () => {
+  test('rejects retired native_bundle UI mode and executes capability/workflow-backed Micro-App actions under strict permissions', async () => {
     const home = tempHome();
-    const unsignedNative: SubsystemManifest = {
+    const retiredNative = {
       ...baseSubsystem(1),
       id: 'native_pilot',
       tier: 'tier2_restart',
       ui: {
         mode: 'native_bundle',
         entry: 'bundle.json',
-        nativeBundleId: 'com.forge.native.pilot',
       },
-    };
-    expect(() => saveSubsystem(unsignedNative, { 'bundle.json': '{}' }, home)).toThrow(
-      'NATIVE_BUNDLE_TRUST_REQUIRED',
-    );
+    } as unknown as SubsystemManifest;
+    expect(() => saveSubsystem(retiredNative, { 'bundle.json': '{}' }, home)).toThrow('UNSUPPORTED_SUBSYSTEM_UI_MODE');
 
-    const wrongTierNative: SubsystemManifest = {
-      ...unsignedNative,
-      tier: 'tier1_hot',
-      ui: {
-        ...unsignedNative.ui,
-        nativeBundleTrust: {
-          sha256: 'a'.repeat(64),
-          signer: 'forge-release-signer',
+    const unauthorizedCapSub: SubsystemManifest = {
+      ...baseSubsystem(1),
+      id: 'cap_denied',
+      permissions: { storageScope: 'none', allowedCapabilities: ['bot.control'], allowNetwork: false },
+      actions: [
+        {
+          name: 'secret_probe',
+          description: 'Attempt ungranted capability',
+          readOnly: true,
+          inputSchema: { type: 'object', properties: {} },
+          capability: { capabilityId: 'controller.credentials', action: 'list_entries' },
         },
-      },
+      ],
     };
-    expect(() => saveSubsystem(wrongTierNative, { 'bundle.json': '{}' }, home)).toThrow(
-      'NATIVE_BUNDLE_REQUIRES_TIER2_RESTART',
+    expect(() => saveSubsystem(unauthorizedCapSub, { 'index.html': '<h1>denied</h1>' }, home)).toThrow(
+      'SUBSYSTEM_CAPABILITY_DENIED',
     );
 
-    const signedNative: SubsystemManifest = {
-      ...wrongTierNative,
-      tier: 'tier2_restart',
+    const selfCapSub: SubsystemManifest = {
+      ...baseSubsystem(1),
+      id: 'self_denied',
+      permissions: { storageScope: 'none', allowedCapabilities: ['controller.extensions'], allowNetwork: false },
+      actions: [
+        {
+          name: 'recurse',
+          description: 'Must not recurse into controller.extensions',
+          readOnly: true,
+          inputSchema: { type: 'object', properties: {} },
+          capability: { capabilityId: 'controller.extensions', action: 'catalog' },
+        },
+      ],
     };
-    const saved = saveSubsystem(signedNative, { 'bundle.json': '{}' }, home);
-    expect(saved.entry.pendingRestart).toBe(true);
+    expect(() => saveSubsystem(selfCapSub, { 'index.html': '<h1>no</h1>' }, home)).toThrow(
+      'SUBSYSTEM_SELF_CAPABILITY_FORBIDDEN',
+    );
+
+    const microApp: SubsystemManifest = {
+      ...baseSubsystem(1),
+      id: 'ops_microapp',
+      permissions: {
+        storageScope: 'isolated_sqlite',
+        allowedCapabilities: ['bot.control', 'workflow.run'],
+        allowNetwork: false,
+      },
+      actions: [
+        {
+          name: 'fetch_snapshot',
+          description: 'Read orchestration snapshot via capability',
+          readOnly: true,
+          inputSchema: { type: 'object', properties: { repo_id: { type: 'string' } } },
+          capability: {
+            capabilityId: 'bot.control',
+            action: 'orchestration_snapshot',
+            staticArguments: { include_fallback: true },
+          },
+        },
+        {
+          name: 'run_release_check',
+          description: 'Run governed workflow',
+          readOnly: false,
+          inputSchema: { type: 'object', properties: { target: { type: 'string' } } },
+          workflowId: 'wf.release.verify',
+        },
+      ],
+    };
+    saveSubsystem(microApp, { 'index.html': '<h1>Ops</h1>' }, home);
+
+    const capCalls: Array<{ capabilityId: string; action: string; args: Record<string, unknown> }> = [];
+    const wfCalls: Array<{ workflowId: string; args: Record<string, unknown> }> = [];
+    const deps = {
+      executeCapability: async (req: { capabilityId: string; action: string; arguments: Record<string, unknown> }) => {
+        capCalls.push({ capabilityId: req.capabilityId, action: req.action, args: req.arguments });
+        return { ok: true, mode: 'model_owned_auto' };
+      },
+      executeWorkflow: async (req: { workflowId: string; arguments: Record<string, unknown> }) => {
+        wfCalls.push({ workflowId: req.workflowId, args: req.arguments });
+        return { runId: 'wf_run_1', status: 'queued' };
+      },
+    };
+
+    const snapOut = await invokeSubsystemActionAsync('ops_microapp', 'fetch_snapshot', { repo_id: 'repo-1' }, home, {
+      requireReadOnly: true,
+      deps,
+    });
+    expect(snapOut).toEqual({ ok: true, mode: 'model_owned_auto' });
+    expect(capCalls).toEqual([
+      {
+        capabilityId: 'bot.control',
+        action: 'orchestration_snapshot',
+        args: { include_fallback: true, repo_id: 'repo-1' },
+      },
+    ]);
+
+    await expect(
+      invokeSubsystemActionAsync('ops_microapp', 'run_release_check', { target: 'ios' }, home, {
+        requireReadOnly: true,
+        deps,
+      }),
+    ).rejects.toThrow('SUBSYSTEM_ACTION_NOT_READONLY');
+
+    const wfOut = await invokeSubsystemActionAsync('ops_microapp', 'run_release_check', { target: 'ios' }, home, {
+      deps,
+    });
+    expect(wfOut).toEqual({ runId: 'wf_run_1', status: 'queued' });
+    expect(wfCalls).toEqual([{ workflowId: 'wf.release.verify', args: { target: 'ios' } }]);
+
+    // Generative UI component -> Pin as standalone Micro-App Subsystem
+    saveComponent(
+      {
+        schemaVersion: 1,
+        kind: 'component',
+        id: 'growth_kpi_card',
+        version: 1,
+        enabled: true,
+        tier: 'tier1_hot',
+        title: 'Growth KPI Card',
+        description: 'Live ASO and growth KPI summary',
+        renderer: 'declarative_json',
+        triggerHints: ['aso', 'growth'],
+        propsSchema: { type: 'object', properties: {} },
+        styleTokens: {},
+        template: JSON.stringify({ title: 'Growth KPI', blocks: [{ type: 'text', text: 'Ready' }] }),
+        updatedAt: new Date().toISOString(),
+      },
+      home,
+    );
+    const pinned = pinComponentAsSubsystem({ componentId: 'growth_kpi_card' }, home);
+    expect(pinned.entry.id).toBe('growth_kpi_card-app');
+    expect(pinned.manifest.ui.mode).toBe('sdui');
+    expect(pinned.manifest.linkedComponentIds).toContain('growth_kpi_card');
+    expect(getSubsystem('growth_kpi_card-app', home)?.enabled).toBe(true);
   });
 
   test('investment-tracker pilot supports synthetic data, full backup, uninstall, and exact restore', () => {

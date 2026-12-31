@@ -40,9 +40,12 @@ public struct ForgeSubsystemWorkspaceView: View {
       if let subsystem {
         if pendingRestart {
           HStack(spacing: 8) {
-            Label(L10n.t("extension.subsystem.restartRequiredNotice"), systemImage: "arrow.triangle.2.circlepath")
-              .font(.system(size: 11, weight: .medium))
-              .foregroundStyle(.orange)
+            Label(
+              L10n.t("extension.subsystem.restartRequiredNotice"),
+              systemImage: "arrow.triangle.2.circlepath"
+            )
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.orange)
             Spacer()
           }
           .padding(.horizontal, 20)
@@ -95,8 +98,26 @@ public struct ForgeSubsystemWorkspaceView: View {
                   }
                 }
               }
+              if !subsystem.actions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                  Text(L10n.t("extension.subsystem.availableActions"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                  HStack(spacing: 6) {
+                    ForEach(subsystem.actions) { action in
+                      Text("\(action.name) · \(action.backendKind.uppercased())")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.accentColor.opacity(0.08), in: Capsule())
+                    }
+                  }
+                }
+              }
               Text(
-                L10n.t("extension.subsystem.entryViewInfo", "\(subsystem.ui.entry)", "\(subsystem.ui.mode.rawValue)")
+                L10n.t(
+                  "extension.subsystem.entryViewInfo", "\(subsystem.ui.entry)",
+                  "\(subsystem.ui.mode.rawValue)")
               )
               .font(.system(size: 12))
               .foregroundStyle(.secondary)

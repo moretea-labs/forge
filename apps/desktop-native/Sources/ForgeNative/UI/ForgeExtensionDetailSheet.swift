@@ -57,7 +57,11 @@ struct ForgeExtensionDetailSheet: View {
           .foregroundStyle(theme.ink.primary.color)
         ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .neutral)
         ForgeMetaBadge(
-          text: entry.pendingRestart ? L10n.t("extensionsHub.restartRequired") : (entry.enabled ? L10n.t("enum.workflowFilterTab.active") : L10n.t("enum.workflowFilterTab.inactive")),
+          text: entry.pendingRestart
+            ? L10n.t("extensionsHub.restartRequired")
+            : (entry.enabled
+              ? L10n.t("enum.workflowFilterTab.active")
+              : L10n.t("enum.workflowFilterTab.inactive")),
           tone: entry.pendingRestart ? .caution : (entry.enabled ? .positive : .neutral),
           showDot: true
         )
@@ -108,6 +112,31 @@ struct ForgeExtensionDetailSheet: View {
           ForgeFlowLayout(alignment: .leading, spacing: 6) {
             ForEach(hints, id: \.self) { hint in
               ForgeMetaBadge(text: hint, tone: .neutral)
+            }
+          }
+        }
+      }
+
+      if let actions = subsystem?.actions, !actions.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(L10n.t("extensionDetail.boundActions"))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(theme.ink.tertiary.color)
+          VStack(alignment: .leading, spacing: 4) {
+            ForEach(actions) { act in
+              HStack(spacing: 6) {
+                Text(act.name)
+                  .font(.system(size: 11, weight: .medium, design: .monospaced))
+                  .foregroundStyle(theme.ink.primary.color)
+                ForgeMetaBadge(
+                  text: act.backendKind.uppercased(),
+                  tone: act.backendKind == "sql" ? .neutral : .accent
+                )
+                if act.readOnly {
+                  ForgeMetaBadge(text: L10n.t("extensionDetail.readOnlyBadge"), tone: .positive)
+                }
+                Spacer(minLength: 4)
+              }
             }
           }
         }
@@ -231,7 +260,11 @@ struct ForgeExtensionDetailSheet: View {
               Spacer(minLength: 8)
 
               if isPrevious, let onRollback {
-                Button(rollingBack ? L10n.t("extensionDetail.rollingBack") : L10n.t("extensionDetail.rollbackToVersion")) {
+                Button(
+                  rollingBack
+                    ? L10n.t("extensionDetail.rollingBack")
+                    : L10n.t("extensionDetail.rollbackToVersion")
+                ) {
                   rollingBack = true
                   actionError = nil
                   Task {
@@ -274,6 +307,7 @@ struct ForgeExtensionDetailSheet: View {
     if isPrevious {
       return L10n.t("extensionDetail.previousSnapshot")
     }
-    return version == 1 ? L10n.t("extensionDetail.initialVersion") : L10n.t("extensionDetail.historyNode")
+    return version == 1
+      ? L10n.t("extensionDetail.initialVersion") : L10n.t("extensionDetail.historyNode")
   }
 }

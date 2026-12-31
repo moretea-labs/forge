@@ -66,7 +66,9 @@ struct SubsystemDirectWorkspaceView: View {
   var body: some View {
     ForgePageShell(
       title: manifest?.title ?? subsystemId,
-      metaBadge: manifest.map { (.positive, L10n.t("subsystem.workspace.versionBadge", "\($0.version)")) } ?? (.neutral, L10n.t("subsystem.workspace.notLoaded")),
+      metaBadge: manifest.map {
+        (.positive, L10n.t("subsystem.workspace.versionBadge", "\($0.version)"))
+      } ?? (.neutral, L10n.t("subsystem.workspace.notLoaded")),
       headerHeight: 44,
       leadingExtra: {
       },
@@ -80,14 +82,17 @@ struct SubsystemDirectWorkspaceView: View {
           }
           ForgeFlatIconButton(
             systemName: "sparkles",
-            helpText: showBotDock ? L10n.t("subsystem.workspace.collapseAssistant") : L10n.t("subsystem.workspace.summonAssistant")
+            helpText: showBotDock
+              ? L10n.t("subsystem.workspace.collapseAssistant")
+              : L10n.t("subsystem.workspace.summonAssistant")
           ) {
             withAnimation(.easeInOut(duration: 0.16)) {
               showBotDock.toggle()
             }
           }
           ForgeFlatIconButton(
-            systemName: "arrow.clockwise", helpText: L10n.t("subsystem.workspace.reloadUI"), isLoading: loadingUI
+            systemName: "arrow.clockwise", helpText: L10n.t("subsystem.workspace.reloadUI"),
+            isLoading: loadingUI
           ) {
             triggerReloadUI()
           }
@@ -99,7 +104,8 @@ struct SubsystemDirectWorkspaceView: View {
               Button {
                 showInfoPopover.toggle()
               } label: {
-                ForgeLabel(L10n.t("subsystem.workspace.infoTitle", "\(manifest.version)"), icon: .info)
+                ForgeLabel(
+                  L10n.t("subsystem.workspace.infoTitle", "\(manifest.version)"), icon: .info)
               }
               Button {
                 askAgentModify(target: manifest.id)
@@ -119,7 +125,9 @@ struct SubsystemDirectWorkspaceView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                   ForgeMetaBadge(text: "v\(manifest.version)", tone: .neutral)
                   ForgeMetaBadge(
-                    text: manifest.tier == .tier2Restart ? L10n.t("subsystem.workspace.tier2RestartRequired") : L10n.t("subsystem.workspace.tier1HotReload"),
+                    text: manifest.tier == .tier2Restart
+                      ? L10n.t("subsystem.workspace.tier2RestartRequired")
+                      : L10n.t("subsystem.workspace.tier1HotReload"),
                     tone: manifest.tier == .tier2Restart ? .neutral : .positive
                   )
                 }
@@ -128,6 +136,27 @@ struct SubsystemDirectWorkspaceView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(theme.ink.secondary.color)
                     .fixedSize(horizontal: false, vertical: true)
+                }
+                if !manifest.actions.isEmpty {
+                  HStack(spacing: 4) {
+                    ForEach(manifest.actions.prefix(6)) { act in
+                      ForgeMetaBadge(
+                        text: "\(act.name) · \(act.backendKind.uppercased())",
+                        tone: act.backendKind == "sql" ? .neutral : .accent
+                      )
+                    }
+                  }
+                }
+                if let caps = manifest.permissions?.allowedCapabilities, !caps.isEmpty {
+                  Text(
+                    L10n.t(
+                      "subsystem.workspace.grantedCapabilitiesLine",
+                      caps.joined(separator: ", ")
+                    )
+                  )
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                  .lineLimit(2)
                 }
               }
               .padding(14)
@@ -176,9 +205,7 @@ struct SubsystemDirectWorkspaceView: View {
                 .trimmingCharacters(in: .whitespacesAndNewlines),
               subsystemTitle: manifest?.title ?? subsystemId,
               onSubmitQuestion: { question in
-                let title = manifest?.title ?? subsystemId
-                model.draft = L10n.t("subsystem.workspace.feedbackPromptPrefix", "\(title)", "\(subsystemId)", "\(question)")
-                Task { await model.sendOrAppendInBot() }
+                submitDockQuestion(question, manifest: manifest)
               },
               onReturnToChat: onClose,
               onDismiss: {
@@ -191,6 +218,26 @@ struct SubsystemDirectWorkspaceView: View {
         }
       }
     )
+  }
+
+  private func submitDockQuestion(_ question: String, manifest: ForgeSubsystemManifest?) {
+    let title = manifest?.title ?? subsystemId
+    let actionSummary =
+      manifest?.actions.map { "\($0.name)(\($0.backendKind))" }.joined(separator: ", ")
+      ?? "none"
+    let capSummary =
+      manifest?.permissions?.allowedCapabilities.joined(separator: ", ") ?? "none"
+    let structuredPrefix =
+      "[Micro-App Context | id=\(subsystemId) | mode=\(manifest?.ui.mode.rawValue ?? "unknown") | actions=\(actionSummary) | caps=\(capSummary)]"
+    model.draft =
+      "\(structuredPrefix) "
+      + L10n.t(
+        "subsystem.workspace.feedbackPromptPrefix",
+        "\(title)",
+        "\(subsystemId)",
+        "\(question)"
+      )
+    Task { await model.sendOrAppendInBot() }
   }
 
   private func askAgentModify(target: String) {
@@ -214,7 +261,10 @@ struct SubsystemDirectWorkspaceView: View {
             "id": subsystemId,
           ]
         )
-        statusText = (raw["bundleDir"] as? String).map { L10n.t("subsystem.workspace.blueprintExportedPath", "\($0)") } ?? L10n.t("subsystem.workspace.blueprintExported")
+        statusText =
+          (raw["bundleDir"] as? String).map {
+            L10n.t("subsystem.workspace.blueprintExportedPath", "\($0)")
+          } ?? L10n.t("subsystem.workspace.blueprintExported")
       } catch {
         statusText = L10n.t(
           "extensionsHub.action.exportBlueprintFailed",

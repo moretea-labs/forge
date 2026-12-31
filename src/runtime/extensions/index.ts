@@ -1,4 +1,5 @@
 export * from './store';
+export * from './micro-app';
 export * from './external-mcp-store';
 export * from './external-mcp-client';
 export * from './plugin-runtime';

@@ -1,8 +1,9 @@
 import { parseBotExtensionToolName } from '../../../packages/protocols/client/extensions-contract';
 import type { HttpConnectorFetch } from '../plugins/http-api-connector';
 import type { CredentialChallengeState } from '../safe-tooling/brokered-connection-authorization';
+import { invokeSubsystemActionAsync, type SubsystemExternalExecutionDeps } from './micro-app';
 import { invokeUserPluginAction, type InvokeUserPluginActionResult } from './plugin-runtime';
-import { getBotToolDescriptors, getUserPlugin, invokeSubsystemAction } from './store';
+import { getBotToolDescriptors, getUserPlugin } from './store';
 
 export interface InvokeBotExtensionToolInput {
   toolName: string;
@@ -23,6 +24,7 @@ export interface InvokeBotExtensionToolInput {
   challengeState?: CredentialChallengeState;
   resolveSecret?: (credentialRef: string) => Promise<string> | string;
   fetchImpl?: HttpConnectorFetch;
+  subsystemDeps?: SubsystemExternalExecutionDeps;
 }
 
 export interface InvokeBotExtensionToolResult {
@@ -53,12 +55,12 @@ export async function invokeBotExtensionTool(
   }
 
   if (parsed.kind === 'subsystem') {
-    const data = invokeSubsystemAction(
+    const data = await invokeSubsystemActionAsync(
       parsed.extensionId,
       parsed.actionName,
       input.params ?? [],
       input.controllerHome,
-      { requireReadOnly: input.requireReadOnly },
+      { requireReadOnly: input.requireReadOnly, deps: input.subsystemDeps },
     );
     return {
       toolName: descriptor.toolName,
@@ -72,8 +74,7 @@ export async function invokeBotExtensionTool(
 
   const manifest = getUserPlugin(parsed.extensionId, input.controllerHome);
   const credRef = manifest?.credentialRef?.trim();
-  const resolveSecret =
-    credRef && input.resolveSecret ? () => input.resolveSecret!(credRef) : undefined;
+  const resolveSecret = credRef && input.resolveSecret ? () => input.resolveSecret!(credRef) : undefined;
   const invocation = await invokeUserPluginAction({
     id: parsed.extensionId,
     actionName: parsed.actionName,
