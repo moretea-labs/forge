@@ -74,6 +74,21 @@ export interface BotOrchestrationDecisionSummary {
     botId: string;
     requirementId: string | null;
     lane: BotDispatchLane;
+    status?: string;
+    claimedBy?: string;
+    outcome?: {
+      verdict: ConductorOutcomeVerdict;
+      summary: string;
+      recordedAt: string;
+    };
+  }>;
+  escalations?: Array<{
+    unitId: string;
+    playbookId: string;
+    code: string;
+    reason: string;
+    escalationScope: string;
+    requiresUserApproval: boolean;
   }>;
   rejectedCount: number;
   escalationCount: number;
@@ -293,7 +308,30 @@ export function buildOrchestrationSnapshot(
       botId: u.botId,
       requirementId: u.requirementId,
       lane: u.lane,
+      ...(u.status ? { status: u.status } : {}),
+      ...(u.claimedBy ? { claimedBy: u.claimedBy } : {}),
+      ...(u.outcome
+        ? {
+            outcome: {
+              verdict: u.outcome.verdict,
+              summary: u.outcome.summary,
+              recordedAt: u.outcome.recordedAt,
+            },
+          }
+        : {}),
     })),
+    ...(d.escalations.length > 0
+      ? {
+          escalations: d.escalations.map((e) => ({
+            unitId: e.unitId,
+            playbookId: e.playbookId,
+            code: e.code,
+            reason: e.reason,
+            escalationScope: e.escalationScope,
+            requiresUserApproval: e.requiresUserApproval,
+          })),
+        }
+      : {}),
     rejectedCount: d.rejectedUnits.length,
     escalationCount: d.escalations.length,
     ...(d.outcome

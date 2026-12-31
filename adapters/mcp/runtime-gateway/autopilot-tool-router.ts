@@ -4,6 +4,7 @@ import { createMcpToolContext, type MultiRepositoryMcpToolContext } from '../mul
 import { repositoryToolDefinitions } from '../tool-mapping/repository-tools';
 import { callContextAdapter } from './context-adapter';
 import { callCoreCapabilityAdapter } from './core-capability-adapter';
+import { callPluginAdapter } from './plugin-adapter';
 import { runFacadeRepair } from './rh-project-adapter';
 import { runtimeToolDefinitions } from './runtime-tool-definitions';
 import { callStatusInboxAdapter } from './status-inbox-adapter';
@@ -12,7 +13,7 @@ import {
   type AutopilotCallerContext,
 } from '../../../src/runtime/autopilot/service';
 
-const RUNTIME_AUTOPILOT_TOOL_NAMES = new Set(['rh_context', 'rh_status', 'capability_execute']);
+const RUNTIME_AUTOPILOT_TOOL_NAMES = new Set(['rh_context', 'rh_status', 'capability_execute', 'plugin_action_execute']);
 
 /**
  * Reuse canonical repository and runtime tool definitions so Autopilot never
@@ -59,6 +60,11 @@ export function createAutopilotToolExecutor(
     if (name === 'capability_execute') {
       const response = await callCoreCapabilityAdapter(ctx, name, args);
       if (!response) throw new Error('AUTOPILOT_CAPABILITY_ADAPTER_UNAVAILABLE');
+      return response;
+    }
+    if (name === 'plugin_action_execute') {
+      const response = await callPluginAdapter(ctx, name, args);
+      if (!response) throw new Error('AUTOPILOT_PLUGIN_ADAPTER_UNAVAILABLE');
       return response;
     }
     return callRepositoryTool(ctx.controllerHome, name, args, {

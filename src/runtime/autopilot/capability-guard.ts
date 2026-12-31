@@ -83,6 +83,35 @@ const AUTOPILOT_EXTENSION_READ_ACTIONS = new Set([
   'query_subsystem',
   'query_bot_tool',
 ]);
+const AUTOPILOT_BOT_CONTROL_READ_ACTIONS = new Set([
+  'list',
+  'get',
+  'list_runs',
+  'list_workflow_memories',
+  'get_run',
+  'project_bots',
+  'get_repo_policy',
+  'get_delegation_envelope',
+  'orchestration_snapshot',
+  'list_playbooks',
+  'conductor_history',
+  'growth_rank_history',
+  'growth_competitor_keywords',
+]);
+const AUTOPILOT_BOT_CONTROL_SCOPED_ACTIONS = new Set([
+  'session_open',
+  'session_directive',
+  'session_checkpoint',
+  'session_steer',
+  'session_shift',
+  'session_complete',
+  'session_handoff',
+  'conductor_decide',
+  'conductor_outcome',
+  'reconcile_stage',
+  'growth_keywords_upsert',
+  'growth_ranks_record',
+]);
 const AUTOPILOT_EXTENSION_WRITE_ACTIONS = new Set([
   'call_mcp_tool',
   'invoke_plugin',
@@ -157,7 +186,22 @@ export function evaluateAutopilotCapabilityExecution(
   }
 
   if (capId === 'bot.control') {
-    return { allowed: true };
+    if (AUTOPILOT_BOT_CONTROL_READ_ACTIONS.has(capAction)) {
+      return { allowed: true };
+    }
+    if (
+      AUTOPILOT_BOT_CONTROL_SCOPED_ACTIONS.has(capAction) &&
+      !envelope.expired &&
+      (EFFECT_CLASS_RANK[envelope.effectiveMaxEffectClass] ?? 0) >= EFFECT_CLASS_RANK.workspace_write
+    ) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      capabilityId: capId,
+      action: capAction,
+      effectiveMaxEffectClass: envelope.effectiveMaxEffectClass,
+    };
   }
 
   const declaredRisk = resolveCoreCapabilityActionRisk(capId, capAction);

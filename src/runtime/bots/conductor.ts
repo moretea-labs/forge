@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { recordUserRequest } from '../../../packages/kernel/identity/api/index';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -452,6 +453,42 @@ export function admitConductorDecision(
   }
   store.updatedAt = nowIso;
   writeConductorStore(controllerHome, repoId, store);
+
+  for (const escalation of escalations) {
+    if (!escalation.requiresUserApproval) continue;
+    try {
+      const rootCauseKey = [
+        'conductor:escalation',
+        repoId,
+        escalation.playbookId,
+        escalation.code,
+        escalation.escalationScope,
+      ].join(':');
+      recordUserRequest(controllerHome, {
+        requestId: `cond_esc_${decision.decisionId}_${escalation.unitId}`,
+        kind: 'user_decision_request',
+        rootCauseKey,
+        title: `Escalation approval required: ${escalation.playbookId}`,
+        summary: escalation.reason,
+        actionRequired: 'product_decision',
+        targetScope: {
+          scopeKind: 'repository',
+          scopeId: repoId,
+          repoId,
+        },
+        presentation: {
+          source: 'conductor',
+          decisionId: decision.decisionId,
+          unitId: escalation.unitId,
+          playbookId: escalation.playbookId,
+          code: escalation.code,
+          escalationScope: escalation.escalationScope,
+        },
+      });
+    } catch {
+      // Escalation inbox bridging is best-effort and must not abort decision persistence.
+    }
+  }
 
   return { decision, envelope, hostPressure };
 }

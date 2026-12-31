@@ -320,6 +320,7 @@ struct ProjectStageGovernanceSection: View {
   var onSelectStage: ((BotProjectStageOption?) -> Void)? = nil
   var onReconcile: (() -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
+  @State private var showEscalations = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -457,8 +458,12 @@ struct ProjectStageGovernanceSection: View {
             Text(L10n.t("stageGovernance.conductor.latestLabel"))
               .font(.system(size: 10.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
-            ForEach(decision.admittedPlaybooks.prefix(3), id: \.self) { pb in
-              ForgeMetaBadge(text: pb, tone: .neutral)
+            ForEach(decision.admittedUnits.prefix(3)) { unit in
+              ForgeMetaBadge(
+                text: unit.badgeText,
+                tone: unit.status == "completed" ? .positive : .neutral
+              )
+              .help([unit.claimedBy, unit.outcomeSummary].compactMap { $0 }.joined(separator: " · "))
             }
             if let outcomeTitle = decision.outcomeTitle {
               ForgeMetaBadge(
@@ -469,11 +474,35 @@ struct ProjectStageGovernanceSection: View {
               )
             }
             if decision.escalationCount > 0 {
-              ForgeMetaBadge(
-                text: L10n.t("stageGovernance.conductor.escalations", decision.escalationCount),
-                tone: .caution,
-                showDot: true
-              )
+              Button {
+                showEscalations.toggle()
+              } label: {
+                ForgeMetaBadge(
+                  text: L10n.t("stageGovernance.conductor.escalations", decision.escalationCount),
+                  tone: .caution,
+                  showDot: true
+                )
+              }
+              .buttonStyle(.plain)
+              .popover(isPresented: $showEscalations, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 6) {
+                  ForEach(decision.escalations) { esc in
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text("\(esc.playbookId) · \(esc.escalationScope)")
+                        .font(.system(size: 11, weight: .semibold))
+                      Text(esc.reason)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.ink.secondary.color)
+                    }
+                  }
+                  if decision.escalations.isEmpty {
+                    Text(L10n.t("stageGovernance.conductor.escalations", decision.escalationCount))
+                      .font(.system(size: 11))
+                  }
+                }
+                .padding(10)
+                .frame(maxWidth: 320, alignment: .leading)
+              }
             }
             Spacer(minLength: 0)
           }

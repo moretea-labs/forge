@@ -198,8 +198,18 @@ final class RequirementFunnelGovernanceTests: XCTestCase {
             "decisionId": "cond_123",
             "summary": "Implement feature while running growth learning in parallel.",
             "admittedUnits": [
-              ["unitId": "u1", "playbookId": "implement"],
-              ["unitId": "u2", "playbookId": "grow.learn"],
+              ["unitId": "u1", "playbookId": "implement", "status": "claimed", "claimedBy": "worker-1"],
+              ["unitId": "u2", "playbookId": "grow.learn", "status": "pending"],
+            ],
+            "escalations": [
+              [
+                "unitId": "u3",
+                "playbookId": "release",
+                "code": "ENVELOPE_DENIED",
+                "reason": "Requires user approval for remote write.",
+                "escalationScope": "playbook:release",
+                "requiresUserApproval": true,
+              ]
             ],
             "escalationCount": 1,
             "outcome": [
@@ -229,6 +239,10 @@ final class RequirementFunnelGovernanceTests: XCTestCase {
     XCTAssertEqual(snap?.latestConductorDecision?.admittedPlaybooks, ["implement", "grow.learn"])
     XCTAssertEqual(snap?.latestConductorDecision?.outcomeVerdict, "delivered")
     XCTAssertEqual(snap?.latestConductorDecision?.escalationCount, 1)
+    XCTAssertEqual(snap?.latestConductorDecision?.admittedUnits.first?.status, "claimed")
+    XCTAssertEqual(snap?.latestConductorDecision?.admittedUnits.first?.claimedBy, "worker-1")
+    XCTAssertEqual(snap?.latestConductorDecision?.admittedUnits.first?.badgeText, "implement · claimed")
+    XCTAssertEqual(snap?.latestConductorDecision?.escalations.first?.escalationScope, "playbook:release")
     XCTAssertEqual(snap?.outcomeMetrics?.deliveredCount, 4)
     XCTAssertEqual(snap?.hasAttention, true)
   }

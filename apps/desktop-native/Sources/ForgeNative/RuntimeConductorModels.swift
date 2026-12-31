@@ -65,11 +65,72 @@ struct RuntimeDelegationEnvelopeModel: Equatable, Sendable {
   }
 }
 
+struct RuntimeConductorUnitModel: Equatable, Sendable, Identifiable {
+  var id: String { unitId }
+  let unitId: String
+  let playbookId: String
+  let botId: String?
+  let requirementId: String?
+  let lane: String?
+  let status: String?
+  let claimedBy: String?
+  let outcomeVerdict: String?
+  let outcomeSummary: String?
+
+  var badgeText: String {
+    guard let status, !status.isEmpty else { return playbookId }
+    return "\(playbookId) · \(status)"
+  }
+
+  static func parse(_ dict: [String: Any]) -> RuntimeConductorUnitModel? {
+    guard let playbookId = dict["playbookId"] as? String else { return nil }
+    let unitId = (dict["unitId"] as? String) ?? playbookId
+    let outcome = dict["outcome"] as? [String: Any]
+    return RuntimeConductorUnitModel(
+      unitId: unitId,
+      playbookId: playbookId,
+      botId: dict["botId"] as? String,
+      requirementId: dict["requirementId"] as? String,
+      lane: dict["lane"] as? String,
+      status: dict["status"] as? String,
+      claimedBy: dict["claimedBy"] as? String,
+      outcomeVerdict: outcome?["verdict"] as? String,
+      outcomeSummary: outcome?["summary"] as? String
+    )
+  }
+}
+
+struct RuntimeConductorEscalationModel: Equatable, Sendable, Identifiable {
+  var id: String { "\(unitId):\(code)" }
+  let unitId: String
+  let playbookId: String
+  let code: String
+  let reason: String
+  let escalationScope: String
+  let requiresUserApproval: Bool
+
+  static func parse(_ dict: [String: Any]) -> RuntimeConductorEscalationModel? {
+    guard let playbookId = dict["playbookId"] as? String,
+      let reason = dict["reason"] as? String
+    else { return nil }
+    return RuntimeConductorEscalationModel(
+      unitId: (dict["unitId"] as? String) ?? playbookId,
+      playbookId: playbookId,
+      code: (dict["code"] as? String) ?? "ENVELOPE_DENIED",
+      reason: reason,
+      escalationScope: (dict["escalationScope"] as? String) ?? "playbook:\(playbookId)",
+      requiresUserApproval: (dict["requiresUserApproval"] as? Bool) ?? true
+    )
+  }
+}
+
 struct RuntimeConductorDecisionModel: Equatable, Sendable {
   let decisionId: String
   let summary: String
   let reviewOutcome: String?
   let admittedPlaybooks: [String]
+  let admittedUnits: [RuntimeConductorUnitModel]
+  let escalations: [RuntimeConductorEscalationModel]
   let escalationCount: Int
   let outcomeVerdict: String?
   let userVisibleValue: Bool?
@@ -90,16 +151,20 @@ struct RuntimeConductorDecisionModel: Equatable, Sendable {
       let decisionId = first["decisionId"] as? String,
       let summary = first["summary"] as? String
     else { return nil }
-    let units = (first["admittedUnits"] as? [[String: Any]] ?? []).compactMap {
-      $0["playbookId"] as? String
-    }
+    let rawUnits = first["admittedUnits"] as? [[String: Any]] ?? []
+    let parsedUnits = rawUnits.compactMap { RuntimeConductorUnitModel.parse($0) }
+    let playbooks = parsedUnits.map(\.playbookId)
+    let rawEsc = first["escalations"] as? [[String: Any]] ?? []
+    let parsedEsc = rawEsc.compactMap { RuntimeConductorEscalationModel.parse($0) }
     let outcome = first["outcome"] as? [String: Any]
     return RuntimeConductorDecisionModel(
       decisionId: decisionId,
       summary: summary,
       reviewOutcome: first["reviewOutcome"] as? String,
-      admittedPlaybooks: units,
-      escalationCount: (first["escalationCount"] as? Int) ?? 0,
+      admittedPlaybooks: playbooks,
+      admittedUnits: parsedUnits,
+      escalations: parsedEsc,
+      escalationCount: max((first["escalationCount"] as? Int) ?? 0, parsedEsc.count),
       outcomeVerdict: outcome?["verdict"] as? String,
       userVisibleValue: outcome?["userVisibleValue"] as? Bool
     )

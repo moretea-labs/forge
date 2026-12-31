@@ -14,7 +14,10 @@ import {
   dispatchAuthorizedCrossProjectRequirements,
   sampleAutopilotHostResources,
 } from '../../src/runtime/autopilot/cross-project-dispatch';
-import { admitConductorDecision, recordConductorOutcome } from '../../src/runtime/bots/conductor';
+import { evaluateAutopilotCapabilityExecution } from '../../src/runtime/autopilot/capability-guard';
+import { admitConductorDecision, claimConductorUnit, recordConductorOutcome } from '../../src/runtime/bots/conductor';
+import { buildOrchestrationSnapshot } from '../../src/runtime/bots/orchestration-snapshot';
+import { listUserRequests } from '../../packages/kernel/identity/api/index';
 import {
   getBotProfile,
   listBotWorkflowMemories,
@@ -422,5 +425,138 @@ describe('Autonomy hardening regressions (A + B + C)', () => {
     });
     const scopes = listScheduleScopeIds(home);
     expect(scopes).toContain('instance:assistant-global');
+  });
+
+  test('capability-guard enforces bot.control action allowlist and exposes plugin_action_execute', () => {
+    const home = createTempHome();
+    const defs = buildAutopilotToolDefinitions();
+    expect(defs.some((d) => d.name === 'plugin_action_execute')).toBe(true);
+
+    setBotRepoPolicy(home, {
+      repoId: 'repo-guard',
+      enforcementMode: 'strict',
+      delegationEnvelope: {
+        mode: 'bounded_auto',
+        maxEffectClass: 'workspace_write',
+        maxParallelUnits: 2,
+        releasePolicy: 'manual_only',
+        allowGrowthExternalPublish: false,
+      },
+    });
+
+    for (const denied of [
+      'set_delegation_envelope',
+      'set_repo_policy',
+      'upsert_playbook',
+      'delete_playbook',
+      'create_bot',
+      'update_bot',
+      'archive_bot',
+    ]) {
+      const res = evaluateAutopilotCapabilityExecution(home, 'repo-guard', {
+        capability_id: 'bot.control',
+        action: denied,
+      });
+      expect(res.allowed).toBe(false);
+    }
+
+    expect(
+      evaluateAutopilotCapabilityExecution(home, 'repo-guard', {
+        capability_id: 'bot.control',
+        action: 'orchestration_snapshot',
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      evaluateAutopilotCapabilityExecution(home, 'repo-guard', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+      }).allowed,
+    ).toBe(true);
+
+    setBotRepoPolicy(home, {
+      repoId: 'repo-guard',
+      enforcementMode: 'strict',
+      delegationEnvelope: {
+        mode: 'supervised',
+        maxEffectClass: 'readonly',
+        maxParallelUnits: 1,
+        releasePolicy: 'manual_only',
+        allowGrowthExternalPublish: false,
+      },
+    });
+
+    expect(
+      evaluateAutopilotCapabilityExecution(home, 'repo-guard', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+      }).allowed,
+    ).toBe(false);
+    expect(
+      evaluateAutopilotCapabilityExecution(home, 'repo-guard', {
+        capability_id: 'bot.control',
+        action: 'get_repo_policy',
+      }).allowed,
+    ).toBe(true);
+  });
+
+  test('conductor bridges approval escalations idempotently to inbox and orchestration snapshot keeps unit & escalation details', () => {
+    const home = createTempHome();
+    setBotRepoPolicy(home, {
+      repoId: 'repo-esc',
+      enforcementMode: 'strict',
+      delegationEnvelope: {
+        mode: 'supervised',
+        maxEffectClass: 'readonly',
+        maxParallelUnits: 1,
+        releasePolicy: 'manual_only',
+        allowGrowthExternalPublish: false,
+      },
+    });
+
+    const d1 = admitConductorDecision(home, {
+      repoId: 'repo-esc',
+      summary: 'Try mutating playbook under readonly envelope.',
+      units: [{ playbookId: 'implement', rationale: 'test escalation bridge' }],
+    });
+    expect(d1.decision.escalations.length).toBeGreaterThan(0);
+
+    admitConductorDecision(home, {
+      repoId: 'repo-esc',
+      summary: 'Retry same blocked playbook.',
+      units: [{ playbookId: 'implement', rationale: 'test idempotent dedupe' }],
+    });
+
+    const inbox = listUserRequests(home, 'pending').filter(
+      (r) => r.targetScope?.repoId === 'repo-esc',
+    );
+    expect(inbox.length).toBe(1);
+    expect(inbox[0]?.rootCauseKey).toContain('conductor:escalation:repo-esc:implement');
+
+    const snap = buildOrchestrationSnapshot(home, 'repo-esc');
+    expect(snap.recentDecisions[0]?.escalations?.length).toBeGreaterThan(0);
+
+    setBotRepoPolicy(home, {
+      repoId: 'repo-esc',
+      enforcementMode: 'strict',
+      delegationEnvelope: {
+        mode: 'bounded_auto',
+        maxEffectClass: 'workspace_write',
+        maxParallelUnits: 2,
+        releasePolicy: 'manual_only',
+        allowGrowthExternalPublish: false,
+      },
+    });
+    const d2 = admitConductorDecision(home, {
+      repoId: 'repo-esc',
+      summary: 'Admit ship slice and claim.',
+      units: [{ playbookId: 'implement', rationale: 'unit status visibility' }],
+    });
+    const unitId = d2.decision.admittedUnits[0]!.unitId;
+    claimConductorUnit(home, 'repo-esc', d2.decision.decisionId, unitId, 'worker-alpha');
+    const snap2 = buildOrchestrationSnapshot(home, 'repo-esc');
+    const latestUnit = snap2.recentDecisions[0]?.admittedUnits[0];
+    expect(latestUnit?.status).toBe('claimed');
+    expect(latestUnit?.claimedBy).toBe('worker-alpha');
   });
 });
