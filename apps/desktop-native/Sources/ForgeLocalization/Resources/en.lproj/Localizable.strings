@@ -3309,3 +3309,9 @@
 "bot.composer.clearQuotedDecision" = "Clear quoted decision";
 "workflow.runSheet.copyExternalId" = "Copy external ID";
 "workflow.runSheet.copyRunId" = "Copy run ID";
+
+"componentPreview.pinFailed" = "Failed to pin Micro-App: %@";
+"subsystem.workspace.open" = "Open";
+"subsystem.workspace.unpinAndDisable" = "Unpin & Disable";
+"subsystem.workspace.unpinning" = "Unpinning…";
+"subsystem.workspace.unpinFailed" = "Failed to unpin: %@";

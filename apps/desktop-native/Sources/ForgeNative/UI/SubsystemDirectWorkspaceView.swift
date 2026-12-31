@@ -117,6 +117,12 @@ struct SubsystemDirectWorkspaceView: View {
               } label: {
                 ForgeLabel(L10n.t("subsystem.workspace.exportBlueprintBackup"), icon: .share)
               }
+              Divider()
+              Button(role: .destructive) {
+                unpinSubsystem(manifest: manifest)
+              } label: {
+                ForgeLabel(L10n.t("subsystem.workspace.unpinAndDisable"), icon: .x)
+              }
             }
             .popover(isPresented: $showInfoPopover, arrowEdge: .bottom) {
               VStack(alignment: .leading, spacing: 8) {
@@ -318,6 +324,30 @@ struct SubsystemDirectWorkspaceView: View {
       htmlContent = nil
       loadedSubsystemId = targetId
       statusText = nil
+    }
+  }
+
+  private func unpinSubsystem(manifest: ForgeSubsystemManifest) {
+    statusText = L10n.t("subsystem.workspace.unpinning")
+    Task { @MainActor in
+      do {
+        _ = try await ForgeBridge.request(
+          "ext_mutate_def",
+          [
+            "action": "set_enabled",
+            "kind": "subsystem",
+            "id": manifest.id,
+            "enabled": false,
+          ]
+        )
+        _ = await model.refreshExtensionCatalog()
+        onClose()
+      } catch {
+        statusText = L10n.t(
+          "subsystem.workspace.unpinFailed",
+          ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+        )
+      }
     }
   }
 

@@ -3309,3 +3309,9 @@
 "bot.composer.clearQuotedDecision" = "清除引用的决策";
 "workflow.runSheet.copyExternalId" = "复制外部 ID";
 "workflow.runSheet.copyRunId" = "复制运行 ID";
+
+"componentPreview.pinFailed" = "固定 Micro-App 失败：%@";
+"subsystem.workspace.open" = "打开";
+"subsystem.workspace.unpinAndDisable" = "取消固定并停用";
+"subsystem.workspace.unpinning" = "取消固定中…";
+"subsystem.workspace.unpinFailed" = "取消固定失败：%@";

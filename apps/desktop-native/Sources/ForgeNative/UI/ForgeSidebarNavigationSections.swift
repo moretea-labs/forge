@@ -53,6 +53,7 @@ struct ForgeSidebarToolsSection: View {
   let onSelectDestination: (DetaillessDestination) -> Void
   let onSelectSubsystem: (String) -> Void
   let onOpenSubsystemsCatalog: () -> Void
+  var onDisableSubsystem: ((ForgeExtensionRegistryEntry) -> Void)? = nil
 
   @AppStorage("forge.v4.subsystemsExpanded") private var subsystemsExpanded = true
   @Environment(\.forgeTheme) private var theme
@@ -172,6 +173,31 @@ struct ForgeSidebarToolsSection: View {
           }
           .buttonStyle(.plain)
           .forgeHoverFill(cornerRadius: theme.radii.control)
+          .contextMenu {
+            Button {
+              onSelectSubsystem(sub.id)
+            } label: {
+              ForgeLabel(L10n.t("subsystem.workspace.open"), icon: .cube)
+            }
+            Button {
+              ForgeWindowRouter.shared.summonBot(
+                ForgeBotSummonRequest(
+                  prompt: L10n.t("subsystem.workspace.aiAdjustPrompt", "\(sub.id)"),
+                  contextTitle: sub.title
+                )
+              )
+            } label: {
+              ForgeLabel(L10n.t("subsystem.workspace.aiAdjustFeatureAndView"), icon: .sparkles)
+            }
+            if let onDisableSubsystem {
+              Divider()
+              Button(role: .destructive) {
+                onDisableSubsystem(sub)
+              } label: {
+                ForgeLabel(L10n.t("subsystem.workspace.unpinAndDisable"), icon: .x)
+              }
+            }
+          }
         }
       }
     }

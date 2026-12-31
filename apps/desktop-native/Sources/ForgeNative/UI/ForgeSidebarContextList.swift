@@ -125,7 +125,30 @@ struct ForgeSidebarContextList: View {
           libraryExpanded: $libraryExpanded,
           onSelectDestination: onSelectDestination,
           onSelectSubsystem: onSelectSubsystem,
-          onOpenSubsystemsCatalog: onOpenSubsystemsCatalog
+          onOpenSubsystemsCatalog: onOpenSubsystemsCatalog,
+          onDisableSubsystem: { sub in
+            Task { @MainActor in
+              do {
+                _ = try await ForgeBridge.request(
+                  "ext_mutate_def",
+                  [
+                    "action": "set_enabled",
+                    "kind": sub.kind.rawValue,
+                    "id": sub.id,
+                    "enabled": false,
+                  ]
+                )
+                _ = await model.refreshExtensionCatalog()
+                if activeSubsystemId == sub.id {
+                  onSelectDestination(.bot)
+                }
+              } catch {
+                model.error = ForgeBridgeErrorLocalizer.presentableNotice(
+                  error.localizedDescription
+                ).message
+              }
+            }
+          }
         )
         if !pinned.isEmpty {
           pinnedThreadsSection(pinned)

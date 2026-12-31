@@ -18,6 +18,8 @@ struct BotAssistantMessageRow: View {
 
   @State private var hovering = false
   @State private var copied = false
+  @State private var pinningComponentId: String?
+  @State private var pinError: String?
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -74,26 +76,67 @@ struct BotAssistantMessageRow: View {
                 },
                 onComponentRepair: repairComponent,
                 onComponentPinAsMicroApp: { componentId, title in
+                  guard pinningComponentId == nil else { return }
+                  pinningComponentId = componentId
+                  pinError = nil
                   Task { @MainActor in
-                    guard let raw = try? await ForgeBridge.request(
-                      "ext_mutate_def",
-                      [
-                        "action": "pin_component_as_subsystem",
-                        "componentId": componentId,
-                        "title": title,
-                      ]
-                    ) else {
-                      return
-                    }
-                    await model.refreshExtensionCatalog()
-                    if let subId = (raw["entry"] as? [String: Any])?["id"] as? String,
-                      !subId.isEmpty
-                    {
-                      ForgeWindowRouter.shared.openSubsystem(subId)
+                    defer { pinningComponentId = nil }
+                    do {
+                      let raw = try await ForgeBridge.request(
+                        "ext_mutate_def",
+                        [
+                          "action": "pin_component_as_subsystem",
+                          "componentId": componentId,
+                          "title": title,
+                        ]
+                      )
+                      await model.refreshExtensionCatalog()
+                      if let subId = (raw["entry"] as? [String: Any])?["id"] as? String,
+                        !subId.isEmpty
+                      {
+                        ForgeWindowRouter.shared.openSubsystem(subId)
+                      }
+                    } catch {
+                      pinError = ForgeBridgeErrorLocalizer.presentableNotice(
+                        error.localizedDescription
+                      ).message
                     }
                   }
                 }
               )
+
+              if isLastBubble && (pinningComponentId != nil || (pinError?.isEmpty == false)) {
+                HStack(spacing: 6) {
+                  if pinningComponentId != nil {
+                    ProgressView()
+                      .controlSize(.small)
+                    Text(L10n.t("componentPreview.pinningAsApp"))
+                      .font(.system(size: 11))
+                      .foregroundStyle(theme.ink.secondary.color)
+                  } else if let pinError, !pinError.isEmpty {
+                    ForgeIcon(.alertTriangle, size: 11)
+                      .foregroundStyle(theme.semantic.decision.color)
+                    Text(L10n.t("componentPreview.pinFailed", pinError))
+                      .font(.system(size: 11))
+                      .foregroundStyle(theme.semantic.decision.color)
+                      .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                      self.pinError = nil
+                    } label: {
+                      ForgeIcon(.x, size: 10)
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                    .buttonStyle(.plain)
+                  }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                  theme.surfaces.canvasRecessed.color,
+                  in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+              }
 
               if isLastBubble && message.incomplete != true {
                 let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text)
