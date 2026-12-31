@@ -118,6 +118,7 @@ struct ForgeGitDiffViewerSheet: View {
               .foregroundStyle(theme.ink.tertiary.color)
           }
           .buttonStyle(.plain)
+          .accessibilityLabel(L10n.t("common.close"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
@@ -380,6 +381,8 @@ struct ForgeGitDiffViewerSheet: View {
               .foregroundStyle(theme.ink.tertiary.color)
           }
           .buttonStyle(.plain)
+          .help(L10n.t("common.clearSearch"))
+          .accessibilityLabel(L10n.t("common.clearSearch"))
         }
         if !allPaths.isEmpty {
           let countText = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

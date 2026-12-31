@@ -215,6 +215,7 @@ extension WorkflowRunSheet {
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .accessibilityLabel(L10n.t("workflow.runSheet.copyExternalId"))
           .accessibilityIdentifier("workflow.runSheet.copyExternalId")
         }
         if let parsedUrl {

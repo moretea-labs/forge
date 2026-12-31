@@ -258,6 +258,8 @@ struct BotProjectPickerPopover: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help(L10n.t("common.moreActions"))
+                    .accessibilityLabel(L10n.t("common.moreActions"))
                     .popover(
                       isPresented: Binding(
                         get: { activeActionProjectId == proj.repoId },

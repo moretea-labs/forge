@@ -122,6 +122,8 @@ struct BrowserBookmarksPopoverContent: View {
                 .foregroundStyle(theme.ink.tertiary.color)
             }
             .buttonStyle(.plain)
+            .help(L10n.t("common.clearSearch"))
+            .accessibilityLabel(L10n.t("common.clearSearch"))
           }
         }
         .padding(.horizontal, 8)

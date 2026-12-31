@@ -223,6 +223,7 @@ struct BotDocumentWorkspacePane: View {
               .foregroundStyle(theme.ink.tertiary.color)
           }
           .buttonStyle(.plain)
+          .accessibilityLabel(L10n.t("common.delete"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

@@ -537,6 +537,8 @@ private struct ForgeSidebarThreadRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(L10n.t("common.moreActions"))
+        .accessibilityLabel(L10n.t("common.moreActions"))
         .padding(.trailing, 4)
         .popover(isPresented: $isActionOpen, arrowEdge: .trailing) {
           ForgeThreadActionPopover(

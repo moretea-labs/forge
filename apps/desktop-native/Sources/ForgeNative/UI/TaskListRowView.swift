@@ -192,6 +192,7 @@ struct TaskListRowView: View, Equatable {
       }
       .buttonStyle(.plain)
       .help(L10n.t("task.detail.viewLiveActivity"))
+      .accessibilityLabel(L10n.t("task.detail.viewLiveActivity"))
     }
   }
 }

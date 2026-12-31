@@ -309,6 +309,7 @@ struct WorkflowRunSheet: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("workflow.runSheet.copyRunId"))
                 .help(
                   L10n.t(
                     copyFeedback.isCopied(runId)

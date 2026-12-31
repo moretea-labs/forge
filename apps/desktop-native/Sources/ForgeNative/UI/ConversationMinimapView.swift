@@ -175,6 +175,13 @@ struct ConversationSegmentTopPill: View {
                     .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(
+                  L10n.t(
+                    showSummaryDetails
+                      ? "browser.authHints.a11y.collapse"
+                      : "browser.authHints.a11y.expand"
+                  )
+                )
               }
             }
             if showSummaryDetails {

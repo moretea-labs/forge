@@ -132,6 +132,7 @@ struct BotComposerPanel: View {
                   ForgeIcon(.x, size: 11)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("common.delete"))
               }
               .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(
                 .vertical, 3
@@ -148,6 +149,7 @@ struct BotComposerPanel: View {
                   ForgeIcon(.x, size: 11)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("common.delete"))
               }
               .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(
                 .vertical, 3
@@ -165,6 +167,7 @@ struct BotComposerPanel: View {
                   ForgeIcon(.x, size: 11)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("common.delete"))
               }
               .foregroundStyle(theme.semantic.accent.color)
               .padding(.horizontal, 8)
@@ -216,6 +219,8 @@ struct BotComposerPanel: View {
               .forgeHoverFill(cornerRadius: 5)
           }
           .buttonStyle(.plain)
+          .help(L10n.t("bot.composer.clearQuotedDecision"))
+          .accessibilityLabel(L10n.t("bot.composer.clearQuotedDecision"))
           .accessibilityIdentifier("bot.composer.clearQuotedDecision")
         }
         .padding(.horizontal, 10)

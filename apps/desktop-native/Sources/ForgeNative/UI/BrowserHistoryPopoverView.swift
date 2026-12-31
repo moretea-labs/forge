@@ -85,6 +85,8 @@ struct BrowserHistoryPopoverContent: View {
               .foregroundStyle(theme.ink.tertiary.color)
           }
           .buttonStyle(.plain)
+          .help(L10n.t("common.clearSearch"))
+          .accessibilityLabel(L10n.t("common.clearSearch"))
         }
       }
       .padding(.horizontal, 8)
@@ -137,6 +139,7 @@ struct BrowserHistoryPopoverContent: View {
                     .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("common.delete"))
               }
               .padding(.horizontal, 8)
               .padding(.vertical, 6)

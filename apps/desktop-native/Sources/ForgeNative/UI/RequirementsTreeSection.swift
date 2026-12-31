@@ -110,6 +110,13 @@ struct RequirementsProjectTreeView: View {
                   .forgeHoverFill(cornerRadius: 10)
               }
               .buttonStyle(.plain)
+              .accessibilityLabel(
+                L10n.t(
+                  isExpanded
+                    ? "browser.authHints.a11y.collapse"
+                    : "browser.authHints.a11y.expand"
+                )
+              )
             } else {
               ForgeStatusDot(status: status, size: 7)
                 .frame(width: 20, height: 20)

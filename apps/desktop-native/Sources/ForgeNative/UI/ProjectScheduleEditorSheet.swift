@@ -91,6 +91,8 @@ struct ProjectScheduleEditorSheet: View {
             .forgeHoverFill(cornerRadius: 6)
         }
         .buttonStyle(.plain)
+        .help(L10n.t("common.close"))
+        .accessibilityLabel(L10n.t("common.close"))
         .keyboardShortcut(.cancelAction)
       }
 

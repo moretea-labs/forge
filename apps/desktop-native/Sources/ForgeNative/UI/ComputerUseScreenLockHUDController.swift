@@ -487,6 +487,7 @@ private struct ComputerUseScreenLockHUDView: View {
           }
           .buttonStyle(.plain)
           .help(L10n.t(state.isPreviewExpanded ? "computerUse.hud.hidePreview" : "computerUse.hud.togglePreview"))
+          .accessibilityLabel(L10n.t(state.isPreviewExpanded ? "computerUse.hud.hidePreview" : "computerUse.hud.togglePreview"))
           .accessibilityIdentifier("computerUse.hud.togglePreviewButton")
         }
 
@@ -496,6 +497,7 @@ private struct ComputerUseScreenLockHUDView: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("computerUse.hud.openForge"))
+        .accessibilityLabel(L10n.t("computerUse.hud.openForge"))
 
         if state.lockState == .controlling || state.lockState == .takingOver {
           let stopping = state.lockState == .takingOver

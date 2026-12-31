@@ -204,6 +204,7 @@ struct TaskDetailPaneView: View {
       .buttonStyle(.plain)
       .disabled(loading)
       .help(L10n.t("task.detail.refresh"))
+      .accessibilityLabel(L10n.t("task.detail.refresh"))
     }
     .padding(.horizontal, 20)
     .padding(.vertical, 14)
@@ -331,6 +332,8 @@ struct TaskDetailPaneView: View {
                     .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
+                .help(L10n.t("browser.findBar.previous"))
+                .accessibilityLabel(L10n.t("browser.findBar.previous"))
                 .foregroundStyle(theme.ink.secondary.color)
                 Text("\(currentIndex + 1)/\(pendingRequests.count)")
                   .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -343,6 +346,8 @@ struct TaskDetailPaneView: View {
                     .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
+                .help(L10n.t("browser.findBar.next"))
+                .accessibilityLabel(L10n.t("browser.findBar.next"))
                 .foregroundStyle(theme.ink.secondary.color)
               }
             }

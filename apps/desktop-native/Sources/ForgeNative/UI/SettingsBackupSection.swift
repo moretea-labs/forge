@@ -146,6 +146,7 @@ struct SettingsBackupSection: View {
                   }
                   .buttonStyle(.plain)
                   .disabled(!domain.supported)
+                  .accessibilityLabel(domain.title)
 
                   VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {

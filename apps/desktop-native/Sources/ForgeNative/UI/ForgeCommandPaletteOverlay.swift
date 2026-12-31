@@ -151,6 +151,8 @@ struct ForgeCommandPaletteOverlay: View {
               .frame(width: 22, height: 22)
           }
           .buttonStyle(.plain)
+          .help(L10n.t("common.close"))
+          .accessibilityLabel(L10n.t("common.close"))
         }
         .onAppear {
           selectedIndex = 0

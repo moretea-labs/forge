@@ -126,6 +126,8 @@ struct SubsystemFloatingBotDock: View {
             }
             .buttonStyle(.plain)
             .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBusy)
+            .help(L10n.t("botSpotlight.sendEnter"))
+            .accessibilityLabel(L10n.t("botSpotlight.sendEnter"))
           }
           .padding(.horizontal, 10)
           .padding(.vertical, 6)
