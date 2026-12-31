@@ -1,3 +1,4 @@
+import { botConductorActionSchemas } from './bot-conductor-schemas';
 import type { CapabilityDescriptor } from './types';
 
 const ANY_OBJECT = { type: 'object', additionalProperties: true };
@@ -205,6 +206,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
               system_instructions: { type: 'string', maxLength: 32000 },
               default_repo_id: { type: 'string', maxLength: 128 },
               bound_workspace_ids: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 128 } },
+              playbooks: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 64 } },
               workflow_id: { type: 'string', maxLength: 128 },
               cadence_policy: ANY_OBJECT,
               metadata: ANY_OBJECT,
@@ -610,6 +612,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
                   { type: 'null' },
                 ],
               },
+              delegation_envelope: { anyOf: [ANY_OBJECT, { type: 'null' }] },
               release_task_ids: { type: 'array', maxItems: 100, items: idField },
               release_bug_ids: { type: 'array', maxItems: 100, items: idField },
               now: { type: 'string', maxLength: 64 },
@@ -629,6 +632,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             },
           },
         },
+        ...botConductorActionSchemas(),
         growth_mode: {
           readOnly: true,
           risk: 'readonly',

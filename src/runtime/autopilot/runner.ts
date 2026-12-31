@@ -11,20 +11,18 @@ import {
   waitRepositoryCommandProcess,
 } from '../execution/process-runtime/command-facade';
 import type { ProcessHandle } from '../execution/process-runtime/types';
+import {
+  ALLOWED_AUTOPILOT_TOOLS,
+  buildAutopilotToolManifest,
+  evaluateAutopilotCapabilityExecution,
+  isAutopilotInspectionTool,
+} from './capability-guard';
 import { readAutopilotRun, updateAutopilotRun } from './store';
 import type { AutopilotDecision, AutopilotModelRoundInput, AutopilotModelUsage, AutopilotRun } from './types';
 export type { AutopilotModelRoundInput } from './types';
 import { appendRecentToolName, collectAutopilotGitDeliveryRefs, normalizeAutopilotCommand } from './delivery-evidence';
 import { readAutopilotProviderApiKeyAsync } from './provider-config';
 
-const ALLOWED_REPOSITORY_TOOLS = new Set([
-  'read_repository_file',
-  'repository_git_status',
-  'repository_git_diff',
-  'repository_safe_patch_apply',
-  'repository_git_commit',
-  'execute_command',
-]);
 const RISK_RANK = { readonly: 0, workspace_write: 1, remote_write: 2, destructive: 3 } as const;
 const TOOL_RESULT_MAX_CHARS = 6_000;
 const RECENT_ASSISTANT_ROUNDS = 6;
@@ -57,7 +55,6 @@ export interface AutopilotToolDefinition {
   inputSchema: Record<string, unknown>;
 }
 
-
 export interface AutopilotRunnerDependencies {
   fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
   apiKey?: string;
@@ -70,39 +67,7 @@ export interface AutopilotRunnerDependencies {
 }
 
 function toolManifest(dependencies: AutopilotRunnerDependencies) {
-  const definitions = dependencies.toolDefinitions;
-  if (!definitions) throw new Error('AUTOPILOT_TOOL_DEFINITIONS_REQUIRED');
-  const tools = definitions
-    .filter((definition) => ALLOWED_REPOSITORY_TOOLS.has(definition.name))
-    .map((definition) => ({
-      type: 'function',
-      function: {
-        name: definition.name,
-        description: definition.description,
-        parameters: definition.inputSchema,
-      },
-    }));
-  tools.push({
-    type: 'function',
-    function: {
-      name: 'forge_autopilot_decision',
-      description:
-        'Record the current autonomous-run decision. This never changes Requirement or Plan lifecycle state.',
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['action', 'summary'],
-        properties: {
-          action: { type: 'string', enum: ['continue', 'pause', 'complete', 'blocked'] },
-          summary: { type: 'string', maxLength: 2000 },
-          current_plan_id: { type: 'string' },
-          next_objective: { type: 'string', maxLength: 1000 },
-          evidence_refs: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 512 } },
-        },
-      },
-    },
-  });
-  return tools;
+  return buildAutopilotToolManifest(dependencies.toolDefinitions);
 }
 
 export function autopilotPlanTree(requirementId: string, plans: ReturnType<typeof listPlanContracts>) {
@@ -579,11 +544,7 @@ function validateAutopilotRunBoundary(
           ? {
               ...run,
               status: 'paused',
-              stopReason:
-                'requirement_revision_changed:approved=' +
-                approved +
-                ',current=' +
-                current,
+              stopReason: 'requirement_revision_changed:approved=' + approved + ',current=' + current,
             }
           : run,
       'autopilot_reapproval_required',
@@ -635,9 +596,7 @@ export async function runAutopilotLoop(
   if (initialRevisionChanged) {
     const approved = initialSpec !== undefined ? initialSpec : initialRecord.value.requirementRevision;
     const current = initialSpec !== undefined ? currentSpec : requirement.revision;
-    throw new Error(
-      `AUTOPILOT_REQUIREMENT_REVISION_CHANGED: approved=${approved},current=${current}`,
-    );
+    throw new Error(`AUTOPILOT_REQUIREMENT_REVISION_CHANGED: approved=${approved},current=${current}`);
   }
   const plans = listPlanContracts({ controllerHome, repoId, status: 'active', limit: 100 });
   const messages: ModelMessage[] = [
@@ -808,9 +767,7 @@ export async function runAutopilotLoop(
     messages.push({
       role: 'assistant',
       content: assistant.content ?? null,
-      ...(typeof assistant.reasoning_content === 'string'
-        ? { reasoning_content: assistant.reasoning_content }
-        : {}),
+      ...(typeof assistant.reasoning_content === 'string' ? { reasoning_content: assistant.reasoning_content } : {}),
       ...(assistant.tool_calls ? { tool_calls: assistant.tool_calls } : {}),
     });
 
@@ -906,7 +863,7 @@ export async function runAutopilotLoop(
         continue;
       }
 
-      if (!ALLOWED_REPOSITORY_TOOLS.has(toolCall.function.name)) {
+      if (!ALLOWED_AUTOPILOT_TOOLS.has(toolCall.function.name)) {
         messages.push({
           role: 'tool',
           tool_call_id: toolCall.id,
@@ -914,12 +871,34 @@ export async function runAutopilotLoop(
         });
         continue;
       }
+      if (toolCall.function.name === 'capability_execute') {
+        const capCheck = evaluateAutopilotCapabilityExecution(controllerHome, repoId, args);
+        if (!capCheck.allowed) {
+          updateAutopilotRun(
+            controllerHome,
+            repoId,
+            requirementId,
+            (run) => ({
+              ...run,
+              recentToolNames: appendRecentToolName(
+                run.recentToolNames,
+                `capability_execute:denied:${capCheck.capabilityId}`,
+              ),
+              usage: { ...run.usage, toolCalls: run.usage.toolCalls + 1 },
+            }),
+            'autopilot_tool_call_rejected',
+          );
+          messages.push({
+            role: 'tool',
+            tool_call_id: toolCall.id,
+            content: JSON.stringify({ error: 'AUTOPILOT_CAPABILITY_DENIED', ...capCheck }),
+          });
+          continue;
+        }
+      }
       args.repo_id = repoId;
       args.checkout_id = latest.checkoutId;
-      let inspection =
-        toolCall.function.name === 'read_repository_file' ||
-        toolCall.function.name === 'repository_git_status' ||
-        toolCall.function.name === 'repository_git_diff';
+      let inspection = isAutopilotInspectionTool(toolCall.function.name);
       if (toolCall.function.name === 'execute_command') {
         args.scope = 'repository';
         const normalizedCommand = normalizeAutopilotCommand(args.command);

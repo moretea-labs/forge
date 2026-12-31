@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "discover",
+  "title": "Product & Requirement Discovery",
+  "intent": "Investigate user journeys, product positioning, information architecture gaps, and systemic defects across end-to-end flows.",
+  "workMode": "discover",
+  "effectClass": "readonly",
+  "resourceProfile": "zero_build_readonly",
+  "suitableWhen": [
+    "Ready backlog is low or a core user journey has not been audited recently",
+    "Host write or heavy build resources are busy and read-only exploration adds value",
+    "Need to uncover upstream product or UX gaps before writing code"
+  ],
+  "exitEvidence": ["auditedJourney", "discoveredRequirementIds"],
+  "parallelizableWith": ["implement", "verify", "grow.learn"],
+  "defaultBudget": {
+    "maxTurns": 6,
+    "maxMinutes": 30
+  },
+  "guidance": "Inspect complete user journeys and real consumer surfaces rather than isolated files. Cluster related gaps into coherent product slices with verifiable acceptance criteria, deduplicate against existing Requirements, and avoid creating fragmented micro-tasks."
+}

@@ -634,6 +634,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/bot-conductor-and-envelope.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/bot-control.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"

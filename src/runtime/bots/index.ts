@@ -135,9 +135,66 @@ export {
 
 export {
   buildOrchestrationSnapshot,
+  type BotOrchestrationDecisionSummary,
+  type BotOrchestrationFunnelSummary,
+  type BotOrchestrationPlaybookView,
+  type BotOrchestrationRequirementView,
   type BotOrchestrationRunView,
   type BotOrchestrationSnapshot,
+  type BotOrchestrationSuggestion,
 } from './orchestration-snapshot';
+
+export {
+  assertValidPlaybookId,
+  botDeclaredPlaybooks,
+  controllerPlaybooksDir,
+  deleteControllerPlaybook,
+  getPlaybook,
+  listPlaybooks,
+  repoPlaybooksDir,
+  resolveBotForPlaybook,
+  upsertControllerPlaybook,
+  type BotPlaybook,
+  type BotPlaybookEffectClass,
+  type BotPlaybookResourceProfile,
+  type BotPlaybookSource,
+  type BotPlaybookWorkMode,
+  type UpsertBotPlaybookInput,
+} from './playbooks';
+
+export {
+  evaluateEnvelopeAdmission,
+  normalizeDelegationEnvelope,
+  resolveEffectiveDelegationEnvelope,
+  type BotDelegationAutopilotPolicy,
+  type BotDelegationEnvelope,
+  type BotDelegationGrowthPolicy,
+  type DelegationAutonomyMode,
+  type DelegationEffectCeiling,
+  type EnvelopeAdmissionResult,
+  type ResolvedDelegationEnvelope,
+} from './delegation-envelope';
+
+export {
+  admitConductorDecision,
+  computeConductorOutcomeMetrics,
+  CONDUCTOR_SCHEMA_VERSION,
+  conductorHistoryPath,
+  findActiveConductorDispatchUnit,
+  listConductorDecisions,
+  mapWorkModeToDispatchLane,
+  recordConductorOutcome,
+  type AdmitConductorDecisionInput,
+  type BotConductorAdmittedUnit,
+  type BotConductorDecisionRecord,
+  type BotConductorDeferredItem,
+  type BotConductorEscalation,
+  type BotConductorOutcome,
+  type BotConductorOutcomeMetrics,
+  type BotConductorRejectedUnit,
+  type BotConductorWorkUnitInput,
+  type ConductorOutcomeVerdict,
+} from './conductor';
 
 export {
   ensureReadonlyBackfillForBlockedRuns,

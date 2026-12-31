@@ -3,7 +3,11 @@ import { dirname, join } from 'node:path';
 import { listAllProjectIdentities } from '../control-plane/workspace/workspace-store';
 import type { BotDispatchLane, BotResourceProfile, HostResourceSnapshot } from '../bots/lane-scheduler';
 import {
-  canonicalizeProjectCatalog, collectProjectLookupKeys, discoverStandaloneAssistantProjects,
+  buildLaneAssignmentFields,
+  buildLaneLeaseFields,
+  canonicalizeProjectCatalog,
+  collectProjectLookupKeys,
+  discoverStandaloneAssistantProjects,
   evaluateLeaseFollowUp,
   hasHostPressureSignal,
   HEAVY_LOCAL_DEFER_MS,
@@ -73,13 +77,15 @@ export interface DispatchAssignment {
   promptCode?: DispatchPromptCode;
   promptParams?: Record<string, string | number>;
   prompt: string;
-  promptSource?: 'forge_lane_scheduler';
+  promptSource?: 'forge_lane_scheduler' | 'forge_conductor';
   lane?: BotDispatchLane;
   resourceProfile?: BotResourceProfile;
   botId?: string;
   botRunId?: string;
   targetRequirementId?: string | null;
   journeyTag?: string;
+  playbookId?: string;
+  conductorDecisionId?: string;
   resetSession?: boolean;
   resetReason?: string;
   exactWork?: ExactDispatchWork;
@@ -293,7 +299,9 @@ function defaultLoadForgeProjects(controllerHome?: string): DispatchProject[] {
     // Graceful degradation when no Forge repository registry exists yet
   }
 
-  return canonicalizeProjectCatalog(controllerHome ? [...discovered, ...discoverStandaloneAssistantProjects(controllerHome)] : discovered);
+  return canonicalizeProjectCatalog(
+    controllerHome ? [...discovered, ...discoverStandaloneAssistantProjects(controllerHome)] : discovered,
+  );
 }
 
 function buildAssignmentPrompt(
@@ -1036,16 +1044,7 @@ export class ForgeExecutorDispatcher {
         expiresAt: now + this.leaseTtlMs,
         requireForge: true,
         forgeConnectorName: project.connectorName || 'Forge MCP',
-        ...(laneDecision
-          ? {
-              lane: laneDecision.lane,
-              resourceProfile: laneDecision.resourceProfile,
-              botId: laneDecision.botId,
-              ...(laneDecision.botRunId ? { botRunId: laneDecision.botRunId } : {}),
-              targetRequirementId: laneDecision.targetRequirementId ?? null,
-              ...(laneDecision.journeyTag ? { journeyTag: laneDecision.journeyTag } : {}),
-            }
-          : {}),
+        ...(laneDecision ? buildLaneLeaseFields(laneDecision) : {}),
       };
       this.leases.push(lease);
       this.lastAssignedAtByProject[project.id] = now;
@@ -1075,19 +1074,7 @@ export class ForgeExecutorDispatcher {
           (release
             ? `通过 Forge 继续 ${project.name.slice(0, 80)}。使用 release-manager，读取最新原生需求。${release.guidance}`
             : buildAssignmentPrompt(project, checkpoint, chosenPriorActiveCount)),
-        ...(laneDecision
-          ? {
-              promptSource: laneDecision.promptSource,
-              lane: laneDecision.lane,
-              resourceProfile: laneDecision.resourceProfile,
-              botId: laneDecision.botId,
-              ...(laneDecision.botRunId ? { botRunId: laneDecision.botRunId } : {}),
-              targetRequirementId: laneDecision.targetRequirementId ?? null,
-              ...(laneDecision.journeyTag ? { journeyTag: laneDecision.journeyTag } : {}),
-              resetSession: laneDecision.resetSession,
-              ...(laneDecision.resetReason ? { resetReason: laneDecision.resetReason } : {}),
-            }
-          : {}),
+        ...(laneDecision ? buildLaneAssignmentFields(laneDecision) : {}),
         ...(exactWork ? { exactWork: exactWork.work } : {}),
         requireForge: true,
         forgeConnectorName: lease.forgeConnectorName,

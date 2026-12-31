@@ -1,9 +1,10 @@
-import { execFile } from 'node:child_process';
-import os from 'node:os';
 import { listRequirements } from '../control-plane/persistence/requirement-store';
 import type { Requirement } from '../control-plane/persistence/requirement-types';
 import { projectDirective } from './cadence-engine';
+import { findActiveConductorDispatchUnit } from './conductor';
+import { parseDarwinAvailableMemoryBytes, sampleHostResourceSnapshot } from './host-pressure';
 import { ensureReadonlyBackfillForBlockedRuns, listBlockedRunsNeedingReadonlyBackfill } from './nonblocking-backfill';
+import { botDeclaredPlaybooks } from './playbooks';
 import { RELEASE_MANAGER, releaseScope } from './release';
 import {
   DEFAULT_DISCOVERY_BACKLOG_CAP,
@@ -13,18 +14,17 @@ import {
   projectStagePolicy,
 } from './stage';
 import { getBotProfile, getBotRepoPolicy, listBotProfiles, listBotSessionRuns } from './store';
-import type { BotExecutionProfile, BotProjectStage, BotSessionRun } from './types';
+import type {
+  BotDispatchLane,
+  BotExecutionProfile,
+  BotProjectStage,
+  BotResourceProfile,
+  BotSessionRun,
+  HostResourceSnapshot,
+} from './types';
 
-export type BotDispatchLane = 'release' | 'triage' | 'discover' | 'implement' | 'verify' | 'backfill' | 'growth' | 'assistant';
-export type BotResourceProfile = 'heavy_local' | 'light_write' | 'zero_build_readonly';
-
-export interface HostResourceSnapshot {
-  loadPerCore: number;
-  freeMemoryRatio: number;
-  heavyLocalBusy: boolean;
-  writePressureHigh: boolean;
-  reason?: string;
-}
+export { parseDarwinAvailableMemoryBytes, sampleHostResourceSnapshot } from './host-pressure';
+export type { BotDispatchLane, BotResourceProfile, HostResourceSnapshot } from './types';
 
 export interface CurrentSessionContext {
   botId?: string;
@@ -54,8 +54,10 @@ export interface BotLaneDispatchDecision {
   activePhaseId?: string | null;
   targetRequirementId?: string | null;
   journeyTag?: string;
+  playbookId?: string;
+  conductorDecisionId?: string;
   prompt: string;
-  promptSource: 'forge_lane_scheduler';
+  promptSource: 'forge_lane_scheduler' | 'forge_conductor';
   resetSession: boolean;
   resetReason?: string;
   score: number;
@@ -84,72 +86,6 @@ const DEFAULT_MAX_SESSION_ROUNDS = 8;
 const MAX_PARALLEL_DISCOVER_LANES = 2;
 const DEFAULT_MAX_PARALLEL_BACKFILLS = 2;
 
-const DARWIN_MEM_CACHE_TTL_MS = 5_000;
-let darwinAvailableMemCache: { value: number; sampledAt: number } | null = null;
-let darwinAvailableMemRefreshInFlight = false;
-
-/**
- * Parse macOS `vm_stat` output to compute genuinely available bytes
- * (free + inactive + speculative + purgeable), avoiding false-positive
- * memory pressure from file cache that `os.freemem()` excludes.
- */
-export function parseDarwinAvailableMemoryBytes(vmStatOutput: string): number | null {
-  const pageSizeMatch = vmStatOutput.match(/page size of\s+(\d+)\s+bytes/i);
-  if (!pageSizeMatch) return null;
-  const pageSize = Number(pageSizeMatch[1]);
-  if (!Number.isFinite(pageSize) || pageSize <= 0) return null;
-  const readPages = (label: string): number => {
-    const match = vmStatOutput.match(new RegExp(`^Pages ${label}:\\s+(\\d+)\\.?`, 'mi'));
-    return match ? Number(match[1]) : 0;
-  };
-  const freePages = readPages('free');
-  const inactivePages = readPages('inactive');
-  const speculativePages = readPages('speculative');
-  const purgeablePages = readPages('purgeable');
-  const totalPages = freePages + inactivePages + speculativePages + purgeablePages;
-  if (!Number.isFinite(totalPages) || totalPages <= 0) return null;
-  return totalPages * pageSize;
-}
-
-function sampleAvailableMemoryBytes(totalMem: number): number {
-  const osFree = os.freemem?.() || totalMem;
-  if (process.platform !== 'darwin') return osFree;
-  if (!darwinAvailableMemRefreshInFlight && (!darwinAvailableMemCache || Date.now() - darwinAvailableMemCache.sampledAt >= DARWIN_MEM_CACHE_TTL_MS)) {
-    darwinAvailableMemRefreshInFlight = true;
-    try {
-      execFile('vm_stat', [], { encoding: 'utf8', timeout: 500 }, (err, stdout) => {
-        darwinAvailableMemRefreshInFlight = false;
-        const parsed = !err && typeof stdout === 'string' ? parseDarwinAvailableMemoryBytes(stdout) : null;
-        if (parsed !== null) darwinAvailableMemCache = { value: Math.min(totalMem, Math.max(osFree, parsed)), sampledAt: Date.now() };
-      });
-    } catch { darwinAvailableMemRefreshInFlight = false; }
-  }
-  return darwinAvailableMemCache?.value ?? osFree;
-}
-
-export function sampleHostResourceSnapshot(overrides?: Partial<HostResourceSnapshot>): HostResourceSnapshot {
-  const cpus = Math.max(1, os.cpus()?.length || 1);
-  const load1m = os.loadavg?.()[0] ?? 0;
-  const loadPerCore = Number((load1m / cpus).toFixed(2));
-  const totalMem = os.totalmem?.() || 1;
-  const availableMem = sampleAvailableMemoryBytes(totalMem);
-  const freeMemoryRatio = Number((availableMem / totalMem).toFixed(3));
-  const autoHeavyBusy = loadPerCore >= 1.05 || freeMemoryRatio < 0.08;
-  const autoWriteHigh = loadPerCore >= 1.5 || freeMemoryRatio < 0.04;
-  const heavyLocalBusy = overrides?.heavyLocalBusy ?? autoHeavyBusy;
-  const writePressureHigh = overrides?.writePressureHigh ?? autoWriteHigh;
-  const reasons: string[] = [];
-  if (overrides?.reason) reasons.push(overrides.reason);
-  if (autoHeavyBusy) reasons.push(`load=${loadPerCore}/core,freeMem=${Math.round(freeMemoryRatio * 100)}%`);
-  return {
-    loadPerCore: overrides?.loadPerCore ?? loadPerCore,
-    freeMemoryRatio: overrides?.freeMemoryRatio ?? freeMemoryRatio,
-    heavyLocalBusy,
-    writePressureHigh,
-    ...(reasons.length > 0 ? { reason: reasons.join('; ') } : {}),
-  };
-}
-
 function isClosedState(state: string): boolean {
   return state === 'done' || state === 'cancelled';
 }
@@ -169,7 +105,11 @@ function hasOpenDependency(req: Requirement, reqById: Map<string, Requirement>):
   });
 }
 
-export function compareRequirementsByUrgency(a: Requirement, b: Requirement, reqById: Map<string, Requirement>): number {
+export function compareRequirementsByUrgency(
+  a: Requirement,
+  b: Requirement,
+  reqById: Map<string, Requirement>,
+): number {
   const depDiff = Number(hasOpenDependency(a, reqById)) - Number(hasOpenDependency(b, reqById));
   if (depDiff !== 0) return depDiff;
   const prioDiff = priorityScore(b.priority) - priorityScore(a.priority);
@@ -485,26 +425,97 @@ export function resolveNextBotLaneDispatch(
     };
   }
 
-  const plannerBotId = pickActiveProfileId(profileMap, ['product-planner']);
-  const discovererBotId = pickActiveProfileId(profileMap, ['product-discoverer']);
+  // 0. Model-owned Conductor decision takes precedence when no explicit stage lock overrides it.
+  if (!policy?.stage) {
+    const conductorHit = findActiveConductorDispatchUnit(controllerHome, cleanRepoId, {
+      peerLanes: options.peerLanes,
+      hostPressure,
+      now,
+    });
+    if (conductorHit) {
+      const { decision: conductorDecision, unit } = conductorHit;
+      const chosenRun = findBestRunForBot(activeRuns, unit.botId, globalReqById);
+      const chosenProfile = getBotProfile(controllerHome, unit.botId);
+      const directive =
+        chosenProfile && chosenRun ? projectDirective(controllerHome, chosenProfile, chosenRun, now) : null;
+      const candidate: LaneCandidate = {
+        lane: unit.lane,
+        resourceProfile: unit.resourceProfile,
+        botId: unit.botId,
+        targetRequirementId: unit.requirementId,
+        score: 120,
+        reason: `conductor_decision:${unit.playbookId}`,
+      };
+      const resetCheck = evaluateSessionReset(
+        options.currentSession,
+        candidate,
+        chosenRun,
+        directive?.writePolicy,
+        maxSessionRounds,
+      );
+      return {
+        lane: unit.lane,
+        resourceProfile: unit.resourceProfile,
+        botId: unit.botId,
+        ...(chosenRun ? { botRunId: chosenRun.runId, activePhaseId: chosenRun.activePhaseId } : {}),
+        targetRequirementId: unit.requirementId ?? chosenRun?.activeRequirementId ?? null,
+        playbookId: unit.playbookId,
+        conductorDecisionId: conductorDecision.decisionId,
+        prompt: unit.executionPrompt,
+        promptSource: 'forge_conductor',
+        ...resetCheck,
+        score: candidate.score,
+        reason: candidate.reason,
+        funnel,
+        hostPressure,
+      };
+    }
+  }
+
+  // Capability/playbook-first Bot resolution, falling back to legacy role IDs for backward compatibility.
+  const pickByPlaybook = (workModes: string[], legacyIds: Array<string | undefined>): string | undefined => {
+    const declared = allProfiles.find((p) => {
+      if (p.lifecycle === 'archived') return false;
+      const pbs = botDeclaredPlaybooks(p);
+      return workModes.some((m) => pbs.includes(m));
+    });
+    if (declared) return declared.botId;
+    return pickActiveProfileId(profileMap, legacyIds);
+  };
+
+  const plannerBotId = pickByPlaybook(['triage', 'design'], ['product-planner']);
+  const discovererBotId = pickByPlaybook(['discover'], ['product-discoverer']);
   const defaultBot = policy?.defaultBotId;
-  const growthProfile = profileMap.get('growth-operator');
+  const declaredGrowth = allProfiles.find((p) => {
+    if (p.lifecycle === 'archived') return false;
+    const pbs = botDeclaredPlaybooks(p);
+    if (!pbs.includes('grow.learn') && !pbs.includes('grow.act') && !pbs.includes('grow_learn')) return false;
+    return (
+      defaultBot === p.botId || p.defaultRepoId === cleanRepoId || (p.boundWorkspaceIds ?? []).includes(cleanRepoId)
+    );
+  });
+  const growthProfile = declaredGrowth ?? profileMap.get('growth-operator');
   const growthBotId =
     growthProfile &&
     growthProfile.lifecycle !== 'archived' &&
-    (defaultBot === 'growth-operator' || (growthProfile.boundWorkspaceIds ?? []).includes(cleanRepoId))
+    (declaredGrowth !== undefined ||
+      defaultBot === 'growth-operator' ||
+      (growthProfile.boundWorkspaceIds ?? []).includes(cleanRepoId))
       ? growthProfile.botId
       : undefined;
-  const builderBotId = pickActiveProfileId(profileMap, [
-    defaultBot && !['product-planner', 'product-discoverer', 'growth-operator', RELEASE_MANAGER].includes(defaultBot)
-      ? defaultBot
-      : undefined,
-    'product-builder',
-    'feature-builder',
-    'product-dev',
-    defaultBot && defaultBot !== 'growth-operator' ? defaultBot : undefined,
-  ]);
-  const verifierBotId = pickActiveProfileId(profileMap, ['qa-hardener', builderBotId]);
+  const builderBotId = pickByPlaybook(
+    ['implement'],
+    [
+      defaultBot && !['product-planner', 'product-discoverer', 'growth-operator', RELEASE_MANAGER].includes(defaultBot)
+        ? defaultBot
+        : undefined,
+      'product-builder',
+      'feature-builder',
+      'product-dev',
+      defaultBot && defaultBot !== 'growth-operator' ? defaultBot : undefined,
+    ],
+  );
+  const verifierBotId = pickByPlaybook(['verify'], ['qa-hardener', builderBotId]);
 
   if (!plannerBotId && !discovererBotId && !builderBotId && !verifierBotId && !growthBotId) {
     return null;
@@ -536,12 +547,7 @@ export function resolveNextBotLaneDispatch(
 
   // 2. P0/P1: Acceptance blocker regression fix (light_write) — only outranks ready user work when itself urgent
   const topBlocker = acceptanceBlockerReqs[0];
-  if (
-    topBlocker &&
-    !hostPressure.writePressureHigh &&
-    !peerLanes.has('implement') &&
-    (builderBotId || verifierBotId)
-  ) {
+  if (topBlocker && !hostPressure.writePressureHigh && !peerLanes.has('implement') && (builderBotId || verifierBotId)) {
     const blockerScore = topBlocker.priority === 'urgent' ? 96 : 87;
     candidates.push({
       lane: 'implement',

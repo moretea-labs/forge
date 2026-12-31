@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "maintain",
+  "title": "Maintenance, Hygiene & Knowledge Consolidation",
+  "intent": "Retire obsolete code and stale state, consolidate reusable lessons, and verify long-term repository and runtime health.",
+  "workMode": "maintain",
+  "effectClass": "workspace_write",
+  "resourceProfile": "light_write",
+  "suitableWhen": [
+    "No urgent feature or release work is active",
+    "Technical debt, stale runs, or architectural drift needs cleanup",
+    "Need to verify regression baselines and consolidate cognitive memory"
+  ],
+  "exitEvidence": ["commitRef", "hygieneChecksPassed"],
+  "parallelizableWith": ["discover", "design", "grow.learn"],
+  "defaultBudget": {
+    "maxTurns": 8,
+    "maxMinutes": 45
+  },
+  "guidance": "Favor deletion-first retirement of unused code, redundant adapters, and stale configuration. Keep diffs cohesive, validate all affected callers and static architecture checks, and leave the repository cleaner than before."
+}

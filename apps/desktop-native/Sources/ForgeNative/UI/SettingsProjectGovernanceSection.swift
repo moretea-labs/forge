@@ -160,26 +160,28 @@ struct SettingsProjectGovernanceSection: View {
   }
 
   private func setStage(
-    _ option: BotProjectStageOption,
+    _ option: BotProjectStageOption?,
     for project: ForgeProject,
     current: BotStagePolicySnapshot?
   ) async {
     updatingRepoId = project.repoId
     defer { updatingRepoId = nil }
     let enforcement = current?.enforcementMode ?? "advisory"
+    let stageArg: Any = option?.rawValue ?? NSNull()
+    let displayTitle = option?.title ?? L10n.t("stageGovernance.mode.modelAuto")
     do {
       let res = try await RuntimeBotControlStore.defaultTransport(
         "set_repo_policy",
         [
           "repo_id": project.repoId,
           "enforcement_mode": enforcement,
-          "stage": option.rawValue,
+          "stage": stageArg,
         ]
       )
       if let updated = BotStagePolicySnapshot.parse(res) {
         snapshotsByRepoId[project.repoId] = updated
       }
-      statusFeedback = L10n.t("stageGovernance.stageUpdated", project.displayName, option.title)
+      statusFeedback = L10n.t("stageGovernance.stageUpdated", project.displayName, displayTitle)
     } catch {
       statusFeedback = L10n.t("stageGovernance.stageUpdateFailed", project.displayName)
     }
@@ -203,7 +205,7 @@ struct SettingsProjectGovernanceSection: View {
   }
 
   private func handleSelectStage(
-    _ option: BotProjectStageOption,
+    _ option: BotProjectStageOption?,
     for project: ForgeProject,
     current: BotStagePolicySnapshot?
   ) {

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "triage",
+  "title": "Global Triage & Prioritization",
+  "intent": "Review inbox Requirements, deduplicate and merge overlapping items, clarify acceptance criteria, and promote coherent slices to ready.",
+  "workMode": "triage",
+  "effectClass": "readonly",
+  "resourceProfile": "zero_build_readonly",
+  "suitableWhen": [
+    "New user Requirements arrived in inbox",
+    "Multiple bot-discovered items need clustering and prioritization",
+    "Dependencies or stale priorities block smooth autonomous execution"
+  ],
+  "exitEvidence": ["triagedRequirementIds"],
+  "parallelizableWith": ["implement", "verify", "grow.learn"],
+  "defaultBudget": {
+    "maxTurns": 5,
+    "maxMinutes": 20
+  },
+  "guidance": "Prioritize explicit user requests first. Merge overlapping discoveries into whole user-visible slices, attach atomic pass/fail acceptance criteria and explicit dependencies, defer low-value noise, and keep the ready pool focused on high-impact outcomes."
+}

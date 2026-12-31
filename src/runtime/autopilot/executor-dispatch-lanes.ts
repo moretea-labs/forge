@@ -4,9 +4,32 @@ import { listBotProfiles } from '../bots/store';
 import {
   resolveNextBotLaneDispatch,
   type BotDispatchLane,
+  type BotLaneDispatchDecision,
   type BotResourceProfile,
   type HostResourceSnapshot,
 } from '../bots/lane-scheduler';
+
+export function buildLaneLeaseFields(decision: BotLaneDispatchDecision) {
+  return {
+    lane: decision.lane,
+    resourceProfile: decision.resourceProfile,
+    botId: decision.botId,
+    ...(decision.botRunId ? { botRunId: decision.botRunId } : {}),
+    targetRequirementId: decision.targetRequirementId ?? null,
+    ...(decision.journeyTag ? { journeyTag: decision.journeyTag } : {}),
+    ...(decision.playbookId ? { playbookId: decision.playbookId } : {}),
+    ...(decision.conductorDecisionId ? { conductorDecisionId: decision.conductorDecisionId } : {}),
+  };
+}
+
+export function buildLaneAssignmentFields(decision: BotLaneDispatchDecision) {
+  return {
+    promptSource: decision.promptSource,
+    ...buildLaneLeaseFields(decision),
+    resetSession: decision.resetSession,
+    ...(decision.resetReason ? { resetReason: decision.resetReason } : {}),
+  };
+}
 export type DispatchExecutorType = 'chrome_gemini' | 'cli' | 'api' | string;
 
 export interface DispatchProject {
@@ -49,6 +72,8 @@ export interface DispatchLease {
   botRunId?: string;
   targetRequirementId?: string | null;
   journeyTag?: string;
+  playbookId?: string;
+  conductorDecisionId?: string;
 }
 
 export interface DispatchFollowUpRequest {
@@ -72,13 +97,15 @@ export interface DispatchFollowUpResponse {
   reason?: string;
   resetReason?: string;
   prompt?: string;
-  promptSource?: 'forge_lane_scheduler';
+  promptSource?: 'forge_lane_scheduler' | 'forge_conductor';
   lane?: BotDispatchLane;
   resourceProfile?: BotResourceProfile;
   botId?: string;
   botRunId?: string;
   targetRequirementId?: string | null;
   journeyTag?: string;
+  playbookId?: string;
+  conductorDecisionId?: string;
 }
 
 export const HEAVY_LOCAL_DEFER_MS = 5 * 60 * 1000;
@@ -488,6 +515,8 @@ export function evaluateLeaseFollowUp(input: {
   if (decision.botRunId) lease.botRunId = decision.botRunId;
   lease.targetRequirementId = decision.targetRequirementId ?? null;
   if (decision.journeyTag) lease.journeyTag = decision.journeyTag;
+  if (decision.playbookId) lease.playbookId = decision.playbookId;
+  if (decision.conductorDecisionId) lease.conductorDecisionId = decision.conductorDecisionId;
 
   return {
     response: {
@@ -501,6 +530,8 @@ export function evaluateLeaseFollowUp(input: {
       ...(decision.botRunId ? { botRunId: decision.botRunId } : {}),
       targetRequirementId: decision.targetRequirementId ?? null,
       ...(decision.journeyTag ? { journeyTag: decision.journeyTag } : {}),
+      ...(decision.playbookId ? { playbookId: decision.playbookId } : {}),
+      ...(decision.conductorDecisionId ? { conductorDecisionId: decision.conductorDecisionId } : {}),
     },
     mutatedLease: true,
   };

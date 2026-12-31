@@ -65,12 +65,20 @@ A client session is a transport boundary, not a work owner. If the canonical too
 
 One Canonical Runtime owns the active local execution authority and one whole-release identity. Runtime source, release manifest, service definition, process ownership, and readiness must agree. Standalone Recovery is intentionally separate so the primary MCP process cannot be its own only recovery mechanism.
 
+## Autonomous orchestration (Model-Owned Conductor)
+
+In autonomous operation, **the LLM owns strategic decisions** (switching between discovery, design, triage, implementation, verification, release convergence, growth learning/action, or running disjoint units in parallel), while **Forge owns deterministic World State, Playbook asset loading, Delegation Envelope enforcement, and resource admission**:
+
+- **World State snapshot** (`bot.control` `orchestration_snapshot`): projects requirement funnel, active/stale runs, host pressure, release facts, available Playbooks, effective Delegation Envelope, and Conductor decision/outcome history.
+- **Pluggable Playbook catalog** (`assets/playbooks/*.json`, `<controllerHome>/config/playbooks/*.json`, `<repoRoot>/.forge/playbooks/*.json`): defines work modes, effect classes, resource profiles, exit evidence, and methodology guidance as replaceable data assets rather than hardcoded runtime rules.
+- **Unified Delegation Envelope** (`get_delegation_envelope` / `set_delegation_envelope` / `set_repo_policy`): single authority for autonomy mode (`supervised` / `bounded_auto` / `full_delegation`), effect ceiling (`readonly` / `workspace_write` / `remote_write`), parallel unit cap, release policy, growth external-action permission, autopilot budget, and expiry (degrading fail-closed to `readonly`).
+- **Deterministic Admission & Fallback** (`conductor_decide` / `conductor_outcome`): admits parallel disjoint work units, rejects conflicting path/requirement claims or overloaded heavy-local units, escalates policy-boundary requests for user approval, and keeps deterministic lane scheduling only as an advisory/offline fallback.
+
 ## Concurrency model
 
 - Different repositories can run independently under global capacity limits.
-- Different checkouts/worktrees of one repository can run independently when their resource claims do not conflict.
-- The same checkout remains single-writer.
-- Integration and Git-ref mutation stay exclusive even when worktree implementation is parallel.
+- Multiple model Writers may work concurrently in the canonical checkout via semantic-intent concurrency: read latest source and diff before writing, preserve compatible/unrelated edits, and reconcile overlaps semantically rather than serializing on checkout-wide dirty markers.
+- Concrete mutation boundaries (path claims, Git index/refs, build/test caches, device locks, and external side effects) are coordinated via native Resource Claims, Leases, Git CAS, and Conductor admission control.
 - Shared checks can single-flight and reuse evidence rather than repeat physical execution for each session.
 
 ## Authority

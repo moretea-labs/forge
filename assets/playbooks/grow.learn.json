@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "grow.learn",
+  "title": "Growth & ASO Continuous Learning",
+  "intent": "Collect storefront rankings, analyze competitor keyword gaps, evaluate past growth experiments, and synthesize validated hypotheses without external mutations.",
+  "workMode": "grow_learn",
+  "effectClass": "readonly",
+  "resourceProfile": "zero_build_readonly",
+  "suitableWhen": [
+    "Default safe mode for growth operations between authorized publishing windows",
+    "Engineering write or heavy build lanes are occupied so growth learning can run in parallel",
+    "Due growth experiments or keyword rank shifts need evaluation"
+  ],
+  "exitEvidence": ["learningSignal", "experimentEvaluation"],
+  "parallelizableWith": ["discover", "design", "triage", "implement", "verify", "release"],
+  "defaultBudget": {
+    "maxTurns": 6,
+    "maxMinutes": 30
+  },
+  "guidance": "Separate learning from external publishing. Observe rankings and audience signals, record structured metrics, evaluate due hypotheses into validated or refuted memory, and prepare evidence-backed drafts ready for authorized publishing."
+}

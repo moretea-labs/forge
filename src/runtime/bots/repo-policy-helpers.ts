@@ -1,3 +1,4 @@
+import { normalizeDelegationEnvelope, type BotDelegationEnvelope } from './delegation-envelope';
 import type {
   BotEnforcementMode,
   BotJourneyCoverageEntry,
@@ -72,17 +73,19 @@ export function normalizeJourneyCoverage(values: unknown): BotJourneyCoverageEnt
 }
 
 export function normalizeReleaseFacts(value: unknown): BotReleaseFacts | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const obj = value as Record<string, unknown>;
   const str = (k: string, max = 64) =>
-    typeof obj[k] === "string" && (obj[k] as string).trim() ? (obj[k] as string).trim().slice(0, max) : undefined;
-  const version = str("version", 64);
-  const build = str("build", 64);
-  const status = str("status", 64);
-  const source = str("source", 64);
-  const rawObserved = typeof obj.observedAt === "string" ? obj.observedAt.trim() : "";
+    typeof obj[k] === 'string' && (obj[k] as string).trim() ? (obj[k] as string).trim().slice(0, max) : undefined;
+  const version = str('version', 64);
+  const build = str('build', 64);
+  const status = str('status', 64);
+  const source = str('source', 64);
+  const rawObserved = typeof obj.observedAt === 'string' ? obj.observedAt.trim() : '';
   const observedAt =
-    rawObserved && Number.isFinite(Date.parse(rawObserved)) ? new Date(Date.parse(rawObserved)).toISOString() : undefined;
+    rawObserved && Number.isFinite(Date.parse(rawObserved))
+      ? new Date(Date.parse(rawObserved)).toISOString()
+      : undefined;
   if (!version && !build && !status && !source && !observedAt) return undefined;
   return {
     ...(version ? { version } : {}),
@@ -98,6 +101,9 @@ export function buildRepoPolicyView(repoId: string, policy: BotRepoPolicy, updat
   const journeyCoverage = normalizeJourneyCoverage(policy.journeyCoverage);
   const stageDirective = typeof policy.stageDirective === 'string' ? policy.stageDirective.trim().slice(0, 500) : '';
   const releaseFacts = normalizeReleaseFacts(policy.releaseFacts);
+  const delegationEnvelope = policy.delegationEnvelope
+    ? normalizeDelegationEnvelope(policy.delegationEnvelope)
+    : undefined;
   const wipCap =
     typeof policy.wipCap === 'number' && Number.isInteger(policy.wipCap) && policy.wipCap >= 1 && policy.wipCap <= 50
       ? policy.wipCap
@@ -130,6 +136,7 @@ export function buildRepoPolicyView(repoId: string, policy: BotRepoPolicy, updat
         }
       : {}),
     ...(releaseFacts ? { releaseFacts } : {}),
+    ...(delegationEnvelope ? { delegationEnvelope } : {}),
     ...(policy.defaultBotId?.trim() ? { defaultBotId: policy.defaultBotId.trim() } : {}),
     updatedAt: policy.updatedAt ?? updatedAt,
   };
@@ -151,6 +158,7 @@ export interface MergeRepoPolicyInput {
   releaseBugIds: string[];
   releaseTaskIds: string[];
   releaseFacts?: BotReleaseFacts | null;
+  delegationEnvelope?: BotDelegationEnvelope | Record<string, unknown> | null;
   nowIso: string;
 }
 
@@ -233,6 +241,22 @@ export function mergeRepoPolicyFields(existing: BotRepoPolicy | undefined, input
   if (input.releaseFacts === null) nextReleaseFacts = undefined;
   else if (input.releaseFacts !== undefined) nextReleaseFacts = normalizeReleaseFacts(input.releaseFacts);
 
+  let nextDelegationEnvelope: BotDelegationEnvelope | undefined = normalizeDelegationEnvelope(
+    input.delegationEnvelope,
+    existing?.delegationEnvelope,
+    input.delegationEnvelope !== undefined ? input.nowIso : undefined,
+  );
+  // Keep releaseSubmitPolicy and delegationEnvelope.releasePolicy synchronized as a single authority.
+  if (nextDelegationEnvelope?.releasePolicy && input.releaseSubmitPolicy === undefined) {
+    nextReleaseSubmitPolicy = nextDelegationEnvelope.releasePolicy;
+  } else if (nextReleaseSubmitPolicy && nextDelegationEnvelope && input.releaseSubmitPolicy !== undefined) {
+    nextDelegationEnvelope = {
+      ...nextDelegationEnvelope,
+      releasePolicy: nextReleaseSubmitPolicy,
+      updatedAt: input.nowIso,
+    };
+  }
+
   return {
     repoId: input.repoId,
     enforcementMode: input.enforcementMode,
@@ -252,6 +276,7 @@ export function mergeRepoPolicyFields(existing: BotRepoPolicy | undefined, input
         }
       : {}),
     ...(nextReleaseFacts ? { releaseFacts: nextReleaseFacts } : {}),
+    ...(nextDelegationEnvelope ? { delegationEnvelope: nextDelegationEnvelope } : {}),
     ...(input.defaultBotId ? { defaultBotId: input.defaultBotId } : {}),
     updatedAt: input.nowIso,
   };

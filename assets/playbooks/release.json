@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "release",
+  "title": "Release Convergence & Packaging Readiness",
+  "intent": "Converge a release candidate by hunting P0/P1 blockers, verifying build/signing/store artifacts, and preparing submission within delegation bounds.",
+  "workMode": "release",
+  "effectClass": "workspace_write",
+  "resourceProfile": "heavy_local",
+  "suitableWhen": [
+    "A release candidate is active or feature work has converged for shipping",
+    "Store review status or candidate artifacts need verification",
+    "No post-submit status already indicates the release is in review or distributed"
+  ],
+  "exitEvidence": ["releaseAuditVerdict", "buildArtifact", "evidenceRefs"],
+  "parallelizableWith": ["grow.learn", "design"],
+  "defaultBudget": {
+    "maxTurns": 8,
+    "maxMinutes": 60
+  },
+  "guidance": "Freeze unrelated feature expansion. Hunt and fix genuine P0/P1 release blockers, verify packaging and store metadata on the exact candidate revision, and obey the repository's Delegation Envelope before any external upload or store submission."
+}

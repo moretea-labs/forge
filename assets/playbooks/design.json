@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "design",
+  "title": "Product, UX & Architecture Design",
+  "intent": "Derive target user journeys, information architecture, state boundaries, and technical trade-offs before implementation.",
+  "workMode": "design",
+  "effectClass": "readonly",
+  "resourceProfile": "zero_build_readonly",
+  "suitableWhen": [
+    "An ambiguous or high-impact Requirement needs explicit acceptance criteria or architecture alignment",
+    "UI or workflow changes affect shared components or cross-screen journeys",
+    "Repeated rework suggests the underlying problem framing or boundary is wrong"
+  ],
+  "exitEvidence": ["designDecision", "acceptanceCriteriaUpdated"],
+  "parallelizableWith": ["implement", "verify", "grow.learn"],
+  "defaultBudget": {
+    "maxTurns": 6,
+    "maxMinutes": 30
+  },
+  "guidance": "Start from the proven baseline and real user jobs. Actively falsify candidate designs against adverse states, ownership boundaries, and regression surfaces. Compare keeping, deleting, reusing, or replacing before introducing any new abstraction."
+}

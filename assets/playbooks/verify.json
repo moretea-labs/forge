@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "verify",
+  "title": "Independent Acceptance & E2E Verification",
+  "intent": "Verify delivered slices against acceptance criteria using real builds, tests, rendered UI screenshots, and end-to-end user flows.",
+  "workMode": "verify",
+  "effectClass": "workspace_write",
+  "resourceProfile": "heavy_local",
+  "suitableWhen": [
+    "One or more Requirements are awaiting independent verification",
+    "Host heavy-local capacity is available for full builds, simulators, or E2E flows",
+    "Need to validate user-visible behavior before release convergence"
+  ],
+  "exitEvidence": ["verificationVerdict", "evidenceRefs"],
+  "parallelizableWith": ["discover", "design", "triage", "grow.learn"],
+  "defaultBudget": {
+    "maxTurns": 8,
+    "maxMinutes": 45
+  },
+  "guidance": "Validate real rendered outcomes and end-to-end flows against the Requirement's acceptance criteria. Mark verified only with observed evidence; file concrete P0/P1 regressions as acceptance_blocker without expanding feature scope."
+}

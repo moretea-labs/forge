@@ -1,3 +1,70 @@
+export type BotDispatchLane =
+  | 'release'
+  | 'triage'
+  | 'discover'
+  | 'implement'
+  | 'verify'
+  | 'backfill'
+  | 'growth'
+  | 'assistant';
+
+export type BotResourceProfile = 'heavy_local' | 'light_write' | 'zero_build_readonly';
+
+export interface HostResourceSnapshot {
+  loadPerCore: number;
+  freeMemoryRatio: number;
+  heavyLocalBusy: boolean;
+  writePressureHigh: boolean;
+  reason?: string;
+}
+
+export type BotPlaybookWorkMode =
+  | 'discover'
+  | 'design'
+  | 'triage'
+  | 'implement'
+  | 'verify'
+  | 'release'
+  | 'grow_learn'
+  | 'grow_act'
+  | 'maintain'
+  | 'custom';
+
+export type BotPlaybookEffectClass = 'readonly' | 'workspace_write' | 'remote_write';
+export type BotPlaybookResourceProfile = BotResourceProfile;
+export type DelegationEffectCeiling = BotPlaybookEffectClass;
+export type DelegationAutonomyMode = 'supervised' | 'bounded_auto' | 'full_delegation';
+
+export interface BotDelegationGrowthPolicy {
+  allowExternalPublish?: boolean;
+  maxDailyExternalActions?: number;
+  requireTemplateReview?: boolean;
+}
+
+export interface BotDelegationAutopilotPolicy {
+  enabled: boolean;
+  defaultModel?: string;
+  maxTurns: number;
+  maxToolCalls: number;
+  maxTotalTokens: number;
+  minPriority: 'all' | 'high' | 'urgent';
+}
+
+export interface BotDelegationEnvelope {
+  mode: DelegationAutonomyMode;
+  maxEffectClass: DelegationEffectCeiling;
+  allowedPlaybooks?: string[];
+  deniedPlaybooks?: string[];
+  allowParallelUnits?: boolean;
+  maxParallelUnits?: number;
+  releasePolicy?: BotReleaseSubmitPolicy;
+  growthPolicy?: BotDelegationGrowthPolicy;
+  autopilotPolicy?: BotDelegationAutopilotPolicy;
+  escalationTriggers?: string[];
+  expiresAt?: string;
+  updatedAt?: string;
+}
+
 export type BotPhaseWritePolicy = 'readonly' | 'scoped' | 'open';
 
 export type BotEnforcementMode = 'off' | 'advisory' | 'strict';
@@ -47,6 +114,8 @@ export interface BotRepoPolicy {
   releaseTaskIds?: string[];
   /** Optional objective release facts reported by plugins/models so orchestration can detect stale release locks. */
   releaseFacts?: BotReleaseFacts;
+  /** Unified Delegation Envelope governing autonomous effect ceiling, parallelism, release, growth, and autopilot budget. */
+  delegationEnvelope?: BotDelegationEnvelope;
   updatedAt: string;
 }
 
@@ -155,6 +224,8 @@ export interface BotExecutionProfile {
   systemInstructions?: string;
   defaultRepoId?: string;
   boundWorkspaceIds?: string[];
+  /** Pluggable playbook IDs or work modes this Bot can execute (replaces hardcoded role IDs). */
+  playbooks?: string[];
   workflowId?: string;
   cadencePolicy?: BotCadencePolicy;
   evolution: BotEvolutionState;
@@ -357,6 +428,7 @@ export interface UpsertBotProfileInput {
   systemInstructions?: string;
   defaultRepoId?: string;
   boundWorkspaceIds?: string[];
+  playbooks?: string[];
   workflowId?: string;
   cadencePolicy?: BotCadencePolicy;
   metadata?: Record<string, unknown>;

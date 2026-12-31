@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "implement",
+  "title": "Coherent Implementation & Local Validation",
+  "intent": "Deliver a complete, user-visible capability or sweep a shared root cause across callers with focused regression tests and clean main integration.",
+  "workMode": "implement",
+  "effectClass": "workspace_write",
+  "resourceProfile": "light_write",
+  "suitableWhen": [
+    "Actionable ready Requirements or urgent acceptance blockers exist",
+    "Acceptance criteria and scope boundaries are clear",
+    "Host write capacity and path claims are available"
+  ],
+  "exitEvidence": ["commitRef", "focusedChecksPassed"],
+  "parallelizableWith": ["discover", "design", "triage", "grow.learn", "implement"],
+  "defaultBudget": {
+    "maxTurns": 10,
+    "maxMinutes": 60
+  },
+  "guidance": "Deliver a whole coherent slice rather than fragmented micro-commits. Reconcile latest source semantically when other writers touch nearby code, inspect full diff and callers, run focused checks for affected boundaries, commit only owned paths, and record verified evidence on the canonical Requirement."
+}

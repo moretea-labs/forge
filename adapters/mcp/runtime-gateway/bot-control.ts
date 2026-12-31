@@ -1,5 +1,6 @@
 import { RELEASE_MANAGER, releaseScope } from '../../../src/runtime/bots/release';
 import { projectStagePolicy, recordJourneyCoverageAudit } from '../../../src/runtime/bots/stage';
+import { BOT_CONDUCTOR_ACTIONS, executeBotConductorAction } from './bot-conductor-actions';
 import { executeBotRepoPolicyAction } from './bot-policy-actions';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { evaluateBotWriteGuard } from '../../../src/runtime/bots';
@@ -282,6 +283,7 @@ export function executeBotControlAction(
         systemInstructions: optionalString(input, 'system_instructions'),
         defaultRepoId: optionalString(input, 'default_repo_id'),
         boundWorkspaceIds: optionalStringArray(input, 'bound_workspace_ids'),
+        playbooks: optionalStringArray(input, 'playbooks'),
         workflowId: optionalString(input, 'workflow_id'),
         cadencePolicy,
         metadata,
@@ -724,6 +726,10 @@ export function executeBotControlAction(
   if (action === 'get_repo_policy' || action === 'set_repo_policy' || action === 'reconcile_stage') {
     const repoId = requiredString(input, 'repo_id');
     return executeBotRepoPolicyAction(controllerHome, action, input, repoId);
+  }
+
+  if (BOT_CONDUCTOR_ACTIONS.has(action)) {
+    return executeBotConductorAction(controllerHome, action, input);
   }
 
   if (action === 'growth_mode') {

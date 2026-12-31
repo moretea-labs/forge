@@ -25,6 +25,10 @@ struct ProjectAutopilotPopover: View {
   @State private var stagePolicySnapshot: BotStagePolicySnapshot?
   @State private var loadingStagePolicy = false
   @State private var updatingStagePolicy = false
+  @State private var autonomyMode = "bounded_auto"
+  @State private var maxEffectClass = "workspace_write"
+  @State private var maxParallelUnits = 2
+  @State private var allowExternalGrowthPublish = false
   @Environment(\.forgeTheme) private var theme
 
   private enum BudgetPreset: String, CaseIterable {
@@ -50,7 +54,9 @@ struct ProjectAutopilotPopover: View {
       guard let status = autopilotStatuses[item.record.recordId] else { continue }
       if status.runtimeActive {
         running += 1
-      } else if status.runStatus == "paused" || status.requiresReapproval || status.checkpointPlanId != nil {
+      } else if status.runStatus == "paused" || status.requiresReapproval
+        || status.checkpointPlanId != nil
+      {
         paused += 1
       } else if !status.providerReady {
         blocked += 1
@@ -75,7 +81,8 @@ struct ProjectAutopilotPopover: View {
       if summary.running > 0 {
         return L10n.t("projectAutopilot.buttonRunning", summary.running)
       }
-      return isEnabled ? L10n.t("projectAutopilot.buttonEnabled") : L10n.t("projectAutopilot.buttonLabel")
+      return isEnabled
+        ? L10n.t("projectAutopilot.buttonEnabled") : L10n.t("projectAutopilot.buttonLabel")
     }()
     Button {
       loadDraft()
@@ -88,7 +95,9 @@ struct ProjectAutopilotPopover: View {
         Text(triggerText)
           .font(.system(size: 11.5, weight: .medium))
       }
-      .foregroundStyle((isEnabled || summary.running > 0) ? theme.ink.primary.color : theme.ink.secondary.color)
+      .foregroundStyle(
+        (isEnabled || summary.running > 0) ? theme.ink.primary.color : theme.ink.secondary.color
+      )
       .padding(.horizontal, 9)
       .frame(height: 24)
       .background(
@@ -124,13 +133,19 @@ struct ProjectAutopilotPopover: View {
       if summary.running > 0 || summary.paused > 0 || summary.blocked > 0 {
         HStack(spacing: 6) {
           if summary.running > 0 {
-            ForgeMetaBadge(text: L10n.t("projectAutopilot.statusRunning", summary.running), tone: .positive, showDot: true)
+            ForgeMetaBadge(
+              text: L10n.t("projectAutopilot.statusRunning", summary.running), tone: .positive,
+              showDot: true)
           }
           if summary.paused > 0 {
-            ForgeMetaBadge(text: L10n.t("projectAutopilot.statusPaused", summary.paused), tone: .caution, showDot: true)
+            ForgeMetaBadge(
+              text: L10n.t("projectAutopilot.statusPaused", summary.paused), tone: .caution,
+              showDot: true)
           }
           if summary.blocked > 0 {
-            ForgeMetaBadge(text: L10n.t("projectAutopilot.statusBlocked", summary.blocked), tone: .caution, showDot: true)
+            ForgeMetaBadge(
+              text: L10n.t("projectAutopilot.statusBlocked", summary.blocked), tone: .caution,
+              showDot: true)
           }
           Spacer()
         }
@@ -169,20 +184,14 @@ struct ProjectAutopilotPopover: View {
           loading: loadingStagePolicy,
           updating: updatingStagePolicy,
           onSelectStage: { option in
-            Task { await updateRepoStage(option, repoId: repoId) }
+            handleUpdateRepoStage(option, repoId: repoId)
           },
           onReconcile: {
-            Task { await reconcileRepoStage(repoId: repoId) }
+            handleReconcileRepoStage(repoId: repoId)
           }
         )
         .task(id: repoId) {
-          loadingStagePolicy = true
-          defer { loadingStagePolicy = false }
-          if let res = try? await RuntimeBotControlStore.defaultTransport(
-            "get_repo_policy", ["repo_id": repoId]
-          ) {
-            stagePolicySnapshot = BotStagePolicySnapshot.parse(res)
-          }
+          await loadRepoPolicyAndHydrate(repoId: repoId)
         }
       }
 
@@ -243,10 +252,69 @@ struct ProjectAutopilotPopover: View {
 
           if budgetPreset == .custom {
             HStack(spacing: 6) {
-              compactNumberField(label: L10n.t("task.runtime.policyTurns"), text: $draftTurns, width: 48)
-              compactNumberField(label: L10n.t("task.runtime.policyToolCalls"), text: $draftToolCalls, width: 48)
+              compactNumberField(
+                label: L10n.t("task.runtime.policyTurns"), text: $draftTurns, width: 48)
+              compactNumberField(
+                label: L10n.t("task.runtime.policyToolCalls"), text: $draftToolCalls, width: 48)
               compactNumberField(label: "Tokens", text: $draftTokens, width: 72)
             }
+          }
+
+          HStack(spacing: 8) {
+            Text(L10n.t("delegationEnvelope.modeLabel"))
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .frame(width: 56, alignment: .leading)
+            ForgeSegmentedControl(
+              options: ["supervised", "bounded_auto", "full_delegation"],
+              selection: $autonomyMode,
+              title: { mode in
+                switch mode {
+                case "supervised": return L10n.t("stageGovernance.envelope.supervised")
+                case "full_delegation": return L10n.t("stageGovernance.envelope.fullDelegation")
+                default: return L10n.t("stageGovernance.envelope.boundedAuto")
+                }
+              }
+            )
+          }
+
+          HStack(spacing: 8) {
+            Text(L10n.t("delegationEnvelope.effectCeilingLabel"))
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .frame(width: 56, alignment: .leading)
+            ForgeSegmentedControl(
+              options: ["readonly", "workspace_write", "remote_write"],
+              selection: $maxEffectClass,
+              title: { ceiling in
+                switch ceiling {
+                case "readonly": return L10n.t("stageGovernance.envelope.effectReadonly")
+                case "remote_write": return L10n.t("stageGovernance.envelope.effectRemote")
+                default: return L10n.t("stageGovernance.envelope.effectWorkspace")
+                }
+              }
+            )
+          }
+
+          HStack(spacing: 8) {
+            Text(L10n.t("delegationEnvelope.parallelLimitLabel"))
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .frame(width: 56, alignment: .leading)
+            ForgeSegmentedControl(
+              options: [1, 2, 4],
+              selection: $maxParallelUnits,
+              title: { "\($0)" }
+            )
+          }
+
+          if maxEffectClass == "remote_write" {
+            Toggle(
+              L10n.t("delegationEnvelope.growthExternalToggle"), isOn: $allowExternalGrowthPublish
+            )
+            .font(.system(size: 11))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
           }
 
           HStack(spacing: 8) {
@@ -265,7 +333,8 @@ struct ProjectAutopilotPopover: View {
                 }
               }
             )
-            if let fallback = defaultRequirementPriority?.trimmingCharacters(in: .whitespacesAndNewlines),
+            if let fallback = defaultRequirementPriority?.trimmingCharacters(
+              in: .whitespacesAndNewlines),
               !fallback.isEmpty
             {
               ForgeMetaBadge(text: fallback, tone: .neutral, showDot: false)
@@ -296,9 +365,7 @@ struct ProjectAutopilotPopover: View {
 
       HStack(spacing: 8) {
         Button(L10n.t("projectAutopilot.saveButton")) {
-          let policy = buildPolicy()
-          policyStore.save(policy, for: policyKey)
-          feedbackText = L10n.t("projectAutopilot.savedNotice")
+          handleSavePolicy()
         }
         .buttonStyle(.forgeSecondary(size: .sm))
 
@@ -309,9 +376,7 @@ struct ProjectAutopilotPopover: View {
             ? L10n.t("projectAutopilot.dispatching")
             : L10n.t("projectAutopilot.advanceNowButton")
         ) {
-          let policy = buildPolicy()
-          policyStore.save(policy, for: policyKey)
-          Task { await advanceProjectRequirements(using: policy) }
+          handleSaveAndAdvance()
         }
         .buttonStyle(.forgePrimary(size: .sm))
         .disabled(dispatching || openRequirementItems.isEmpty || repoId == nil)
@@ -340,7 +405,8 @@ struct ProjectAutopilotPopover: View {
     return "\(modelLabel) · \(budgetLabel) · \(priorityLabel)"
   }
 
-  private func compactNumberField(label: String, text: Binding<String>, width: CGFloat) -> some View {
+  private func compactNumberField(label: String, text: Binding<String>, width: CGFloat) -> some View
+  {
     HStack(spacing: 4) {
       Text(label)
         .font(.system(size: 10.5))
@@ -378,7 +444,7 @@ struct ProjectAutopilotPopover: View {
     feedbackText = nil
   }
 
-  private func buildPolicy() -> ProjectAutopilotPolicy {
+  func buildPolicy() -> ProjectAutopilotPolicy {
     let (turns, calls, tokens): (Int, Int, Int) = {
       switch budgetPreset {
       case .standard:
@@ -408,7 +474,7 @@ struct ProjectAutopilotPopover: View {
     ).clamped
   }
 
-  private func advanceProjectRequirements(using policy: ProjectAutopilotPolicy) async {
+  func advanceProjectRequirements(using policy: ProjectAutopilotPolicy) async {
     dispatching = true
     defer { dispatching = false }
     let override = policy.toPolicyOverride()
@@ -439,48 +505,100 @@ struct ProjectAutopilotPopover: View {
     let totalSkipped = runningSkipped + prioritySkipped + blockedSkipped + failed
     var parts = [L10n.t("projectAutopilot.advanceSummary", started, totalSkipped)]
     if runningSkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonRunning", runningSkipped)) }
-    if prioritySkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonPriority", prioritySkipped)) }
+    if prioritySkipped > 0 {
+      parts.append(L10n.t("projectAutopilot.reasonPriority", prioritySkipped))
+    }
     if blockedSkipped > 0 { parts.append(L10n.t("projectAutopilot.reasonBlocked", blockedSkipped)) }
     if failed > 0 { parts.append(L10n.t("projectAutopilot.reasonFailed", failed)) }
     feedbackText = parts.joined(separator: " · ")
   }
 
-  private func updateRepoStage(_ option: BotProjectStageOption, repoId: String) async {
-    updatingStagePolicy = true
-    defer { updatingStagePolicy = false }
-    let enforcement = stagePolicySnapshot?.enforcementMode ?? "advisory"
-    do {
-      let res = try await RuntimeBotControlStore.defaultTransport(
-        "set_repo_policy",
-        [
-          "repo_id": repoId,
-          "enforcement_mode": enforcement,
-          "stage": option.rawValue,
-        ]
+  private func loadRepoPolicyAndHydrate(repoId: String) async {
+    loadingStagePolicy = true
+    defer { loadingStagePolicy = false }
+    guard let parsed = await RuntimeDelegationEnvelopeSync.fetchRepoPolicy(repoId: repoId) else {
+      return
+    }
+    stagePolicySnapshot = parsed
+    guard let env = parsed.delegationEnvelope else { return }
+    autonomyMode = env.mode
+    maxEffectClass = env.effectiveMaxEffectClass
+    maxParallelUnits =
+      [1, 2, 4].contains(env.effectiveMaxParallelUnits) ? env.effectiveMaxParallelUnits : 2
+    allowExternalGrowthPublish = env.effectiveGrowthExternalPublish
+    if let v = env.autopilotEnabled { enabled = v }
+    if let v = env.autopilotModel { draftModel = v }
+    if let v = env.autopilotMinPriority { minPriority = v }
+    if let v = env.autopilotMaxTurns { draftTurns = "\(v)" }
+    if let v = env.autopilotMaxToolCalls { draftToolCalls = "\(v)" }
+    if let v = env.autopilotMaxTotalTokens { draftTokens = "\(v)" }
+  }
+
+  private func handleSavePolicy() {
+    let policy = buildPolicy()
+    policyStore.save(policy, for: policyKey)
+    guard let repoId, !repoId.isEmpty else {
+      feedbackText = L10n.t("projectAutopilot.savedNotice")
+      return
+    }
+    Task {
+      let updated = await RuntimeDelegationEnvelopeSync.saveEnvelope(
+        repoId: repoId, policy: policy, autonomyMode: autonomyMode,
+        maxEffectClass: maxEffectClass, maxParallelUnits: maxParallelUnits,
+        allowExternalGrowthPublish: allowExternalGrowthPublish
       )
-      if let updated = BotStagePolicySnapshot.parse(res) {
-        stagePolicySnapshot = updated
-      }
-      feedbackText = L10n.t("stageGovernance.stageUpdated", projectLabel, option.title)
-    } catch {
-      feedbackText = L10n.t("stageGovernance.stageUpdateFailed", projectLabel)
+      if let updated { stagePolicySnapshot = updated }
+      feedbackText =
+        updated != nil
+        ? L10n.t("delegationEnvelope.syncedNotice")
+        : L10n.t("delegationEnvelope.syncFailedNotice")
     }
   }
 
-  private func reconcileRepoStage(repoId: String) async {
-    updatingStagePolicy = true
-    defer { updatingStagePolicy = false }
-    do {
-      let res = try await RuntimeBotControlStore.defaultTransport(
-        "reconcile_stage",
-        ["repo_id": repoId]
-      )
-      if let updated = BotStagePolicySnapshot.parse(res) {
+  private func handleSaveAndAdvance() {
+    let policy = buildPolicy()
+    policyStore.save(policy, for: policyKey)
+    Task {
+      if let repoId, !repoId.isEmpty,
+        let updated = await RuntimeDelegationEnvelopeSync.saveEnvelope(
+          repoId: repoId, policy: policy, autonomyMode: autonomyMode,
+          maxEffectClass: maxEffectClass, maxParallelUnits: maxParallelUnits,
+          allowExternalGrowthPublish: allowExternalGrowthPublish
+        )
+      {
         stagePolicySnapshot = updated
       }
-      feedbackText = L10n.t("stageGovernance.reconciled", projectLabel)
-    } catch {
-      feedbackText = L10n.t("stageGovernance.reconcileFailed", projectLabel)
+      await advanceProjectRequirements(using: policy)
+    }
+  }
+
+  private func handleUpdateRepoStage(_ option: BotProjectStageOption?, repoId: String) {
+    Task {
+      updatingStagePolicy = true
+      defer { updatingStagePolicy = false }
+      let enforcement = stagePolicySnapshot?.enforcementMode ?? "advisory"
+      let displayTitle = option?.title ?? L10n.t("stageGovernance.mode.modelAuto")
+      if let updated = await RuntimeDelegationEnvelopeSync.updateRepoStage(
+        repoId: repoId, enforcement: enforcement, option: option
+      ) {
+        stagePolicySnapshot = updated
+        feedbackText = L10n.t("stageGovernance.stageUpdated", projectLabel, displayTitle)
+      } else {
+        feedbackText = L10n.t("stageGovernance.stageUpdateFailed", projectLabel)
+      }
+    }
+  }
+
+  private func handleReconcileRepoStage(repoId: String) {
+    Task {
+      updatingStagePolicy = true
+      defer { updatingStagePolicy = false }
+      if let updated = await RuntimeDelegationEnvelopeSync.reconcileRepoStage(repoId: repoId) {
+        stagePolicySnapshot = updated
+        feedbackText = L10n.t("stageGovernance.reconciled", projectLabel)
+      } else {
+        feedbackText = L10n.t("stageGovernance.reconcileFailed", projectLabel)
+      }
     }
   }
 }

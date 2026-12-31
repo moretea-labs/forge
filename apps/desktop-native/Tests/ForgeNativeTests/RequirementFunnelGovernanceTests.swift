@@ -162,6 +162,77 @@ final class RequirementFunnelGovernanceTests: XCTestCase {
     XCTAssertEqual(snap?.hasAttention, false)
   }
 
+  func testBotStagePolicySnapshotParsesModelAutoEnvelopeAndConductorDecision() {
+    let payload: [String: Any] = [
+      "policy": [
+        "enforcementMode": "advisory"
+      ],
+      "orchestrationSnapshot": [
+        "orchestrationMode": "model_owned_auto",
+        "funnelSummary": [
+          "inbox": 1,
+          "ready": 3,
+          "active": 2,
+          "awaitingVerification": 1,
+          "acceptanceBlockers": 0,
+          "done": 9,
+        ],
+        "delegationEnvelope": [
+          "mode": "full_delegation",
+          "effectiveMaxEffectClass": "remote_write",
+          "effectiveMaxParallelUnits": 4,
+          "effectiveReleasePolicy": "auto_testflight",
+          "effectiveGrowthExternalPublish": true,
+          "expired": false,
+          "autopilotPolicy": [
+            "enabled": true,
+            "defaultModel": "gpt-5",
+            "maxTurns": 20,
+            "maxToolCalls": 48,
+            "maxTotalTokens": 100_000,
+            "minPriority": "high",
+          ],
+        ],
+        "recentDecisions": [
+          [
+            "decisionId": "cond_123",
+            "summary": "Implement feature while running growth learning in parallel.",
+            "admittedUnits": [
+              ["unitId": "u1", "playbookId": "implement"],
+              ["unitId": "u2", "playbookId": "grow.learn"],
+            ],
+            "escalationCount": 1,
+            "outcome": [
+              "verdict": "delivered",
+              "userVisibleValue": true,
+            ],
+          ]
+        ],
+        "outcomeMetrics": [
+          "totalDecisions": 5,
+          "deliveredCount": 4,
+          "userVisibleValueCount": 3,
+        ],
+      ],
+    ]
+
+    let snap = BotStagePolicySnapshot.parse(payload)
+    XCTAssertEqual(snap?.isModelAuto, true)
+    XCTAssertEqual(snap?.orchestrationMode, "model_owned_auto")
+    XCTAssertEqual(snap?.displayStage, L10n.t("stageGovernance.mode.modelAuto"))
+    XCTAssertEqual(snap?.readyCount, 3)
+    XCTAssertEqual(snap?.doneRequirementCount, 9)
+    XCTAssertEqual(snap?.delegationEnvelope?.mode, "full_delegation")
+    XCTAssertEqual(snap?.delegationEnvelope?.effectiveMaxParallelUnits, 4)
+    XCTAssertEqual(snap?.delegationEnvelope?.effectiveGrowthExternalPublish, true)
+    XCTAssertEqual(snap?.delegationEnvelope?.autopilotModel, "gpt-5")
+    XCTAssertEqual(snap?.latestConductorDecision?.admittedPlaybooks, ["implement", "grow.learn"])
+    XCTAssertEqual(snap?.latestConductorDecision?.outcomeVerdict, "delivered")
+    XCTAssertEqual(snap?.latestConductorDecision?.escalationCount, 1)
+    XCTAssertEqual(snap?.outcomeMetrics?.deliveredCount, 4)
+    XCTAssertEqual(snap?.hasAttention, true)
+  }
+
   func testResolveHeaderCountRespectsFunnelAndJourneyFilters() {
     let globalCounts = ["all": 100, "needs_me": 12]
     XCTAssertEqual(

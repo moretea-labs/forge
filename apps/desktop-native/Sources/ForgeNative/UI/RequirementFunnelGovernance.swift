@@ -94,10 +94,12 @@ struct BotJourneyCoverageEntryModel: Identifiable, Equatable, Sendable {
     else { return true }
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let date = formatter.date(from: raw) ?? {
-      formatter.formatOptions = [.withInternetDateTime]
-      return formatter.date(from: raw)
-    }()
+    let date =
+      formatter.date(from: raw)
+      ?? {
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: raw)
+      }()
     guard let date else { return true }
     return Date().timeIntervalSince(date) > 7 * 24 * 3600
   }
@@ -116,9 +118,9 @@ struct BotJourneyCoverageEntryModel: Identifiable, Equatable, Sendable {
   }
 }
 
-/// Authoritative project stage & backpressure snapshot from bot.control(get_repo_policy).
-/// Distinct from local UserDefaults ProjectAutopilotPolicyStore model/budget overrides.
+/// Authoritative project orchestration, Delegation Envelope & Conductor snapshot from bot.control(get_repo_policy).
 struct BotStagePolicySnapshot: Equatable, Sendable {
+  let orchestrationMode: String
   let stage: String?
   let enforcementMode: String
   let activeCount: Int
@@ -136,6 +138,13 @@ struct BotStagePolicySnapshot: Equatable, Sendable {
   let stageDirective: String?
   let nextAuditJourney: String?
   let journeyCoverage: [BotJourneyCoverageEntryModel]
+  let delegationEnvelope: RuntimeDelegationEnvelopeModel?
+  let latestConductorDecision: RuntimeConductorDecisionModel?
+  let outcomeMetrics: RuntimeConductorOutcomeMetricsModel?
+
+  var isModelAuto: Bool {
+    orchestrationMode == "model_owned_auto" || stage == nil || stage?.isEmpty == true
+  }
 
   var isDiscoveryBackpressured: Bool {
     if discoveryBackpressureFlag { return true }
@@ -151,10 +160,12 @@ struct BotStagePolicySnapshot: Equatable, Sendable {
 
   var hasAttention: Bool {
     isWipAtCap || isDiscoveryBackpressured || (acceptanceBlockerCount ?? 0) > 0
+      || (delegationEnvelope?.expired == true)
+      || ((latestConductorDecision?.escalationCount ?? 0) > 0)
   }
 
   var displayStage: String {
-    guard let stage, !stage.isEmpty else { return "build" }
+    guard let stage, !stage.isEmpty else { return L10n.t("stageGovernance.mode.modelAuto") }
     if let option = BotProjectStageOption(rawValue: stage) {
       return option.title
     }
@@ -172,21 +183,31 @@ struct BotStagePolicySnapshot: Equatable, Sendable {
       data["stagePolicy"] as? [String: Any]
       ?? data["stageStatus"] as? [String: Any]
       ?? [:]
+    let orchSnap = data["orchestrationSnapshot"] as? [String: Any] ?? [:]
+    let funnelSnap = orchSnap["funnelSummary"] as? [String: Any] ?? [:]
     let stage = (policy["stage"] as? String) ?? (stagePolicy["stage"] as? String)
+    let orchestrationMode =
+      (orchSnap["orchestrationMode"] as? String)
+      ?? ((stage?.isEmpty == false) ? "configured_stage" : "model_owned_auto")
     let enforcementMode = (policy["enforcementMode"] as? String) ?? "advisory"
     let activeCount =
       (stagePolicy["activeRequirementCount"] as? Int)
       ?? (stagePolicy["activeCount"] as? Int)
+      ?? (funnelSnap["active"] as? Int)
       ?? (data["activeRequirementCount"] as? Int)
       ?? (data["activeCount"] as? Int)
       ?? 0
     let wipCap = (policy["wipCap"] as? Int) ?? (stagePolicy["wipCap"] as? Int)
     let wipCapReachedFlag = (stagePolicy["wipCapReached"] as? Bool) ?? false
-    let inboxCount = stagePolicy["inboxCount"] as? Int
-    let readyCount = stagePolicy["readyCount"] as? Int
-    let awaitingVerificationCount = stagePolicy["awaitingVerificationCount"] as? Int
-    let acceptanceBlockerCount = stagePolicy["acceptanceBlockerCount"] as? Int
-    let doneRequirementCount = stagePolicy["doneRequirementCount"] as? Int
+    let inboxCount = (stagePolicy["inboxCount"] as? Int) ?? (funnelSnap["inbox"] as? Int)
+    let readyCount = (stagePolicy["readyCount"] as? Int) ?? (funnelSnap["ready"] as? Int)
+    let awaitingVerificationCount =
+      (stagePolicy["awaitingVerificationCount"] as? Int)
+      ?? (funnelSnap["awaitingVerification"] as? Int)
+    let acceptanceBlockerCount =
+      (stagePolicy["acceptanceBlockerCount"] as? Int) ?? (funnelSnap["acceptanceBlockers"] as? Int)
+    let doneRequirementCount =
+      (stagePolicy["doneRequirementCount"] as? Int) ?? (funnelSnap["done"] as? Int)
     let discoveryOpen =
       (stagePolicy["botDiscoveryOpenCount"] as? Int)
       ?? (data["botDiscoveryOpenCount"] as? Int)
@@ -208,7 +229,13 @@ struct BotStagePolicySnapshot: Equatable, Sendable {
     let coverage = BotJourneyCoverageEntryModel.parseList(
       policy["journeyCoverage"] ?? stagePolicy["journeyCoverage"]
     )
+    let envelope = RuntimeDelegationEnvelopeModel.parse(
+      orchSnap["delegationEnvelope"] ?? data["delegationEnvelope"] ?? policy["delegationEnvelope"]
+    )
+    let latestDecision = RuntimeConductorDecisionModel.parseFirst(orchSnap["recentDecisions"])
+    let metrics = RuntimeConductorOutcomeMetricsModel.parse(orchSnap["outcomeMetrics"])
     return BotStagePolicySnapshot(
+      orchestrationMode: orchestrationMode,
       stage: stage,
       enforcementMode: enforcementMode,
       activeCount: activeCount,
@@ -225,7 +252,10 @@ struct BotStagePolicySnapshot: Equatable, Sendable {
       focusScopes: focusScopes,
       stageDirective: stageDirective,
       nextAuditJourney: nextAuditJourney,
-      journeyCoverage: coverage
+      journeyCoverage: coverage,
+      delegationEnvelope: envelope,
+      latestConductorDecision: latestDecision,
+      outcomeMetrics: metrics
     )
   }
 }
@@ -279,12 +309,12 @@ struct RequirementFunnelBadges: View {
   }
 }
 
-/// Compact stage watermark + AI discovery backpressure + funnel counts + journey coverage map.
+/// Compact stage/autonomy watermark + Delegation Envelope + Conductor decision visibility + journey coverage.
 struct ProjectStageGovernanceSection: View {
   let snapshot: BotStagePolicySnapshot?
   var loading: Bool = false
   var updating: Bool = false
-  var onSelectStage: ((BotProjectStageOption) -> Void)? = nil
+  var onSelectStage: ((BotProjectStageOption?) -> Void)? = nil
   var onReconcile: (() -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
 
@@ -294,10 +324,23 @@ struct ProjectStageGovernanceSection: View {
         if let snapshot {
           if let onSelectStage {
             ForgeFlatMenuTrigger(
-              systemName: snapshot.hasAttention ? "exclamationmark.circle" : "circle.fill",
-              helpText: L10n.t("stageGovernance.switchStageHelp"),
+              systemName: snapshot.hasAttention
+                ? "exclamationmark.circle" : (snapshot.isModelAuto ? "sparkles" : "circle.fill"),
+              helpText: snapshot.isModelAuto
+                ? L10n.t("stageGovernance.mode.modelAutoHelp")
+                : L10n.t("stageGovernance.switchStageHelp"),
               title: snapshot.displayStage
             ) {
+              Button {
+                onSelectStage(nil)
+              } label: {
+                if snapshot.isModelAuto {
+                  Label(L10n.t("stageGovernance.mode.modelAuto"), systemImage: "checkmark")
+                } else {
+                  Text(L10n.t("stageGovernance.mode.modelAuto"))
+                }
+              }
+              Divider()
               ForEach(BotProjectStageOption.allCases) { option in
                 Button {
                   onSelectStage(option)
@@ -312,8 +355,16 @@ struct ProjectStageGovernanceSection: View {
             }
             .disabled(updating)
           } else {
-            ForgeMetaBadge(text: snapshot.displayStage, tone: .neutral, showDot: true)
-              .help(L10n.t("stageGovernance.stageHelp"))
+            ForgeMetaBadge(
+              text: snapshot.displayStage,
+              tone: snapshot.isModelAuto ? .positive : .neutral,
+              showDot: true
+            )
+            .help(
+              snapshot.isModelAuto
+                ? L10n.t("stageGovernance.mode.modelAutoHelp")
+                : L10n.t("stageGovernance.stageHelp")
+            )
           }
           if let wipCap = snapshot.wipCap {
             ForgeMetaBadge(
@@ -373,6 +424,80 @@ struct ProjectStageGovernanceSection: View {
           }
           Spacer(minLength: 0)
         }
+      }
+
+      if let env = snapshot?.delegationEnvelope {
+        HStack(spacing: 5) {
+          ForgeMetaBadge(text: env.modeTitle, tone: env.expired ? .caution : .neutral)
+          ForgeMetaBadge(
+            text: env.effectTitle,
+            tone: env.effectiveMaxEffectClass == "remote_write" ? .caution : .neutral
+          )
+          ForgeMetaBadge(
+            text: L10n.t("stageGovernance.envelope.parallelCap", env.effectiveMaxParallelUnits),
+            tone: .neutral
+          )
+          if env.effectiveGrowthExternalPublish {
+            ForgeMetaBadge(text: L10n.t("stageGovernance.envelope.growthLive"), tone: .positive)
+          }
+          if env.expired {
+            ForgeMetaBadge(
+              text: L10n.t("stageGovernance.envelope.expired"), tone: .caution, showDot: true)
+          }
+          Spacer(minLength: 0)
+        }
+      }
+
+      if let decision = snapshot?.latestConductorDecision {
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 5) {
+            Text(L10n.t("stageGovernance.conductor.latestLabel"))
+              .font(.system(size: 10.5, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+            ForEach(decision.admittedPlaybooks.prefix(3), id: \.self) { pb in
+              ForgeMetaBadge(text: pb, tone: .neutral)
+            }
+            if let outcomeTitle = decision.outcomeTitle {
+              ForgeMetaBadge(
+                text: outcomeTitle,
+                tone: decision.outcomeVerdict == "delivered"
+                  || decision.outcomeVerdict == "progressed"
+                  ? .positive : .caution
+              )
+            }
+            if decision.escalationCount > 0 {
+              ForgeMetaBadge(
+                text: L10n.t("stageGovernance.conductor.escalations", decision.escalationCount),
+                tone: .caution,
+                showDot: true
+              )
+            }
+            Spacer(minLength: 0)
+          }
+          Text(decision.summary)
+            .font(.system(size: 10.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .lineLimit(2)
+            .help(decision.summary)
+          if let metrics = snapshot?.outcomeMetrics {
+            Text(
+              L10n.t(
+                "stageGovernance.conductor.metricsSummary",
+                metrics.totalDecisions,
+                metrics.deliveredCount,
+                metrics.userVisibleValueCount
+              )
+            )
+            .font(.system(size: 10))
+            .foregroundStyle(theme.ink.tertiary.color)
+          }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+          theme.surfaces.controlSecondary.color.opacity(0.32),
+          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
       }
 
       if let directive = snapshot?.stageDirective {

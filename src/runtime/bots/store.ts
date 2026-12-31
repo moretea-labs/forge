@@ -437,6 +437,10 @@ export function upsertBotProfile(
   const defaultRepoId = input.defaultRepoId?.trim() || undefined;
   const workflowId = input.workflowId?.trim() || undefined;
   const boundWorkspaceIds = normalizeStringArray(input.boundWorkspaceIds, 32);
+  const playbooks = normalizeStringArray(
+    input.playbooks?.map((p) => p.trim().toLowerCase()),
+    32,
+  );
 
   return mutateProfilesStore(controllerHome, (store) => {
     const existing = store.profiles[botId];
@@ -482,6 +486,7 @@ export function upsertBotProfile(
       ...(systemInstructions ? { systemInstructions } : {}),
       ...(defaultRepoId ? { defaultRepoId } : {}),
       ...(boundWorkspaceIds ? { boundWorkspaceIds } : {}),
+      ...(playbooks ? { playbooks } : {}),
       ...(workflowId ? { workflowId } : {}),
       ...(cadencePolicy ? { cadencePolicy } : {}),
       evolution,
@@ -615,7 +620,8 @@ export function setBotRepoPolicy(
     releaseRequirementId?: string | null;
     releaseBugIds?: string[];
     releaseTaskIds?: string[];
-    releaseFacts?: BotRepoPolicy["releaseFacts"] | null;
+    releaseFacts?: BotRepoPolicy['releaseFacts'] | null;
+    delegationEnvelope?: BotRepoPolicy['delegationEnvelope'] | Record<string, unknown> | null;
     expectedReleaseRequirementId?: string | null;
     now?: Date;
   },
@@ -666,6 +672,7 @@ export function setBotRepoPolicy(
       releaseBugIds: releaseBugIds ?? [],
       releaseTaskIds: releaseTaskIds ?? [],
       releaseFacts: input.releaseFacts,
+      delegationEnvelope: input.delegationEnvelope,
       nowIso,
     });
     store.repoPolicies = {
@@ -763,9 +770,7 @@ export function listBotSessionRuns(
       if (filter?.repoId !== undefined && (parsed.repoId ?? '') !== filter.repoId) continue;
       if (filter?.status && parsed.status !== filter.status) continue;
       runs.push(normalizeParsedRun(parsed));
-    } catch {
-      continue;
-    }
+    } catch {}
   }
   runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return filter?.unbounded ? runs : runs.slice(0, limit);

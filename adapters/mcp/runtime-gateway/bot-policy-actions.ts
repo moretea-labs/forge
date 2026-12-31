@@ -7,9 +7,15 @@ import {
   retireStaleRunsForStagePolicy,
 } from '../../../src/runtime/bots/stage';
 import { buildOrchestrationSnapshot } from '../../../src/runtime/bots/orchestration-snapshot';
+import { resolveEffectiveDelegationEnvelope } from '../../../src/runtime/bots/delegation-envelope';
 import { reconcileReleaseManagerHandoff } from '../../../src/runtime/bots/orchestration';
 import { getBotRepoPolicy } from '../../../src/runtime/bots/store';
-import type { BotEnforcementMode, BotProjectStage, BotReleaseFacts, BotReleaseSubmitPolicy } from '../../../src/runtime/bots/types';
+import type {
+  BotEnforcementMode,
+  BotProjectStage,
+  BotReleaseFacts,
+  BotReleaseSubmitPolicy,
+} from '../../../src/runtime/bots/types';
 import { result } from './result-adapter';
 
 function optStr(input: Record<string, unknown>, key: string): string | undefined {
@@ -28,11 +34,14 @@ export function executeBotRepoPolicyAction(
   repoId: string,
 ): CallToolResult {
   if (action === 'get_repo_policy') {
+    const policy = getBotRepoPolicy(controllerHome, repoId);
     return result({
       repoId,
       supportsRelease: true,
       supportsStage: true,
-      policy: getBotRepoPolicy(controllerHome, repoId),
+      supportsConductor: true,
+      policy,
+      delegationEnvelope: resolveEffectiveDelegationEnvelope(policy),
       release: releaseScope(controllerHome, repoId),
       stagePolicy: projectStagePolicy(controllerHome, repoId),
       orchestrationSnapshot: buildOrchestrationSnapshot(controllerHome, repoId),
@@ -123,6 +132,14 @@ export function executeBotRepoPolicyAction(
         : input.release_facts && typeof input.release_facts === 'object' && !Array.isArray(input.release_facts)
           ? (input.release_facts as BotReleaseFacts)
           : undefined,
+    delegationEnvelope:
+      input.delegation_envelope === null
+        ? null
+        : input.delegation_envelope &&
+            typeof input.delegation_envelope === 'object' &&
+            !Array.isArray(input.delegation_envelope)
+          ? (input.delegation_envelope as Record<string, unknown>)
+          : undefined,
     now,
   });
   const stageOrBotChanged =
@@ -143,10 +160,12 @@ export function executeBotRepoPolicyAction(
   return result({
     supportsRelease: true,
     supportsStage: true,
+    supportsConductor: true,
     closedRunIds,
     policy,
+    delegationEnvelope: resolveEffectiveDelegationEnvelope(policy, now),
     release: releaseScope(controllerHome, repoId),
     stagePolicy: projectStagePolicy(controllerHome, repoId),
-    orchestrationSnapshot: buildOrchestrationSnapshot(controllerHome, repoId),
+    orchestrationSnapshot: buildOrchestrationSnapshot(controllerHome, repoId, { now }),
   });
 }
