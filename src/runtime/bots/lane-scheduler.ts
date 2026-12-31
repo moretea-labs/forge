@@ -621,11 +621,16 @@ export function resolveNextBotLaneDispatch(
       inboxReqs.length === 0 &&
       awaitingVerificationReqs.length === 0;
     const isHardeningStage = stageView?.stage === 'harden' || stageView?.stage === 'beta_hardening';
+    const pressuredHost = hostPressure.writePressureHigh || hostPressure.heavyLocalBusy;
     const score =
       stageView?.stage === 'discovery'
-        ? 90
+        ? pressuredHost
+          ? 62
+          : 90
         : emptyPipeline
-          ? 91
+          ? pressuredHost
+            ? 62
+            : 91
           : isHardeningStage
             ? 60
             : peerLanes.has('implement')
