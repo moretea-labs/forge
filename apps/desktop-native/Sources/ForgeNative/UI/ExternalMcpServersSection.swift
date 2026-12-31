@@ -167,7 +167,7 @@ struct ExternalMcpServersSection: View {
         .toggleStyle(.switch)
         .controlSize(.mini)
 
-        Menu {
+        ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: L10n.t("common.moreActions")) {
           Button(L10n.t("mcp.action.edit")) {
             editingServer = server
             showingEditor = true
@@ -175,14 +175,7 @@ struct ExternalMcpServersSection: View {
           Button(L10n.t("mcp.action.remove"), role: .destructive) {
             pendingRemove = server
           }
-        } label: {
-          ForgeIcon(systemName: "ellipsis", size: 12)
-            .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 24, height: 24)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
       }
     }
     .opacity(server.enabled ? 1.0 : 0.62)
@@ -216,11 +209,14 @@ private struct ExternalMcpServerEditorSheet: View {
           .disabled(initial != nil)
         TextField(L10n.t("mcp.editor.title"), text: $title)
         TextField(L10n.t("mcp.editor.description"), text: $description)
-        Picker(L10n.t("mcp.editor.transport"), selection: $transport) {
-          Text("HTTP").tag("http")
-          Text("stdio").tag("stdio")
+        LabeledContent(L10n.t("mcp.editor.transport")) {
+          ForgeSegmentedControl(
+            options: ["http", "stdio"],
+            selection: $transport
+          ) { option in
+            option == "http" ? "HTTP" : "stdio"
+          }
         }
-        .pickerStyle(.segmented)
 
         if transport == "stdio" {
           TextField(L10n.t("mcp.editor.command"), text: $command)
