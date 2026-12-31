@@ -210,6 +210,7 @@
 "menubar.empty" = "No running or pending tasks";
 "menubar.showLess" = "Show less";
 "menubar.showAll" = "Show all (%d)";
+"menubar.queuedCount" = "%d queued";
 
 /* Activity Corner & Panel */
 "activity.executingTitle" = "Running Tasks";
@@ -1008,6 +1009,8 @@
 "agentSession.workbenchDescription" = "View full tool call traces, Git changes, and model metadata. Press ⌘⌥I to open the right-hand inspector.";
 "agentSession.expandInspector" = "Show Inspector (⌘⌥I)";
 "agentSession.queuedAfterReply" = "Queued · Will send right after the current reply";
+"agentSession.editQueued" = "Edit queued message";
+"agentSession.cancelQueued" = "Cancel queued message";
 "agentSession.collapseInspector" = "Hide Inspector (⌘⌥I)";
 "botActivityStrip.processing" = "Processing…";
 "botActivityStrip.parallelActivity" = "Parallel Activity";

@@ -141,6 +141,24 @@ final class NativeWorkspace: ObservableObject {
     return pendingBotFollowUps.filter { $0.botId == selectedBotId && $0.threadId == threadId }
   }
 
+  func pendingBotFollowUps(forBot botId: String, threadId: String?) -> [BotFollowUpItem] {
+    executionRegistry.pendingFollowUps(forBot: botId, threadId: threadId)
+  }
+
+  @discardableResult
+  func cancelPendingBotFollowUp(id: UUID) -> BotFollowUpItem? {
+    executionRegistry.removePendingFollowUp(id: id)
+  }
+
+  @discardableResult
+  func editPendingBotFollowUp(id: UUID) -> String? {
+    guard let removed = executionRegistry.removePendingFollowUp(id: id) else { return nil }
+    let existing = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    composerState.text = existing.isEmpty ? removed.text : "\(existing)\n\(removed.text)"
+    composerState.requestFocus()
+    return removed.text
+  }
+
   var isActiveThreadBusy: Bool { isSelectedThreadBusy }
 
   var connection: String {

@@ -193,6 +193,17 @@ final class ExecutionSessionRegistry: ObservableObject {
     return pendingBotFollowUps.filter { $0.botId == botId && $0.threadId == threadId }
   }
 
+  func pendingFollowUpCount(forThread threadId: String?) -> Int {
+    guard let threadId, !threadId.isEmpty else { return 0 }
+    return pendingBotFollowUps.reduce(0) { $0 + ($1.threadId == threadId ? 1 : 0) }
+  }
+
+  @discardableResult
+  func removePendingFollowUp(id: UUID) -> ForgeBotFollowUpItem? {
+    guard let index = pendingBotFollowUps.firstIndex(where: { $0.id == id }) else { return nil }
+    return pendingBotFollowUps.remove(at: index)
+  }
+
   /// Dequeues the next queued follow-up for `(botId, threadId)` only when that specific thread is idle.
   /// Other concurrently running Bots or threads never block or get drained by this call.
   func dequeueNextFollowUpIfIdle(botId: String, threadId: String?) -> ForgeBotFollowUpItem? {

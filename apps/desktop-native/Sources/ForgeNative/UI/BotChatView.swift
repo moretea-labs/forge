@@ -375,30 +375,12 @@ struct BotChatView: View {
                   }
 
                   ForEach(model.activePendingBotFollowUps) { queued in
-                    VStack(alignment: .trailing, spacing: 4) {
-                      HStack {
-                        Spacer(minLength: 56)
-                        Text(queued.text)
-                          .font(.system(size: 14))
-                          .lineSpacing(3)
-                          .foregroundStyle(theme.ink.primary.color.opacity(0.85))
-                          .padding(.horizontal, 16)
-                          .padding(.vertical, 11)
-                          .background(
-                            theme.surfaces.userBubble.color.opacity(0.75),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                          )
-                      }
-                      HStack(spacing: 4) {
-                        Spacer()
-                        Circle()
-                          .fill(theme.semantic.accent.color.opacity(0.75))
-                          .frame(width: 5, height: 5)
-                        Text(L10n.t("agentSession.queuedAfterReply"))
-                          .font(.system(size: 10.5, weight: .medium))
-                          .foregroundStyle(theme.ink.tertiary.color)
-                      }
-                    }
+                    BotQueuedFollowUpRow(
+                      item: queued,
+                      compact: false,
+                      onEdit: { _ = model.editPendingBotFollowUp(id: queued.id) },
+                      onCancel: { _ = model.cancelPendingBotFollowUp(id: queued.id) }
+                    )
                     .id("queued-\(queued.id)")
                   }
 

@@ -101,8 +101,12 @@ struct ForgeMenuBarPopoverView: View {
             ForgeMenuBarRunningRow(
               streamState: runningStream,
               runningThreadCount: workspace.runningThreadIds.count,
+              queuedCount: executionRegistry.pendingFollowUpCount(forThread: runningThreadId),
               hasPendingDecision: !pendingDecisions.isEmpty,
-              onOpenMainWindow: { onOpenMainWindow(.bot, nil) }
+              onOpenMainWindow: { onOpenMainWindow(.bot, nil) },
+              onStop: {
+                Task { await workspace.cancel(threadId: runningThreadId) }
+              }
             )
           }
 
@@ -253,48 +257,70 @@ struct ForgeMenuBarPopoverView: View {
 private struct ForgeMenuBarRunningRow: View {
   @ObservedObject var streamState: AgentStreamState
   let runningThreadCount: Int
+  let queuedCount: Int
   let hasPendingDecision: Bool
   let onOpenMainWindow: () -> Void
+  let onStop: () -> Void
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
-    Button(action: onOpenMainWindow) {
-      HStack(spacing: 8) {
-        ProgressView().controlSize(.small)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(
-            runningThreadCount > 1
-              ? L10n.t("menubar.runningMultiple", runningThreadCount)
-              : L10n.t("menubar.currentBotChat")
-          )
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(theme.ink.primary.color)
-          Text(
-            BotCompactLiveFeedback.statusText(
-              liveActivity: streamState.liveActivity,
-              hasPendingDecision: hasPendingDecision,
-              hasStreamedAnswer: !streamState.streamedAnswer.trimmingCharacters(
-                in: .whitespacesAndNewlines
-              ).isEmpty,
-              fallback: L10n.t("menubar.processing")
+    HStack(spacing: 8) {
+      Button(action: onOpenMainWindow) {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+              Text(
+                runningThreadCount > 1
+                  ? L10n.t("menubar.runningMultiple", runningThreadCount)
+                  : L10n.t("menubar.currentBotChat")
+              )
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(theme.ink.primary.color)
+              .lineLimit(1)
+              if queuedCount > 0 {
+                ForgeMetaBadge(text: L10n.t("menubar.queuedCount", queuedCount), tone: .accent)
+              }
+            }
+            Text(
+              BotCompactLiveFeedback.statusText(
+                liveActivity: streamState.liveActivity,
+                hasPendingDecision: hasPendingDecision,
+                hasStreamedAnswer: !streamState.streamedAnswer.trimmingCharacters(
+                  in: .whitespacesAndNewlines
+                ).isEmpty,
+                fallback: L10n.t("menubar.processing")
+              )
             )
-          )
-          .font(.system(size: 11))
-          .foregroundStyle(theme.ink.secondary.color)
-          .lineLimit(1)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+          }
+          Spacer(minLength: 0)
         }
-        Spacer(minLength: 0)
+        .contentShape(Rectangle())
       }
-      .padding(9)
-      .background(
-        theme.surfaces.card.color,
-        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-      )
+      .buttonStyle(.plain)
+
+      Button(action: onStop) {
+        ForgeIcon(systemName: "stop.fill", size: 9)
+          .foregroundStyle(theme.semantic.failed.color)
+          .frame(width: 24, height: 24)
+          .background(theme.semantic.failed.color.opacity(0.14), in: Circle())
+      }
+      .buttonStyle(.plain)
+      .help(L10n.t("botComposer.stopGenerating"))
+      .accessibilityLabel(L10n.t("botComposer.stop"))
+      .accessibilityIdentifier("menubar.running.stop")
     }
-    .buttonStyle(.plain)
+    .padding(9)
+    .background(
+      theme.surfaces.card.color,
+      in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+    )
   }
 }

@@ -455,6 +455,86 @@ struct BotComposerSuggestionsBar: View {
   }
 }
 
+/// Shared interactive queued follow-up bubble rendered in both `BotChatView` and `BotSpotlightView`.
+/// Lets users immediately edit (pull back to composer) or cancel a queued prompt before it fires.
+struct BotQueuedFollowUpRow: View {
+  let item: ForgeBotFollowUpItem
+  var compact: Bool = false
+  let onEdit: () -> Void
+  let onCancel: () -> Void
+
+  @State private var isHovering = false
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    VStack(alignment: .trailing, spacing: 4) {
+      HStack {
+        Spacer(minLength: compact ? 40 : 56)
+        Text(item.text)
+          .font(.system(size: compact ? 13 : 14))
+          .lineSpacing(compact ? 2 : 3)
+          .foregroundStyle(theme.ink.primary.color.opacity(0.86))
+          .padding(.horizontal, compact ? 13 : 16)
+          .padding(.vertical, compact ? 8 : 11)
+          .background(
+            theme.surfaces.userBubble.color.opacity(0.75),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+              .strokeBorder(
+                theme.semantic.accent.color.opacity(theme.isDark ? 0.24 : 0.16),
+                lineWidth: 0.75
+              )
+          )
+      }
+
+      HStack(spacing: 6) {
+        Spacer()
+        Circle()
+          .fill(theme.semantic.accent.color.opacity(0.75))
+          .frame(width: 5, height: 5)
+        Text(L10n.t("agentSession.queuedAfterReply"))
+          .font(.system(size: 10.5, weight: .medium))
+          .foregroundStyle(theme.ink.tertiary.color)
+
+        HStack(spacing: 3) {
+          Button(action: onEdit) {
+            HStack(spacing: 3) {
+              ForgeIcon(systemName: "pencil", size: 9.5)
+              Text(L10n.t("common.edit"))
+                .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(theme.ink.secondary.color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .forgeHoverFill(cornerRadius: 5)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t("agentSession.editQueued"))
+          .accessibilityLabel(L10n.t("agentSession.editQueued"))
+          .accessibilityIdentifier("bot.queued.edit")
+
+          Button(action: onCancel) {
+            ForgeIcon(.x, size: 9.5)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 18, height: 18)
+              .forgeHoverFill(cornerRadius: 5)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t("agentSession.cancelQueued"))
+          .accessibilityLabel(L10n.t("agentSession.cancelQueued"))
+          .accessibilityIdentifier("bot.queued.cancel")
+        }
+        .opacity(isHovering ? 1.0 : 0.75)
+      }
+    }
+    .onHover { isHovering = $0 }
+  }
+}
+
 extension View {
   @ViewBuilder
   func forgeSlashKeyboardNavigation(

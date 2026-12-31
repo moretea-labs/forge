@@ -210,6 +210,7 @@
 "menubar.empty" = "当前没有运行中或待确认任务";
 "menubar.showLess" = "收起";
 "menubar.showAll" = "显示全部 (%d)";
+"menubar.queuedCount" = "%d 条排队";
 
 /* Activity Corner & Panel */
 "activity.executingTitle" = "执行中任务";
@@ -1008,6 +1009,8 @@
 "agentSession.workbenchDescription" = "完整展示工具调用轨迹、Git 改动与模型元数据，按 ⌘⌥I 展开右侧检查器。";
 "agentSession.expandInspector" = "展开检查器 (⌘⌥I)";
 "agentSession.queuedAfterReply" = "已追加 · 紧随当前回复送达";
+"agentSession.editQueued" = "编辑排队消息";
+"agentSession.cancelQueued" = "取消排队消息";
 "agentSession.collapseInspector" = "收起检查器 (⌘⌥I)";
 "botActivityStrip.processing" = "处理中…";
 "botActivityStrip.parallelActivity" = "并行活动";

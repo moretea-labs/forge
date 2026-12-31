@@ -309,4 +309,51 @@ final class ExecutionSessionRegistryTests: XCTestCase {
       ["Queued for B"]
     )
   }
+
+  func testRemoveAndEditPendingFollowUpPreservesOrderAndUpdatesComposerFocus() throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-exec-edit-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let workspace = NativeWorkspace(store: tempDir.appendingPathComponent("conversations.json"))
+    let botId = workspace.selectedBotId
+    let threadId = try XCTUnwrap(workspace.selectedThreadId)
+
+    let first = workspace.executionRegistry.enqueueFollowUp(
+      botId: botId, threadId: threadId, text: "First queued"
+    )
+    let second = workspace.executionRegistry.enqueueFollowUp(
+      botId: botId, threadId: threadId, text: "Second queued"
+    )
+    let third = workspace.executionRegistry.enqueueFollowUp(
+      botId: botId, threadId: threadId, text: "Third queued"
+    )
+    XCTAssertEqual(workspace.executionRegistry.pendingFollowUpCount(forThread: threadId), 3)
+    XCTAssertEqual(workspace.executionRegistry.pendingFollowUpCount(forThread: nil), 0)
+
+    // Cancelling the middle item preserves FIFO order of the remaining items
+    let removed = workspace.cancelPendingBotFollowUp(id: second.id)
+    XCTAssertEqual(removed?.text, "Second queued")
+    XCTAssertNil(workspace.cancelPendingBotFollowUp(id: UUID()))
+    XCTAssertEqual(
+      workspace.pendingBotFollowUps(forBot: botId, threadId: threadId).map(\.text),
+      ["First queued", "Third queued"]
+    )
+    XCTAssertEqual(workspace.executionRegistry.pendingFollowUpCount(forThread: threadId), 2)
+
+    // Editing pulls text back into composer, requests focus, and removes it from the queue
+    let initialFocusToken = workspace.composerState.focusRequestToken
+    let editedFirst = workspace.editPendingBotFollowUp(id: first.id)
+    XCTAssertEqual(editedFirst, "First queued")
+    XCTAssertEqual(workspace.composerState.text, "First queued")
+    XCTAssertEqual(workspace.composerState.focusRequestToken, initialFocusToken + 1)
+    XCTAssertEqual(workspace.executionRegistry.pendingFollowUpCount(forThread: threadId), 1)
+
+    // Editing another queued item when composer already has text appends on a new line
+    let editedThird = workspace.editPendingBotFollowUp(id: third.id)
+    XCTAssertEqual(editedThird, "Third queued")
+    XCTAssertEqual(workspace.composerState.text, "First queued\nThird queued")
+    XCTAssertEqual(workspace.composerState.focusRequestToken, initialFocusToken + 2)
+    XCTAssertEqual(workspace.executionRegistry.pendingFollowUpCount(forThread: threadId), 0)
+  }
 }

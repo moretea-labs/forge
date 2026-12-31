@@ -107,9 +107,13 @@ struct BotSpotlightView: View {
     workspace.cachedPendingDecisionCards(forBot: effectiveBotId)
   }
 
+  private var pendingFollowUps: [ForgeBotFollowUpItem] {
+    workspace.pendingBotFollowUps(forBot: effectiveBotId, threadId: effectiveThreadId)
+  }
+
   private var hasExpandedContent: Bool {
     !messages.isEmpty || isEffectiveThreadBusy || !inlineSystemItems.isEmpty
-      || !pendingDecisionCards.isEmpty
+      || !pendingDecisionCards.isEmpty || !pendingFollowUps.isEmpty
   }
 
   private var canSend: Bool {
@@ -322,6 +326,24 @@ struct BotSpotlightView: View {
                 .id("spotlight-streaming")
               }
 
+              ForEach(pendingFollowUps) { queued in
+                BotQueuedFollowUpRow(
+                  item: queued,
+                  compact: true,
+                  onEdit: {
+                    guard let removed = workspace.cancelPendingBotFollowUp(id: queued.id) else { return }
+                    let existing = activeDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    activeDraftBinding.wrappedValue =
+                      existing.isEmpty ? removed.text : "\(existing)\n\(removed.text)"
+                    inputFocused = true
+                  },
+                  onCancel: {
+                    _ = workspace.cancelPendingBotFollowUp(id: queued.id)
+                  }
+                )
+                .id("spotlight-queued-\(queued.id)")
+              }
+
               Color.clear
                 .frame(height: 1)
                 .background(
@@ -374,6 +396,25 @@ struct BotSpotlightView: View {
             guard userJustSent || isNearBottom else { return }
             if userJustSent { isNearBottom = true }
             proxy.scrollTo("spotlight-tail", anchor: .bottom)
+          }
+          .onChange(of: pendingFollowUps.count) { count in
+            onLayoutHeightChange(hasExpandedContent)
+            guard count > 0 else { return }
+            isNearBottom = true
+            proxy.scrollTo("spotlight-tail", anchor: .bottom)
+          }
+          .onChange(of: isEffectiveThreadBusy) { nowBusy in
+            guard !nowBusy, !pendingFollowUps.isEmpty else { return }
+            let targetBotId = effectiveBotId
+            let targetThreadId = effectiveThreadId
+            let switchSel = !(isPinned && targetThreadId != workspace.selectedThreadId)
+            Task {
+              await workspace.drainNextBotFollowUpIfReady(
+                botId: targetBotId,
+                threadId: targetThreadId,
+                switchSelection: switchSel
+              )
+            }
           }
           .onReceive(
             workspace.streamState(for: effectiveThreadId).$streamedAnswer

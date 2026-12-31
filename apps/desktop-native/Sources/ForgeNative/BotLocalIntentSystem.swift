@@ -449,4 +449,21 @@ extension NativeWorkspace {
     draft = existing.isEmpty ? next.text : "\(next.text)\n\(existing)"
     await send()
   }
+
+  /// Drains the next queued follow-up for a specific `(botId, threadId)` pair (e.g. from pinned
+  /// Spotlight or background surfaces) without mutating the main window's active selection.
+  func drainNextBotFollowUpIfReady(
+    botId: String,
+    threadId: String?,
+    switchSelection: Bool = false
+  ) async {
+    guard let next = executionRegistry.dequeueNextFollowUpIfIdle(botId: botId, threadId: threadId)
+    else { return }
+    await sendPromptInBot(
+      next.text,
+      botId: next.botId,
+      threadId: next.threadId,
+      switchSelection: switchSelection
+    )
+  }
 }
