@@ -621,4 +621,103 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     XCTAssertEqual(spec(for: "daily 09:00"), .init(triggerType: "cron", everyMinutes: nil, cronExpression: "0 9 * * *"))
     XCTAssertEqual(spec(for: "weekly mon 09:00"), .init(triggerType: "cron", everyMinutes: nil, cronExpression: "0 9 * * 1"))
   }
+
+  func testFollowUpHandoffLinksPublishPostToObserveMetricsWith12hWindow() {
+    let suiteName = "forge.test.handoff.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let publishedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    let rawInputs: [String: Any] = [
+      "account": "@moretealab",
+      "session_id": "sess-x-1",
+      "text": "Launch post with, commas, and copy that must not be stored in handoffInputs",
+    ]
+    let sanitized = WorkflowFollowUpHandoff.extractHandoffInputs(from: rawInputs)
+    XCTAssertEqual(sanitized?["account"], "@moretealab")
+    XCTAssertEqual(sanitized?["session_id"], "sess-x-1")
+    XCTAssertNil(sanitized?["text"], "Free-text post copy must never be persisted in handoffInputs")
+
+    let outcome = WorkflowExecutionOutcome(
+      ok: true,
+      summary: "Published",
+      runId: "run-pub-1",
+      status: "completed",
+      externalId: "1234567890",
+      externalUrl: "https://x.com/moretealab/status/1234567890"
+    )
+    WorkflowRunReceiptStore.record(
+      workflowId: "x.publish-post",
+      outcome: outcome,
+      inputsSummary: "account=@moretealab",
+      handoffInputs: sanitized,
+      defaults: defaults,
+      now: publishedAt
+    )
+
+    let resolved = WorkflowFollowUpHandoff.resolve(
+      forTargetWorkflowId: "x.observe-post-metrics",
+      defaults: defaults
+    )
+    XCTAssertNotNil(resolved)
+    XCTAssertEqual(resolved?.sourceWorkflowId, "x.publish-post")
+    XCTAssertEqual(resolved?.targetWorkflowId, "x.observe-post-metrics")
+    XCTAssertEqual(resolved?.postId, "1234567890")
+    XCTAssertEqual(resolved?.postUrl, "https://x.com/moretealab/status/1234567890")
+    XCTAssertEqual(resolved?.prefillValues["account"]?.stringValue, "@moretealab")
+    XCTAssertEqual(resolved?.prefillValues["session_id"]?.stringValue, "sess-x-1")
+    XCTAssertEqual(
+      resolved?.prefillValues["post_url"]?.stringValue,
+      "https://x.com/moretealab/status/1234567890"
+    )
+
+    let twoHoursLater = publishedAt.addingTimeInterval(2 * 3600)
+    XCTAssertFalse(resolved!.isDue(now: twoHoursLater))
+    XCTAssertEqual(resolved!.remainingDurationLabel(now: twoHoursLater), "10h")
+
+    let thirteenHoursLater = publishedAt.addingTimeInterval(13 * 3600)
+    XCTAssertTrue(resolved!.isDue(now: thirteenHoursLater))
+  }
+
+  func testFollowUpHandoffBlocksUnconfirmedOrFailedReceipts() {
+    let reconcileReceipt = WorkflowRunReceipt(
+      workflowId: "x.publish-post",
+      runId: "run-uncertain",
+      status: "reconcile_required",
+      summary: "Uncertain submit",
+      ok: false,
+      requiresReconciliation: true,
+      inputsSummary: nil,
+      externalId: "999",
+      externalUrl: "https://x.com/moretealab/status/999",
+      handoffInputs: ["account": "@moretealab"],
+      recordedAt: Date()
+    )
+    XCTAssertNil(WorkflowFollowUpHandoff.from(receipt: reconcileReceipt))
+
+    let failedReceipt = WorkflowRunReceipt(
+      workflowId: "x.publish-post",
+      runId: "run-failed",
+      status: "failed",
+      summary: "Failed",
+      ok: false,
+      requiresReconciliation: false,
+      inputsSummary: nil,
+      externalId: nil,
+      externalUrl: "https://x.com/moretealab/status/999",
+      handoffInputs: ["account": "@moretealab"],
+      recordedAt: Date()
+    )
+    XCTAssertNil(WorkflowFollowUpHandoff.from(receipt: failedReceipt))
+  }
+
+  func testFollowUpHandoffPrefillsReplyCommentAndDecodesLegacyReceipt() throws {
+    let legacyJSON = #"{"workflowId":"x.observe-post-metrics","runId":"run-obs-1","status":"completed","summary":"Observed","ok":true,"requiresReconciliation":false,"inputsSummary":null,"externalId":"555","externalUrl":"https://x.com/moretealab/status/555","recordedAt":0}"#.data(using: .utf8)!
+    let decoded = try JSONDecoder().decode(WorkflowRunReceipt.self, from: legacyJSON)
+    XCTAssertNil(decoded.handoffInputs)
+    let handoff = WorkflowFollowUpHandoff.from(receipt: decoded)
+    XCTAssertEqual(handoff?.targetWorkflowId, "x.reply-to-comment")
+    XCTAssertNil(handoff?.dueAt)
+    XCTAssertEqual(handoff?.prefillValues["post_url"]?.stringValue, "https://x.com/moretealab/status/555")
+  }
 }

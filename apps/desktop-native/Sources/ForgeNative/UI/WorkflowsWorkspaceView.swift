@@ -38,6 +38,7 @@ struct WorkflowsWorkspaceView: View {
   @State private var togglingWorkflowId: String?
   @State private var configuringWorkflow: WorkflowCatalogItem?
   @State private var runningWorkflow: WorkflowCatalogItem?
+  @State private var runningWorkflowPrefill: [String: WorkflowConfigValue] = [:]
   @State private var promotingDraft: WorkflowPromotionDraft?
   @State private var pendingUninstallWorkflow: WorkflowCatalogItem?
   @State private var showInstallSheet = false
@@ -242,7 +243,10 @@ struct WorkflowsWorkspaceView: View {
                 scheduleEditorWorkflow = wf
               } : nil,
               onConfigureWorkflow: { configuringWorkflow = $0 },
-              onRunWorkflow: { runningWorkflow = $0 },
+              onRunWorkflow: {
+                runningWorkflowPrefill = [:]
+                runningWorkflow = $0
+              },
               onToggleWorkflowLifecycle: toggleWorkflowLifecycle,
               onRequestUninstallWorkflow: { pendingUninstallWorkflow = $0 },
               onOpenOriginMemory: { memoryId in
@@ -272,6 +276,7 @@ struct WorkflowsWorkspaceView: View {
                   }
                 },
                 onRunPromotedWorkflow: { wf in
+                  runningWorkflowPrefill = [:]
                   runningWorkflow = wf
                 }
               )
@@ -327,6 +332,17 @@ struct WorkflowsWorkspaceView: View {
         },
         onReceiptChanged: {
           pendingReconcileWorkflowIds = WorkflowRunReceiptStore.loadPendingReconcileWorkflowIds()
+        },
+        initialDraftValues: runningWorkflowPrefill,
+        onOpenFollowUpWorkflow: { targetWorkflowId, prefill in
+          guard let target = catalog.first(where: {
+            $0.workflowId.caseInsensitiveCompare(targetWorkflowId) == .orderedSame
+          }) else { return }
+          runningWorkflow = nil
+          runningWorkflowPrefill = prefill
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            runningWorkflow = target
+          }
         }
       )
     }

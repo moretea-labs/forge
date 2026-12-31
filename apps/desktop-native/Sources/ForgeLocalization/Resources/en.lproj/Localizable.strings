@@ -2611,6 +2611,14 @@
 "workflow.runSheet.diagnoseBotPrompt" = "Workflow %@ (%@) failed (run: %@, status: %@)%@ with summary: %@. Please inspect the run and diagnose the root cause.";
 "workflow.runSheet.reconcileInputsSuffix" = " with inputs [%@]";
 "workflow.runSheet.reconcileRestoredNotice" = "Locked from previous session (%@) to prevent duplicate remote writes.";
+"workflow.runSheet.openObserveMetrics" = "Observe 12h Metrics";
+"workflow.runSheet.openReplyComment" = "Reply to Comment";
+"workflow.runSheet.followUpDueShort" = "12h Due";
+"workflow.runSheet.followUpInShort" = "12h in %@";
+"workflow.runSheet.followUpDueBanner" = "12h follow-up is due for the latest published post.";
+"workflow.runSheet.followUpCountdownBanner" = "Latest published post receipt ready (12h follow-up in %@).";
+"workflow.runSheet.inboundReceiptBanner" = "Use the latest verified post receipt for this workflow.";
+"workflow.runSheet.fillFromReceipt" = "Fill from Receipt";
 "workflow.catalog.reconcileRequired" = "Needs Reconcile";
 "knowledgeWorkspace.allTags" = "All Tags";
 "knowledgeWorkspace.reviseWithBot" = "Revise with Assistant";

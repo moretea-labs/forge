@@ -198,7 +198,36 @@ struct WorkflowRunReceipt: Codable, Equatable, Sendable {
   let inputsSummary: String?
   let externalId: String?
   let externalUrl: String?
+  /// Non-sensitive routing keys persisted solely to pre-fill downstream follow-up workflows
+  /// (for example `account`, `session_id`, `post_url`). Free-text copy/replies are excluded.
+  let handoffInputs: [String: String]?
   let recordedAt: Date
+
+  init(
+    workflowId: String,
+    runId: String?,
+    status: String?,
+    summary: String,
+    ok: Bool,
+    requiresReconciliation: Bool,
+    inputsSummary: String?,
+    externalId: String?,
+    externalUrl: String?,
+    handoffInputs: [String: String]? = nil,
+    recordedAt: Date
+  ) {
+    self.workflowId = workflowId
+    self.runId = runId
+    self.status = status
+    self.summary = summary
+    self.ok = ok
+    self.requiresReconciliation = requiresReconciliation
+    self.inputsSummary = inputsSummary
+    self.externalId = externalId
+    self.externalUrl = externalUrl
+    self.handoffInputs = WorkflowFollowUpHandoff.sanitizeHandoffInputs(handoffInputs)
+    self.recordedAt = recordedAt
+  }
 
   func toOutcome() -> WorkflowExecutionOutcome {
     WorkflowExecutionOutcome(
@@ -227,6 +256,7 @@ enum WorkflowRunReceiptStore {
     workflowId: String,
     outcome: WorkflowExecutionOutcome,
     inputsSummary: String?,
+    handoffInputs: [String: String]? = nil,
     defaults: UserDefaults = .standard,
     now: Date = Date()
   ) -> WorkflowRunReceipt? {
@@ -243,6 +273,7 @@ enum WorkflowRunReceiptStore {
       inputsSummary: (cleanInputs?.isEmpty == false) ? cleanInputs : nil,
       externalId: outcome.externalId,
       externalUrl: outcome.externalUrl,
+      handoffInputs: handoffInputs,
       recordedAt: now
     )
     if let data = try? JSONEncoder().encode(receipt) {
@@ -319,6 +350,150 @@ enum WorkflowRunReceiptStore {
     var ids = (defaults.stringArray(forKey: pendingReconcileIndexKey) ?? [])
     ids.removeAll { $0 == trimmedId }
     defaults.set(Array(Set(ids)).sorted(), forKey: pendingReconcileIndexKey)
+  }
+}
+
+/// Deterministic handoff descriptor linking verified release-growth receipts to their
+/// downstream follow-up workflow (`x.publish-post` -> `x.observe-post-metrics` after 12h,
+/// and `x.observe-post-metrics` -> `x.reply-to-comment`).
+struct WorkflowFollowUpHandoff: Equatable, Sendable {
+  static let defaultObserveDelay: TimeInterval = 12 * 3600
+  static let allowedHandoffInputKeys: Set<String> = ["account", "session_id", "post_url"]
+
+  let sourceWorkflowId: String
+  let targetWorkflowId: String
+  let postId: String?
+  let postUrl: String
+  let recordedAt: Date
+  let dueAt: Date?
+  let prefillValues: [String: WorkflowConfigValue]
+
+  func isDue(now: Date = Date()) -> Bool {
+    guard let dueAt else { return true }
+    return now >= dueAt
+  }
+
+  func remainingInterval(now: Date = Date()) -> TimeInterval {
+    guard let dueAt else { return 0 }
+    return max(0, dueAt.timeIntervalSince(now))
+  }
+
+  func remainingDurationLabel(now: Date = Date()) -> String {
+    let totalMinutes = Int(ceil(remainingInterval(now: now) / 60))
+    let hours = totalMinutes / 60
+    let minutes = totalMinutes % 60
+    if hours > 0 && minutes > 0 {
+      return "\(hours)h \(minutes)m"
+    }
+    if hours > 0 {
+      return "\(hours)h"
+    }
+    return "\(max(1, minutes))m"
+  }
+
+  static func sanitizeHandoffInputs(_ raw: [String: String]?) -> [String: String]? {
+    guard let raw else { return nil }
+    var out: [String: String] = [:]
+    for (key, value) in raw {
+      let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard allowedHandoffInputKeys.contains(cleanKey) else { continue }
+      let cleanValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !cleanValue.isEmpty else { continue }
+      if cleanKey == "post_url" {
+        guard let validated = WorkflowExecutionOutcome.validatedHTTPURLString(cleanValue) else {
+          continue
+        }
+        out[cleanKey] = validated
+      } else {
+        out[cleanKey] = cleanValue
+      }
+    }
+    return out.isEmpty ? nil : out
+  }
+
+  static func extractHandoffInputs(from inputs: [String: Any]) -> [String: String]? {
+    var raw: [String: String] = [:]
+    for key in allowedHandoffInputKeys {
+      if let value = inputs[key] as? String {
+        raw[key] = value
+      }
+    }
+    return sanitizeHandoffInputs(raw)
+  }
+
+  static func from(receipt: WorkflowRunReceipt) -> WorkflowFollowUpHandoff? {
+    guard receipt.ok, !receipt.requiresReconciliation else { return nil }
+    let sourceId = receipt.workflowId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let targetId: String
+    let dueAt: Date?
+    switch sourceId {
+    case "x.publish-post":
+      targetId = "x.observe-post-metrics"
+      dueAt = receipt.recordedAt.addingTimeInterval(defaultObserveDelay)
+    case "x.observe-post-metrics":
+      targetId = "x.reply-to-comment"
+      dueAt = nil
+    default:
+      return nil
+    }
+    let resolvedPostUrl =
+      WorkflowExecutionOutcome.validatedHTTPURLString(receipt.externalUrl)
+      ?? WorkflowExecutionOutcome.validatedHTTPURLString(receipt.handoffInputs?["post_url"])
+    guard let postUrl = resolvedPostUrl else { return nil }
+
+    var prefill: [String: WorkflowConfigValue] = ["post_url": .string(postUrl)]
+    if let account = receipt.handoffInputs?["account"], !account.isEmpty {
+      prefill["account"] = .string(account)
+    }
+    if let sessionId = receipt.handoffInputs?["session_id"], !sessionId.isEmpty {
+      prefill["session_id"] = .string(sessionId)
+    }
+
+    return WorkflowFollowUpHandoff(
+      sourceWorkflowId: sourceId,
+      targetWorkflowId: targetId,
+      postId: receipt.externalId,
+      postUrl: postUrl,
+      recordedAt: receipt.recordedAt,
+      dueAt: dueAt,
+      prefillValues: prefill
+    )
+  }
+
+  static func resolve(
+    forTargetWorkflowId targetWorkflowId: String,
+    defaults: UserDefaults = .standard
+  ) -> WorkflowFollowUpHandoff? {
+    let target = targetWorkflowId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch target {
+    case "x.observe-post-metrics":
+      guard let receipt = WorkflowRunReceiptStore.loadLatest(
+        workflowId: "x.publish-post", defaults: defaults
+      ) else { return nil }
+      return from(receipt: receipt)
+    case "x.reply-to-comment":
+      if let observed = WorkflowRunReceiptStore.loadLatest(
+        workflowId: "x.observe-post-metrics", defaults: defaults
+      ), let handoff = from(receipt: observed) {
+        return handoff
+      }
+      if let published = WorkflowRunReceiptStore.loadLatest(
+        workflowId: "x.publish-post", defaults: defaults
+      ), let handoff = from(receipt: published) {
+        return WorkflowFollowUpHandoff(
+          sourceWorkflowId: handoff.sourceWorkflowId,
+          targetWorkflowId: "x.reply-to-comment",
+          postId: handoff.postId,
+          postUrl: handoff.postUrl,
+          recordedAt: handoff.recordedAt,
+          dueAt: nil,
+          prefillValues: handoff.prefillValues
+        )
+      }
+      return nil
+    default:
+      return nil
+    }
   }
 }
 

@@ -11,6 +11,8 @@ struct WorkflowRunSheet: View {
   var onOpenRun: ((_ runId: String) -> Void)? = nil
   var onSaveOutcomeToMemory: ((_ summary: String, _ runId: String?, _ inputsSummary: String?) async -> Bool)? = nil
   var onReceiptChanged: (() -> Void)? = nil
+  var initialDraftValues: [String: WorkflowConfigValue] = [:]
+  var onOpenFollowUpWorkflow: ((_ targetWorkflowId: String, _ prefill: [String: WorkflowConfigValue]) -> Void)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
@@ -27,6 +29,7 @@ struct WorkflowRunSheet: View {
   @State private var latestReceipt: WorkflowRunReceipt?
   @State private var restoredFromPendingReconcile = false
   @State private var showUnlockReconcileConfirm = false
+  @State private var availableInboundHandoff: WorkflowFollowUpHandoff?
 
   private var missingRequiredFields: [String] {
     workflow.inputContract.compactMap { field in
@@ -147,6 +150,47 @@ struct WorkflowRunSheet: View {
         }
       }
 
+      if let handoff = availableInboundHandoff {
+        HStack(spacing: 8) {
+          ForgeIcon(.clock, size: 11.5)
+            .foregroundStyle(
+              handoff.isDue() ? theme.semantic.delivered.color : theme.semantic.accent.color
+            )
+          VStack(alignment: .leading, spacing: 1) {
+            Text(
+              handoff.dueAt != nil
+                ? (handoff.isDue()
+                  ? L10n.t("workflow.runSheet.followUpDueBanner")
+                  : L10n.t("workflow.runSheet.followUpCountdownBanner", handoff.remainingDurationLabel()))
+                : L10n.t("workflow.runSheet.inboundReceiptBanner")
+            )
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.primary.color)
+            Text(handoff.postId ?? handoff.postUrl)
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+          Spacer(minLength: 4)
+          Button(L10n.t("workflow.runSheet.fillFromReceipt")) {
+            for (k, v) in handoff.prefillValues {
+              draftValues[k] = v
+            }
+            availableInboundHandoff = nil
+          }
+          .buttonStyle(.forgeSecondary(size: .sm))
+          .accessibilityIdentifier("workflow.runSheet.fillFromReceipt")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+          theme.semantic.accent.color.opacity(theme.isDark ? 0.12 : 0.07),
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .accessibilityIdentifier("workflow.runSheet.inboundHandoffBanner")
+      }
+
       if workflow.inputContract.isEmpty {
         ForgeInlineEmptyNotice(L10n.t("workflow.runSheet.noInputsNeeded"))
       } else {
@@ -240,6 +284,35 @@ struct WorkflowRunSheet: View {
               .buttonStyle(.plain)
               .accessibilityIdentifier("workflow.runSheet.openExternalReceipt")
               Spacer(minLength: 0)
+            }
+          }
+
+          if banner.ok, !banner.requiresReconciliation,
+            let onOpenFollowUpWorkflow,
+            let receipt = latestReceipt,
+            let handoff = WorkflowFollowUpHandoff.from(receipt: receipt)
+          {
+            HStack(spacing: 6) {
+              if handoff.dueAt != nil {
+                ForgeMetaBadge(
+                  text: handoff.isDue()
+                    ? L10n.t("workflow.runSheet.followUpDueShort")
+                    : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel()),
+                  tone: handoff.isDue() ? .positive : .accent
+                )
+              }
+              Spacer(minLength: 0)
+              Button {
+                onOpenFollowUpWorkflow(handoff.targetWorkflowId, handoff.prefillValues)
+              } label: {
+                HStack(spacing: 3) {
+                  ForgeIcon(.arrowUpRight, size: 10)
+                  Text(followUpButtonTitle(for: handoff))
+                    .font(.system(size: 11, weight: .medium))
+                }
+              }
+              .buttonStyle(.forgeSecondary(size: .sm))
+              .accessibilityIdentifier("workflow.runSheet.openFollowUpWorkflow")
             }
           }
 
@@ -436,12 +509,33 @@ struct WorkflowRunSheet: View {
           Text(L10n.t("workflow.runSheet.lastReceiptLabel"))
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
-          Text(receipt.runId ?? receipt.status ?? "—")
+          Text(receipt.externalId ?? receipt.runId ?? receipt.status ?? "—")
             .font(.system(size: 10.5, design: .monospaced))
             .foregroundStyle(theme.ink.tertiary.color)
             .lineLimit(1)
             .truncationMode(.middle)
           Spacer(minLength: 4)
+          if let handoff = WorkflowFollowUpHandoff.from(receipt: receipt) {
+            if handoff.dueAt != nil {
+              ForgeMetaBadge(
+                text: handoff.isDue()
+                  ? L10n.t("workflow.runSheet.followUpDueShort")
+                  : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel()),
+                tone: handoff.isDue() ? .positive : .accent
+              )
+            }
+            if let onOpenFollowUpWorkflow {
+              Button {
+                onOpenFollowUpWorkflow(handoff.targetWorkflowId, handoff.prefillValues)
+              } label: {
+                Text(followUpButtonTitle(for: handoff))
+                  .font(.system(size: 10.5, weight: .medium))
+                  .foregroundStyle(theme.semantic.accent.color)
+              }
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("workflow.runSheet.lastReceiptFollowUp")
+            }
+          }
           if let extUrl = receipt.externalUrl, let url = URL(string: extUrl) {
             Button {
               NSWorkspace.shared.open(url)
@@ -500,10 +594,18 @@ struct WorkflowRunSheet: View {
     .onAppear {
       savedPresets = WorkflowInputPresetStore.loadPresets(workflowId: workflow.workflowId)
       if draftValues.isEmpty && !workflow.inputContract.isEmpty {
-        let lastUsed = WorkflowInputPresetStore.loadLastUsed(workflowId: workflow.workflowId)
-        if !lastUsed.isEmpty {
-          draftValues = lastUsed
+        var merged = WorkflowInputPresetStore.loadLastUsed(workflowId: workflow.workflowId)
+        for (k, v) in initialDraftValues {
+          merged[k] = v
         }
+        if !merged.isEmpty {
+          draftValues = merged
+        }
+      }
+      if initialDraftValues.isEmpty {
+        availableInboundHandoff = WorkflowFollowUpHandoff.resolve(
+          forTargetWorkflowId: workflow.workflowId
+        )
       }
       if let pending = WorkflowRunReceiptStore.loadPendingReconcile(workflowId: workflow.workflowId) {
         latestReceipt = pending
@@ -660,9 +762,17 @@ struct WorkflowRunSheet: View {
     latestReceipt = WorkflowRunReceiptStore.record(
       workflowId: workflow.workflowId,
       outcome: outcome,
-      inputsSummary: lastExecutedInputsSummary
+      inputsSummary: lastExecutedInputsSummary,
+      handoffInputs: WorkflowFollowUpHandoff.extractHandoffInputs(from: inputs)
     )
     onReceiptChanged?()
+  }
+
+  private func followUpButtonTitle(for handoff: WorkflowFollowUpHandoff) -> String {
+    if handoff.targetWorkflowId == "x.observe-post-metrics" {
+      return L10n.t("workflow.runSheet.openObserveMetrics")
+    }
+    return L10n.t("workflow.runSheet.openReplyComment")
   }
 
   private func buildBotHandoffPrompt() -> String {

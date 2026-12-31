@@ -2611,6 +2611,14 @@
 "workflow.runSheet.diagnoseBotPrompt" = "工作流 %@（%@）执行失败（运行：%@，状态：%@）%@，摘要：%@。请检查该运行记录并排查根因。";
 "workflow.runSheet.reconcileInputsSuffix" = "（参数：[%@]）";
 "workflow.runSheet.reconcileRestoredNotice" = "已从上次会话恢复锁定（%@），防止重复远程写入。";
+"workflow.runSheet.openObserveMetrics" = "12h 回访数据";
+"workflow.runSheet.openReplyComment" = "回复评论";
+"workflow.runSheet.followUpDueShort" = "12h 已到";
+"workflow.runSheet.followUpInShort" = "%@ 后回访";
+"workflow.runSheet.followUpDueBanner" = "上一篇已发布帖子的 12 小时回访时间已到。";
+"workflow.runSheet.followUpCountdownBanner" = "已关联最近发布回执（%@ 后到达 12h 回访窗口）。";
+"workflow.runSheet.inboundReceiptBanner" = "可直接填入最近一次已验证的帖子回执参数。";
+"workflow.runSheet.fillFromReceipt" = "填入回执";
 "workflow.catalog.reconcileRequired" = "待对账";
 "knowledgeWorkspace.allTags" = "全部标签";
 "knowledgeWorkspace.reviseWithBot" = "让助手修订";
