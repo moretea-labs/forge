@@ -103,4 +103,58 @@ final class ForgeRightRailConvergenceTests: XCTestCase {
     XCTAssertEqual(ForgePaneLayoutState.resolvedInspectorToggle(currentPane: .activity), .inspector)
     XCTAssertEqual(ForgePaneLayoutState.resolvedInspectorToggle(currentPane: .browser), .inspector)
   }
+
+  func testInspectorWidthSpecProvidesBreathableDefaults() {
+    XCTAssertEqual(ForgePaneWidthSpec.inspector.defaultWidth, 400, accuracy: 0.5)
+    XCTAssertEqual(ForgePaneWidthSpec.inspector.minWidth, 320, accuracy: 0.5)
+    XCTAssertEqual(ForgePaneWidthSpec.inspector.maxWidth, 560, accuracy: 0.5)
+  }
+
+  func testBotInspectorTabBadgeAndHeaderIndicatorLogic() {
+    XCTAssertTrue(BotInspectorTabBadgeLogic.showsRunningDot(for: .progress, isThreadBusy: true))
+    XCTAssertFalse(BotInspectorTabBadgeLogic.showsRunningDot(for: .progress, isThreadBusy: false))
+    XCTAssertFalse(BotInspectorTabBadgeLogic.showsRunningDot(for: .changes, isThreadBusy: true))
+
+    XCTAssertEqual(
+      BotInspectorTabBadgeLogic.badgeCount(for: .attachments, pendingAttachmentsCount: 3, changedFilesCount: 5),
+      3
+    )
+    XCTAssertEqual(
+      BotInspectorTabBadgeLogic.badgeCount(for: .changes, pendingAttachmentsCount: 3, changedFilesCount: 5),
+      5
+    )
+    XCTAssertNil(
+      BotInspectorTabBadgeLogic.badgeCount(for: .attachments, pendingAttachmentsCount: 0, changedFilesCount: 5)
+    )
+    XCTAssertNil(
+      BotInspectorTabBadgeLogic.badgeCount(for: .knowledge, pendingAttachmentsCount: 3, changedFilesCount: 5)
+    )
+
+    XCTAssertEqual(
+      BotInspectorTabBadgeLogic.headerIndicator(isThreadBusy: true, pendingAttachmentsCount: 0, changedFilesCount: 0),
+      .running
+    )
+    XCTAssertEqual(
+      BotInspectorTabBadgeLogic.headerIndicator(isThreadBusy: false, pendingAttachmentsCount: 0, changedFilesCount: 2),
+      .attention
+    )
+    XCTAssertEqual(
+      BotInspectorTabBadgeLogic.headerIndicator(isThreadBusy: false, pendingAttachmentsCount: 1, changedFilesCount: 0),
+      .attention
+    )
+    XCTAssertEqual(
+      BotInspectorTabBadgeLogic.headerIndicator(isThreadBusy: false, pendingAttachmentsCount: 0, changedFilesCount: 0),
+      .none
+    )
+  }
+
+  @MainActor
+  func testWindowRouterTracksActiveRightRailPane() {
+    let router = ForgeWindowRouter()
+    XCTAssertEqual(router.activeRightRailPane, .none)
+    router.activeRightRailPane = .inspector
+    XCTAssertEqual(router.activeRightRailPane, .inspector)
+    router.activeRightRailPane = .browser
+    XCTAssertEqual(router.activeRightRailPane, .browser)
+  }
 }

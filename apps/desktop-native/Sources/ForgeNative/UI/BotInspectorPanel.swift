@@ -53,31 +53,68 @@ struct BotInspectorPanel: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 2) {
-        ForEach(BotInspectorTab.allCases) { tab in
-          let isSelected = inspectorTab == tab
-          Button {
-            inspectorTab = tab
-          } label: {
-            Text(tab.title)
-              .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-              .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.tertiary.color)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 5)
-              .background(
-                isSelected ? theme.surfaces.controlSecondary.color.opacity(0.7) : .clear,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+      HStack(spacing: 6) {
+        let pendingAttachmentCount = model.pendingImageURLs.count + model.pendingContextPaths.count
+        let changedFileCount = model.agentChanges?.nameOnly.count ?? 0
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 2) {
+            ForEach(BotInspectorTab.allCases) { tab in
+              let isSelected = inspectorTab == tab
+              let badgeCount = BotInspectorTabBadgeLogic.badgeCount(
+                for: tab,
+                pendingAttachmentsCount: pendingAttachmentCount,
+                changedFilesCount: changedFileCount
               )
-              .contentShape(Rectangle())
+              let showRunningDot = BotInspectorTabBadgeLogic.showsRunningDot(
+                for: tab,
+                isThreadBusy: model.isActiveThreadBusy
+              )
+              Button {
+                inspectorTab = tab
+              } label: {
+                HStack(spacing: 4) {
+                  if showRunningDot {
+                    ForgeStatusDot(status: .running, size: 5.5)
+                  }
+                  Text(tab.title)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                  if let badgeCount {
+                    Text("\(badgeCount)")
+                      .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                      .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+                      .padding(.horizontal, 4.5)
+                      .padding(.vertical, 1)
+                      .background(theme.surfaces.canvasRecessed.color, in: Capsule())
+                  }
+                }
+                .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.tertiary.color)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                  isSelected ? theme.surfaces.controlSecondary.color.opacity(0.75) : .clear,
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("bot.inspector.tab.\(tab.rawValue)")
+            }
           }
-          .buttonStyle(.plain)
+          .padding(.vertical, 4)
         }
-        Spacer()
-        ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: L10n.t("botInspector.refreshInspector")) {
-          loadInspectorData(for: inspectorTab)
-        }
-        ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("botInspector.closeInspector")) {
-          inspectorVisible = false
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 2) {
+          ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: L10n.t("botInspector.refreshInspector")) {
+            loadInspectorData(for: inspectorTab)
+          }
+          .accessibilityIdentifier("bot.inspector.refresh")
+          ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("botInspector.closeInspector")) {
+            inspectorVisible = false
+          }
+          .accessibilityIdentifier("bot.inspector.close")
         }
       }
       .padding(.horizontal, 12)

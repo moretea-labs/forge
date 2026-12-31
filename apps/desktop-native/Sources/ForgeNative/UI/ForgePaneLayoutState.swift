@@ -41,9 +41,9 @@ struct ForgePaneWidthSpec: Sendable {
   )
 
   static let inspector = ForgePaneWidthSpec(
-    defaultWidth: 360,
-    minWidth: 300,
-    maxWidth: 540,
+    defaultWidth: 400,
+    minWidth: 320,
+    maxWidth: 560,
     collapseThreshold: nil,
     storageKey: "forge.v4.inspectorRailWidth"
   )

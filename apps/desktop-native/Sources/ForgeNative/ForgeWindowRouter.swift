@@ -55,6 +55,9 @@ final class ForgeWindowRouter: ObservableObject {
   /// or `BrowserWorkspaceView`.
   @Published var pendingBrowserErrorNotice: String?
 
+  /// Live mirror of `ForgeShellView.rightRailPane` so header controls reflect open/active state.
+  @Published var activeRightRailPane: ForgeRightRailPane = .none
+
   init() {}
 
   func send(_ route: ForgeWindowRoute) {

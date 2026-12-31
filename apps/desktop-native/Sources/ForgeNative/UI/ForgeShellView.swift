@@ -249,6 +249,10 @@ struct ForgeShellView: View {
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: sidebarCollapsed)
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: isSettingsSurface)
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: rightRailPane)
+    .onAppear { ForgeWindowRouter.shared.activeRightRailPane = rightRailPane }
+    .onChange(of: rightRailPane) { nextPane in
+      ForgeWindowRouter.shared.activeRightRailPane = nextPane
+    }
     .onChange(of: model.selectedThreadId) { nextThreadId in
       navigationStore.botReturnAnchor = ForgePaneLayoutState.reconciledBotReturnAnchor(
         navigationStore.botReturnAnchor,

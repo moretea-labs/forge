@@ -1,5 +1,78 @@
 import SwiftUI
 
+enum BotInspectorHeaderIndicatorState: Equatable, Sendable {
+  case none
+  case running
+  case attention
+}
+
+enum BotInspectorTabBadgeLogic {
+  static func badgeCount(
+    for tab: BotInspectorTab,
+    pendingAttachmentsCount: Int,
+    changedFilesCount: Int
+  ) -> Int? {
+    switch tab {
+    case .attachments:
+      return pendingAttachmentsCount > 0 ? pendingAttachmentsCount : nil
+    case .changes:
+      return changedFilesCount > 0 ? changedFilesCount : nil
+    case .progress, .knowledge, .capabilities:
+      return nil
+    }
+  }
+
+  static func showsRunningDot(for tab: BotInspectorTab, isThreadBusy: Bool) -> Bool {
+    tab == .progress && isThreadBusy
+  }
+
+  static func headerIndicator(
+    isThreadBusy: Bool,
+    pendingAttachmentsCount: Int,
+    changedFilesCount: Int
+  ) -> BotInspectorHeaderIndicatorState {
+    if isThreadBusy { return .running }
+    if changedFilesCount > 0 || pendingAttachmentsCount > 0 { return .attention }
+    return .none
+  }
+}
+
+struct InspectorPaneHeaderToggleButton: View {
+  let indicator: BotInspectorHeaderIndicatorState
+  @ObservedObject private var router = ForgeWindowRouter.shared
+  @Environment(\.forgeTheme) private var theme
+
+  private var isOpen: Bool { router.activeRightRailPane == .inspector }
+
+  var body: some View {
+    Button {
+      ForgeWindowRouter.shared.send(.toggleInspector)
+    } label: {
+      ZStack(alignment: .topTrailing) {
+        ForgeIcon(.panelRight, size: 13)
+          .foregroundStyle(isOpen ? theme.ink.primary.color : theme.ink.secondary.color)
+          .frame(width: 26, height: 26)
+          .background(
+            isOpen ? theme.surfaces.controlSecondary.color.opacity(0.85) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+          )
+          .forgeHoverFill(cornerRadius: 6)
+        if !isOpen && indicator != .none {
+          Circle()
+            .fill(indicator == .running ? theme.semantic.running.color : theme.semantic.accent.color)
+            .frame(width: 5.5, height: 5.5)
+            .offset(x: -2, y: 2)
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(L10n.t("mission.inspectorHelp"))
+    .accessibilityLabel(L10n.t("nav.toggleInspector"))
+    .accessibilityIdentifier("bot.header.inspectorToggle")
+  }
+}
+
 enum ForgeBotSwitcherIndicatorState: Equatable, Sendable {
   case none
   case otherRunning
@@ -101,6 +174,14 @@ extension BotChatView {
       }
 
       BrowserPaneHeaderToggleButton()
+
+      InspectorPaneHeaderToggleButton(
+        indicator: BotInspectorTabBadgeLogic.headerIndicator(
+          isThreadBusy: model.isActiveThreadBusy,
+          pendingAttachmentsCount: model.pendingImageURLs.count + model.pendingContextPaths.count,
+          changedFilesCount: model.agentChanges?.nameOnly.count ?? 0
+        )
+      )
 
       if ForgeBotSwitcherChromeLogic.shouldShowHeaderBotSwitcher(sidebarCollapsed: sidebarCollapsed) {
         let pendingByBot = Dictionary(

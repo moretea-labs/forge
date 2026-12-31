@@ -6,8 +6,10 @@ import SwiftUI
 /// Observes only `ForgeBrowserStore.shared` so parent views stay decoupled.
 struct BrowserPaneHeaderToggleButton: View {
   @ObservedObject private var store = ForgeBrowserStore.shared
+  @ObservedObject private var router = ForgeWindowRouter.shared
   @Environment(\.forgeTheme) private var theme
 
+  private var isOpen: Bool { router.activeRightRailPane == .browser }
   private var hasHandoff: Bool { store.pendingHandoffCount > 0 }
   private var isAgentRunning: Bool {
     store.tabs.contains(where: { $0.controlState == .agentRunning })
@@ -19,8 +21,16 @@ struct BrowserPaneHeaderToggleButton: View {
     } label: {
       ZStack(alignment: .topTrailing) {
         ForgeIcon(systemName: "globe", size: 13)
-          .foregroundStyle(hasHandoff ? theme.semantic.decision.color : theme.ink.secondary.color)
+          .foregroundStyle(
+            hasHandoff
+              ? theme.semantic.decision.color
+              : (isOpen ? theme.ink.primary.color : theme.ink.secondary.color)
+          )
           .frame(width: 26, height: 26)
+          .background(
+            isOpen ? theme.surfaces.controlSecondary.color.opacity(0.85) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+          )
           .forgeHoverFill(cornerRadius: 6)
         if hasHandoff || isAgentRunning {
           Circle()

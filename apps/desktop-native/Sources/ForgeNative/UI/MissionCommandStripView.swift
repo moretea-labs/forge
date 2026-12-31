@@ -319,76 +319,81 @@ struct MissionLiveStatusRibbon: View {
 
         Spacer(minLength: 6)
 
-        if signal.isUrgentTakeover {
-          Button(action: signal.routesToDesktopActivity ? (onOpenDesktopTakeover ?? onToggleBrowserTakeover) : onToggleBrowserTakeover) {
-            HStack(spacing: 5) {
-              ForgeIcon(signal.icon, size: 11)
-              Text(signal.ribbonAlertLabel)
-                .font(.system(size: 11, weight: .semibold))
-                .lineLimit(1)
-              if !signal.routesToDesktopActivity {
-                Text(L10n.t("mission.ribbon.takeOverNow"))
-                  .font(.system(size: 10.5, weight: .semibold))
-                  .padding(.horizontal, 6)
-                  .padding(.vertical, 2)
-                  .background(theme.semantic.decision.color.opacity(0.24), in: Capsule())
+        let ribbonPills = HStack(spacing: 6) {
+            if signal.isUrgentTakeover {
+              Button(action: signal.routesToDesktopActivity ? (onOpenDesktopTakeover ?? onToggleBrowserTakeover) : onToggleBrowserTakeover) {
+                HStack(spacing: 5) {
+                  ForgeIcon(signal.icon, size: 11)
+                  Text(signal.ribbonAlertLabel)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                  if !signal.routesToDesktopActivity {
+                    Text(L10n.t("mission.ribbon.takeOverNow"))
+                      .font(.system(size: 10.5, weight: .semibold))
+                      .fixedSize(horizontal: true, vertical: false)
+                      .padding(.horizontal, 6)
+                      .padding(.vertical, 2)
+                      .background(theme.semantic.decision.color.opacity(0.24), in: Capsule())
+                  }
+                }
+                .foregroundStyle(theme.semantic.decision.color)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(theme.semantic.decision.color.opacity(0.11), in: Capsule())
+                .overlay(
+                  Capsule()
+                    .strokeBorder(theme.semantic.decision.color.opacity(0.4), lineWidth: 0.6)
+                )
+                .contentShape(Capsule())
               }
+              .buttonStyle(.plain)
+              .help(L10n.t("mission.takeoverHelp"))
+              .accessibilityLabel(signal.ribbonAlertLabel)
+              .accessibilityIdentifier("mission.ribbon.handoffAlert")
+            } else {
+              MissionQuickPill(
+                icon: signal.icon,
+                label: signal.compactLabel,
+                tint: signal.tint(theme: theme),
+                helpText: L10n.t("mission.takeoverHelp"),
+                action: signal.routesToDesktopActivity ? (onOpenDesktopTakeover ?? onToggleBrowserTakeover) : onToggleBrowserTakeover
+              )
+              .fixedSize(horizontal: true, vertical: false)
+              .accessibilityIdentifier("mission.ribbon.takeover")
             }
-            .foregroundStyle(theme.semantic.decision.color)
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(theme.semantic.decision.color.opacity(0.11), in: Capsule())
-            .overlay(
-              Capsule()
-                .strokeBorder(theme.semantic.decision.color.opacity(0.4), lineWidth: 0.6)
+
+            MissionQuickPill(
+              icon: .layers,
+              label: activeGoalsCount > 0
+                ? L10n.t("mission.goalsActive", "\(activeGoalsCount)")
+                : L10n.t("nav.requirements"),
+              tint: activeGoalsCount > 0 ? theme.semantic.accent.color : nil,
+              helpText: L10n.t("mission.goalsHelp"),
+              action: onOpenGoals
             )
-            .contentShape(Capsule())
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityIdentifier("mission.ribbon.goals")
+
+            MissionQuickPill(
+              icon: .zap,
+              label: pendingFlywheelCount > 0
+                ? "\(L10n.t("nav.workflows")) · \(pendingFlywheelCount)"
+                : L10n.t("nav.workflows"),
+              tint: pendingFlywheelCount > 0 ? theme.semantic.accent.color : nil,
+              helpText: L10n.t("mission.flywheelHelp"),
+              action: onOpenFlywheel
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityIdentifier("mission.ribbon.flywheel")
           }
-          .buttonStyle(.plain)
-          .help(L10n.t("mission.takeoverHelp"))
-          .accessibilityLabel(signal.ribbonAlertLabel)
-          .accessibilityIdentifier("mission.ribbon.handoffAlert")
-        } else {
-          MissionQuickPill(
-            icon: signal.icon,
-            label: signal.compactLabel,
-            tint: signal.tint(theme: theme),
-            helpText: L10n.t("mission.takeoverHelp"),
-            action: signal.routesToDesktopActivity ? (onOpenDesktopTakeover ?? onToggleBrowserTakeover) : onToggleBrowserTakeover
-          )
-          .accessibilityIdentifier("mission.ribbon.takeover")
+        ViewThatFits(in: .horizontal) {
+          ribbonPills
+          ScrollView(.horizontal, showsIndicators: false) {
+            ribbonPills
+          }
+          .fixedSize(horizontal: false, vertical: true)
         }
-
-        MissionQuickPill(
-          icon: .layers,
-          label: activeGoalsCount > 0
-            ? L10n.t("mission.goalsActive", "\(activeGoalsCount)")
-            : L10n.t("nav.requirements"),
-          tint: activeGoalsCount > 0 ? theme.semantic.accent.color : nil,
-          helpText: L10n.t("mission.goalsHelp"),
-          action: onOpenGoals
-        )
-        .accessibilityIdentifier("mission.ribbon.goals")
-
-        MissionQuickPill(
-          icon: .zap,
-          label: pendingFlywheelCount > 0
-            ? "\(L10n.t("nav.workflows")) · \(pendingFlywheelCount)"
-            : L10n.t("nav.workflows"),
-          tint: pendingFlywheelCount > 0 ? theme.semantic.accent.color : nil,
-          helpText: L10n.t("mission.flywheelHelp"),
-          action: onOpenFlywheel
-        )
-        .accessibilityIdentifier("mission.ribbon.flywheel")
-
-        MissionQuickPill(
-          icon: .panelRight,
-          label: L10n.t("mission.inspector"),
-          tint: nil,
-          helpText: L10n.t("mission.inspectorHelp"),
-          action: onToggleInspector
-        )
-        .accessibilityIdentifier("mission.ribbon.inspector")
       }
       .padding(.horizontal, 20)
       .frame(height: 34)
