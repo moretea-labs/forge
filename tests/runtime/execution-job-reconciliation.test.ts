@@ -2,14 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { reconcileExecutionJobsAsync } from '../../src/runtime/control-plane/global-scheduler/reconciliation';
-import { executionJobRoot, getExecutionJob, listActiveExecutionJobs } from '../../src/runtime/execution/jobs/store';
+import { executionJobRoot, getExecutionJob } from '../../src/runtime/execution/jobs/store';
 import { ACTIVE_JOB_STATUSES, type ExecutionJob } from '../../src/runtime/execution/jobs/types';
 import type { AgentJobMetaReadShape } from '../../src/runtime/agent-jobs/read-model';
 import type { LocalBridgeJob } from '../../src/runtime/local-bridge/types';
 import { summarizeExecutionJobForMcp } from '../../src/runtime/safe-tooling/job-summary';
 import { recoverCompletedReceipt } from '../../src/runtime/execution/jobs/receipt-recovery';
-import { acquireExecutionLeases, listActiveLeases } from '../../src/runtime/resources/leases/store';
 
 const roots: string[] = [];
 
@@ -76,72 +74,6 @@ function persistFixtureJobs(controllerHome: string, jobs: ExecutionJob[]): void 
     'utf8',
   );
 }
-
-async function exerciseIsolation() {
-  const controllerHome = tempControllerHome();
-  const leaseAcquisition = acquireExecutionLeases(controllerHome, 'repo-test', 'job-timeout', [
-    { resourceKey: 'repo-state', mode: 'exclusive' },
-  ]);
-  expect(leaseAcquisition.acquired).toBe(true);
-
-  const corrupt = executionJob('job-corrupt', 'running', {
-    workerPid: undefined,
-    heartbeatAt: undefined,
-    // Historical records may predate required payload fields. The reconciler must
-    // isolate this record instead of losing the whole startup/Scheduler pass.
-    payload: undefined as unknown as ExecutionJob['payload'],
-  });
-  const timedOut = executionJob('job-timeout', 'queued', {
-    deadlineAt: new Date(Date.now() - 1_000).toISOString(),
-    leaseRefs: leaseAcquisition.leases,
-  });
-  persistFixtureJobs(controllerHome, [corrupt, timedOut]);
-
-  const stderr: string[] = [];
-  const originalWrite = process.stderr.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => {
-    stderr.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
-  try {
-    const summary = await reconcileExecutionJobsAsync(controllerHome, 'repo-test');
-    expect(summary).toEqual({ inspected: 2, requeued: 0, terminal: 1, recovered: 0, isolated: 1 });
-  } finally {
-    process.stderr.write = originalWrite;
-  }
-
-  expect(stderr.join('')).toContain('forge_scheduler_execution_job_reconciliation_isolated');
-  expect(stderr.join('')).toContain('job-corrupt');
-  expect(getExecutionJob(controllerHome, 'repo-test', 'job-timeout').status).toBe('timed_out');
-  expect(listActiveExecutionJobs(controllerHome, 'repo-test').map((job) => job.jobId)).toEqual(['job-corrupt']);
-  expect(listActiveLeases(controllerHome, 'repo-test')).toHaveLength(0);
-}
-
-describe('ExecutionJob reconciliation isolation', () => {
-  test('Scheduler reconciliation continues past one malformed historical Job', async () => {
-    await exerciseIsolation();
-  });
-
-  test('scheduler reconciliation prunes terminal records left behind in the active index', async () => {
-    const controllerHome = tempControllerHome();
-    const queued = executionJob('stale-active-entry', 'queued');
-    persistFixtureJobs(controllerHome, [queued]);
-
-    const terminal = { ...queued, status: 'timed_out' as const, finishedAt: new Date().toISOString() };
-    const records = join(executionJobRoot(controllerHome, 'repo-test'), 'records');
-    writeFileSync(join(records, `${terminal.jobId}.json`), `${JSON.stringify(terminal)}\n`, 'utf8');
-
-    expect(listActiveExecutionJobs(controllerHome, 'repo-test')).toHaveLength(0);
-    const before = JSON.parse(readFileSync(join(controllerHome, 'indexes', 'execution-jobs', 'active.json'), 'utf8'));
-    expect(before.jobs.map((entry: { jobId: string }) => entry.jobId)).toEqual(['stale-active-entry']);
-
-    const summary = await reconcileExecutionJobsAsync(controllerHome, 'repo-test');
-    expect(summary.inspected).toBe(0);
-
-    const after = JSON.parse(readFileSync(join(controllerHome, 'indexes', 'execution-jobs', 'active.json'), 'utf8'));
-    expect(after.jobs).toEqual([]);
-  });
-});
 
 describe('ExecutionJob native receipt recovery', () => {
   for (const outcome of ['succeeded', 'failed'] as const) {

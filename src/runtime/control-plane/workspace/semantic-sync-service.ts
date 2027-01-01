@@ -7,10 +7,13 @@ import {
   scopeRef,
   semanticRecordMetadata,
   semanticSyncRecordKey,
+  type ProjectIdentity,
+  type ProjectPlacement,
   type SemanticSyncBundle,
   type SemanticSyncImportReceipt,
   type SemanticSyncRecord,
   type SemanticSyncRecordKind,
+  type WorkspaceIdentity,
 } from '../../../../packages/kernel/identity/api/index';
 import { readForgeInstanceIdentity } from '../../../../packages/kernel/identity/api/index';
 import type { PlanContract } from '../facade/types';
@@ -18,8 +21,10 @@ import { SEMANTIC_SCOPE_KEY } from '../../../effects/controller-home';
 import type { Requirement } from '../persistence/requirement-store';
 import {
   ControlPlaneConflictError,
+  listAllControlPlaneRecordsWithinTransaction,
   listControlPlaneRecords,
   readControlPlaneRecordWithinTransaction,
+  withControlPlaneReadDatabase,
   withControlPlaneTransaction,
   writeControlPlaneRecordWithinTransaction,
   type ControlPlaneRecord,
@@ -27,11 +32,10 @@ import {
 } from '../persistence/sqlite-store';
 import { assertControlPlaneMetadataPayload } from '../persistence/metadata-payload-policy';
 import {
+  PROJECT_PLACEMENT_NAMESPACE,
   PROJECT_SEMANTIC_NAMESPACE,
   WORKSPACE_SEMANTIC_NAMESPACE,
-  readProjectIdentity,
   readProjectPlacement,
-  readWorkspaceIdentity,
 } from './workspace-store';
 
 export const SEMANTIC_SYNC_REPLICA_NAMESPACE = 'semantic_sync_replica';
@@ -216,13 +220,80 @@ export function exportSemanticSyncBundle(input: {
 }): SemanticSyncBundle {
   const instance = readForgeInstanceIdentity(input.controllerHome);
   if (!instance) throw new Error('SEMANTIC_SYNC_FORGE_INSTANCE_IDENTITY_REQUIRED');
-  const workspace = readWorkspaceIdentity(input.controllerHome, input.workspaceId);
-  if (!workspace) throw new Error(`SEMANTIC_SYNC_WORKSPACE_NOT_FOUND: ${input.workspaceId}`);
-  const project = readProjectIdentity(input.controllerHome, workspace.value.workspaceId, input.projectId);
-  if (!project) throw new Error(`SEMANTIC_SYNC_PROJECT_NOT_FOUND: ${input.projectId}`);
-  const placement = readProjectPlacement(input.controllerHome, instance.instanceId, project.value.projectId);
-  if (!placement) throw new Error(`SEMANTIC_SYNC_PROJECT_PLACEMENT_NOT_FOUND: ${project.value.projectId}`);
-  const repoId = placement.value.repositoryId;
+  const workspaceId = input.workspaceId.trim();
+  const requestedProjectId = input.projectId.trim();
+  const snapshot = withControlPlaneReadDatabase(input.controllerHome, (database) => {
+    database.exec('BEGIN DEFERRED');
+    try {
+      const workspace = readControlPlaneRecordWithinTransaction<WorkspaceIdentity>(
+        database,
+        WORKSPACE_SEMANTIC_NAMESPACE,
+        CONTROLLER_SCOPE,
+        workspaceId,
+      );
+      if (!workspace) throw new Error(`SEMANTIC_SYNC_WORKSPACE_NOT_FOUND: ${input.workspaceId}`);
+      const project = readControlPlaneRecordWithinTransaction<ProjectIdentity>(
+        database,
+        PROJECT_SEMANTIC_NAMESPACE,
+        workspace.value.workspaceId,
+        requestedProjectId,
+      );
+      if (!project) throw new Error(`SEMANTIC_SYNC_PROJECT_NOT_FOUND: ${input.projectId}`);
+      const placement = readControlPlaneRecordWithinTransaction<ProjectPlacement>(
+        database,
+        PROJECT_PLACEMENT_NAMESPACE,
+        instance.instanceId,
+        project.value.projectId,
+      );
+      if (!placement) throw new Error(`SEMANTIC_SYNC_PROJECT_PLACEMENT_NOT_FOUND: ${project.value.projectId}`);
+      const repoId = placement.value.repositoryId;
+      const projectId = project.value.projectId;
+      // Read all records inside one consistent SQLite snapshot before filtering
+      // by project so unrelated projects cannot silently truncate this export.
+      const allRequirements = listAllControlPlaneRecordsWithinTransaction<Requirement>(database, {
+        namespace: 'requirement',
+        scope: CONTROLLER_SCOPE,
+      });
+      const projectRequirementIds = new Set(
+        allRequirements
+          .filter((entry) => entry.value.projectId?.trim() === projectId)
+          .map((entry) => entry.value.requirementId),
+      );
+      const semanticPlans = listAllControlPlaneRecordsWithinTransaction<PlanContract>(database, {
+        namespace: 'plan_contract',
+        scope: SEMANTIC_SCOPE_KEY,
+      }).filter((entry) => {
+        const reqId = entry.value.requirementId?.trim();
+        return (reqId && projectRequirementIds.has(reqId)) || entry.value.scopeKey === repoId;
+      });
+      const repoPlans = listAllControlPlaneRecordsWithinTransaction<PlanContract>(database, {
+        namespace: 'plan_contract',
+        scope: repoId,
+      });
+      const planById = new Map<string, ControlPlaneRecord<PlanContract>>();
+      for (const entry of repoPlans) planById.set(entry.value.planId, entry);
+      for (const entry of semanticPlans) planById.set(entry.value.planId, entry);
+      const plans = [...planById.values()];
+      const planRequirementIds = new Set<string>();
+      for (const plan of plans) {
+        if (plan.value.requirementId?.trim()) planRequirementIds.add(plan.value.requirementId.trim());
+      }
+      const requirements = allRequirements.filter((entry) => {
+        const ownedByProject = entry.value.projectId?.trim() === projectId;
+        return ownedByProject || planRequirementIds.has(entry.value.requirementId);
+      });
+      database.exec('COMMIT');
+      return { workspace, project, plans, requirements };
+    } catch (error) {
+      try {
+        database.exec('ROLLBACK');
+      } catch {
+        // Ignore rollback failure when transaction is already closed.
+      }
+      throw error;
+    }
+  });
+  const { workspace, project, plans, requirements } = snapshot;
   const expected = (kind: SemanticSyncRecordKind, id: string): number | null =>
     input.targetReplicaRevisions?.[semanticSyncRecordKey(kind, id)] ?? null;
   const records: SemanticSyncRecord[] = [
@@ -245,25 +316,6 @@ export function exportSemanticSyncBundle(input: {
       expectedRevision: expected('project', project.value.projectId),
     }),
   ];
-  const plans = listControlPlaneRecords<PlanContract>(input.controllerHome, {
-    namespace: 'plan_contract',
-    scope: repoId,
-    limit: 1_000,
-  });
-  // Export every Project-owned Requirement, not only Plan-linked ones. Keep
-  // Plan-linked Requirements without projectId for legacy semantic visibility.
-  const planRequirementIds = new Set<string>();
-  for (const plan of plans)
-    if (plan.value.requirementId?.trim()) planRequirementIds.add(plan.value.requirementId.trim());
-  const projectId = project.value.projectId;
-  const requirements = listControlPlaneRecords<Requirement>(input.controllerHome, {
-    namespace: 'requirement',
-    scope: CONTROLLER_SCOPE,
-    limit: 5_000,
-  }).filter((entry) => {
-    const ownedByProject = entry.value.projectId?.trim() === projectId;
-    return ownedByProject || planRequirementIds.has(entry.value.requirementId);
-  });
   for (const entry of requirements) {
     records.push(
       record({
@@ -429,6 +481,15 @@ export function importSemanticSyncBundle(input: {
         converged.push(key);
         replicaRevisions[key] = currentReplica.revision;
         continue;
+      }
+      if (
+        currentReplica &&
+        currentReplica.value.sourceForgeInstanceId === input.bundle.sourceForgeInstanceId &&
+        incoming.envelope.metadata.revision < currentReplica.value.record.envelope.metadata.revision
+      ) {
+        throw new Error(
+          `SEMANTIC_SYNC_STALE_SOURCE_REVISION: ${key} current=${currentReplica.value.record.envelope.metadata.revision} incoming=${incoming.envelope.metadata.revision}`,
+        );
       }
       try {
         const written = writeControlPlaneRecordWithinTransaction(database, {

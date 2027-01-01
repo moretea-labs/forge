@@ -374,6 +374,7 @@ export class GlobalScheduler {
     let activeJobs = 0;
     try {
       while (!signal?.aborted) {
+        const wakeRevisionBeforeTick = readSchedulerWakeSignal(this.controllerHome).revision;
         let tickFailed = false;
         try {
           activeJobs = (await this.tick()).activeJobs;
@@ -396,13 +397,18 @@ export class GlobalScheduler {
                 nowMs: now,
                 lastScheduleTickAt: this.lastScheduleTick,
               });
-        const wakeRevision = readSchedulerWakeSignal(this.controllerHome).revision;
-        const waitResult = await waitForSchedulerWakeSignal(this.controllerHome, wakeRevision, delayMs, signal, {
-          // fs.watch is authoritative for ordinary wakeups. Polling is only a
-          // lost-event safety net, so active execution must not regress to a
-          // 250ms JSON-read loop after removing the full-tick poll.
-          fallbackPollMs: Math.min(5_000, Math.max(1_000, delayMs)),
-        });
+        const waitResult = await waitForSchedulerWakeSignal(
+          this.controllerHome,
+          wakeRevisionBeforeTick,
+          delayMs,
+          signal,
+          {
+            // fs.watch is authoritative for ordinary wakeups. Polling is only a
+            // lost-event safety net, so active execution must not regress to a
+            // 250ms JSON-read loop after removing the full-tick poll.
+            fallbackPollMs: Math.min(5_000, Math.max(1_000, delayMs)),
+          },
+        );
         if (waitResult === 'aborted') break;
       }
     } finally {

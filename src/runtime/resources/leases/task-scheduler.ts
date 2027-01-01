@@ -13,16 +13,9 @@ import {
   type ExpectedLeaseRef,
 } from './store';
 import type { ExecutionLease, LeaseAcquisitionOptions, LeaseAcquisitionResult } from './types';
-
-export type ResourceTaskPriority = 'low' | 'normal' | 'high' | 'critical';
+import { RESOURCE_TASK_PRIORITY_WEIGHTS, sortQueuedResourceTasks, type ResourceTaskPriority } from './task-scheduler-fairness';
+export { RESOURCE_TASK_AGING_POINTS_PER_STEP, RESOURCE_TASK_AGING_STEP_MS, RESOURCE_TASK_MAX_AGING_BOOST, RESOURCE_TASK_PRIORITY_WEIGHTS, effectiveResourceTaskPriorityScore, type ResourceTaskPriority } from './task-scheduler-fairness';
 export type ResourceTaskStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'preempted' | 'superseded' | 'expired';
-
-export const RESOURCE_TASK_PRIORITY_WEIGHTS: Readonly<Record<ResourceTaskPriority, number>> = Object.freeze({
-  low: 10,
-  normal: 50,
-  high: 80,
-  critical: 100,
-});
 
 const DEFAULT_TASK_TTL_MS = 10 * 60_000;
 const DEFAULT_QUEUE_TIMEOUT_MS = 15 * 60_000;
@@ -231,13 +224,6 @@ function defaultPreemptible(priority: ResourceTaskPriority): boolean {
   return priority === 'low' || priority === 'normal';
 }
 
-function sortQueuedTasks(tasks: ResourceScheduledTask[]): ResourceScheduledTask[] {
-  return [...tasks].sort((left, right) => {
-    if (right.priorityScore !== left.priorityScore) return right.priorityScore - left.priorityScore;
-    return Date.parse(left.createdAt) - Date.parse(right.createdAt);
-  });
-}
-
 function isNonPreemptibleSystemBlocker(resourceKey: string): boolean {
   return (
     resourceKey === 'runtime-authority' ||
@@ -410,7 +396,8 @@ function dispatchQueuedUnlocked(
   } = {},
 ): string[] {
   const dispatched: string[] = [];
-  const queued = sortQueuedTasks(state.tasks.filter((task) => task.status === 'queued'));
+  const parsedNowMs = Date.parse(nowIso);
+  const queued = sortQueuedResourceTasks(state.tasks.filter((task) => task.status === 'queued'), Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now());
   for (const task of queued) {
     const result = tryAdmitTask(controllerHome, state, task, {
       allowPreemption: options.allowPreemption ?? false,
@@ -772,7 +759,7 @@ export function getResourceSchedulerTelemetry(controllerHome: string, nowMs = Da
   const nowIso = new Date(nowMs).toISOString();
   const state = withQueueLock(controllerHome, 'task-telemetry', () => readQueueState(controllerHome, nowIso));
   const activeLeases = listAllActiveExecutionLeases(controllerHome);
-  const queuedTasks = sortQueuedTasks(state.tasks.filter((task) => task.status === 'queued'));
+  const queuedTasks = sortQueuedResourceTasks(state.tasks.filter((task) => task.status === 'queued'), nowMs);
   const runningTasks = state.tasks
     .filter((task) => task.status === 'running')
     .sort((left, right) => right.priorityScore - left.priorityScore);
