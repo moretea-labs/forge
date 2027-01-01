@@ -630,23 +630,4 @@ struct TaskDetailPaneView: View {
       }
     }
   }
-
-  private func executeAction(_ kind: TaskActionKind) {
-    switch kind {
-    case .startExecution, .retryExecution, .resumeExecution, .requestChanges:
-      onContinueInChat()
-    case .editGoal:
-      onEditGoal()
-    case .viewProgress, .viewFailureReason, .viewDiagnostics, .reviewDeliverables, .viewContext:
-      onOpenActivity()
-    case .pauseExecution:
-      onPauseOrResume()
-    case .handleDecision:
-      (onHandleDecision ?? onContinueInChat)()
-    case .reopenTask:
-      onReopen()
-    case .verifyStatus:
-      onRefresh()
-    }
-  }
 }
