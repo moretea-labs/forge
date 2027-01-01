@@ -48,7 +48,10 @@ import {
   runtimeBehaviorEquivalent,
   validateRuntimeReleaseCandidate,
 } from './release-source-staging';
-import { rollbackFailedRuntimeReleaseActivation } from './release-activation-rollback';
+import {
+  recoverStoppedRuntimeAfterPublishFailure,
+  rollbackFailedRuntimeReleaseActivation,
+} from './release-activation-rollback';
 export {
   allocateCandidateLoopbackPort,
   assertStableReleaseSessionIdentityCurrent,
@@ -467,13 +470,19 @@ export async function activateRuntimeReleaseInternal(
           operationId,
           detail,
         });
-        return {
-          ok: false,
-          attempted: true,
-          detail,
-          serviceTarget: service.target,
-          verify: await verifyLocal(config),
-        } satisfies RuntimeReleaseActivationResult;
+        return recoverStoppedRuntimeAfterPublishFailure({
+          config,
+          service,
+          now,
+          wait,
+          runCommand,
+          verifyLocal,
+          observeLocal,
+          repairConnectorBinding,
+          rebindStartAndVerifyPrimaryRuntime,
+          operationId,
+          publishDetail: detail,
+        });
       }
       if (
         committed.active.releaseId !== candidate.manifest.releaseId ||

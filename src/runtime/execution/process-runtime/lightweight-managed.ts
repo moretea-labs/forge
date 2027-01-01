@@ -361,6 +361,7 @@ function findPersistedHandleForCommand(
   requestFingerprint: string,
 ): ProcessHandle | undefined {
   const roots = [terminalReceiptRoot(controllerHome, scopeKey), runningReceiptRoot(controllerHome, scopeKey)];
+  const matchedProcessIds = new Set<string>();
   for (const root of roots) {
     if (!existsSync(root)) continue;
     for (const file of readdirSync(root)) {
@@ -376,12 +377,72 @@ function findPersistedHandleForCommand(
             `PROCESS_REQUEST_CONFLICT: command id ${commandId} cannot be safely replayed after Runtime restart`,
           );
         }
-        return getLightweightProcessHandle(controllerHome, scopeKey, receipt.processId);
+        matchedProcessIds.add(receipt.processId);
       } catch (error) {
         if (error instanceof ProcessRequestConflictError) throw error;
         // A corrupt or concurrently pruned receipt is not an execution result.
       }
     }
+  }
+  if (matchedProcessIds.size > 1) {
+    throw new ProcessRequestConflictError(
+      `PROCESS_REQUEST_CONFLICT: command id ${commandId} identifies multiple persisted lightweight processes`,
+    );
+  }
+  const matchedProcessId = matchedProcessIds.values().next().value as string | undefined;
+  if (!matchedProcessId) return undefined;
+  const handle = getLightweightProcessHandle(controllerHome, scopeKey, matchedProcessId);
+  return handle ? { ...handle, deduplicated: true } : undefined;
+}
+
+function reusedEntryMetrics(existing: LightweightEntry): LightweightCommandMetrics {
+  return {
+    lane: 'lightweight_managed',
+    preSpawnHarnessMs:
+      existing.spawnedAtMs === undefined ? undefined : Math.max(0, existing.spawnedAtMs - existing.startedAtMs),
+    childDurationMs:
+      existing.finishedAtMs === undefined || existing.spawnedAtMs === undefined
+        ? undefined
+        : Math.max(0, existing.finishedAtMs - existing.spawnedAtMs),
+    interactiveReturnMs: 0,
+    durableWrites: 0,
+    leaseOperations: 0,
+  };
+}
+
+function resolveExistingLightweightCommand(input: {
+  controllerHome: string;
+  scopeKey: string;
+  commandId: string;
+  requestFingerprint: string;
+  kindLabel: string;
+}): { handle: ProcessHandle; metrics: LightweightCommandMetrics; existing?: LightweightEntry } | undefined {
+  const existing = [...entries.values()].find(
+    (entry) =>
+      entry.controllerHome === input.controllerHome &&
+      entry.scopeKey === input.scopeKey &&
+      entry.commandId === input.commandId,
+  );
+  if (existing) {
+    if (existing.requestFingerprint !== input.requestFingerprint) {
+      throw new ProcessRequestConflictError(
+        `PROCESS_REQUEST_CONFLICT: command id ${input.commandId} already identifies a different ${input.kindLabel}`,
+      );
+    }
+    return {
+      handle: { ...entryHandle(existing), deduplicated: true },
+      metrics: reusedEntryMetrics(existing),
+      existing,
+    };
+  }
+  const recovered = findPersistedHandleForCommand(
+    input.controllerHome,
+    input.scopeKey,
+    input.commandId,
+    input.requestFingerprint,
+  );
+  if (recovered) {
+    return { handle: { ...recovered, deduplicated: true }, metrics: recoveredRequestMetrics() };
   }
   return undefined;
 }
@@ -677,69 +738,50 @@ export async function startLightweightRepositoryCommand(
   const scope = processScopeFromKey(commandExecutionScopeKey(input.repository));
   const scopeKey = processScopeKey(scope);
   const stableCommandId = input.commandId?.trim();
+  const principalId = input.principalId?.trim() || undefined;
+  const checkoutId = input.repository.activeCheckoutId?.trim() || undefined;
   const requestFingerprint = JSON.stringify({
     repoId: commandExecutionScopeKey(input.repository),
+    ...(checkoutId ? { checkoutId } : {}),
+    canonicalRoot: input.repository.canonicalRoot,
     command: input.execution.command,
     mutationPaths: [...new Set(input.execution.mutationPaths ?? [])].sort(),
     cwd: input.execution.cwd ?? '.',
     timeoutMs: input.timeoutMs,
     maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+    ...(principalId ? { principalId } : {}),
   });
   if (stableCommandId) {
-    const existing = [...entries.values()].find(
-      (entry) =>
-        entry.controllerHome === input.controllerHome &&
-        entry.scopeKey === scopeKey &&
-        entry.commandId === stableCommandId,
-    );
-    if (existing) {
-      if (existing.requestFingerprint !== requestFingerprint) {
-        throw new ProcessRequestConflictError(
-          `PROCESS_REQUEST_CONFLICT: command id ${stableCommandId} already identifies a different lightweight command`,
-        );
-      }
+    const resolved = resolveExistingLightweightCommand({
+      controllerHome: input.controllerHome,
+      scopeKey,
+      commandId: stableCommandId,
+      requestFingerprint,
+      kindLabel: 'lightweight command',
+    });
+    if (resolved) {
       return {
-        handle: entryHandle(existing),
-        metrics: {
-          lane: 'lightweight_managed',
-          preSpawnHarnessMs:
-            existing.spawnedAtMs === undefined ? undefined : Math.max(0, existing.spawnedAtMs - existing.startedAtMs),
-          childDurationMs:
-            existing.finishedAtMs === undefined || existing.spawnedAtMs === undefined
-              ? undefined
-              : Math.max(0, existing.finishedAtMs - existing.spawnedAtMs),
-          interactiveReturnMs: 0,
-          durableWrites: 0,
-          leaseOperations: 0,
-        },
-        ...(input.readonlyDirect && existing.result?.execution ? { execution: existing.result.execution } : {}),
+        handle: resolved.handle,
+        metrics: resolved.metrics,
+        ...(input.readonlyDirect && resolved.existing?.result?.execution
+          ? { execution: resolved.existing.result.execution }
+          : {}),
       };
     }
-    const recovered = findPersistedHandleForCommand(
-      input.controllerHome,
-      scopeKey,
-      stableCommandId,
-      requestFingerprint,
-    );
-    if (recovered) return { handle: recovered, metrics: recoveredRequestMetrics() };
   }
   if (input.reuseActiveEquivalent) {
     const existing = [...entries.values()].find(
       (entry) =>
-        entry.scopeKey === scopeKey && entry.requestFingerprint === requestFingerprint && entry.result === undefined,
+        entry.controllerHome === input.controllerHome &&
+        entry.scopeKey === scopeKey &&
+        (entry.principalId?.trim() || undefined) === principalId &&
+        entry.requestFingerprint === requestFingerprint &&
+        entry.result === undefined,
     );
     if (existing) {
       return {
-        handle: entryHandle(existing),
-        metrics: {
-          lane: 'lightweight_managed',
-          preSpawnHarnessMs:
-            existing.spawnedAtMs === undefined ? undefined : Math.max(0, existing.spawnedAtMs - existing.startedAtMs),
-          childDurationMs: undefined,
-          interactiveReturnMs: 0,
-          durableWrites: 0,
-          leaseOperations: 0,
-        },
+        handle: { ...entryHandle(existing), deduplicated: true },
+        metrics: reusedEntryMetrics(existing),
       };
     }
   }
@@ -944,41 +986,14 @@ export async function startLightweightInternalProcess(
     ...(principalId ? { principalId } : {}),
   });
   if (stableCommandId) {
-    const existing = [...entries.values()].find(
-      (entry) =>
-        entry.controllerHome === input.controllerHome &&
-        entry.scopeKey === scopeKey &&
-        entry.commandId === stableCommandId,
-    );
-    if (existing) {
-      if (existing.requestFingerprint !== requestFingerprint) {
-        throw new ProcessRequestConflictError(
-          `PROCESS_REQUEST_CONFLICT: command id ${stableCommandId} already identifies a different lightweight process`,
-        );
-      }
-      return {
-        handle: entryHandle(existing),
-        metrics: {
-          lane: 'lightweight_managed',
-          preSpawnHarnessMs:
-            existing.spawnedAtMs === undefined ? undefined : Math.max(0, existing.spawnedAtMs - existing.startedAtMs),
-          childDurationMs:
-            existing.finishedAtMs === undefined || existing.spawnedAtMs === undefined
-              ? undefined
-              : Math.max(0, existing.finishedAtMs - existing.spawnedAtMs),
-          interactiveReturnMs: 0,
-          durableWrites: 0,
-          leaseOperations: 0,
-        },
-      };
-    }
-    const recovered = findPersistedHandleForCommand(
-      input.controllerHome,
+    const resolved = resolveExistingLightweightCommand({
+      controllerHome: input.controllerHome,
       scopeKey,
-      stableCommandId,
+      commandId: stableCommandId,
       requestFingerprint,
-    );
-    if (recovered) return { handle: recovered, metrics: recoveredRequestMetrics() };
+      kindLabel: 'lightweight process',
+    });
+    if (resolved) return { handle: resolved.handle, metrics: resolved.metrics };
   }
 
   const processId = `lightweight:${randomUUID()}`;
@@ -1135,48 +1150,23 @@ export async function startLightweightControllerCheck(
 ): Promise<{ handle: ProcessHandle; metrics: LightweightCommandMetrics }> {
   sweep();
   const stableCommandId = input.commandId?.trim();
+  const principalId = input.principalId?.trim() || undefined;
   const requestFingerprint = JSON.stringify({
     repoId: input.repoId,
     repoRoot: input.repoRoot,
     checkId: input.checkId,
     timeoutMs: input.timeoutMs,
+    ...(principalId ? { principalId } : {}),
   });
   if (stableCommandId) {
-    const existing = [...entries.values()].find(
-      (entry) =>
-        entry.controllerHome === input.controllerHome &&
-        entry.scopeKey === input.repoId &&
-        entry.commandId === stableCommandId,
-    );
-    if (existing) {
-      if (existing.requestFingerprint !== requestFingerprint) {
-        throw new ProcessRequestConflictError(
-          `PROCESS_REQUEST_CONFLICT: command id ${stableCommandId} already identifies a different lightweight check`,
-        );
-      }
-      return {
-        handle: entryHandle(existing),
-        metrics: {
-          lane: 'lightweight_managed',
-          preSpawnHarnessMs:
-            existing.spawnedAtMs === undefined ? undefined : Math.max(0, existing.spawnedAtMs - existing.startedAtMs),
-          childDurationMs:
-            existing.finishedAtMs === undefined || existing.spawnedAtMs === undefined
-              ? undefined
-              : Math.max(0, existing.finishedAtMs - existing.spawnedAtMs),
-          interactiveReturnMs: 0,
-          durableWrites: 0,
-          leaseOperations: 0,
-        },
-      };
-    }
-    const recovered = findPersistedHandleForCommand(
-      input.controllerHome,
-      input.repoId,
-      stableCommandId,
+    const resolved = resolveExistingLightweightCommand({
+      controllerHome: input.controllerHome,
+      scopeKey: input.repoId,
+      commandId: stableCommandId,
       requestFingerprint,
-    );
-    if (recovered) return { handle: recovered, metrics: recoveredRequestMetrics() };
+      kindLabel: 'lightweight check',
+    });
+    if (resolved) return { handle: resolved.handle, metrics: resolved.metrics };
   }
 
   const processId = `lightweight:${randomUUID()}`;

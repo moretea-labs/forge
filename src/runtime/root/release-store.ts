@@ -639,6 +639,15 @@ export function rollbackRuntimeReleaseWithResult(
         ? 'restored_backup'
         : 'preserved_newer_live_state';
   if (databaseDisposition === 'restored_backup') {
+    if (!existsSync(target.databaseBackup.path)) {
+      rmSync(currentBackup, { force: true });
+      throw new Error('RUNTIME_RELEASE_BACKUP_MISSING');
+    }
+    const backupSha256 = sha256ControlPlaneDatabaseFile(target.databaseBackup.path);
+    if (backupSha256 !== rollbackDatabaseSha256) {
+      rmSync(currentBackup, { force: true });
+      throw new Error('RUNTIME_RELEASE_BACKUP_CORRUPT');
+    }
     dependencies.restoreDatabase(controllerHome, target.databaseBackup.path);
   }
   const committedAt = new Date().toISOString();

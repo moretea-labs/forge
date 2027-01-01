@@ -608,6 +608,15 @@ export async function promoteConfiguredRuntimeReleaseSessionKnownGoodImpl(
   } = deps;
   const initial = readReleaseSession(config.controllerHome, sessionId);
   if (!initial) return { ok: false, attempted: false, noOp: true, detail: 'RELEASE_SESSION_MISSING' };
+  if (initial.phase === 'known_good') {
+    return {
+      ok: true,
+      attempted: false,
+      noOp: true,
+      detail: 'ReleaseSession is already known-good',
+      releaseSession: initial,
+    };
+  }
   if (initial.phase !== 'soaking') {
     return {
       ok: false,
@@ -705,6 +714,15 @@ export async function promoteConfiguredRuntimeReleaseSessionKnownGoodImpl(
     async () => {
       let session = readReleaseSession(config.controllerHome, sessionId);
       if (!session) return { ok: false as const, attempted: true, detail: 'RELEASE_SESSION_MISSING' };
+      if (session.phase === 'known_good') {
+        return {
+          ok: true as const,
+          attempted: false,
+          noOp: true,
+          detail: 'ReleaseSession is already known-good',
+          releaseSession: session,
+        };
+      }
       if (session.phase !== 'soaking') {
         return {
           ok: false as const,

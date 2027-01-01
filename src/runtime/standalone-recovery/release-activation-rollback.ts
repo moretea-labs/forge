@@ -16,6 +16,7 @@ import {
   type CommandRunner,
   type RecoveryConfig,
   type RollbackResult,
+  type RuntimeReleaseActivationResult,
   type VerifyResult,
 } from './recovery-shared';
 import { configuredPrimaryRuntimeService, type PrimaryRuntimeServiceOwner } from './primary-service-owners';
@@ -188,4 +189,79 @@ export async function rollbackFailedRuntimeReleaseActivation(
       detail: error instanceof Error ? error.message : 'previous whole-Runtime release rollback failed',
     };
   }
+}
+
+export async function recoverStoppedRuntimeAfterPublishFailure(
+  input: Pick<
+    RollbackFailedActivationInput,
+    | 'config'
+    | 'service'
+    | 'now'
+    | 'wait'
+    | 'runCommand'
+    | 'verifyLocal'
+    | 'observeLocal'
+    | 'repairConnectorBinding'
+    | 'rebindStartAndVerifyPrimaryRuntime'
+    | 'operationId'
+  > & { publishDetail: string },
+): Promise<RuntimeReleaseActivationResult> {
+  const {
+    config,
+    service,
+    now,
+    wait,
+    runCommand,
+    verifyLocal,
+    observeLocal,
+    repairConnectorBinding,
+    rebindStartAndVerifyPrimaryRuntime,
+    operationId,
+    publishDetail,
+  } = input;
+  const restarted = await rebindStartAndVerifyPrimaryRuntime({
+    config,
+    service,
+    runCommand,
+    now,
+    wait,
+    verifyLocal,
+    observeLocal,
+    contractFailureContext: 'after publish failure',
+    stopLocallyReadyRuntimeOnFailure: false,
+    timeoutMs: configuredPrimaryRuntimeService(config).postRestartVerifyTimeoutMs ?? 60_000,
+    successDetail: 'previous authoritative Runtime restarted, rebound, and verified after publish failure',
+    afterRuntimeReady: async () => {
+      const binding = await repairConnectorBinding(config);
+      return binding.ok
+        ? { ok: true, detail: binding.detail }
+        : {
+            ok: false,
+            detail: `previous persistent Connector binding failed after publish-failure Runtime restart: ${binding.detail}`,
+          };
+    },
+  });
+  audit(config, 'runtime_release_activation_publish_failed_recovery', {
+    serviceTarget: service.target,
+    operationId,
+    publishDetail,
+    restartOk: restarted.ok,
+    restartDetail: restarted.detail,
+  });
+  return {
+    ok: false,
+    attempted: true,
+    detail: restarted.ok
+      ? `${publishDetail}; previous authoritative Runtime restarted: ${restarted.detail}`
+      : `${publishDetail}; previous authoritative Runtime restart failed: ${restarted.detail}`,
+    serviceTarget: service.target,
+    operationId,
+    rollback: {
+      ok: restarted.ok,
+      operationId,
+      detail: restarted.detail,
+      verify: restarted.verify,
+    },
+    verify: restarted.verify,
+  };
 }
