@@ -15,7 +15,8 @@ struct ShellHistoryButtons: View {
           backDisabled
             ? theme.ink.tertiary.color.opacity(0.4) : theme.ink.secondary.color
         )
-        .frame(width: 22, height: 26)
+        .frame(width: 26, height: 26)
+        .contentShape(Rectangle())
         .forgeHoverFill(cornerRadius: 6)
     }
     .buttonStyle(.plain)
@@ -30,7 +31,8 @@ struct ShellHistoryButtons: View {
           forwardDisabled
             ? theme.ink.tertiary.color.opacity(0.4) : theme.ink.secondary.color
         )
-        .frame(width: 22, height: 26)
+        .frame(width: 26, height: 26)
+        .contentShape(Rectangle())
         .forgeHoverFill(cornerRadius: 6)
     }
     .buttonStyle(.plain)

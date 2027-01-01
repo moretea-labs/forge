@@ -16,6 +16,7 @@ struct ForgeBotQuickComposerOverlay: View {
   let initialBotId: String
   let runningBotIds: Set<String>
   var pendingDecisionCountByBot: [String: Int] = [:]
+  var leftRailReservedWidth: CGFloat = 0
   var rightRailReservedWidth: CGFloat = 0
   let request: ForgeBotSummonRequest
   let onSend: (_ botId: String, _ prompt: String) -> Void
@@ -155,6 +156,8 @@ struct ForgeBotQuickComposerOverlay: View {
         .buttonStyle(.plain)
         .onHover { mascotHovering = $0 }
         .help(L10n.t("quickComposer.switchAssistantTooltip", "\(selectedBot.name)"))
+        .accessibilityLabel(L10n.t("quickComposer.switchAssistantTooltip", "\(selectedBot.name)"))
+        .accessibilityIdentifier("quickComposer.botSwitcher")
         .popover(isPresented: $botSwitcherPresented, arrowEdge: .leading) {
           botSwitcherPopover
         }
@@ -179,8 +182,9 @@ struct ForgeBotQuickComposerOverlay: View {
             } label: {
               ForgeIcon(systemName: "xmark", size: 10)
                 .foregroundStyle(theme.ink.tertiary.color)
-                .frame(width: 20, height: 20)
+                .frame(width: 24, height: 24)
                 .contentShape(Circle())
+                .forgeHoverFill(cornerRadius: 12)
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
@@ -327,34 +331,83 @@ struct ForgeBotQuickComposerOverlay: View {
   }
 
   private func currentCenter(in size: CGSize) -> CGPoint {
-    let usableWidth = max(size.width - rightRailReservedWidth, clusterWidth + 32)
-    let anchor =
-      baseAnchorPoint
-      ?? CGPoint(
-        x: max(usableWidth - clusterWidth / 2 - 24, clusterWidth / 2 + 16),
-        y: max(size.height - clusterHeight / 2 - 24, clusterHeight / 2 + 48)
-      )
-    let rawX = anchor.x + manualOffset.width + dragDelta.width
-    let rawY = anchor.y + manualOffset.height + dragDelta.height
-    let minX = min(clusterWidth / 2 + 16, usableWidth / 2)
-    let maxX = max(usableWidth - clusterWidth / 2 - 16, usableWidth / 2)
-    let minY = min(clusterHeight / 2 + 48, size.height / 2)
-    let maxY = max(size.height - clusterHeight / 2 - 16, size.height / 2)
+    Self.clampedCenter(
+      anchor: baseAnchorPoint,
+      offset: CGSize(
+        width: manualOffset.width + dragDelta.width,
+        height: manualOffset.height + dragDelta.height
+      ),
+      in: size,
+      leftRailReservedWidth: leftRailReservedWidth,
+      rightRailReservedWidth: rightRailReservedWidth,
+      clusterSize: CGSize(width: clusterWidth, height: clusterHeight)
+    )
+  }
+
+  /// Places the floating cluster inside the main content viewport (clear of expanded sidebar & right rails)
+  /// and in a quadrant that does not cover the user's trigger pointer.
+  private func computeSafeAnchor(in size: CGSize) -> CGPoint {
+    Self.safeAnchor(
+      in: size,
+      leftRailReservedWidth: leftRailReservedWidth,
+      rightRailReservedWidth: rightRailReservedWidth,
+      clusterSize: CGSize(width: clusterWidth, height: clusterHeight),
+      pointer: currentWindowPointer(in: size)
+    )
+  }
+
+  static func clampedCenter(
+    anchor: CGPoint?,
+    offset: CGSize,
+    in size: CGSize,
+    leftRailReservedWidth: CGFloat,
+    rightRailReservedWidth: CGFloat,
+    clusterSize: CGSize
+  ) -> CGPoint {
+    let bounds = contentViewportHorizontalBounds(
+      containerWidth: size.width,
+      leftRailReservedWidth: leftRailReservedWidth,
+      rightRailReservedWidth: rightRailReservedWidth,
+      clusterWidth: clusterSize.width
+    )
+    let fallbackAnchor = CGPoint(
+      x: max(bounds.maxX - clusterSize.width / 2 - 24, bounds.minX + clusterSize.width / 2 + 16),
+      y: max(size.height - clusterSize.height / 2 - 24, clusterSize.height / 2 + 48)
+    )
+    let resolvedAnchor = anchor ?? fallbackAnchor
+    let rawX = resolvedAnchor.x + offset.width
+    let rawY = resolvedAnchor.y + offset.height
+    let midX = (bounds.minX + bounds.maxX) / 2
+    let minX = min(bounds.minX + clusterSize.width / 2 + 16, midX)
+    let maxX = max(bounds.maxX - clusterSize.width / 2 - 16, midX)
+    let minY = min(clusterSize.height / 2 + 48, size.height / 2)
+    let maxY = max(size.height - clusterSize.height / 2 - 16, size.height / 2)
     return CGPoint(
       x: min(max(rawX, minX), maxX),
       y: min(max(rawY, minY), maxY)
     )
   }
 
-  /// Places the floating cluster in a quadrant that does not cover the user's trigger pointer.
-  private func computeSafeAnchor(in size: CGSize) -> CGPoint {
-    let usableWidth = max(size.width - rightRailReservedWidth, clusterWidth + 32)
+  static func safeAnchor(
+    in size: CGSize,
+    leftRailReservedWidth: CGFloat,
+    rightRailReservedWidth: CGFloat,
+    clusterSize: CGSize,
+    pointer: CGPoint?
+  ) -> CGPoint {
+    let bounds = contentViewportHorizontalBounds(
+      containerWidth: size.width,
+      leftRailReservedWidth: leftRailReservedWidth,
+      rightRailReservedWidth: rightRailReservedWidth,
+      clusterWidth: clusterSize.width
+    )
     let margin: CGFloat = 24
     let topMargin: CGFloat = 68
-    let rightX = max(usableWidth - clusterWidth / 2 - margin, clusterWidth / 2 + 16)
-    let leftX = min(clusterWidth / 2 + margin, usableWidth / 2)
-    let bottomY = max(size.height - clusterHeight / 2 - margin, clusterHeight / 2 + topMargin)
-    let topY = min(clusterHeight / 2 + topMargin, size.height / 2)
+    let midX = (bounds.minX + bounds.maxX) / 2
+    let rightX = max(bounds.maxX - clusterSize.width / 2 - margin, midX)
+    let leftX = min(bounds.minX + clusterSize.width / 2 + margin, midX)
+    let bottomY = max(size.height - clusterSize.height / 2 - margin, clusterSize.height / 2 + topMargin)
+    let topY = min(clusterSize.height / 2 + topMargin, size.height / 2)
 
     let candidates: [CGPoint] = [
       CGPoint(x: rightX, y: bottomY),
@@ -363,17 +416,17 @@ struct ForgeBotQuickComposerOverlay: View {
       CGPoint(x: rightX, y: topY),
     ]
 
-    guard let pointer = currentWindowPointer(in: size) else {
+    guard let pointer else {
       return candidates[0]
     }
 
     let avoidRect = CGRect(x: pointer.x - 84, y: pointer.y - 68, width: 168, height: 136)
     if let clear = candidates.first(where: { center in
       let box = CGRect(
-        x: center.x - clusterWidth / 2,
-        y: center.y - clusterHeight / 2,
-        width: clusterWidth,
-        height: clusterHeight
+        x: center.x - clusterSize.width / 2,
+        y: center.y - clusterSize.height / 2,
+        width: clusterSize.width,
+        height: clusterSize.height
       )
       return !box.intersects(avoidRect)
     }) {
@@ -383,6 +436,20 @@ struct ForgeBotQuickComposerOverlay: View {
     return candidates.max(by: { a, b in
       hypot(a.x - pointer.x, a.y - pointer.y) < hypot(b.x - pointer.x, b.y - pointer.y)
     }) ?? candidates[0]
+  }
+
+  private static func contentViewportHorizontalBounds(
+    containerWidth: CGFloat,
+    leftRailReservedWidth: CGFloat,
+    rightRailReservedWidth: CGFloat,
+    clusterWidth: CGFloat
+  ) -> (minX: CGFloat, maxX: CGFloat) {
+    let minSpan = clusterWidth + 32
+    let maxLeading = max(containerWidth - minSpan, 0)
+    let leading = min(max(leftRailReservedWidth, 0), maxLeading)
+    let maxTrailing = max(containerWidth - leading - minSpan, 0)
+    let trailing = min(max(rightRailReservedWidth, 0), maxTrailing)
+    return (leading, max(containerWidth - trailing, leading + minSpan))
   }
 
   private func currentWindowPointer(in size: CGSize) -> CGPoint? {

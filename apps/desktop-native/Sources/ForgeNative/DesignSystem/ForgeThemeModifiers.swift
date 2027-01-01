@@ -61,6 +61,7 @@ struct ForgeHoverFillModifier: ViewModifier {
         hovering ? theme.surfaces.controlSecondary.color : .clear,
         in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
       )
+      .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
       .onHover { hovering = $0 }
       .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
   }

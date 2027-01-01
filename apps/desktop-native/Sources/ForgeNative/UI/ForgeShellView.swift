@@ -366,6 +366,13 @@ struct ForgeShellView: View {
     }
   }
 
+  private var leftRailReservedWidth: CGFloat {
+    (!sidebarCollapsed && !isSettingsSurface)
+      ? ForgePaneLayoutState.clampedWidth(
+        raw: sidebarWidth, spec: .sidebar, containerWidth: max(shellContainerWidth, 640), reservedOtherWidth: 0
+      ) : 0
+  }
+
   private var rightRailReservedWidth: CGFloat {
     let sb: Double = (!sidebarCollapsed && !isSettingsSurface) ? min(max(sidebarWidth, 212), 360) : 0
     return ForgePaneLayoutState.rightRailReservedWidth(
@@ -444,6 +451,7 @@ struct ForgeShellView: View {
               return count > 0 ? (bot.id, count) : nil
             }
           ),
+          leftRailReservedWidth: leftRailReservedWidth,
           rightRailReservedWidth: rightRailReservedWidth,
           request: req,
           onSend: { botId, trimmed in
@@ -470,7 +478,12 @@ struct ForgeShellView: View {
         )
       }
     }
-
+    .onChange(of: destinationRaw) { _ in
+      if summonBotRequest != nil { summonBotRequest = nil }
+    }
+    .onChange(of: activeSubsystemId) { _ in
+      if summonBotRequest != nil { summonBotRequest = nil }
+    }
   }
 
   private func toggleSidebarMode() {

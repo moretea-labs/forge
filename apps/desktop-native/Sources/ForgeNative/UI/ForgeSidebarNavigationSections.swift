@@ -106,7 +106,8 @@ struct ForgeSidebarToolsSection: View {
       } label: {
         ForgeIcon(.plus, size: 12)
           .foregroundStyle(theme.ink.tertiary.color)
-          .frame(width: 22, height: 22)
+          .frame(width: 24, height: 24)
+          .contentShape(Rectangle())
           .forgeHoverFill(cornerRadius: 6)
       }
       .buttonStyle(.plain)
