@@ -33,6 +33,34 @@ extension AutomationWorkspaceStore {
   ) -> [ProjectScheduleDetail] {
     let data = result["data"] as? [String: Any] ?? result
     let rows = data["schedules"] as? [[String: Any]] ?? []
+    let rawOccurrences = data["occurrences"] as? [[String: Any]] ?? []
+    var occurrencesBySchedule: [String: [ProjectScheduleOccurrence]] = [:]
+    for occ in rawOccurrences {
+      guard let occId = occ["occurrenceId"] as? String,
+        let schedId = occ["scheduleId"] as? String
+      else { continue }
+      let parsed = ProjectScheduleOccurrence(
+        occurrenceId: occId,
+        scheduleId: schedId,
+        status: occ["status"] as? String ?? "unknown",
+        decision: occ["decision"] as? String ?? "unknown",
+        reason: (occ["reason"] as? String).map { ForgeLaunchdInventory.redactSensitiveText($0) },
+        jobId: occ["jobId"] as? String,
+        handoffId: occ["handoffId"] as? String,
+        createdAt: occ["createdAt"] as? String ?? "",
+        updatedAt: occ["updatedAt"] as? String ?? ""
+      )
+      occurrencesBySchedule[schedId, default: []].append(parsed)
+    }
+    for (schedId, list) in occurrencesBySchedule {
+      let sorted = list.sorted { lhs, rhs in
+        let lKey = lhs.updatedAt.isEmpty ? lhs.createdAt : lhs.updatedAt
+        let rKey = rhs.updatedAt.isEmpty ? rhs.createdAt : rhs.updatedAt
+        return lKey > rKey
+      }
+      occurrencesBySchedule[schedId] = Array(sorted.prefix(12))
+    }
+
     return rows.compactMap { row in
       guard let scheduleId = row["scheduleId"] as? String else { return nil }
       let triggerDict = row["trigger"] as? [String: Any] ?? [:]
@@ -51,7 +79,12 @@ extension AutomationWorkspaceStore {
         projectId: row["projectId"] as? String,
         triggerType: triggerDict["type"] as? String,
         everyMinutes: (triggerDict["everyMinutes"] as? NSNumber)?.intValue,
-        cronExpression: triggerDict["cronExpression"] as? String
+        cronExpression: triggerDict["cronExpression"] as? String,
+        revision: (row["revision"] as? NSNumber)?.intValue,
+        lastOccurrenceId: row["lastOccurrenceId"] as? String,
+        consecutiveFailures: (row["consecutiveFailures"] as? NSNumber)?.intValue ?? 0,
+        lastObservationStatus: row["lastObservationStatus"] as? String,
+        recentOccurrences: occurrencesBySchedule[scheduleId] ?? []
       )
     }
   }

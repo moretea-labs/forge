@@ -248,6 +248,19 @@ enum ProjectScheduleAction: String {
   case pause, resume, trigger, delete
 }
 
+struct ProjectScheduleOccurrence: Identifiable, Equatable, Sendable {
+  let occurrenceId: String
+  let scheduleId: String
+  let status: String
+  let decision: String
+  let reason: String?
+  let jobId: String?
+  let handoffId: String?
+  let createdAt: String
+  let updatedAt: String
+  var id: String { occurrenceId }
+}
+
 struct ProjectScheduleDetail: Identifiable {
   let scheduleId: String
   let name: String
@@ -264,6 +277,11 @@ struct ProjectScheduleDetail: Identifiable {
   var triggerType: String? = nil
   var everyMinutes: Int? = nil
   var cronExpression: String? = nil
+  var revision: Int? = nil
+  var lastOccurrenceId: String? = nil
+  var consecutiveFailures: Int = 0
+  var lastObservationStatus: String? = nil
+  var recentOccurrences: [ProjectScheduleOccurrence] = []
   var id: String { repoId.map { "\($0):\(scheduleId)" } ?? scheduleId }
 }
 

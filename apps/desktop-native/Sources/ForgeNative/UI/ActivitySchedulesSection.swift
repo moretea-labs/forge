@@ -7,6 +7,7 @@ struct ActivitySchedulesGridView: View {
   let onToggle: (ProjectScheduleDetail) -> Void
   var onEdit: ((ProjectScheduleDetail) -> Void)? = nil
   var onDelete: ((ProjectScheduleDetail) -> Void)? = nil
+  var onInspect: ((ProjectScheduleDetail) -> Void)? = nil
   var onCreate: (() -> Void)? = nil
 
   @Environment(\.forgeTheme) private var theme
@@ -57,6 +58,20 @@ struct ActivitySchedulesGridView: View {
                       tone: item.enabled ? .positive : .neutral,
                       showDot: true
                     )
+
+                    if let latest = item.recentOccurrences.first {
+                      ForgeMetaBadge(
+                        text: latest.status,
+                        tone: latest.status == "succeeded"
+                          ? .positive
+                          : (latest.status == "failed" ? .caution : .neutral)
+                      )
+                    } else if item.consecutiveFailures > 0 {
+                      ForgeMetaBadge(
+                        text: L10n.t("activitySchedules.consecutiveFailures", "\(item.consecutiveFailures)"),
+                        tone: .caution
+                      )
+                    }
                   }
 
                   Text("\(item.trigger) · \(item.operation)")
@@ -76,6 +91,14 @@ struct ActivitySchedulesGridView: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
+                  if let onInspect {
+                    Button(
+                      item.recentOccurrences.isEmpty
+                        ? L10n.t("automation.services.action.details")
+                        : L10n.t("activitySchedules.action.runs", "\(item.recentOccurrences.count)")
+                    ) { onInspect(item) }
+                      .buttonStyle(.forgeGhost)
+                  }
                   if let onEdit {
                     Button(L10n.t("common.edit")) { onEdit(item) }
                       .buttonStyle(.forgeGhost)
@@ -114,6 +137,9 @@ struct ActivitySchedulesGridView: View {
     } else if let last = item.lastTriggeredAt, !last.isEmpty {
       parts.append(L10n.t("activitySchedules.lastTriggered", "\(last)"))
     }
+    if let lastOcc = item.lastOccurrenceId, !lastOcc.isEmpty {
+      parts.append(lastOcc)
+    }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 }
@@ -125,6 +151,7 @@ struct AutomationSchedulesSection: View {
   @ObservedObject var store: AutomationWorkspaceStore
   @State private var showCreateSheet = false
   @State private var editingSchedule: ProjectScheduleDetail?
+  @State private var inspectedScheduleId: String?
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -148,22 +175,10 @@ struct AutomationSchedulesSection: View {
         }
         .padding(.vertical, 8)
       } else if let problem = store.schedulesError {
-        HStack(spacing: 10) {
-          ForgeIcon(.alertTriangle, size: 11.5)
-            .foregroundStyle(theme.semantic.decision.color)
-          Text(problem)
-            .font(.system(size: 12))
-            .foregroundStyle(theme.ink.secondary.color)
-            .textSelection(.enabled)
-          Spacer(minLength: 8)
-          Button(L10n.t("task.action.retry")) { Task { await refresh() } }
-            .buttonStyle(.forgeSecondary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-          theme.surfaces.canvasRecessed.color,
-          in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+        ForgeRecoverableErrorBanner(
+          message: problem,
+          isLoading: store.schedulesReadLoading || store.schedulesActionLoading,
+          onRetry: { Task { await refresh() } }
         )
       } else {
         ActivitySchedulesGridView(
@@ -179,8 +194,25 @@ struct AutomationSchedulesSection: View {
           onDelete: { item in
             deleteSchedule(item, owner: owner)
           },
+          onInspect: { item in inspectedScheduleId = item.id },
           onCreate: { showCreateSheet = true }
         )
+        .sheet(
+          item: Binding<ProjectScheduleDetail?>(
+            get: {
+              guard let id = inspectedScheduleId else { return nil }
+              return store.schedules.first(where: { $0.id == id })
+            },
+            set: { next in inspectedScheduleId = next?.id }
+          )
+        ) { item in
+          ProjectScheduleInspectorSheet(
+            schedule: item,
+            isBusy: store.schedulesReadLoading || store.schedulesActionLoading,
+            onToggle: { toggleSchedule(item, owner: owner) },
+            onTrigger: { triggerSchedule(item, owner: owner) }
+          )
+        }
         .sheet(isPresented: $showCreateSheet) {
           ProjectScheduleEditorSheet(
             repoId: owner,

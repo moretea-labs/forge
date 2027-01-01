@@ -1,5 +1,27 @@
 import Foundation
 
+struct LaunchdCalendarInterval: Equatable, Sendable {
+  let month: Int?
+  let day: Int?
+  let weekday: Int?
+  let hour: Int?
+  let minute: Int?
+
+  init(
+    month: Int? = nil,
+    day: Int? = nil,
+    weekday: Int? = nil,
+    hour: Int? = nil,
+    minute: Int? = nil
+  ) {
+    self.month = month
+    self.day = day
+    self.weekday = weekday
+    self.hour = hour
+    self.minute = minute
+  }
+}
+
 /// Read-only projection of host macOS LaunchAgent services related to Forge.
 /// Mirrors the ownership boundary in `src/runtime/platform/service-inventory.ts`
 /// without introducing any writable second scheduler or lifecycle authority.
@@ -11,6 +33,33 @@ struct PersistentAutomationServiceMetadata: Equatable, Sendable {
   let standardErrorPath: String?
   let workingDirectory: String?
   let lastLogModifiedAt: String?
+  let calendarIntervals: [LaunchdCalendarInterval]
+  let programCommand: String?
+  let nextEligibleTriggerAt: String?
+
+  init(
+    startIntervalSeconds: Int?,
+    keepAlive: Bool,
+    runAtLoad: Bool,
+    standardOutPath: String?,
+    standardErrorPath: String?,
+    workingDirectory: String?,
+    lastLogModifiedAt: String?,
+    calendarIntervals: [LaunchdCalendarInterval] = [],
+    programCommand: String? = nil,
+    nextEligibleTriggerAt: String? = nil
+  ) {
+    self.startIntervalSeconds = startIntervalSeconds
+    self.keepAlive = keepAlive
+    self.runAtLoad = runAtLoad
+    self.standardOutPath = standardOutPath
+    self.standardErrorPath = standardErrorPath
+    self.workingDirectory = workingDirectory
+    self.lastLogModifiedAt = lastLogModifiedAt
+    self.calendarIntervals = calendarIntervals
+    self.programCommand = programCommand
+    self.nextEligibleTriggerAt = nextEligibleTriggerAt
+  }
 
   static let empty = PersistentAutomationServiceMetadata(
     startIntervalSeconds: nil,
@@ -184,6 +233,32 @@ enum ForgeLaunchdInventory {
       }
       return "Every \(seconds)s"
     }
+    if !metadata.calendarIntervals.isEmpty {
+      if metadata.calendarIntervals.count > 1 {
+        return "Calendar (\(metadata.calendarIntervals.count))"
+      }
+      let entry = metadata.calendarIntervals[0]
+      let hhmm: String? = {
+        guard let hour = entry.hour else { return nil }
+        let minute = entry.minute ?? 0
+        return String(format: "%02d:%02d", hour, minute)
+      }()
+      if let weekday = entry.weekday {
+        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let dayName = names[max(0, min(6, weekday % 7))]
+        if let hhmm {
+          return "Weekly \(dayName) \(hhmm)"
+        }
+        return "Weekly \(dayName)"
+      }
+      if let hhmm {
+        return "Daily \(hhmm)"
+      }
+      if let minute = entry.minute {
+        return String(format: "Hourly :%02d", minute)
+      }
+      return "Calendar"
+    }
     if metadata.keepAlive {
       return "KeepAlive"
     }
@@ -193,9 +268,73 @@ enum ForgeLaunchdInventory {
     return "On demand"
   }
 
+  /// Estimates the next eligible trigger timestamp when determinable from plist cadence.
+  static func computeNextEligibleTrigger(
+    startIntervalSeconds: Int?,
+    calendarIntervals: [LaunchdCalendarInterval],
+    lastLogModifiedDate: Date?,
+    now: Date = Date(),
+    calendar: Calendar = .current
+  ) -> String? {
+    if let seconds = startIntervalSeconds, seconds > 0, let lastLog = lastLogModifiedDate {
+      let candidate = lastLog.addingTimeInterval(TimeInterval(seconds))
+      if candidate > now {
+        return isoFormatter.string(from: candidate)
+      }
+    }
+    if !calendarIntervals.isEmpty {
+      let candidates: [Date] = calendarIntervals.compactMap { entry in
+        var comps = DateComponents()
+        if let month = entry.month { comps.month = month }
+        if let day = entry.day { comps.day = day }
+        if let weekday = entry.weekday {
+          // launchd Weekday: 0 and 7 are Sunday; Calendar weekday: 1 is Sunday.
+          comps.weekday = (weekday % 7) + 1
+        }
+        if let hour = entry.hour { comps.hour = hour }
+        if let minute = entry.minute { comps.minute = minute }
+        comps.second = 0
+        guard comps.month != nil || comps.day != nil || comps.weekday != nil
+          || comps.hour != nil || comps.minute != nil
+        else { return nil }
+        return calendar.nextDate(
+          after: now,
+          matching: comps,
+          matchingPolicy: .nextTimePreservingSmallerComponents
+        )
+      }
+      if let earliest = candidates.min() {
+        return isoFormatter.string(from: earliest)
+      }
+    }
+    return nil
+  }
+
+  private static func parseCalendarIntervalDict(_ dict: [String: Any]) -> LaunchdCalendarInterval? {
+    func intVal(_ key: String) -> Int? {
+      if let val = dict[key] as? Int { return val }
+      if let num = dict[key] as? NSNumber { return num.intValue }
+      return nil
+    }
+    let item = LaunchdCalendarInterval(
+      month: intVal("Month"),
+      day: intVal("Day"),
+      weekday: intVal("Weekday"),
+      hour: intVal("Hour"),
+      minute: intVal("Minute")
+    )
+    if item.month == nil && item.day == nil && item.weekday == nil
+      && item.hour == nil && item.minute == nil
+    {
+      return nil
+    }
+    return item
+  }
+
   /// Parses read-only metadata from a LaunchAgent plist file without invoking subprocesses.
   static func parsePlistMetadata(
     at plistURL: URL,
+    now: Date = Date(),
     fileManager: FileManager = .default
   ) -> PersistentAutomationServiceMetadata {
     guard let data = try? Data(contentsOf: plistURL), !data.isEmpty,
@@ -213,6 +352,15 @@ enum ForgeLaunchdInventory {
       startInterval = nil
     }
 
+    let calendarIntervals: [LaunchdCalendarInterval]
+    if let singleDict = plist["StartCalendarInterval"] as? [String: Any] {
+      calendarIntervals = parseCalendarIntervalDict(singleDict).map { [$0] } ?? []
+    } else if let dictArray = plist["StartCalendarInterval"] as? [[String: Any]] {
+      calendarIntervals = dictArray.compactMap(parseCalendarIntervalDict)
+    } else {
+      calendarIntervals = []
+    }
+
     let keepAlive: Bool
     if let flag = plist["KeepAlive"] as? Bool {
       keepAlive = flag
@@ -227,6 +375,16 @@ enum ForgeLaunchdInventory {
     let stderrPath = normalizedNonEmpty(plist["StandardErrorPath"] as? String)
     let workingDir = normalizedNonEmpty(plist["WorkingDirectory"] as? String)
 
+    let programCommand: String?
+    if let args = plist["ProgramArguments"] as? [String], !args.isEmpty {
+      let joined = args.joined(separator: " ")
+      programCommand = normalizedNonEmpty(redactSensitiveText(joined))
+    } else if let program = normalizedNonEmpty(plist["Program"] as? String) {
+      programCommand = normalizedNonEmpty(redactSensitiveText(program))
+    } else {
+      programCommand = nil
+    }
+
     let latestLogDate = [stdoutPath, stderrPath]
       .compactMap { $0 }
       .compactMap { path -> Date? in
@@ -235,6 +393,13 @@ enum ForgeLaunchdInventory {
       }
       .max()
 
+    let nextTrigger = computeNextEligibleTrigger(
+      startIntervalSeconds: startInterval,
+      calendarIntervals: calendarIntervals,
+      lastLogModifiedDate: latestLogDate,
+      now: now
+    )
+
     return PersistentAutomationServiceMetadata(
       startIntervalSeconds: startInterval,
       keepAlive: keepAlive,
@@ -242,7 +407,10 @@ enum ForgeLaunchdInventory {
       standardOutPath: stdoutPath,
       standardErrorPath: stderrPath,
       workingDirectory: workingDir,
-      lastLogModifiedAt: latestLogDate.map { isoFormatter.string(from: $0) }
+      lastLogModifiedAt: latestLogDate.map { isoFormatter.string(from: $0) },
+      calendarIntervals: calendarIntervals,
+      programCommand: programCommand,
+      nextEligibleTriggerAt: nextTrigger
     )
   }
 

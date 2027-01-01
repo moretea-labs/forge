@@ -250,4 +250,124 @@ final class ForgeLaunchdInventoryTests: XCTestCase {
     XCTAssertTrue(unknown.services.isEmpty)
     XCTAssertNotNil(unknown.diagnosticDetail)
   }
+
+  func testCalendarIntervalCadenceProgramRedactionAndNextEligibleTrigger() throws {
+    let fm = FileManager.default
+    let tempDir = fm.temporaryDirectory.appendingPathComponent("forge-launchd-cal-\(UUID().uuidString)")
+    try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tempDir) }
+
+    let dailyPlist = tempDir.appendingPathComponent("com.moretea.forge.daily.plist")
+    let dailyDict: [String: Any] = [
+      "Label": "com.moretea.forge.daily",
+      "StartCalendarInterval": ["Hour": 9, "Minute": 30],
+      "ProgramArguments": ["/usr/bin/env", "bun", "run", "sync", "--token=supersecretvalue123"],
+    ]
+    try PropertyListSerialization.data(fromPropertyList: dailyDict, format: .xml, options: 0)
+      .write(to: dailyPlist)
+
+    let now = Date(timeIntervalSince1970: 1_798_761_600) // 2027-01-01T00:00:00Z
+    let dailyMeta = ForgeLaunchdInventory.parsePlistMetadata(at: dailyPlist, now: now)
+    XCTAssertEqual(dailyMeta.calendarIntervals.count, 1)
+    XCTAssertEqual(ForgeLaunchdInventory.cadenceSummary(for: dailyMeta), "Daily 09:30")
+    XCTAssertNotNil(dailyMeta.nextEligibleTriggerAt)
+    XCTAssertFalse(dailyMeta.programCommand?.contains("supersecretvalue123") ?? false)
+    XCTAssertTrue(dailyMeta.programCommand?.contains("[REDACTED]") ?? false)
+
+    let multiMeta = PersistentAutomationServiceMetadata(
+      startIntervalSeconds: nil,
+      keepAlive: false,
+      runAtLoad: false,
+      standardOutPath: nil,
+      standardErrorPath: nil,
+      workingDirectory: nil,
+      lastLogModifiedAt: nil,
+      calendarIntervals: [
+        LaunchdCalendarInterval(hour: 8, minute: 0),
+        LaunchdCalendarInterval(hour: 20, minute: 0),
+      ]
+    )
+    XCTAssertEqual(ForgeLaunchdInventory.cadenceSummary(for: multiMeta), "Calendar (2)")
+
+    let weeklyMeta = PersistentAutomationServiceMetadata(
+      startIntervalSeconds: nil,
+      keepAlive: false,
+      runAtLoad: false,
+      standardOutPath: nil,
+      standardErrorPath: nil,
+      workingDirectory: nil,
+      lastLogModifiedAt: nil,
+      calendarIntervals: [LaunchdCalendarInterval(weekday: 1, hour: 3, minute: 15)]
+    )
+    XCTAssertEqual(ForgeLaunchdInventory.cadenceSummary(for: weeklyMeta), "Weekly Mon 03:15")
+
+    let futureTrigger = ForgeLaunchdInventory.computeNextEligibleTrigger(
+      startIntervalSeconds: 300,
+      calendarIntervals: [],
+      lastLogModifiedDate: now.addingTimeInterval(-60),
+      now: now
+    )
+    XCTAssertEqual(futureTrigger, "2027-01-01T00:04:00Z")
+  }
+
+  func testProjectScheduleRowsAttachesSortedRedactedOccurrences() {
+    let payload: [String: Any] = [
+      "data": [
+        "schedules": [
+          [
+            "scheduleId": "sched_1",
+            "name": "Nightly Sync",
+            "enabled": true,
+            "revision": 4,
+            "operation": "workflow_invoke",
+            "lastOccurrenceId": "OCC-2",
+            "consecutiveFailures": 1,
+            "lastObservationStatus": "changed",
+            "trigger": ["type": "interval", "everyMinutes": 30],
+          ]
+        ],
+        "occurrences": [
+          [
+            "occurrenceId": "OCC-1",
+            "scheduleId": "sched_1",
+            "status": "succeeded",
+            "decision": "execute",
+            "createdAt": "2027-01-01T00:00:00Z",
+            "updatedAt": "2027-01-01T00:01:00Z",
+            "jobId": "job_1",
+          ],
+          [
+            "occurrenceId": "OCC-2",
+            "scheduleId": "sched_1",
+            "status": "failed",
+            "decision": "execute",
+            "reason": "auth failed api_key=secret_token_999",
+            "createdAt": "2027-01-01T00:30:00Z",
+            "updatedAt": "2027-01-01T00:31:00Z",
+            "handoffId": "handoff_9",
+          ],
+          [
+            "occurrenceId": "OCC-OTHER",
+            "scheduleId": "sched_other",
+            "status": "skipped",
+            "decision": "cooldown",
+            "createdAt": "2027-01-01T00:40:00Z",
+            "updatedAt": "2027-01-01T00:40:00Z",
+          ],
+        ],
+      ]
+    ]
+
+    let rows = AutomationWorkspaceStore.projectScheduleRows(payload, repoId: "repo_demo")
+    XCTAssertEqual(rows.count, 1)
+    let row = rows[0]
+    XCTAssertEqual(row.revision, 4)
+    XCTAssertEqual(row.lastOccurrenceId, "OCC-2")
+    XCTAssertEqual(row.consecutiveFailures, 1)
+    XCTAssertEqual(row.lastObservationStatus, "changed")
+    XCTAssertEqual(row.recentOccurrences.map(\.occurrenceId), ["OCC-2", "OCC-1"])
+    XCTAssertEqual(row.recentOccurrences[0].handoffId, "handoff_9")
+    XCTAssertFalse(row.recentOccurrences[0].reason?.contains("secret_token_999") ?? false)
+    XCTAssertTrue(row.recentOccurrences[0].reason?.contains("[REDACTED]") ?? false)
+  }
 }

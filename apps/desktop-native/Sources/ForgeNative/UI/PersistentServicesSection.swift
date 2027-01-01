@@ -5,11 +5,32 @@ import SwiftUI
 /// runtime state, cadence, `observedAt`, recent log activity, and redacted
 /// log inspection without creating a second writable scheduler.
 struct PersistentServicesSection: View {
+  private enum ServiceFilter: String, CaseIterable, Hashable {
+    case all
+    case running
+    case forgeCore
+    case other
+  }
+
   @State private var snapshot: PersistentAutomationServiceSnapshot = .empty
   @State private var isLoading = false
   @State private var hasLoaded = false
   @State private var inspectedService: PersistentAutomationService?
+  @State private var selectedFilter: ServiceFilter = .all
   @Environment(\.forgeTheme) private var theme
+
+  private var filteredServices: [PersistentAutomationService] {
+    switch selectedFilter {
+    case .all:
+      return snapshot.services
+    case .running:
+      return snapshot.services.filter { $0.isRunning }
+    case .forgeCore:
+      return snapshot.services.filter { $0.owner == .forgeCore }
+    case .other:
+      return snapshot.services.filter { $0.owner != .forgeCore }
+    }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -63,10 +84,22 @@ struct PersistentServicesSection: View {
       } else if snapshot.services.isEmpty {
         ForgeInlineEmptyNotice(L10n.t("automation.services.empty"))
       } else {
-        ForgeListContainer {
-          ForEach(Array(snapshot.services.enumerated()), id: \.element.id) { idx, service in
-            ForgeListRow(showDivider: idx < snapshot.services.count - 1, verticalPadding: 9) {
-              serviceRow(service)
+        if snapshot.services.count > 1 {
+          ForgeSegmentedControl(
+            options: ServiceFilter.allCases,
+            selection: $selectedFilter
+          ) { filter in
+            filterLabel(for: filter)
+          }
+        }
+        if filteredServices.isEmpty {
+          ForgeInlineEmptyNotice(L10n.t("automation.services.filterEmpty"))
+        } else {
+          ForgeListContainer {
+            ForEach(Array(filteredServices.enumerated()), id: \.element.id) { idx, service in
+              ForgeListRow(showDivider: idx < filteredServices.count - 1, verticalPadding: 9) {
+                serviceRow(service)
+              }
             }
           }
         }
@@ -141,10 +174,29 @@ struct PersistentServicesSection: View {
       L10n.t("automation.services.readOnlyOwnerHint", service.plistFileName),
       ForgeLaunchdInventory.cadenceSummary(for: service.metadata),
     ]
+    if let nextTrigger = service.metadata.nextEligibleTriggerAt {
+      parts.append(L10n.t("automation.services.nextTrigger", compactTimestamp(nextTrigger)))
+    }
     if let lastLog = service.metadata.lastLogModifiedAt {
       parts.append(L10n.t("automation.services.logs.updatedAt", compactTimestamp(lastLog)))
     }
     return parts.joined(separator: " · ")
+  }
+
+  private func filterLabel(for filter: ServiceFilter) -> String {
+    switch filter {
+    case .all:
+      return L10n.t("automation.services.filter.all", "\(snapshot.services.count)")
+    case .running:
+      let count = snapshot.services.filter(\.isRunning).count
+      return L10n.t("automation.services.filter.running", "\(count)")
+    case .forgeCore:
+      let count = snapshot.services.filter { $0.owner == .forgeCore }.count
+      return L10n.t("automation.services.filter.core", "\(count)")
+    case .other:
+      let count = snapshot.services.filter { $0.owner != .forgeCore }.count
+      return L10n.t("automation.services.filter.other", "\(count)")
+    }
   }
 
   private var freshnessLabel: String {

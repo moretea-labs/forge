@@ -13,22 +13,67 @@ struct PersistentServiceInspectorSheet: View {
   @State private var selectedStream: String = "stdout"
   @State private var logResult: LaunchdLogTailResult?
   @State private var isLoading = false
+  @State private var loadGeneration = 0
   @State private var copiedHint = false
 
+  private var sameLogPaths: Bool {
+    guard let out = service.metadata.standardOutPath, let err = service.metadata.standardErrorPath else {
+      return false
+    }
+    return out == err
+  }
+
   private var activeLogPath: String? {
-    selectedStream == "stderr" ? service.metadata.standardErrorPath : service.metadata.standardOutPath
+    if sameLogPaths {
+      return service.metadata.standardOutPath
+    }
+    return selectedStream == "stderr" ? service.metadata.standardErrorPath : service.metadata.standardOutPath
   }
 
   private var streamOptions: [String] {
+    if sameLogPaths {
+      return ["combined"]
+    }
     var opts: [String] = []
     if service.metadata.standardOutPath != nil { opts.append("stdout") }
     if service.metadata.standardErrorPath != nil { opts.append("stderr") }
     return opts
   }
 
+  private var activeStreamTitle: String {
+    switch selectedStream {
+    case "combined": return "Stdout & Stderr"
+    case "stderr": return "Stderr"
+    default: return "Stdout"
+    }
+  }
+
+  private var nonZeroExitCode: Int? {
+    if case .loaded(let code) = service.runtimeState, let code, code != 0 {
+      return code
+    }
+    return nil
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       headerRow
+      if let exitCode = nonZeroExitCode {
+        HStack(spacing: 8) {
+          ForgeIcon(.alertTriangle, size: 12)
+            .foregroundStyle(theme.semantic.decision.color)
+          Text(L10n.t("automation.services.inspector.exitBlocker", "\(exitCode)"))
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+          theme.surfaces.canvasRecessed.color,
+          in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+        )
+      }
       metadataCard
       if streamOptions.isEmpty {
         ForgeInlineEmptyNotice(L10n.t("automation.services.logs.noneConfigured"))
@@ -78,8 +123,32 @@ struct PersistentServiceInspectorSheet: View {
   private var metadataCard: some View {
     ForgeListContainer {
       if let plistURL = service.plistURL {
-        ForgeListRow(showDivider: service.metadata.workingDirectory != nil || activeLogPath != nil, verticalPadding: 7) {
+        ForgeListRow(
+          showDivider: service.metadata.programCommand != nil
+            || service.metadata.nextEligibleTriggerAt != nil
+            || service.metadata.workingDirectory != nil
+            || activeLogPath != nil,
+          verticalPadding: 7
+        ) {
           pathRow(title: "Plist", path: plistURL.path)
+        }
+      }
+      if let command = service.metadata.programCommand {
+        ForgeListRow(
+          showDivider: service.metadata.nextEligibleTriggerAt != nil
+            || service.metadata.workingDirectory != nil
+            || activeLogPath != nil,
+          verticalPadding: 7
+        ) {
+          infoRow(title: L10n.t("automation.services.inspector.command"), value: command)
+        }
+      }
+      if let nextTrigger = service.metadata.nextEligibleTriggerAt {
+        ForgeListRow(
+          showDivider: service.metadata.workingDirectory != nil || activeLogPath != nil,
+          verticalPadding: 7
+        ) {
+          infoRow(title: L10n.t("automation.services.inspector.nextTrigger"), value: nextTrigger)
         }
       }
       if let workDir = service.metadata.workingDirectory {
@@ -89,9 +158,25 @@ struct PersistentServiceInspectorSheet: View {
       }
       if let logPath = activeLogPath {
         ForgeListRow(showDivider: false, verticalPadding: 7) {
-          pathRow(title: selectedStream == "stderr" ? "Stderr" : "Stdout", path: logPath)
+          pathRow(title: activeStreamTitle, path: logPath)
         }
       }
+    }
+  }
+
+  private func infoRow(title: String, value: String) -> some View {
+    HStack(spacing: 8) {
+      Text(title)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(theme.ink.tertiary.color)
+        .frame(width: 72, alignment: .leading)
+      Text(value)
+        .font(.system(size: 11, design: .monospaced))
+        .foregroundStyle(theme.ink.secondary.color)
+        .lineLimit(2)
+        .truncationMode(.middle)
+        .textSelection(.enabled)
+      Spacer(minLength: 0)
     }
   }
 
@@ -122,7 +207,7 @@ struct PersistentServiceInspectorSheet: View {
           option == "stderr" ? "Stderr" : "Stdout"
         }
       } else {
-        Text(selectedStream == "stderr" ? "Stderr" : "Stdout")
+        Text(activeStreamTitle)
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
       }
@@ -214,15 +299,18 @@ struct PersistentServiceInspectorSheet: View {
   }
 
   private func loadSelectedLog() {
+    loadGeneration &+= 1
+    let expectedGeneration = loadGeneration
     guard let path = activeLogPath else {
       logResult = nil
+      isLoading = false
       return
     }
-    guard !isLoading else { return }
     isLoading = true
     Task.detached(priority: .utility) {
       let next = ForgeLaunchdInventory.readRedactedLogTail(at: path)
       await MainActor.run {
+        guard loadGeneration == expectedGeneration else { return }
         logResult = next
         isLoading = false
       }

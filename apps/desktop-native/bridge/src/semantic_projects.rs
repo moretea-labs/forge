@@ -415,7 +415,7 @@ pub(crate) async fn read_project_schedules(repo_id: String) -> Result<Value, Str
     let result = call_project_semantics_tool(json!({
             "repo_id": repo_id,
             "operation": "schedule_list",
-            "include_occurrences": false,
+            "include_occurrences": true,
             "limit": 100,
             "request_id": request_id("project-schedule-list")
     }))
