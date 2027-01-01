@@ -1,4 +1,5 @@
 import {
+  compactBotConductorProjection,
   compactInboxProjection,
   compactRequirementsProjection,
   shrinkStructuredProjectionToBudget,
@@ -311,7 +312,10 @@ function compactBotControlProjection(structuredContent: Record<string, unknown>)
   if (typeof structuredContent.writePolicy === 'string') projection.writePolicy = structuredContent.writePolicy;
   if (typeof structuredContent.shouldShift === 'boolean') projection.shouldShift = structuredContent.shouldShift;
   if (typeof structuredContent.shiftReason === 'string') projection.shiftReason = structuredContent.shiftReason;
-  if (structuredContent.discoveredIssuesSyncStatus && typeof structuredContent.discoveredIssuesSyncStatus === 'object') {
+  if (
+    structuredContent.discoveredIssuesSyncStatus &&
+    typeof structuredContent.discoveredIssuesSyncStatus === 'object'
+  ) {
     projection.discoveredIssuesSyncStatus = structuredContent.discoveredIssuesSyncStatus;
   }
   if (typeof structuredContent.directive === 'string') {
@@ -345,6 +349,8 @@ function compactBotControlProjection(structuredContent: Record<string, unknown>)
       ...(phases && phases.length > 0 ? { phases } : {}),
     };
   }
+  const conductor = compactBotConductorProjection(structuredContent);
+  if (conductor) Object.assign(projection, conductor);
   return Object.keys(projection).length > 0 ? projection : undefined;
 }
 
@@ -390,9 +396,7 @@ function compactExecutionSchema(value: unknown): Record<string, unknown> | undef
   const actionsRaw = schema.actions;
   if (Array.isArray(actionsRaw) && actionsRaw.length > 0) {
     const actions = actionsRaw
-      .map((item) =>
-        typeof item === 'string' ? { action: item } : compactActionSchemaSummary(item),
-      )
+      .map((item) => (typeof item === 'string' ? { action: item } : compactActionSchemaSummary(item)))
       .filter((item): item is Record<string, unknown> => Boolean(item))
       .slice(0, 32);
     if (actions.length > 0) {

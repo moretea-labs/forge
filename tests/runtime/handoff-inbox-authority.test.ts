@@ -14,6 +14,7 @@ import {
   listHandoffAttentionItems,
 } from '../../src/runtime/control-plane/facade/handoff-inbox-application';
 import { listUserRequests, recordUserRequest, resolveUserRequest } from '../../packages/kernel/identity/api/index';
+import { runtimeToolDefinitions } from '../../adapters/mcp/runtime-gateway/runtime-tool-definitions';
 import {
   findCanonicalUserRequest,
   selectCanonicalUserRequestsForList,
@@ -292,6 +293,18 @@ describe('HandoffItem persistence authority', () => {
       ).toBe(globalRequest.requestId);
       expect(
         findCanonicalUserRequest(controllerHome, {
+          user_request_id: globalRequest.requestId,
+          request_id: 'idempotency-key-3',
+        })?.requestId,
+      ).toBe(globalRequest.requestId);
+      expect(
+        findCanonicalUserRequest(controllerHome, {
+          user_request_id: globalRequest.requestId,
+          handoff_id: repoRequest.requestId,
+        })?.requestId,
+      ).toBe(globalRequest.requestId);
+      expect(
+        findCanonicalUserRequest(controllerHome, {
           request_id: globalRequest.requestId,
         }),
       ).toBeUndefined();
@@ -303,5 +316,14 @@ describe('HandoffItem persistence authority', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test('rh_inbox schema aligns user_request_id, handoff_id, and idempotency-only request_id', () => {
+    const inbox = runtimeToolDefinitions.find((tool) => tool.name === 'rh_inbox');
+    const props = (inbox?.inputSchema as { properties?: Record<string, { description?: string }> })?.properties ?? {};
+    expect(props.user_request_id?.description).toContain('Canonical instance-level UserRequest id');
+    expect(props.handoff_id?.description).toContain('UserRequest id');
+    expect(props.request_id?.description).toContain('Idempotency key');
+    expect(props.request_id?.description).toContain('user_request_id');
   });
 });

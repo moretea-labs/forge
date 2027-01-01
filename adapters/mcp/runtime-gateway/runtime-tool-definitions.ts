@@ -59,8 +59,20 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
         enum: ['list', 'get', 'ack', 'accept', 'resolve', 'dismiss', 'create'],
         description: 'Defaults to list (pending).',
       },
-      request_id: { type: 'string', description: 'Canonical instance-level UserRequest id.' },
-      handoff_id: { type: 'string', description: 'Legacy compatibility id.' },
+      user_request_id: {
+        type: 'string',
+        description:
+          'Canonical instance-level UserRequest id (preferred for get/ack/accept/resolve/dismiss and optional explicit id on create).',
+      },
+      handoff_id: {
+        type: 'string',
+        description: 'Canonical UserRequest id or legacy compatibility handoff_id alias.',
+      },
+      request_id: {
+        type: 'string',
+        description:
+          'Idempotency key for retry deduplication only (never selects a UserRequest; pass user_request_id or handoff_id).',
+      },
       title: { type: 'string' },
       reason: { type: 'string' },
       summary: { type: 'string' },

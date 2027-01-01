@@ -675,16 +675,20 @@ function summarizeUserRequest(request: UserRequest) {
 }
 
 // `request_id` is Process Runtime idempotency/correlation only. UserRequest
-// selection stays on `handoff_id` so retry identity can never change Inbox semantics.
+// selection uses `user_request_id` (canonical) or `handoff_id` (legacy alias)
+// so retry identity can never change Inbox semantics.
 export function findCanonicalUserRequest(
   controllerHome: string,
   args: Record<string, unknown>,
 ): UserRequest | undefined {
-  const handoffId = typeof args.handoff_id === 'string' ? args.handoff_id.trim() : '';
-  if (!handoffId) return undefined;
+  const lookupId =
+    (typeof args.user_request_id === 'string' && args.user_request_id.trim()) ||
+    (typeof args.handoff_id === 'string' && args.handoff_id.trim()) ||
+    '';
+  if (!lookupId) return undefined;
   return (
-    getUserRequest(controllerHome, handoffId) ??
-    listUserRequests(controllerHome, 'all').find((request) => request.presentation?.legacyHandoffId === handoffId)
+    getUserRequest(controllerHome, lookupId) ??
+    listUserRequests(controllerHome, 'all').find((request) => request.presentation?.legacyHandoffId === lookupId)
   );
 }
 
@@ -765,7 +769,10 @@ function callCanonicalUserRequestInbox(
           : '';
     if (!title || !summary) throw new Error('USER_REQUEST_TITLE_SUMMARY_REQUIRED');
     const repoId = typeof args.repo_id === 'string' ? args.repo_id.trim() : '';
-    const explicitId = typeof args.handoff_id === 'string' ? args.handoff_id.trim() : '';
+    const explicitId =
+      (typeof args.user_request_id === 'string' && args.user_request_id.trim()) ||
+      (typeof args.handoff_id === 'string' && args.handoff_id.trim()) ||
+      '';
     const actionRequired = (typeof args.action_required === 'string' ? args.action_required : 'product_decision') as
       | 'login'
       | 'grant_permission'
@@ -808,9 +815,18 @@ function callCanonicalUserRequestInbox(
   }
   const current = findCanonicalUserRequest(ctx.controllerHome, args);
   if (operation === 'get') {
+    const hasLookupId = Boolean(
+      (typeof args.user_request_id === 'string' && args.user_request_id.trim()) ||
+        (typeof args.handoff_id === 'string' && args.handoff_id.trim()),
+    );
+    const hasIdempotencyOnly = !hasLookupId && typeof args.request_id === 'string' && args.request_id.trim().length > 0;
     const facade = buildFacadeResult({
       status: current ? 'ok' : 'not_found',
-      summary: current ? `UserRequest ${current.requestId}.` : 'UserRequest not found.',
+      summary: current
+        ? `UserRequest ${current.requestId}.`
+        : hasIdempotencyOnly
+          ? 'UserRequest not found: pass user_request_id or handoff_id (request_id is reserved for idempotency).'
+          : 'UserRequest not found.',
       data: { item: current ? summarizeUserRequest(current) : undefined },
       suggestedNextActions:
         current?.status === 'pending'
@@ -887,7 +903,12 @@ async function callInboxAdapter(
   const app = await runHandoffInboxApplication({
     operation: operation as 'get' | 'list' | 'ack' | 'accept' | 'resolve' | 'dismiss' | 'create',
     store: { controllerHome: ctx.controllerHome, repoId: repository.repoId },
-    handoffId: typeof args.handoff_id === 'string' ? args.handoff_id : undefined,
+    handoffId:
+      typeof args.handoff_id === 'string'
+        ? args.handoff_id
+        : typeof args.user_request_id === 'string'
+          ? args.user_request_id
+          : undefined,
     limit: typeof args.limit === 'number' ? args.limit : undefined,
     title: typeof args.title === 'string' ? args.title : undefined,
     reason: typeof args.reason === 'string' ? args.reason : undefined,
