@@ -102,4 +102,127 @@ final class ProviderConfigTests: XCTestCase {
     )
     XCTAssertFalse(profile.authOptional)
   }
+
+  func testCredentialOriginCompatibilityRejectsCrossOriginCarryover() {
+    XCTAssertTrue(
+      ApiProviderConfigHelpers.isCredentialOriginCompatible(
+        credentialEndpoint: "https://api.openai.com/v1",
+        targetEndpoint: "https://api.openai.com/v1/responses"
+      )
+    )
+    XCTAssertFalse(
+      ApiProviderConfigHelpers.isCredentialOriginCompatible(
+        credentialEndpoint: "https://api.openai.com/v1",
+        targetEndpoint: "https://api.deepseek.com/v1"
+      )
+    )
+    XCTAssertFalse(
+      ApiProviderConfigHelpers.isCredentialOriginCompatible(
+        credentialEndpoint: "http://localhost:11434/v1",
+        targetEndpoint: "http://localhost:8000/v1"
+      )
+    )
+
+    // Cross-origin managed credential must be dropped rather than silently bound.
+    XCTAssertNil(
+      ApiProviderConfigHelpers.resolveCompatibleCredentialRef(
+        "cred_openai_1",
+        credentialEndpoint: "https://api.openai.com/v1",
+        previousProfileEndpoint: "https://api.openai.com/v1",
+        previousProfileCredentialRef: "cred_openai_1",
+        targetEndpoint: "https://api.deepseek.com/v1"
+      )
+    )
+    // Even if managed credentials cache is empty, changing an edited profile's origin drops its old ref.
+    XCTAssertNil(
+      ApiProviderConfigHelpers.resolveCompatibleCredentialRef(
+        "cred_openai_1",
+        credentialEndpoint: nil,
+        previousProfileEndpoint: "https://api.openai.com/v1",
+        previousProfileCredentialRef: "cred_openai_1",
+        targetEndpoint: "https://api.deepseek.com/v1"
+      )
+    )
+    // Same origin preserves the credential reference.
+    XCTAssertEqual(
+      ApiProviderConfigHelpers.resolveCompatibleCredentialRef(
+        "cred_openai_1",
+        credentialEndpoint: "https://api.openai.com/v1",
+        previousProfileEndpoint: "https://api.openai.com/v1",
+        previousProfileCredentialRef: "cred_openai_1",
+        targetEndpoint: "https://api.openai.com/v1/chat/completions"
+      ),
+      "cred_openai_1"
+    )
+  }
+
+  func testRequiresRemoteApiKeyEnforcedForSaveOnlyAndAllowsLocalOrAuthOptional() {
+    XCTAssertTrue(
+      ApiProviderConfigHelpers.requiresRemoteApiKey(
+        endpoint: "https://api.openai.com/v1",
+        authOptional: false,
+        apiKey: nil,
+        resolvedCredentialRef: nil
+      )
+    )
+    XCTAssertFalse(
+      ApiProviderConfigHelpers.requiresRemoteApiKey(
+        endpoint: "https://api.openai.com/v1",
+        authOptional: true,
+        apiKey: nil,
+        resolvedCredentialRef: nil
+      )
+    )
+    XCTAssertFalse(
+      ApiProviderConfigHelpers.requiresRemoteApiKey(
+        endpoint: "https://api.openai.com/v1",
+        authOptional: false,
+        apiKey: nil,
+        resolvedCredentialRef: "cred_1"
+      )
+    )
+    XCTAssertFalse(
+      ApiProviderConfigHelpers.requiresRemoteApiKey(
+        endpoint: "http://localhost:11434/v1",
+        authOptional: false,
+        apiKey: nil,
+        resolvedCredentialRef: nil
+      )
+    )
+    XCTAssertFalse(
+      ApiProviderConfigHelpers.requiresRemoteApiKey(
+        endpoint: "http://192.168.1.20:8000/v1",
+        authOptional: false,
+        apiKey: "sk-local-gateway",
+        resolvedCredentialRef: nil
+      )
+    )
+  }
+
+  func testShouldPreserveAvailableModelsRequiresMatchingOriginAndProtocol() {
+    XCTAssertTrue(
+      ApiProviderConfigHelpers.shouldPreserveAvailableModels(
+        previousEndpoint: "https://api.openai.com/v1",
+        previousProtocol: "openai_responses",
+        targetEndpoint: "https://api.openai.com/v1/responses",
+        targetProtocol: "responses"
+      )
+    )
+    XCTAssertFalse(
+      ApiProviderConfigHelpers.shouldPreserveAvailableModels(
+        previousEndpoint: "https://api.openai.com/v1",
+        previousProtocol: "openai",
+        targetEndpoint: "https://api.deepseek.com/v1",
+        targetProtocol: "openai"
+      )
+    )
+    XCTAssertFalse(
+      ApiProviderConfigHelpers.shouldPreserveAvailableModels(
+        previousEndpoint: "https://api.openai.com/v1",
+        previousProtocol: "openai",
+        targetEndpoint: "https://api.openai.com/v1",
+        targetProtocol: "anthropic"
+      )
+    )
+  }
 }

@@ -91,13 +91,14 @@ struct SettingsManagedApiKeysSection: View {
 
             Button(L10n.t("settings.managedKeys.createAndAuthorize")) {
               let ep = newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+              let trimmedLabel = newKeyLabel.trimmingCharacters(in: .whitespacesAndNewlines)
               let secret = newKeySecret.trimmingCharacters(in: .whitespacesAndNewlines)
               guard !ep.isEmpty else { return }
               managedKeyNotice = nil
               Task {
                 if let ref = await model.createManagedApiCredential(
                   endpoint: ep,
-                  label: newKeyLabel.isEmpty ? nil : newKeyLabel,
+                  label: trimmedLabel.isEmpty ? nil : trimmedLabel,
                   secret: secret.isEmpty ? nil : secret
                 ) {
                   managedKeyNotice = (

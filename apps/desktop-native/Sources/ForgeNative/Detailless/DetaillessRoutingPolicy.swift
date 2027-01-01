@@ -46,15 +46,17 @@ struct DetaillessRoutingPolicy: Codable, Equatable, Sendable {
   var fallbackModelId: String? = nil
 
   /// Exact #743 precedence order from highest to lowest.
-  static let precedenceOrder: [String] = [
-    L10n.t("routing.policy.hardConstraint"),
-    L10n.t("routing.policy.oneTimeOverride"),
-    L10n.t("routing.policy.taskPreference"),
-    L10n.t("routing.policy.projectPreference"),
-    L10n.t("routing.policy.workType"),
-    L10n.t("routing.policy.globalPreference"),
-    "Auto",
-  ]
+  static var precedenceOrder: [String] {
+    [
+      L10n.t("routing.policy.hardConstraint"),
+      L10n.t("routing.policy.oneTimeOverride"),
+      L10n.t("routing.policy.taskPreference"),
+      L10n.t("routing.policy.projectPreference"),
+      L10n.t("routing.policy.workType"),
+      L10n.t("routing.policy.globalPreference"),
+      L10n.t("expertise.mode.auto"),
+    ]
+  }
 
   /// Resolve effective model choice for a Bot delegation turn without ever forcing
   /// the user to pick a project or model up front.
@@ -70,7 +72,7 @@ struct DetaillessRoutingPolicy: Codable, Equatable, Sendable {
     }
 
     if selectionMode == .auto {
-      return (availableModelIds.first, "Auto", false)
+      return (availableModelIds.first, L10n.t("expertise.mode.auto"), false)
     }
 
     if let preferred = preferredModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -91,7 +93,36 @@ struct DetaillessRoutingPolicy: Codable, Equatable, Sendable {
       return (availableModelIds.first, L10n.t("routing.policy.autoFallback"), true)
     }
 
-    return (availableModelIds.first, "Auto", false)
+    return (availableModelIds.first, L10n.t("expertise.mode.auto"), false)
+  }
+
+  /// Prune dangling preferred/fallback model pins that belonged exclusively to deleted profiles.
+  @discardableResult
+  mutating func reconcileAfterDeletingModels(
+    _ removedModelIds: Set<String>,
+    remainingAvailableModelIds: Set<String>
+  ) -> Bool {
+    let exclusivelyRemoved = removedModelIds.subtracting(remainingAvailableModelIds)
+    guard !exclusivelyRemoved.isEmpty else { return false }
+    var changed = false
+    if let preferred = preferredModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !preferred.isEmpty,
+      exclusivelyRemoved.contains(preferred)
+    {
+      preferredModelId = nil
+      if selectionMode == .strictPin {
+        selectionMode = .auto
+      }
+      changed = true
+    }
+    if let fallback = fallbackModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !fallback.isEmpty,
+      exclusivelyRemoved.contains(fallback)
+    {
+      fallbackModelId = nil
+      changed = true
+    }
+    return changed
   }
 }
 
@@ -125,6 +156,19 @@ final class DetaillessRoutingPolicyStore: ObservableObject {
   @Published private(set) var lastPersistenceError: String?
   @Published var policy: DetaillessRoutingPolicy {
     didSet { persist() }
+  }
+
+  func reconcileDeletedModels(
+    _ removedModelIds: Set<String>,
+    remainingAvailableModelIds: Set<String>
+  ) {
+    var next = policy
+    if next.reconcileAfterDeletingModels(
+      removedModelIds,
+      remainingAvailableModelIds: remainingAvailableModelIds
+    ) {
+      policy = next
+    }
   }
 
   static func loadPolicy(

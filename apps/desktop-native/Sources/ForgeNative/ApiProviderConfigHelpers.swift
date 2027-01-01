@@ -101,6 +101,77 @@ enum ApiProviderConfigHelpers {
     return "\(scheme)://\(host)"
   }
 
+  static func isCredentialOriginCompatible(
+    credentialEndpoint: String,
+    targetEndpoint: String
+  ) -> Bool {
+    let trimmedCred = credentialEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedTarget = targetEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedCred.isEmpty, !trimmedTarget.isEmpty else { return false }
+    if let credOrigin = endpointOriginKey(trimmedCred),
+      let targetOrigin = endpointOriginKey(trimmedTarget)
+    {
+      return credOrigin == targetOrigin
+    }
+    return trimmedCred.lowercased() == trimmedTarget.lowercased()
+  }
+
+  static func resolveCompatibleCredentialRef(
+    _ existingCredentialRef: String?,
+    credentialEndpoint: String?,
+    previousProfileEndpoint: String?,
+    previousProfileCredentialRef: String?,
+    targetEndpoint: String
+  ) -> String? {
+    guard
+      let trimmedRef = existingCredentialRef?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !trimmedRef.isEmpty
+    else { return nil }
+    if let credentialEndpoint,
+      !isCredentialOriginCompatible(
+        credentialEndpoint: credentialEndpoint,
+        targetEndpoint: targetEndpoint
+      )
+    {
+      return nil
+    }
+    if let previousProfileEndpoint,
+      let prevRef = previousProfileCredentialRef?.trimmingCharacters(in: .whitespacesAndNewlines),
+      prevRef == trimmedRef,
+      !isCredentialOriginCompatible(
+        credentialEndpoint: previousProfileEndpoint,
+        targetEndpoint: targetEndpoint
+      )
+    {
+      return nil
+    }
+    return trimmedRef
+  }
+
+  static func shouldPreserveAvailableModels(
+    previousEndpoint: String,
+    previousProtocol: String,
+    targetEndpoint: String,
+    targetProtocol: String
+  ) -> Bool {
+    isCredentialOriginCompatible(credentialEndpoint: previousEndpoint, targetEndpoint: targetEndpoint)
+      && canonicalProtocol(previousProtocol) == canonicalProtocol(targetProtocol)
+  }
+
+  static func requiresRemoteApiKey(
+    endpoint: String,
+    authOptional: Bool,
+    apiKey: String?,
+    resolvedCredentialRef: String?
+  ) -> Bool {
+    let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !trimmedKey.isEmpty || authOptional || isLocalOrPrivateEndpoint(endpoint) {
+      return false
+    }
+    let trimmedRef = resolvedCredentialRef?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmedRef.isEmpty
+  }
+
   static func sanitizedProfileId(from label: String, existingIds: Set<String>) -> String {
     var chars: [Character] = []
     var lastWasDash = false

@@ -207,7 +207,7 @@ struct SettingsModelsSection: View {
               let isCodexDefault = settingsStore.localApiSettings?.defaultProvider == "codex_chatgpt"
               if isCodexDefault {
                 ForgeMetaBadge(text: L10n.t("settings.models.defaultBadge"), tone: .accent)
-              } else {
+              } else if codexStatus?.signedIn == true {
                 Button(L10n.t("settings.models.setAsDefault")) {
                   Task {
                     let ok = await model.selectDefaultProvider("codex_chatgpt")

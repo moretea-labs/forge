@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsProviderEditorState {
   var isPresented = false
+  var sessionToken = UUID()
   var editingProfileId: String?
   var label = ""
   var endpoint = ""
@@ -12,6 +13,7 @@ struct SettingsProviderEditorState {
   var authOptional = false
   var availableModels: [String] = []
   var fetchingModels = false
+  var fetchGeneration = 0
   var saving = false
 }
 
@@ -43,10 +45,16 @@ extension SettingsModelsSection {
         availableModels: editor.wrappedValue.availableModels,
         fetchingModels: editor.wrappedValue.fetchingModels,
         onFetchModels: { fetchModelsForEditor(editor: editor, onNotice: onNotice) },
+        onEndpointOrProtocolChanged: {
+          editor.wrappedValue.availableModels = []
+          editor.wrappedValue.fetchGeneration += 1
+          editor.wrappedValue.fetchingModels = false
+        },
         showAuthOptionalToggle: true,
         managedCredentials: settingsStore.managedApiCredentials,
         compact: false
       )
+      .id(editor.wrappedValue.sessionToken)
 
       HStack(spacing: 8) {
         Button(editor.wrappedValue.saving ? L10n.t("botProviderSetup.saving") : L10n.t("botProviderSetup.saveAndEnable")) {
@@ -82,6 +90,7 @@ extension SettingsModelsSection {
   }
 
   func openNewProviderEditor(editor: Binding<SettingsProviderEditorState>) {
+    editor.wrappedValue.sessionToken = UUID()
     editor.wrappedValue.editingProfileId = nil
     let first = ApiProviderConfigHelpers.quickPresets[0]
     editor.wrappedValue.label = first.label
@@ -90,12 +99,15 @@ extension SettingsModelsSection {
     editor.wrappedValue.apiProtocol = first.apiProtocol
     editor.wrappedValue.apiKey = ""
     editor.wrappedValue.credentialRef = ""
-    editor.wrappedValue.authOptional = false
+    editor.wrappedValue.authOptional = ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(first.endpoint)
     editor.wrappedValue.availableModels = []
+    editor.wrappedValue.fetchingModels = false
+    editor.wrappedValue.fetchGeneration += 1
     editor.wrappedValue.isPresented = true
   }
 
   func openEditProviderEditor(_ profile: ApiProviderProfileDetail, editor: Binding<SettingsProviderEditorState>) {
+    editor.wrappedValue.sessionToken = UUID()
     editor.wrappedValue.editingProfileId = profile.id
     editor.wrappedValue.label = profile.label
     editor.wrappedValue.endpoint = profile.endpoint
@@ -105,6 +117,8 @@ extension SettingsModelsSection {
     editor.wrappedValue.credentialRef = profile.credentialRef ?? ""
     editor.wrappedValue.authOptional = profile.authOptional
     editor.wrappedValue.availableModels = profile.availableModels
+    editor.wrappedValue.fetchingModels = false
+    editor.wrappedValue.fetchGeneration += 1
     editor.wrappedValue.isPresented = true
   }
 
@@ -115,6 +129,8 @@ extension SettingsModelsSection {
     editor.wrappedValue.credentialRef = ""
     editor.wrappedValue.authOptional = false
     editor.wrappedValue.availableModels = []
+    editor.wrappedValue.fetchingModels = false
+    editor.wrappedValue.fetchGeneration += 1
   }
 
   func fetchModelsForEditor(
@@ -123,6 +139,8 @@ extension SettingsModelsSection {
   ) {
     let trimmedEndpoint = editor.wrappedValue.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedEndpoint.isEmpty else { return }
+    let generation = editor.wrappedValue.fetchGeneration + 1
+    editor.wrappedValue.fetchGeneration = generation
     editor.wrappedValue.fetchingModels = true
     onNotice(nil)
     let proto = editor.wrappedValue.apiProtocol
@@ -139,6 +157,9 @@ extension SettingsModelsSection {
           apiKey: key,
           authOptional: authOptional
         )
+        guard editor.wrappedValue.isPresented,
+          editor.wrappedValue.fetchGeneration == generation
+        else { return }
         editor.wrappedValue.availableModels = fetched
         if editor.wrappedValue.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           let first = fetched.first
@@ -152,6 +173,9 @@ extension SettingsModelsSection {
           fetched.isEmpty
         ))
       } catch {
+        guard editor.wrappedValue.isPresented,
+          editor.wrappedValue.fetchGeneration == generation
+        else { return }
         onNotice((
           L10n.t(
             "settings.models.fetchModelsFailed",
@@ -160,7 +184,9 @@ extension SettingsModelsSection {
           true
         ))
       }
-      editor.wrappedValue.fetchingModels = false
+      if editor.wrappedValue.fetchGeneration == generation {
+        editor.wrappedValue.fetchingModels = false
+      }
     }
   }
 
@@ -191,7 +217,7 @@ extension SettingsModelsSection {
         apiKey: key.isEmpty ? nil : key,
         existingCredentialRef: credRef.isEmpty ? nil : credRef,
         authOptional: authOptional,
-        availableModels: fetchedModels.isEmpty ? nil : fetchedModels,
+        availableModels: fetchedModels,
         setAsDefault: setAsDefault
       )
       editor.wrappedValue.saving = false

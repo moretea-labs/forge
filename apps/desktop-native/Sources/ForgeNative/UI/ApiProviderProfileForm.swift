@@ -18,19 +18,21 @@ struct ApiProviderProfileForm: View {
   var availableModels: [String] = []
   var fetchingModels: Bool = false
   var onFetchModels: (() -> Void)?
+  var onEndpointOrProtocolChanged: (() -> Void)?
   var showAuthOptionalToggle: Bool = false
   var managedCredentials: [ManagedApiCredentialDetail] = []
   var onOpenCredentialVault: (() -> Void)?
   var compact: Bool = false
 
   @Environment(\.forgeTheme) private var theme
+  @State private var lastObservedEndpoint: String?
 
   private var trimmedEndpoint: String {
     endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  private var isLocalOrPrivate: Bool {
-    ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(trimmedEndpoint)
+  private var effectiveHasExistingKey: Bool {
+    hasExistingKey && !credentialRef.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var matchingCredentials: [ManagedApiCredentialDetail] {
@@ -73,6 +75,7 @@ struct ApiProviderProfileForm: View {
                 if showAuthOptionalToggle {
                   authOptional = ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(preset.endpoint)
                 }
+                onEndpointOrProtocolChanged?()
               }
               .buttonStyle(.plain)
               .font(.system(size: compact ? 10 : 10.5, weight: isMatch ? .semibold : .medium))
@@ -155,30 +158,28 @@ struct ApiProviderProfileForm: View {
           theme.surfaces.input.color,
           in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-      if !isLocalOrPrivate {
-        if showAuthOptionalToggle {
-          Toggle(L10n.t("settings.models.authOptionalToggle"), isOn: $authOptional)
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .font(.system(size: 11.5))
-            .foregroundStyle(theme.ink.secondary.color)
-        }
+      if showAuthOptionalToggle {
+        Toggle(L10n.t("settings.models.authOptionalToggle"), isOn: $authOptional)
+          .toggleStyle(.switch)
+          .controlSize(.mini)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.ink.secondary.color)
+      }
 
-        if !authOptional {
-          SecureField(
-            isEditing && hasExistingKey
-              ? L10n.t("settings.models.apiKeyKeepExistingPlaceholder")
-              : L10n.t("settings.models.apiKeyPlaceholder"),
-            text: $apiKey
-          )
-          .textFieldStyle(.plain)
-          .font(.system(size: fieldFontSize, design: .monospaced))
-          .padding(.horizontal, fieldHorizontalPadding)
-          .frame(height: fieldHeight)
-          .background(
-            theme.surfaces.input.color,
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
+      if !authOptional {
+        SecureField(
+          isEditing && effectiveHasExistingKey
+            ? L10n.t("settings.models.apiKeyKeepExistingPlaceholder")
+            : L10n.t("settings.models.apiKeyPlaceholder"),
+          text: $apiKey
+        )
+        .textFieldStyle(.plain)
+        .font(.system(size: fieldFontSize, design: .monospaced))
+        .padding(.horizontal, fieldHorizontalPadding)
+        .frame(height: fieldHeight)
+        .background(
+          theme.surfaces.input.color,
+          in: RoundedRectangle(cornerRadius: 7, style: .continuous))
       }
 
       HStack(spacing: compact ? 5 : 8) {
@@ -237,6 +238,40 @@ struct ApiProviderProfileForm: View {
           }
         }
       }
+    }
+    .onAppear {
+      lastObservedEndpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    .onChange(of: endpoint) { newValue in
+      let oldTrimmed = lastObservedEndpoint ?? ""
+      let newTrimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      lastObservedEndpoint = newTrimmed
+      if oldTrimmed != newTrimmed {
+        let currentRef = credentialRef.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !currentRef.isEmpty {
+          let matchedCred = managedCredentials.first(where: { $0.credentialRef == currentRef })
+          let originChanged =
+            !oldTrimmed.isEmpty
+            && !ApiProviderConfigHelpers.isCredentialOriginCompatible(
+              credentialEndpoint: oldTrimmed,
+              targetEndpoint: newTrimmed
+            )
+          let credIncompatible =
+            matchedCred.map {
+              !ApiProviderConfigHelpers.isCredentialOriginCompatible(
+                credentialEndpoint: $0.endpoint,
+                targetEndpoint: newTrimmed
+              )
+            } ?? false
+          if originChanged || credIncompatible {
+            credentialRef = ""
+          }
+        }
+        onEndpointOrProtocolChanged?()
+      }
+    }
+    .onChange(of: apiProtocol) { _ in
+      onEndpointOrProtocolChanged?()
     }
   }
 

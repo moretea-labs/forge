@@ -130,11 +130,7 @@ extension SettingsModelsSection {
         } else if routingStore.policy.selectionMode == .strictPin {
           ForgeMetaBadge(text: L10n.t("settings.models.noMatchingModels"), tone: .critical)
         }
-        let precedenceLabel =
-          effectiveRouting.precedence == "Auto"
-          ? L10n.t("expertise.mode.auto")
-          : effectiveRouting.precedence
-        Text(precedenceLabel)
+        Text(effectiveRouting.precedence)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }

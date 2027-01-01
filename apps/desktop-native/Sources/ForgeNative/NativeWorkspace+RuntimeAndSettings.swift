@@ -413,8 +413,33 @@ extension NativeWorkspace {
     let resolvedLabel = trimmedLabel.isEmpty ? trimmedModel : trimmedLabel
     let isLocalOrPrivate = ApiProviderConfigHelpers.isLocalOrPrivateEndpoint(trimmedEndpoint)
 
-    var resolvedCredentialRef = existingCredentialRef?.trimmingCharacters(in: .whitespacesAndNewlines)
-    if resolvedCredentialRef?.isEmpty == true { resolvedCredentialRef = nil }
+    let existingProfiles = localApiSettings?.profiles ?? []
+    let existingIds = Set(existingProfiles.map(\.id))
+    let profileId: String
+    if let editingId = editingProfileId, existingIds.contains(editingId) {
+      profileId = editingId
+    } else {
+      profileId = ApiProviderConfigHelpers.sanitizedProfileId(
+        from: resolvedLabel,
+        existingIds: existingIds
+      )
+    }
+    let previousProfile = existingProfiles.first(where: { $0.id == profileId })
+    let previousCredentialRef = previousProfile?.credentialRef?.trimmingCharacters(
+      in: .whitespacesAndNewlines)
+
+    let candidateRef = existingCredentialRef?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let matchedCredEndpoint = candidateRef.flatMap { ref in
+      managedApiCredentials.first(where: { $0.credentialRef == ref })?.endpoint
+    }
+    var resolvedCredentialRef = ApiProviderConfigHelpers.resolveCompatibleCredentialRef(
+      candidateRef,
+      credentialEndpoint: matchedCredEndpoint,
+      previousProfileEndpoint: previousProfile?.endpoint,
+      previousProfileCredentialRef: previousCredentialRef,
+      targetEndpoint: trimmedEndpoint
+    )
+    var newlyCreatedCredentialRef: String?
 
     if !trimmedKey.isEmpty {
       guard
@@ -427,25 +452,28 @@ extension NativeWorkspace {
         return (nil, self.error ?? L10n.t("settings.managedKeys.createFailed"))
       }
       resolvedCredentialRef = createdRef
-    } else if !isLocalOrPrivate, !authOptional, resolvedCredentialRef == nil, setAsDefault {
+      newlyCreatedCredentialRef = createdRef
+    } else if ApiProviderConfigHelpers.requiresRemoteApiKey(
+      endpoint: trimmedEndpoint,
+      authOptional: authOptional,
+      apiKey: trimmedKey,
+      resolvedCredentialRef: resolvedCredentialRef
+    ) {
       return (nil, L10n.t("workspace.runtime.remoteProfileKeyRequired"))
     }
 
-    let existingProfiles = localApiSettings?.profiles ?? []
-    let existingIds = Set(existingProfiles.map(\.id))
-    let profileId: String
-    if let editingId = editingProfileId, existingIds.contains(editingId) {
-      profileId = editingId
-    } else {
-      profileId = ApiProviderConfigHelpers.sanitizedProfileId(
-        from: resolvedLabel,
-        existingIds: existingIds
-      )
-    }
-
-    let preservedModels = availableModels
-      ?? existingProfiles.first(where: { $0.id == profileId })?.availableModels
-      ?? []
+    let preservedModels: [String] = {
+      if let availableModels { return availableModels }
+      guard let previousProfile,
+        ApiProviderConfigHelpers.shouldPreserveAvailableModels(
+          previousEndpoint: previousProfile.endpoint,
+          previousProtocol: previousProfile.apiProtocol,
+          targetEndpoint: trimmedEndpoint,
+          targetProtocol: canonicalProto
+        )
+      else { return [] }
+      return previousProfile.availableModels
+    }()
     let updatedProfile = ApiProviderProfileDetail(
       id: profileId,
       providerId: "api:\(profileId)",
@@ -474,18 +502,40 @@ extension NativeWorkspace {
 
     let ok = await saveLocalApiSettings(defaultProvider: targetDefault, profiles: nextProfiles)
     if ok {
+      if let prevRef = previousCredentialRef,
+        !prevRef.isEmpty,
+        prevRef != resolvedCredentialRef,
+        !nextProfiles.contains(where: {
+          $0.credentialRef?.trimmingCharacters(in: .whitespacesAndNewlines) == prevRef
+        })
+      {
+        _ = await deleteManagedApiCredential(prevRef)
+      }
       let saved = localApiSettings?.profiles.first(where: { $0.id == profileId }) ?? updatedProfile
       return (saved, nil)
     }
-    return (nil, self.error ?? L10n.t("botSystemCard.saveModelConfigFailed"))
+    let saveError = self.error ?? L10n.t("botSystemCard.saveModelConfigFailed")
+    if let orphanRef = newlyCreatedCredentialRef {
+      _ = await deleteManagedApiCredential(orphanRef)
+      self.error = saveError
+    }
+    return (nil, saveError)
   }
 
   func deleteApiProviderProfile(profileId: String) async -> Bool {
     let existingProfiles = localApiSettings?.profiles ?? []
-    let deletedCredentialRef = existingProfiles
-      .first(where: { $0.id == profileId })?
+    let deletedProfile = existingProfiles.first(where: { $0.id == profileId })
+    let deletedCredentialRef = deletedProfile?
       .credentialRef?
       .trimmingCharacters(in: .whitespacesAndNewlines)
+    let removedModelIds: Set<String> = {
+      guard let deletedProfile else { return [] }
+      return Set(
+        ([deletedProfile.model] + deletedProfile.availableModels)
+          .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+          .filter { !$0.isEmpty }
+      )
+    }()
     let remaining = existingProfiles.filter { $0.id != profileId }
     let currentDefault = localApiSettings?.defaultProvider ?? "api"
     let nextDefault: String
@@ -501,12 +551,30 @@ extension NativeWorkspace {
       nextDefault = currentDefault
     }
     let ok = await saveLocalApiSettings(defaultProvider: nextDefault, profiles: remaining)
-    if ok,
-      let ref = deletedCredentialRef,
-      !ref.isEmpty,
-      !remaining.contains(where: { $0.credentialRef == ref })
-    {
-      _ = await deleteManagedApiCredential(ref)
+    if ok {
+      if !removedModelIds.isEmpty {
+        let remainingProfileModels = remaining.flatMap { [$0.model] + $0.availableModels }
+        let codexModels = codexChatgptStatus?.signedIn == true
+          ? (codexChatgptStatus?.models.map(\.id) ?? [])
+          : []
+        let remainingModelIds = Set(
+          (remainingProfileModels + codexModels)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        )
+        DetaillessRoutingPolicyStore.shared.reconcileDeletedModels(
+          removedModelIds,
+          remainingAvailableModelIds: remainingModelIds
+        )
+      }
+      if let ref = deletedCredentialRef,
+        !ref.isEmpty,
+        !remaining.contains(where: {
+          $0.credentialRef?.trimmingCharacters(in: .whitespacesAndNewlines) == ref
+        })
+      {
+        _ = await deleteManagedApiCredential(ref)
+      }
     }
     return ok
   }
@@ -542,13 +610,22 @@ extension NativeWorkspace {
       guard let credentialRef = created["credentialRef"] as? String else {
         throw ForgeBridgeError.invalidResponse
       }
-      _ = try await ForgeBridge.request(
-        "managed_api_credential_control",
-        [
-          "operation": "authorize",
-          "credentialRef": credentialRef,
-          "confirmAuthorization": true,
-        ])
+      do {
+        _ = try await ForgeBridge.request(
+          "managed_api_credential_control",
+          [
+            "operation": "authorize",
+            "credentialRef": credentialRef,
+            "confirmAuthorization": true,
+          ])
+      } catch {
+        _ = try? await ForgeBridge.request(
+          "managed_api_credential_control",
+          ["operation": "delete", "credentialRef": credentialRef]
+        )
+        try? await reloadManagedApiCredentials()
+        throw error
+      }
       try await reloadManagedApiCredentials()
       error = nil
       return credentialRef
@@ -570,6 +647,11 @@ extension NativeWorkspace {
           "operation": "rotate", "credentialRef": credentialRef,
         ])
       try await reloadManagedApiCredentials()
+      if let settingsValue = try? await ForgeBridge.request("read_local_api_settings"),
+        let parsed = Self.localApiSettingsDetail(settingsValue)
+      {
+        localApiSettings = parsed
+      }
       error = nil
       return true
     } catch {
@@ -592,6 +674,11 @@ extension NativeWorkspace {
       if authorized { arguments["confirmAuthorization"] = true }
       _ = try await ForgeBridge.request("managed_api_credential_control", arguments)
       try await reloadManagedApiCredentials()
+      if let settingsValue = try? await ForgeBridge.request("read_local_api_settings"),
+        let parsed = Self.localApiSettingsDetail(settingsValue)
+      {
+        localApiSettings = parsed
+      }
       error = nil
       return true
     } catch {
