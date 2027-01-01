@@ -110,8 +110,19 @@ final class SettingsWorkspaceStore: ObservableObject {
   @Published var localVaultStatus: LocalVaultStatusSnapshot?
   @Published var localVaultEntries: [LocalVaultEntryItem] = []
   @Published var localVaultLoading = false
+  private var localVaultActiveRequestCount = 0
   @Published var localVaultError: String?
   @Published var localVaultNotice: String?
+
+  func beginLocalVaultRequest() {
+    localVaultActiveRequestCount += 1
+    localVaultLoading = true
+  }
+
+  func endLocalVaultRequest() {
+    localVaultActiveRequestCount = max(0, localVaultActiveRequestCount - 1)
+    localVaultLoading = localVaultActiveRequestCount > 0
+  }
   @Published var managedApiCredentials: [ManagedApiCredentialDetail] = []
 }
 

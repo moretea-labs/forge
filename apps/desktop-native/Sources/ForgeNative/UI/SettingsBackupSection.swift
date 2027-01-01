@@ -62,11 +62,13 @@ struct SettingsBackupSection: View {
 
   @State private var backupDomains: [BackupDomainRowItem] = []
   @State private var selectedBackupDomains: Set<String> = []
+  @State private var hasInitializedBackupDomains = false
   @State private var backupExportMode: BackupExportModeOption = .fullBackup
   @State private var backupRootPath: String?
   @State private var recentBackups: [RecentBackupRowItem] = []
   @State private var lastExportedBackupPath: String?
   @State private var restorePreview: BackupRestorePreviewState?
+  @State private var pendingRestoreConfirmation: BackupRestorePreviewState?
   @State private var backupBanner: (text: String, isError: Bool)?
 
   var body: some View {
@@ -274,6 +276,17 @@ struct SettingsBackupSection: View {
                     Text(item.title)
                       .font(.system(size: 12, weight: .medium))
                       .foregroundStyle(theme.ink.primary.color)
+                    if item.willAddCount > 0 {
+                      ForgeMetaBadge(text: "+\(item.willAddCount)", tone: .neutral)
+                    }
+                    if item.willOverwriteCount > 0 {
+                      ForgeMetaBadge(
+                        text: L10n.currentLanguage == .en
+                          ? "Overwrite \(item.willOverwriteCount)"
+                          : "覆盖 \(item.willOverwriteCount)",
+                        tone: .caution
+                      )
+                    }
                     Spacer()
                     Text(item.summary)
                       .font(.system(size: 11.5))
@@ -291,12 +304,26 @@ struct SettingsBackupSection: View {
             }
 
             if preview.valid {
+              let overwriteTotal = Self.totalOverwriteCount(in: preview.domains)
               HStack(spacing: 8) {
                 Button(isLoading ? L10n.t("settings.backup.restoring") : L10n.t("settings.backup.confirmRestoreWithSnapshot")) {
-                  Task { await applyGlobalBackupRestore(bundleDir: preview.bundleDir) }
+                  if Self.requiresOverwriteConfirmation(in: preview.domains) {
+                    pendingRestoreConfirmation = preview
+                  } else {
+                    Task { await applyGlobalBackupRestore(bundleDir: preview.bundleDir) }
+                  }
                 }
                 .buttonStyle(.forgePrimary)
                 .disabled(isLoading)
+                if overwriteTotal > 0 {
+                  Text(
+                    L10n.currentLanguage == .en
+                      ? "\(overwriteTotal) existing item(s) will be overwritten"
+                      : "将覆盖 \(overwriteTotal) 项现有数据"
+                  )
+                  .font(.system(size: 11))
+                  .foregroundStyle(theme.semantic.decision.color)
+                }
                 Spacer()
               }
             }
@@ -343,6 +370,30 @@ struct SettingsBackupSection: View {
     .task(id: refreshToken) {
       await loadBackupSnapshot()
     }
+    .alert(
+      L10n.currentLanguage == .en ? "Confirm Backup Restore Overwrite" : "确认覆盖恢复备份",
+      isPresented: Binding(
+        get: { pendingRestoreConfirmation != nil },
+        set: { if !$0 { pendingRestoreConfirmation = nil } }
+      ),
+      presenting: pendingRestoreConfirmation
+    ) { preview in
+      Button(L10n.t("browser.tab.cancel"), role: .cancel) {
+        pendingRestoreConfirmation = nil
+      }
+      Button(L10n.t("settings.backup.confirmRestoreWithSnapshot"), role: .destructive) {
+        pendingRestoreConfirmation = nil
+        Task { await applyGlobalBackupRestore(bundleDir: preview.bundleDir) }
+      }
+    } message: { preview in
+      let overwriteCount = Self.totalOverwriteCount(in: preview.domains)
+      let addCount = Self.totalAddCount(in: preview.domains)
+      Text(
+        L10n.currentLanguage == .en
+          ? "Restoring \(preview.backupId) will overwrite \(overwriteCount) existing item(s) and add \(addCount) item(s). A pre-restore snapshot will be created automatically."
+          : "恢复 \(preview.backupId) 将覆盖 \(overwriteCount) 项现有数据并新增 \(addCount) 项数据。系统会自动创建恢复前快照。"
+      )
+    }
   }
 
   private func loadBackupSnapshot() async {
@@ -370,10 +421,13 @@ struct SettingsBackupSection: View {
       }
       backupDomains = parsedDomains
       let supportedIds = Set(parsedDomains.filter(\.supported).map(\.id))
-      selectedBackupDomains = selectedBackupDomains.intersection(supportedIds)
-      if selectedBackupDomains.isEmpty {
-        selectedBackupDomains = supportedIds
-      }
+      let resolved = Self.resolveSelectedBackupDomains(
+        current: selectedBackupDomains,
+        supported: supportedIds,
+        hasInitialized: hasInitializedBackupDomains
+      )
+      selectedBackupDomains = resolved.selection
+      hasInitializedBackupDomains = resolved.hasInitialized
 
       let recentRows = raw["recentBackups"] as? [[String: Any]] ?? []
       recentBackups = recentRows.compactMap { row in
@@ -471,7 +525,7 @@ struct SettingsBackupSection: View {
           summary: row["summary"] as? String ?? ""
         )
       }
-      restorePreview = BackupRestorePreviewState(
+      let preview = BackupRestorePreviewState(
         bundleDir: bundleDir,
         backupId: raw["backupId"] as? String ?? URL(fileURLWithPath: bundleDir).lastPathComponent,
         sourceKind: raw["sourceKind"] as? String ?? "global_manifest",
@@ -481,6 +535,10 @@ struct SettingsBackupSection: View {
         errors: raw["errors"] as? [String] ?? [],
         domains: items
       )
+      restorePreview = preview
+      if preview.valid, backupBanner?.isError == true {
+        backupBanner = nil
+      }
     } catch is CancellationError {
       return
     } catch {
@@ -516,6 +574,9 @@ struct SettingsBackupSection: View {
       backupBanner = (message, false)
       restorePreview = nil
       await model.refreshExtensionCatalog()
+      await model.loadLocalVaultState()
+      await model.loadBrokeredCredentials()
+      await model.refreshProjects()
       await loadBackupSnapshot()
     } catch is CancellationError {
       return
@@ -562,5 +623,34 @@ struct SettingsBackupSection: View {
     let key = "settings.backup.domain.\(id).description"
     let localized = L10n.t(key)
     return localized == key ? fallback : localized
+  }
+
+  static func resolveSelectedBackupDomains(
+    current: Set<String>,
+    supported: Set<String>,
+    hasInitialized: Bool
+  ) -> (selection: Set<String>, hasInitialized: Bool) {
+    if !hasInitialized {
+      return (supported, true)
+    }
+    return (current.intersection(supported), true)
+  }
+
+  private static func totalAddCount(in domains: [BackupRestoreDomainPreviewItem]) -> Int {
+    domains.reduce(0) { $0 + max(0, $1.willAddCount) }
+  }
+
+  private static func totalOverwriteCount(in domains: [BackupRestoreDomainPreviewItem]) -> Int {
+    domains.reduce(0) { $0 + max(0, $1.willOverwriteCount) }
+  }
+
+  private static func requiresOverwriteConfirmation(
+    in domains: [BackupRestoreDomainPreviewItem]
+  ) -> Bool {
+    totalOverwriteCount(in: domains) > 0
+  }
+
+  static func requiresOverwriteConfirmation(overwriteCounts: [Int]) -> Bool {
+    overwriteCounts.reduce(0) { $0 + max(0, $1) } > 0
   }
 }

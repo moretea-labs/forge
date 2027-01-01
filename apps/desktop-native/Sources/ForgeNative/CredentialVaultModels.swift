@@ -407,8 +407,8 @@ extension NativeWorkspace {
 
   @MainActor
   func loadLocalVaultState() async {
-    localVaultLoading = true
-    defer { localVaultLoading = false }
+    settingsStore.beginLocalVaultRequest()
+    defer { settingsStore.endLocalVaultRequest() }
     do {
       let dict = try await ForgeBridge.request("read_local_vault_state", [:])
       let parsed = Self.localVaultState(dict)
@@ -416,14 +416,15 @@ extension NativeWorkspace {
       localVaultEntries = parsed.entries
       localVaultError = nil
     } catch {
+      localVaultNotice = nil
       localVaultError = L10n.t("credential.vault.readStatusFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
   @MainActor
   func unlockLocalVault(ttlMinutes: Int = 60) async {
-    localVaultLoading = true
-    defer { localVaultLoading = false }
+    settingsStore.beginLocalVaultRequest()
+    defer { settingsStore.endLocalVaultRequest() }
     do {
       let dict = try await ForgeBridge.request(
         "local_vault_control",
@@ -435,14 +436,15 @@ extension NativeWorkspace {
       localVaultError = nil
       localVaultNotice = L10n.t("credential.vault.unlocked")
     } catch {
+      localVaultNotice = nil
       localVaultError = L10n.t("credential.vault.unlockFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
 
   @MainActor
   func lockLocalVault() async {
-    localVaultLoading = true
-    defer { localVaultLoading = false }
+    settingsStore.beginLocalVaultRequest()
+    defer { settingsStore.endLocalVaultRequest() }
     do {
       let dict = try await ForgeBridge.request(
         "local_vault_control",
@@ -454,6 +456,7 @@ extension NativeWorkspace {
       localVaultError = nil
       localVaultNotice = L10n.t("credential.vault.manuallyLocked")
     } catch {
+      localVaultNotice = nil
       localVaultError = L10n.t("credential.vault.lockFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
@@ -466,8 +469,8 @@ extension NativeWorkspace {
     secret: String,
     authorize: Bool = true
   ) async -> Bool {
-    localVaultLoading = true
-    defer { localVaultLoading = false }
+    settingsStore.beginLocalVaultRequest()
+    defer { settingsStore.endLocalVaultRequest() }
     do {
       let dict = try await ForgeBridge.request(
         "local_vault_control",
@@ -492,6 +495,7 @@ extension NativeWorkspace {
       }
       return true
     } catch {
+      localVaultNotice = nil
       localVaultError = L10n.t("credential.vault.saveLocalFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
       return false
     }
@@ -499,8 +503,8 @@ extension NativeWorkspace {
 
   @MainActor
   func deleteLocalVaultEntry(id: String) async {
-    localVaultLoading = true
-    defer { localVaultLoading = false }
+    settingsStore.beginLocalVaultRequest()
+    defer { settingsStore.endLocalVaultRequest() }
     do {
       let dict = try await ForgeBridge.request(
         "local_vault_control",
@@ -512,6 +516,7 @@ extension NativeWorkspace {
       localVaultError = nil
       localVaultNotice = L10n.t("credential.vault.deletedLocalEntry")
     } catch {
+      localVaultNotice = nil
       localVaultError = L10n.t("credential.vault.deleteLocalFailed", ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message)
     }
   }
