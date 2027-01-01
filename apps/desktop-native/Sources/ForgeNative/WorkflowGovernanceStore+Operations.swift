@@ -333,10 +333,10 @@ extension WorkflowGovernanceStore {
   func installWorkflowPackage(bundle: [String: Any], projectId: String?) async -> Bool {
     loading = true
     defer { loading = false }
-    var args: [String: Any] = ["bundle": bundle]
-    if let projectId, !projectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      args["projectId"] = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    // `workflow.control.install_package` is controller-scoped; passing `projectId` triggers
+    // `WORKFLOW_CAPABILITY_PROJECT_INSTALL_REQUIRES_PROJECT_CONTENT_AUTHORITY` whenever a project
+    // is open. Use `projectId` only to refresh the combined catalog afterward.
+    let args: [String: Any] = ["bundle": bundle]
     do {
       _ = try await ForgeBridge.request("install_workflow_package", args)
       error = nil
@@ -349,6 +349,65 @@ extension WorkflowGovernanceStore {
       self.error = notice.message
       self.errorDiagnostic = notice.diagnosticDetail
       return false
+    }
+  }
+
+  @discardableResult
+  func updateWorkflowPackage(
+    workflowId: String,
+    bundle: [String: Any],
+    expectedRevision: Int? = nil,
+    projectId: String?
+  ) async -> Bool {
+    loading = true
+    defer { loading = false }
+    // `workflow.control.update_package` is controller-scoped; never forward `projectId` here.
+    var args: [String: Any] = [
+      "workflowId": workflowId,
+      "bundle": bundle,
+    ]
+    if let expectedRevision { args["expectedRevision"] = expectedRevision }
+    do {
+      _ = try await ForgeBridge.request("update_workflow_package", args)
+      error = nil
+      errorDiagnostic = nil
+      await loadWorkflowGovernance(projectId: projectId)
+      return true
+    } catch {
+      let notice = Self.localizedOperationNotice(
+        error, templateKey: "workflow.governance.updatePackageFailed")
+      self.error = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
+      return false
+    }
+  }
+
+  func exportWorkflowPackage(
+    workflowId: String,
+    metadata: [String: Any]? = nil
+  ) async -> Result<String, Error> {
+    var args: [String: Any] = ["workflowId": workflowId]
+    if let scopePid = scopeProjectIdForWorkflow(workflowId), !scopePid.isEmpty {
+      args["projectId"] = scopePid
+    }
+    if let metadata, !metadata.isEmpty {
+      args["metadata"] = metadata
+    }
+    do {
+      let dict = try await ForgeBridge.request("export_workflow_package", args)
+      let payload = (dict["bundle"] as? [String: Any]) ?? dict
+      let data = try JSONSerialization.data(
+        withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+      let text = String(data: data, encoding: .utf8) ?? "{}"
+      error = nil
+      errorDiagnostic = nil
+      return .success(text)
+    } catch {
+      let notice = Self.localizedOperationNotice(
+        error, templateKey: "workflow.governance.exportPackageFailed")
+      self.error = notice.message
+      self.errorDiagnostic = notice.diagnosticDetail
+      return .failure(error)
     }
   }
 
@@ -455,11 +514,18 @@ extension WorkflowGovernanceStore {
     }
   }
 
-  func syncFirstPartyWorkflows(projectId: String?) async -> WorkflowFirstPartySyncResult {
+  func syncFirstPartyWorkflows(
+    projectId: String?,
+    reinstallUninstalled: Bool = false
+  ) async -> WorkflowFirstPartySyncResult {
     loading = true
     defer { loading = false }
+    var args: [String: Any] = [:]
+    if reinstallUninstalled {
+      args["reinstallUninstalled"] = true
+    }
     do {
-      let dict = try await ForgeBridge.request("sync_first_party_workflows", [:])
+      let dict = try await ForgeBridge.request("sync_first_party_workflows", args)
       let parsed = WorkflowFirstPartySyncResult.parse(from: dict)
       error = nil
       errorDiagnostic = nil

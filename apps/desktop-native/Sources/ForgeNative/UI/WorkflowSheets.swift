@@ -422,3 +422,155 @@ struct InstallWorkflowPackageSheet: View {
     }
   }
 }
+
+struct UpdateWorkflowPackageSheet: View {
+  let model: NativeWorkspace
+  let workflow: WorkflowCatalogItem
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.forgeTheme) private var theme
+  @State private var bundleJSON = ""
+  @State private var updating = false
+  @State private var errorMessage: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Text(L10n.t("workflow.sheets.updatePackageJson"))
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        Spacer()
+        Button(L10n.t("botComposerRouting.close")) { dismiss() }
+          .buttonStyle(.forgeGhost)
+          .keyboardShortcut(.cancelAction)
+      }
+
+      Text(L10n.t("workflow.sheets.updatePackageHint", workflow.displayTitle))
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.secondary.color)
+
+      TextEditor(text: $bundleJSON)
+        .font(.system(size: 11.5, design: .monospaced))
+        .frame(height: 240)
+        .overlay(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .stroke(theme.strokes.hairline.color, lineWidth: 1)
+        )
+
+      if let errorMessage, !errorMessage.isEmpty {
+        Text(errorMessage)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.decision.color)
+      }
+
+      HStack {
+        Spacer()
+        Button(updating ? L10n.t("workflow.sheets.updating") : L10n.t("workflow.sheets.updatePackage")) {
+          Task { await updatePackage() }
+        }
+        .buttonStyle(.forgePrimary)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(updating || bundleJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+    }
+    .padding(20)
+    .frame(width: 540)
+  }
+
+  private func updatePackage() async {
+    updating = true
+    errorMessage = nil
+    defer { updating = false }
+    guard let data = bundleJSON.data(using: .utf8),
+      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+      errorMessage = L10n.t("workflow.sheets.invalidTopLevelJson")
+      return
+    }
+    let ok = await model.updateWorkflowPackage(
+      workflowId: workflow.workflowId,
+      bundle: obj,
+      expectedRevision: workflow.revision
+    )
+    if ok {
+      dismiss()
+    } else {
+      errorMessage = model.workflowGovernanceError.map {
+        ForgeBridgeErrorLocalizer.presentableNotice($0).message
+      } ?? L10n.t("workflow.sheets.updateFailed")
+    }
+  }
+}
+
+struct ExportWorkflowPackageSheet: View {
+  let model: NativeWorkspace
+  let workflow: WorkflowCatalogItem
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.forgeTheme) private var theme
+  @State private var exportedJSON = ""
+  @State private var loading = true
+  @State private var copied = false
+  @State private var errorMessage: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Text(L10n.t("workflow.sheets.exportPackageJson"))
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        Spacer()
+        Button(L10n.t("botComposerRouting.close")) { dismiss() }
+          .buttonStyle(.forgeGhost)
+          .keyboardShortcut(.cancelAction)
+      }
+
+      if loading {
+        ProgressView(L10n.t("workflow.sheets.exporting"))
+          .frame(maxWidth: .infinity, minHeight: 220)
+      } else if let errorMessage, !errorMessage.isEmpty {
+        Text(errorMessage)
+          .font(.system(size: 12))
+          .foregroundStyle(theme.semantic.decision.color)
+          .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+      } else {
+        ScrollView {
+          Text(exportedJSON)
+            .font(.system(size: 11, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+        }
+        .frame(height: 280)
+        .overlay(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .stroke(theme.strokes.hairline.color, lineWidth: 1)
+        )
+      }
+
+      HStack {
+        Spacer()
+        Button(copied ? L10n.t("workflow.sheets.copied") : L10n.t("workflow.sheets.copyJson")) {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(exportedJSON, forType: .string)
+          copied = true
+        }
+        .buttonStyle(.forgePrimary)
+        .disabled(loading || exportedJSON.isEmpty)
+      }
+    }
+    .padding(20)
+    .frame(width: 560)
+    .task(id: workflow.workflowId) {
+      loading = true
+      errorMessage = nil
+      copied = false
+      let result = await model.exportWorkflowPackage(workflowId: workflow.workflowId)
+      loading = false
+      switch result {
+      case .success(let json):
+        exportedJSON = json
+      case .failure(let error):
+        errorMessage = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      }
+    }
+  }
+}

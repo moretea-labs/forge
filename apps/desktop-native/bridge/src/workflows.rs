@@ -388,13 +388,19 @@ pub(super) async fn reconcile_workflow(
     .await
 }
 
-pub(super) async fn sync_first_party_workflows() -> Result<Value, String> {
+pub(super) async fn sync_first_party_workflows(
+    reinstall_uninstalled: Option<bool>,
+) -> Result<Value, String> {
+    let mut arguments = json!({});
+    if reinstall_uninstalled == Some(true) {
+        arguments["reinstall_uninstalled"] = Value::Bool(true);
+    }
     call_runtime_tool(
         "capability_execute",
         json!({
             "capability_id": "workflow.control",
             "action": "sync_first_party",
-            "arguments": {},
+            "arguments": arguments,
             "request_id": request_id("workflow-sync-first-party")
         }),
     )
@@ -411,6 +417,8 @@ pub(super) fn is_workflow_bridge_command(op: &str) -> bool {
             | "set_workflow_lifecycle"
             | "uninstall_workflow"
             | "install_workflow_package"
+            | "update_workflow_package"
+            | "export_workflow_package"
             | "read_workflow_config"
             | "save_workflow_config"
     )
@@ -424,7 +432,10 @@ pub(super) async fn dispatch_workflow_bridge_command(
         "read_workflow_catalog" => {
             read_workflow_catalog(optional_project_text(args, "projectId", 512)?).await
         }
-        "sync_first_party_workflows" => sync_first_party_workflows().await,
+        "sync_first_party_workflows" => {
+            sync_first_party_workflows(args.get("reinstallUninstalled").and_then(Value::as_bool))
+                .await
+        }
         "execute_workflow" => {
             execute_workflow(
                 required_bounded(args, "workflowId", 160)?,
@@ -462,6 +473,23 @@ pub(super) async fn dispatch_workflow_bridge_command(
             install_workflow_package(
                 args.get("bundle").cloned().unwrap_or(Value::Null),
                 optional_project_text(args, "projectId", 512)?,
+            )
+            .await
+        }
+        "update_workflow_package" => {
+            update_workflow_package(
+                required_bounded(args, "workflowId", 160)?,
+                args.get("bundle").cloned().unwrap_or(Value::Null),
+                optional_project_text(args, "projectId", 512)?,
+                args.get("expectedRevision").and_then(Value::as_u64),
+            )
+            .await
+        }
+        "export_workflow_package" => {
+            export_workflow_package(
+                required_bounded(args, "workflowId", 160)?,
+                optional_project_text(args, "projectId", 512)?,
+                args.get("metadata").cloned(),
             )
             .await
         }
@@ -537,6 +565,75 @@ pub(super) async fn install_workflow_package(
             "action": "install_package",
             "arguments": arguments,
             "request_id": request_id("workflow-install-package")
+        }),
+    )
+    .await
+}
+
+pub(super) async fn update_workflow_package(
+    workflow_id: String,
+    bundle: Value,
+    project_id: Option<String>,
+    expected_revision: Option<u64>,
+) -> Result<Value, String> {
+    let workflow_id = workflow_id.trim().to_string();
+    if !valid_workflow_policy_id(&workflow_id) {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
+    }
+    if !bundle.is_object() {
+        return Err("FORGE_DESKTOP_WORKFLOW_BUNDLE_INVALID".into());
+    }
+    let mut arguments = json!({
+        "workflow_id": workflow_id,
+        "bundle": bundle
+    });
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    if let Some(expected_revision) = expected_revision {
+        arguments["expected_revision"] = json!(expected_revision);
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "update_package",
+            "arguments": arguments,
+            "request_id": request_id("workflow-update-package")
+        }),
+    )
+    .await
+}
+
+pub(super) async fn export_workflow_package(
+    workflow_id: String,
+    project_id: Option<String>,
+    metadata: Option<Value>,
+) -> Result<Value, String> {
+    let workflow_id = workflow_id.trim().to_string();
+    if !valid_workflow_policy_id(&workflow_id) {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
+    }
+    let mut arguments = json!({ "workflow_id": workflow_id });
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    if let Some(metadata) = metadata.filter(|v| v.is_object()) {
+        arguments["metadata"] = metadata;
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "export_package",
+            "arguments": arguments,
+            "request_id": request_id("workflow-export-package")
         }),
     )
     .await
@@ -661,6 +758,8 @@ mod tests {
             "set_workflow_lifecycle",
             "uninstall_workflow",
             "install_workflow_package",
+            "update_workflow_package",
+            "export_workflow_package",
             "read_workflow_config",
             "save_workflow_config",
         ] {

@@ -42,6 +42,8 @@ struct WorkflowsWorkspaceView: View {
   @State private var runningWorkflowPrefill: [String: WorkflowConfigValue] = [:]
   @State private var promotingDraft: WorkflowPromotionDraft?
   @State private var pendingUninstallWorkflow: WorkflowCatalogItem?
+  @State private var updatingPackageWorkflow: WorkflowCatalogItem?
+  @State private var exportingPackageWorkflow: WorkflowCatalogItem?
   @State private var showInstallSheet = false
   @State private var showAddPopover = false
   @State private var showMemoryPickerSheet = false
@@ -165,6 +167,13 @@ struct WorkflowsWorkspaceView: View {
                     refreshReceiptStates()
                   }
                 }
+                workflowAddRow(icon: .rotateCw, title: L10n.t("workflow.workspace.restoreUninstalledFirstParty")) {
+                  showAddPopover = false
+                  Task {
+                    _ = await model.syncFirstPartyWorkflows(reinstallUninstalled: true)
+                    refreshReceiptStates()
+                  }
+                }
               }
               .padding(6)
               .frame(minWidth: 256)
@@ -271,6 +280,8 @@ struct WorkflowsWorkspaceView: View {
               onRunWorkflow: { openWorkflowRun($0) },
               onToggleWorkflowLifecycle: toggleWorkflowLifecycle,
               onRequestUninstallWorkflow: { pendingUninstallWorkflow = $0 },
+              onUpdateWorkflowPackage: { updatingPackageWorkflow = $0 },
+              onExportWorkflowPackage: { exportingPackageWorkflow = $0 },
               onOpenOriginMemory: { memoryId in
                 ForgeWindowRouter.shared.openKnowledgeMemory(memoryId)
               },
@@ -413,6 +424,12 @@ struct WorkflowsWorkspaceView: View {
     }
     .sheet(isPresented: $showInstallSheet) {
       InstallWorkflowPackageSheet(model: model)
+    }
+    .sheet(item: $updatingPackageWorkflow) { wf in
+      UpdateWorkflowPackageSheet(model: model, workflow: wf)
+    }
+    .sheet(item: $exportingPackageWorkflow) { wf in
+      ExportWorkflowPackageSheet(model: model, workflow: wf)
     }
     .sheet(item: $scheduleEditorWorkflow) { wf in
       if let owner = repoId {

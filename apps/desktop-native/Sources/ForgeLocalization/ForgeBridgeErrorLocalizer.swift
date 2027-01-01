@@ -90,6 +90,9 @@ public enum ForgeBridgeErrorLocalizer {
     ) {
       return nativeNotice
     }
+    if let workflowNotice = localizeWorkflowPackageCode(trimmed, language: language) {
+      return workflowNotice
+    }
     guard trimmed.hasPrefix("FORGE_DESKTOP_") else { return nil }
 
     let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
@@ -182,12 +185,48 @@ public enum ForgeBridgeErrorLocalizer {
     }
     if let range = trimmed.range(
       of:
+        "(?:WORKFLOW_PACKAGE_[A-Za-z0-9_]+|WORKFLOW_CAPABILITY_PROJECT_INSTALL_REQUIRES_PROJECT_CONTENT_AUTHORITY)(?::[^\\s）)]*)?",
+      options: .regularExpression)
+    {
+      let rawCode = String(trimmed[range])
+      if let localized = localizeWorkflowPackageCode(rawCode, language: language) {
+        return LocalizedNotice(message: localized.message, diagnosticDetail: trimmed)
+      }
+    }
+    if let range = trimmed.range(
+      of:
         "(?:FORGE_DESKTOP_|FORGE_NATIVE_API_|FORGE_NATIVE_BRIDGE_|FORGE_NATIVE_KNOWLEDGE_|FORGE_NATIVE_COMPONENT_)[A-Za-z0-9_]+(?::[^\\s）)]*)?",
       options: .regularExpression)
     {
       let rawCode = String(trimmed[range])
       if let localized = localizeWithDiagnostics(rawCode, language: language) {
         return LocalizedNotice(message: localized.message, diagnosticDetail: trimmed)
+      }
+    }
+    return nil
+  }
+
+  private static func localizeWorkflowPackageCode(
+    _ trimmed: String,
+    language: ForgeAppLanguage
+  ) -> LocalizedNotice? {
+    let keyMap: [(prefix: String, key: String)] = [
+      (
+        "WORKFLOW_CAPABILITY_PROJECT_INSTALL_REQUIRES_PROJECT_CONTENT_AUTHORITY",
+        "workflow.error.projectInstallRequiresController"
+      ),
+      ("WORKFLOW_PACKAGE_UNINSTALL_ACTIVE", "workflow.error.uninstallActive"),
+      ("WORKFLOW_PACKAGE_UNINSTALL_NONTERMINAL_RUNS", "workflow.error.uninstallNonterminalRuns"),
+      ("WORKFLOW_PACKAGE_UNINSTALL_REVISION_CONFLICT", "workflow.error.uninstallRevisionConflict"),
+      ("WORKFLOW_PACKAGE_UNINSTALL_NOT_INSTALLED", "workflow.error.uninstallNotInstalled"),
+      ("WORKFLOW_PACKAGE_UNINSTALL_NOT_AUTHORIZED", "workflow.error.uninstallNotAuthorized"),
+      ("WORKFLOW_PACKAGE_UNINSTALL_PACKAGE_IDENTITY_REQUIRED", "workflow.error.uninstallPackageIdentityRequired"),
+      ("WORKFLOW_PACKAGE_UNINSTALL_INSTALLATION_IDENTITY_MISMATCH", "workflow.error.uninstallIdentityMismatch"),
+      ("WORKFLOW_PACKAGE_UPDATE_NOT_INSTALLED", "workflow.error.updateNotInstalled"),
+    ]
+    for entry in keyMap where trimmed.hasPrefix(entry.prefix) {
+      if let message = L10n.tIfExists(entry.key, language: language) {
+        return LocalizedNotice(message: message, diagnosticDetail: trimmed)
       }
     }
     return nil

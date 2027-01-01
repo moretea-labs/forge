@@ -28,7 +28,7 @@ enum ForgeBridge {
     "runtime_cleanup_preview", "runtime_cleanup_apply", "runtime_process_wait",
     "runtime_process_logs", "runtime_process_cancel",
     "read_workflow_catalog", "sync_first_party_workflows", "execute_workflow", "reconcile_workflow", "set_workflow_lifecycle", "read_event_rules",
-    "uninstall_workflow", "install_workflow_package", "read_workflow_config",
+    "uninstall_workflow", "install_workflow_package", "update_workflow_package", "export_workflow_package", "read_workflow_config",
     "save_workflow_config",
     "read_workflow_policies", "save_workflow_policy",
     "read_brokered_credentials", "enroll_brokered_credential",

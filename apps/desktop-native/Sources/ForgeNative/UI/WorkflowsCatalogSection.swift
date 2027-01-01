@@ -26,6 +26,8 @@ struct WorkflowsCatalogSection: View {
   let onRunWorkflow: (WorkflowCatalogItem) -> Void
   let onToggleWorkflowLifecycle: (WorkflowCatalogItem) -> Void
   let onRequestUninstallWorkflow: (WorkflowCatalogItem) -> Void
+  var onUpdateWorkflowPackage: ((WorkflowCatalogItem) -> Void)? = nil
+  var onExportWorkflowPackage: ((WorkflowCatalogItem) -> Void)? = nil
   var onOpenOriginMemory: ((String) -> Void)? = nil
   var onOpenOriginRun: ((String) -> Void)? = nil
   var pendingReconcileWorkflowIds: Set<String> = []
@@ -459,6 +461,17 @@ struct WorkflowsCatalogSection: View {
             onToggleWorkflowLifecycle(wf)
           }
           .disabled(isBusy)
+          if let onExportWorkflowPackage {
+            Button(L10n.t("workflow.catalog.exportPackageEllipsis")) {
+              onExportWorkflowPackage(wf)
+            }
+          }
+          if wf.scopeKind != "project", let onUpdateWorkflowPackage {
+            Button(L10n.t("workflow.catalog.updatePackageEllipsis")) {
+              onUpdateWorkflowPackage(wf)
+            }
+            .disabled(isBusy)
+          }
           if !wf.isActive {
             Divider()
             Button(L10n.t("extensionsHub.uninstall"), role: .destructive) {

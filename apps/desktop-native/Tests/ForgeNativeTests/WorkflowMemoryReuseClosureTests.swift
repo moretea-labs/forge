@@ -1155,4 +1155,48 @@ final class WorkflowMemoryReuseClosureTests: XCTestCase {
     )
     XCTAssertTrue(sheetUnscoped.isFollowUpTargetAvailable("x.reply-to-comment"))
   }
+
+  func testWorkflowPackageLifecycleBridgeAllowlistAndErrorLocalization() throws {
+    XCTAssertTrue(ForgeBridge.allowed.contains("install_workflow_package"))
+    XCTAssertTrue(ForgeBridge.allowed.contains("update_workflow_package"))
+    XCTAssertTrue(ForgeBridge.allowed.contains("export_workflow_package"))
+    XCTAssertTrue(ForgeBridge.allowed.contains("sync_first_party_workflows"))
+
+    let activeEn = ForgeBridgeErrorLocalizer.presentableNotice(
+      "WORKFLOW_PACKAGE_UNINSTALL_ACTIVE", language: .en)
+    XCTAssertFalse(activeEn.message.contains("WORKFLOW_PACKAGE_"))
+    XCTAssertEqual(activeEn.diagnosticDetail, "WORKFLOW_PACKAGE_UNINSTALL_ACTIVE")
+
+    let activeZh = ForgeBridgeErrorLocalizer.presentableNotice(
+      "WORKFLOW_PACKAGE_UNINSTALL_ACTIVE", language: .zhHans)
+    XCTAssertTrue(activeZh.message.contains("停用"))
+
+    let nonterminalZh = ForgeBridgeErrorLocalizer.presentableNotice(
+      "WORKFLOW_PACKAGE_UNINSTALL_NONTERMINAL_RUNS:wf-1", language: .zhHans)
+    XCTAssertFalse(nonterminalZh.message.contains("WORKFLOW_PACKAGE_"))
+    XCTAssertTrue(nonterminalZh.message.contains("运行实例"))
+
+    let conflictEn = ForgeBridgeErrorLocalizer.presentableNotice(
+      "WORKFLOW_PACKAGE_UNINSTALL_REVISION_CONFLICT", language: .en)
+    XCTAssertFalse(conflictEn.message.contains("WORKFLOW_PACKAGE_"))
+
+    let scopeZh = ForgeBridgeErrorLocalizer.presentableNotice(
+      "Error: WORKFLOW_CAPABILITY_PROJECT_INSTALL_REQUIRES_PROJECT_CONTENT_AUTHORITY",
+      language: .zhHans)
+    XCTAssertFalse(scopeZh.message.contains("WORKFLOW_CAPABILITY_"))
+    XCTAssertTrue(scopeZh.message.contains("全局"))
+
+    let root = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+    let storeSource = try String(
+      contentsOf: root.appendingPathComponent("Sources/ForgeNative/WorkflowGovernanceStore+Operations.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(storeSource.contains("let args: [String: Any] = [\"bundle\": bundle]"))
+    XCTAssertTrue(storeSource.contains("reinstallUninstalled"))
+    XCTAssertTrue(storeSource.contains("ForgeBridge.request(\"update_workflow_package\""))
+    XCTAssertTrue(storeSource.contains("ForgeBridge.request(\"export_workflow_package\""))
+  }
 }

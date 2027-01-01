@@ -65,8 +65,36 @@ extension NativeWorkspace {
 
   @MainActor
   @discardableResult
-  func syncFirstPartyWorkflows() async -> WorkflowFirstPartySyncResult {
-    await governanceStore.syncFirstPartyWorkflows(projectId: project?.id)
+  func updateWorkflowPackage(
+    workflowId: String,
+    bundle: [String: Any],
+    expectedRevision: Int? = nil
+  ) async -> Bool {
+    await governanceStore.updateWorkflowPackage(
+      workflowId: workflowId,
+      bundle: bundle,
+      expectedRevision: expectedRevision,
+      projectId: project?.id
+    )
+  }
+
+  @MainActor
+  func exportWorkflowPackage(
+    workflowId: String,
+    metadata: [String: Any]? = nil
+  ) async -> Result<String, Error> {
+    await governanceStore.exportWorkflowPackage(workflowId: workflowId, metadata: metadata)
+  }
+
+  @MainActor
+  @discardableResult
+  func syncFirstPartyWorkflows(
+    reinstallUninstalled: Bool = false
+  ) async -> WorkflowFirstPartySyncResult {
+    await governanceStore.syncFirstPartyWorkflows(
+      projectId: project?.id,
+      reinstallUninstalled: reinstallUninstalled
+    )
   }
 
   @MainActor
