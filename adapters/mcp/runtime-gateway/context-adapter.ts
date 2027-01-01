@@ -51,18 +51,17 @@ import {
   normalizeCheckIds,
   summarizeHandoffItem,
 } from '../../../src/runtime/control-plane/facade';
-import { readForgeInstanceIdentity, type ScopeRef } from '../../../packages/kernel/identity/api/index';
 import { memoryAddressKey } from '../../../packages/kernel/cognition/api/index';
-import {
-  DEFAULT_PERSONAL_WORKSPACE_ID,
-  resolveProjectForRepositoryPlacement,
-} from '../../../src/runtime/control-plane/workspace/workspace-store';
 import {
   activateCognitiveMemory,
   auditCognitiveMemory,
 } from '../../../src/runtime/control-plane/persistence/cognition-store';
 import { buildOrReadMemoryOverview } from '../../../src/runtime/context/memory-synthesis';
-import { activateContextualKnowledgeForRepository, rhContextContinuationProject } from './context-continuation';
+import {
+  activateContextualKnowledgeForRepository,
+  rhContextContinuationProject,
+  rhContextKnowledgeScopes,
+} from './context-continuation';
 import { cognitiveUsageFeedbackForContext } from '../../../src/runtime/context/cognitive-attention';
 import {
   classifyMemoryLayer,
@@ -100,64 +99,6 @@ function rhContextKnowledgeAuditRequested(args: Record<string, unknown>): boolea
     typeof args.knowledge_limit === 'number' ||
     typeof args.knowledge_offset === 'number'
   );
-}
-
-function rhContextKnowledgeScopes(
-  ctx: MultiRepositoryMcpToolContext,
-  repository: ReturnType<typeof selectedOptional>,
-): { scopes: ScopeRef[]; projectId?: string; gaps: string[] } {
-  const instance = readForgeInstanceIdentity(ctx.controllerHome);
-  if (!instance) return { scopes: [], gaps: ['forge_instance_identity_unavailable'] };
-  if (!repository) {
-    const scopeMap = new Map<string, ScopeRef>();
-    const addScope = (scope: ScopeRef) => {
-      scopeMap.set(`${scope.kind}:${scope.id}`, scope);
-    };
-    addScope({ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID });
-    for (const repo of ctx.repositoryAccess.list(ctx.controllerHome)) {
-      if (repo.enabled === false) continue;
-      const project = resolveProjectForRepositoryPlacement({
-        controllerHome: ctx.controllerHome,
-        forgeInstanceId: instance.instanceId,
-        repositoryId: repo.repoId,
-        checkoutId: repo.activeCheckoutId,
-      });
-      if (!project) continue;
-      addScope({ schemaVersion: 1, kind: 'project', id: project.projectId });
-      addScope({ schemaVersion: 1, kind: 'workspace', id: project.workspaceId });
-      if (project.rootRequirementId?.trim()) {
-        addScope({ schemaVersion: 1, kind: 'requirement', id: project.rootRequirementId.trim() });
-      }
-    }
-    return {
-      scopes: [...scopeMap.values()].slice(0, 64),
-      gaps: [],
-    };
-  }
-  const project = resolveProjectForRepositoryPlacement({
-    controllerHome: ctx.controllerHome,
-    forgeInstanceId: instance.instanceId,
-    repositoryId: repository.repoId,
-    checkoutId: repository.activeCheckoutId,
-  });
-  if (!project) {
-    return {
-      scopes: [{ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID }],
-      gaps: ['project_placement_unavailable'],
-    };
-  }
-  const scopes: ScopeRef[] = [
-    { schemaVersion: 1, kind: 'project', id: project.projectId },
-    { schemaVersion: 1, kind: 'workspace', id: project.workspaceId },
-  ];
-  if (project.rootRequirementId?.trim()) {
-    scopes.push({ schemaVersion: 1, kind: 'requirement', id: project.rootRequirementId.trim() });
-  }
-  return {
-    projectId: project.projectId,
-    scopes,
-    gaps: [],
-  };
 }
 
 function rhContextKnowledgeAudit(

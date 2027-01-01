@@ -71,12 +71,17 @@ export function directLearningScopes(
       addScope({ schemaVersion: 1, kind: 'requirement', id: normalizedRequirementId });
     }
     for (const repo of authorizedRepositories ?? []) {
-      const project = resolveProjectForRepositoryPlacement({
-        controllerHome,
-        forgeInstanceId: instance.instanceId,
-        repositoryId: repo.repoId,
-        checkoutId: repo.activeCheckoutId,
-      });
+      let project: ReturnType<typeof resolveProjectForRepositoryPlacement>;
+      try {
+        project = resolveProjectForRepositoryPlacement({
+          controllerHome,
+          forgeInstanceId: instance.instanceId,
+          repositoryId: repo.repoId,
+          checkoutId: repo.activeCheckoutId,
+        });
+      } catch {
+        continue;
+      }
       if (!project) continue;
       addScope({ schemaVersion: 1, kind: 'project', id: project.projectId });
       addScope({ schemaVersion: 1, kind: 'workspace', id: project.workspaceId });
@@ -311,26 +316,31 @@ export function recordDirectControllerLearningFeedback(input: {
     : undefined;
   const fallbackQuery =
     input.query?.trim() ||
-    input.feedback.map((item) => item.reason.trim()).filter(Boolean).join(' ').slice(0, 512);
+    input.feedback
+      .map((item) => item.reason.trim())
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 512);
   // A requirement is a coarse context, never proof of item-level usefulness.
-  const context = requirement && input.repository
-    ? {
-        identity: JSON.stringify([
-          input.repository.repoId,
-          requirement.requirementId,
-          requirement.semanticRevision,
-          interactionId,
-        ]),
-        query: [requirement.title, requirement.outcomeStatement].join('\n'),
-        evidenceRefs: requirement.acceptedEvidenceRefs ?? [],
-      }
-    : fallbackQuery
+  const context =
+    requirement && input.repository
       ? {
-          identity: JSON.stringify([input.repository?.repoId ?? 'workspace', interactionId]),
-          query: fallbackQuery,
-          evidenceRefs: [] as string[],
+          identity: JSON.stringify([
+            input.repository.repoId,
+            requirement.requirementId,
+            requirement.semanticRevision,
+            interactionId,
+          ]),
+          query: [requirement.title, requirement.outcomeStatement].join('\n'),
+          evidenceRefs: requirement.acceptedEvidenceRefs ?? [],
         }
-      : undefined;
+      : fallbackQuery
+        ? {
+            identity: JSON.stringify([input.repository?.repoId ?? 'workspace', interactionId]),
+            query: fallbackQuery,
+            evidenceRefs: [] as string[],
+          }
+        : undefined;
   const project = input.repository ? scopes.find((s) => s.kind === 'project') : undefined;
   let snapshots: ReturnType<typeof captureRankContext> | undefined;
   if (context && requirement && project && input.repository) {

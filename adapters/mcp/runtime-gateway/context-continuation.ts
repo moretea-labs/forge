@@ -1,5 +1,5 @@
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
-import type { selected } from './shared-adapter';
+import type { selected, selectedOptional } from './shared-adapter';
 import { readForgeInstanceIdentity, type ScopeRef } from '../../../packages/kernel/identity/api/index';
 import {
   DEFAULT_PERSONAL_WORKSPACE_ID,
@@ -25,6 +25,77 @@ import {
 // Context reads are advisory and repeatable. A repository or transport
 // session is not proof that a knowledge unit was delivered to a model.
 // Deduplication is local to the returned working set.
+
+export function rhContextKnowledgeScopes(
+  ctx: MultiRepositoryMcpToolContext,
+  repository: ReturnType<typeof selectedOptional>,
+): { scopes: ScopeRef[]; projectId?: string; gaps: string[] } {
+  const instance = readForgeInstanceIdentity(ctx.controllerHome);
+  if (!instance) return { scopes: [], gaps: ['forge_instance_identity_unavailable'] };
+  if (!repository) {
+    const scopeMap = new Map<string, ScopeRef>();
+    const addScope = (scope: ScopeRef) => {
+      scopeMap.set(`${scope.kind}:${scope.id}`, scope);
+    };
+    addScope({ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID });
+    for (const repo of ctx.repositoryAccess.list(ctx.controllerHome)) {
+      if (repo.enabled === false) continue;
+      let project: ReturnType<typeof resolveProjectForRepositoryPlacement>;
+      try {
+        project = resolveProjectForRepositoryPlacement({
+          controllerHome: ctx.controllerHome,
+          forgeInstanceId: instance.instanceId,
+          repositoryId: repo.repoId,
+          checkoutId: repo.activeCheckoutId,
+        });
+      } catch {
+        continue;
+      }
+      if (!project) continue;
+      addScope({ schemaVersion: 1, kind: 'project', id: project.projectId });
+      addScope({ schemaVersion: 1, kind: 'workspace', id: project.workspaceId });
+      if (project.rootRequirementId?.trim()) {
+        addScope({ schemaVersion: 1, kind: 'requirement', id: project.rootRequirementId.trim() });
+      }
+    }
+    return {
+      scopes: [...scopeMap.values()].slice(0, 64),
+      gaps: [],
+    };
+  }
+  let project: ReturnType<typeof resolveProjectForRepositoryPlacement>;
+  try {
+    project = resolveProjectForRepositoryPlacement({
+      controllerHome: ctx.controllerHome,
+      forgeInstanceId: instance.instanceId,
+      repositoryId: repository.repoId,
+      checkoutId: repository.activeCheckoutId,
+    });
+  } catch {
+    return {
+      scopes: [{ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID }],
+      gaps: ['project_context_unresolved'],
+    };
+  }
+  if (!project) {
+    return {
+      scopes: [{ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID }],
+      gaps: ['project_placement_unavailable'],
+    };
+  }
+  const scopes: ScopeRef[] = [
+    { schemaVersion: 1, kind: 'project', id: project.projectId },
+    { schemaVersion: 1, kind: 'workspace', id: project.workspaceId },
+  ];
+  if (project.rootRequirementId?.trim()) {
+    scopes.push({ schemaVersion: 1, kind: 'requirement', id: project.rootRequirementId.trim() });
+  }
+  return {
+    projectId: project.projectId,
+    scopes,
+    gaps: [],
+  };
+}
 
 export interface RhContextContinuationProjectResult {
   projectId?: string;
@@ -178,9 +249,7 @@ export async function activateContextualKnowledgeForRepository(
     explicitQuery: explicitUserQuery,
     explicitQueryVariants: options.queryVariants,
   });
-  const hasRecallCue = Boolean(
-    explicitUserQuery || attentionCues.primaryQuery || attentionCues.seedConcepts.length,
-  );
+  const hasRecallCue = Boolean(explicitUserQuery || attentionCues.primaryQuery || attentionCues.seedConcepts.length);
   const maxItems = Math.min(8, Math.max(1, options.maxItems ?? 5));
   const maxBytes = Math.min(16 * 1024, Math.max(1024, options.maxBytes ?? 8 * 1024));
 
