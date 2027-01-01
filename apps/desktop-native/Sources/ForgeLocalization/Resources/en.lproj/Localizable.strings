@@ -1742,6 +1742,10 @@
 "settings.backup.preflightRestore" = "Check & Restore";
 "settings.backup.preRestoreSnapshotSuffix" = "(Pre-restore snapshot saved: %@)";
 "settings.backup.advancedExtensionsRestartSuffix" = "; the following advanced extensions take effect after restart: %@";
+"settings.backup.overwriteBadge" = "Overwrite %@";
+"settings.backup.overwriteWarningSummary" = "%@ existing item(s) will be overwritten";
+"settings.backup.confirmOverwriteTitle" = "Confirm Backup Restore Overwrite";
+"settings.backup.confirmOverwriteMessage" = "Restoring %@ will overwrite %@ existing item(s) and add %@ item(s). A pre-restore snapshot will be created automatically.";
 "settings.bot.conversationsCount" = "%@ Conversations";
 "settings.bot.pendingApprovalCount" = "%@ Pending Approval";
 "settings.bot.instanceManagement" = "My Assistants";

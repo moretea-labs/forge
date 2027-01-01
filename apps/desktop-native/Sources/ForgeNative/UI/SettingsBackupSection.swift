@@ -1,58 +1,6 @@
 import AppKit
 import SwiftUI
 
-private enum BackupExportModeOption: String, CaseIterable, Identifiable {
-  case fullBackup = "full_backup"
-  case designOnly = "design_only"
-  var id: String { rawValue }
-  var title: String {
-    switch self {
-    case .fullBackup: return L10n.t("settings.backup.fullDisasterBundleWithIsolated")
-    case .designOnly: return L10n.t("settings.backup.lightMigrationBundleDesc")
-    }
-  }
-}
-
-private struct BackupDomainRowItem: Identifiable {
-  let id: String
-  let title: String
-  let description: String
-  let supported: Bool
-  let itemCount: Int
-  let totalBytes: Int64
-  let dataPath: String
-  let includesSensitiveData: Bool
-}
-
-private struct RecentBackupRowItem: Identifiable {
-  let id: String
-  let bundleDir: String
-  let mode: String
-  let createdAt: String
-  let domains: [String]
-}
-
-private struct BackupRestoreDomainPreviewItem: Identifiable {
-  let id: String
-  let title: String
-  let supported: Bool
-  let itemCount: Int
-  let willAddCount: Int
-  let willOverwriteCount: Int
-  let summary: String
-}
-
-private struct BackupRestorePreviewState {
-  let bundleDir: String
-  let backupId: String
-  let sourceKind: String
-  let mode: String
-  let createdAt: String
-  let valid: Bool
-  let errors: [String]
-  let domains: [BackupRestoreDomainPreviewItem]
-}
-
 /// Global data domain inventory, backup export, and dry-run restore preview (#649 C06).
 struct SettingsBackupSection: View {
   let model: NativeWorkspace
@@ -248,83 +196,14 @@ struct SettingsBackupSection: View {
           }
 
           if let preview = restorePreview {
-            ForgeListContainer {
-              ForgeListRow(showDivider: true, verticalPadding: 9) {
-                HStack(spacing: 8) {
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text(preview.backupId)
-                      .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                      .foregroundStyle(theme.ink.primary.color)
-                    Text(
-                      "\(preview.mode == "design_only" ? L10n.t("settings.backup.lightMigrationBundle") : L10n.t("settings.backup.fullDisasterBundle")) · \(preview.createdAt)"
-                    )
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.ink.secondary.color)
-                  }
-                  Spacer()
-                  ForgeMetaBadge(
-                    text: preview.valid ? L10n.t("settings.backup.sha256Passed") : L10n.t("settings.backup.verificationFailed"),
-                    tone: preview.valid ? .positive : .caution,
-                    showDot: true
-                  )
-                }
-              }
-
-              ForEach(Array(preview.domains.enumerated()), id: \.element.id) { idx, item in
-                ForgeListRow(showDivider: idx < preview.domains.count - 1, verticalPadding: 8) {
-                  HStack(spacing: 8) {
-                    Text(item.title)
-                      .font(.system(size: 12, weight: .medium))
-                      .foregroundStyle(theme.ink.primary.color)
-                    if item.willAddCount > 0 {
-                      ForgeMetaBadge(text: "+\(item.willAddCount)", tone: .neutral)
-                    }
-                    if item.willOverwriteCount > 0 {
-                      ForgeMetaBadge(
-                        text: L10n.currentLanguage == .en
-                          ? "Overwrite \(item.willOverwriteCount)"
-                          : "覆盖 \(item.willOverwriteCount)",
-                        tone: .caution
-                      )
-                    }
-                    Spacer()
-                    Text(item.summary)
-                      .font(.system(size: 11.5))
-                      .foregroundStyle(theme.ink.secondary.color)
-                  }
-                }
-              }
-            }
-
-            let previewErrors = Self.presentablePreviewErrors(preview.errors)
-            if !previewErrors.isEmpty {
-              Text(previewErrors.joined(separator: "\n"))
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.semantic.decision.color)
-            }
-
-            if preview.valid {
-              let overwriteTotal = Self.totalOverwriteCount(in: preview.domains)
-              HStack(spacing: 8) {
-                Button(isLoading ? L10n.t("settings.backup.restoring") : L10n.t("settings.backup.confirmRestoreWithSnapshot")) {
-                  if Self.requiresOverwriteConfirmation(in: preview.domains) {
-                    pendingRestoreConfirmation = preview
-                  } else {
-                    Task { await applyGlobalBackupRestore(bundleDir: preview.bundleDir) }
-                  }
-                }
-                .buttonStyle(.forgePrimary)
-                .disabled(isLoading)
-                if overwriteTotal > 0 {
-                  Text(
-                    L10n.currentLanguage == .en
-                      ? "\(overwriteTotal) existing item(s) will be overwritten"
-                      : "将覆盖 \(overwriteTotal) 项现有数据"
-                  )
-                  .font(.system(size: 11))
-                  .foregroundStyle(theme.semantic.decision.color)
-                }
-                Spacer()
+            SettingsBackupRestorePreviewView(
+              preview: preview,
+              isLoading: isLoading
+            ) { confirmedPreview in
+              if Self.requiresOverwriteConfirmation(in: confirmedPreview.domains) {
+                pendingRestoreConfirmation = confirmedPreview
+              } else {
+                Task { await applyGlobalBackupRestore(bundleDir: confirmedPreview.bundleDir) }
               }
             }
           }
@@ -332,38 +211,11 @@ struct SettingsBackupSection: View {
       }
 
       if !recentBackups.isEmpty {
-        ForgeOpenSection(L10n.t("settings.backup.recentLocalBackups"), showTopDivider: true) {
-          ForgeListContainer {
-            ForEach(Array(recentBackups.enumerated()), id: \.element.id) { idx, item in
-              ForgeListRow(showDivider: idx < recentBackups.count - 1, verticalPadding: 8) {
-                HStack(spacing: 8) {
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text(item.id)
-                      .font(.system(size: 12, weight: .medium, design: .monospaced))
-                      .foregroundStyle(theme.ink.primary.color)
-                    Text(
-                      "\(item.mode == "design_only" ? L10n.t("settings.backup.lightMigrationBundle") : L10n.t("settings.backup.fullDisasterBundle")) · \(item.createdAt)"
-                    )
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(theme.ink.tertiary.color)
-                  }
-                  Spacer()
-                  Button(L10n.t("settings.backup.preflightRestore")) {
-                    Task { await previewBackupRestore(bundleDir: item.bundleDir) }
-                  }
-                  .buttonStyle(.forgeGhost)
-                  .disabled(isLoading)
-
-                  Button(L10n.t("browser.downloads.reveal")) {
-                    NSWorkspace.shared.activateFileViewerSelecting([
-                      URL(fileURLWithPath: item.bundleDir)
-                    ])
-                  }
-                  .buttonStyle(.forgeGhost)
-                }
-              }
-            }
-          }
+        SettingsBackupRecentListView(
+          recentBackups: recentBackups,
+          isLoading: isLoading
+        ) { bundleDir in
+          Task { await previewBackupRestore(bundleDir: bundleDir) }
         }
       }
     }
@@ -371,7 +223,7 @@ struct SettingsBackupSection: View {
       await loadBackupSnapshot()
     }
     .alert(
-      L10n.currentLanguage == .en ? "Confirm Backup Restore Overwrite" : "确认覆盖恢复备份",
+      L10n.t("settings.backup.confirmOverwriteTitle"),
       isPresented: Binding(
         get: { pendingRestoreConfirmation != nil },
         set: { if !$0 { pendingRestoreConfirmation = nil } }
@@ -389,9 +241,12 @@ struct SettingsBackupSection: View {
       let overwriteCount = Self.totalOverwriteCount(in: preview.domains)
       let addCount = Self.totalAddCount(in: preview.domains)
       Text(
-        L10n.currentLanguage == .en
-          ? "Restoring \(preview.backupId) will overwrite \(overwriteCount) existing item(s) and add \(addCount) item(s). A pre-restore snapshot will be created automatically."
-          : "恢复 \(preview.backupId) 将覆盖 \(overwriteCount) 项现有数据并新增 \(addCount) 项数据。系统会自动创建恢复前快照。"
+        L10n.t(
+          "settings.backup.confirmOverwriteMessage",
+          preview.backupId,
+          "\(overwriteCount)",
+          "\(addCount)"
+        )
       )
     }
   }
@@ -573,6 +428,7 @@ struct SettingsBackupSection: View {
       }
       backupBanner = (message, false)
       restorePreview = nil
+      await model.loadSettingsPage()
       await model.refreshExtensionCatalog()
       await model.loadLocalVaultState()
       await model.loadBrokeredCredentials()
@@ -590,67 +446,5 @@ struct SettingsBackupSection: View {
         true
       )
     }
-  }
-
-  static func presentablePreviewErrors(
-    _ errors: [String],
-    language: ForgeAppLanguage = L10n.currentLanguage
-  ) -> [String] {
-    var seen = Set<String>()
-    var results: [String] = []
-    for raw in errors {
-      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !trimmed.isEmpty else { continue }
-      let localized = ForgeBridgeErrorLocalizer.contextualNotice(
-        trimmed,
-        fallbackKey: "settings.backup.verificationFailed",
-        language: language
-      ).message
-      if seen.insert(localized).inserted {
-        results.append(localized)
-      }
-    }
-    return results
-  }
-
-  private static func localizedDomainTitle(id: String, fallback: String) -> String {
-    let key = "settings.backup.domain.\(id).title"
-    let localized = L10n.t(key)
-    return localized == key ? fallback : localized
-  }
-
-  private static func localizedDomainDescription(id: String, fallback: String) -> String {
-    let key = "settings.backup.domain.\(id).description"
-    let localized = L10n.t(key)
-    return localized == key ? fallback : localized
-  }
-
-  static func resolveSelectedBackupDomains(
-    current: Set<String>,
-    supported: Set<String>,
-    hasInitialized: Bool
-  ) -> (selection: Set<String>, hasInitialized: Bool) {
-    if !hasInitialized {
-      return (supported, true)
-    }
-    return (current.intersection(supported), true)
-  }
-
-  private static func totalAddCount(in domains: [BackupRestoreDomainPreviewItem]) -> Int {
-    domains.reduce(0) { $0 + max(0, $1.willAddCount) }
-  }
-
-  private static func totalOverwriteCount(in domains: [BackupRestoreDomainPreviewItem]) -> Int {
-    domains.reduce(0) { $0 + max(0, $1.willOverwriteCount) }
-  }
-
-  private static func requiresOverwriteConfirmation(
-    in domains: [BackupRestoreDomainPreviewItem]
-  ) -> Bool {
-    totalOverwriteCount(in: domains) > 0
-  }
-
-  static func requiresOverwriteConfirmation(overwriteCounts: [Int]) -> Bool {
-    overwriteCounts.reduce(0) { $0 + max(0, $1) } > 0
   }
 }

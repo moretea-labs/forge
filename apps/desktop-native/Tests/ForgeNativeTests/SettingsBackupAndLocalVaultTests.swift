@@ -53,4 +53,19 @@ final class SettingsBackupAndLocalVaultTests: XCTestCase {
     store.endLocalVaultRequest()
     XCTAssertFalse(store.localVaultLoading)
   }
+
+  func testApplyGlobalBackupRestoreRefreshesSettingsPageAndRelatedStores() throws {
+    let sourceURL = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI/SettingsBackupSection.swift")
+    let source = try String(contentsOf: sourceURL, encoding: .utf8)
+    XCTAssertTrue(source.contains("await model.loadSettingsPage()"))
+    XCTAssertTrue(source.contains("await model.refreshExtensionCatalog()"))
+    XCTAssertTrue(source.contains("await model.loadLocalVaultState()"))
+    XCTAssertTrue(source.contains("await model.loadBrokeredCredentials()"))
+    XCTAssertTrue(source.contains("await model.refreshProjects()"))
+    XCTAssertTrue(source.contains("await loadBackupSnapshot()"))
+  }
 }

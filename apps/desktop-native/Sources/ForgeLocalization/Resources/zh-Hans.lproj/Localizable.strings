@@ -1742,6 +1742,10 @@
 "settings.backup.preflightRestore" = "检查并恢复";
 "settings.backup.preRestoreSnapshotSuffix" = "（已自动备份恢复前快照：%@）";
 "settings.backup.advancedExtensionsRestartSuffix" = "；以下高阶扩展重启后生效：%@";
+"settings.backup.overwriteBadge" = "覆盖 %@";
+"settings.backup.overwriteWarningSummary" = "将覆盖 %@ 项现有数据";
+"settings.backup.confirmOverwriteTitle" = "确认覆盖恢复备份";
+"settings.backup.confirmOverwriteMessage" = "恢复 %@ 将覆盖 %@ 项现有数据并新增 %@ 项数据。系统会自动创建恢复前快照。";
 "settings.bot.conversationsCount" = "%@ 个对话";
 "settings.bot.pendingApprovalCount" = "%@ 待确认";
 "settings.bot.instanceManagement" = "我的助手";
