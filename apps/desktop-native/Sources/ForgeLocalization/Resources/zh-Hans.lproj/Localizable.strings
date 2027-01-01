@@ -3375,3 +3375,7 @@
 "activitySchedules.inspector.recentRuns" = "最近执行记录";
 "activitySchedules.inspector.noRuns" = "该定时调度尚未产生执行记录。";
 "activitySchedules.inspector.pauseGuarantee" = "暂停仅阻止后续触发，不会强制中断正在执行中的操作。";
+"userRequest.decision.addNote" = "备注";
+"userRequest.decision.notePlaceholder" = "可选审批备注（将随批准/拒绝一并记录）";
+"userRequest.provenance.copyRequestIdHelp" = "复制请求 ID";
+"userRequest.provenance.copied" = "已复制";

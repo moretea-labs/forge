@@ -298,8 +298,10 @@ struct BotDecisionCardsSection: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
+      UserRequestProvenanceStrip(request: req)
+
       let isResolving = resolvingDecisionIds.contains(req.requestId)
-      HStack(spacing: 8) {
+      HStack(alignment: .top, spacing: 8) {
         UserRequestDecisionActions(
           request: req,
           isBusy: isResolving || userRequestsStatusStore.loading || userRequestsStatusStore.resolving,
@@ -307,7 +309,7 @@ struct BotDecisionCardsSection: View {
         ) { decision in
           resolveDecision(
             req, decision: decision, dismiss: false,
-            outcomeLabel: decision == "approved" ? L10n.t("workspace.inbox.statusApproved") : L10n.t("workspace.inbox.statusRejected"))
+            outcomeLabel: decision.hasPrefix("approved") ? L10n.t("workspace.inbox.statusApproved") : L10n.t("workspace.inbox.statusRejected"))
         }
 
         Spacer()

@@ -3375,3 +3375,7 @@
 "activitySchedules.inspector.recentRuns" = "Recent Occurrences";
 "activitySchedules.inspector.noRuns" = "No execution occurrences recorded yet for this schedule.";
 "activitySchedules.inspector.pauseGuarantee" = "Pausing only stops future triggers; in-flight operations continue to completion.";
+"userRequest.decision.addNote" = "Note";
+"userRequest.decision.notePlaceholder" = "Optional decision note (recorded with approval/rejection)";
+"userRequest.provenance.copyRequestIdHelp" = "Copy request ID";
+"userRequest.provenance.copied" = "Copied";

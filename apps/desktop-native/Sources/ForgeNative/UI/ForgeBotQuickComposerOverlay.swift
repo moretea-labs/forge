@@ -34,6 +34,7 @@ struct ForgeBotQuickComposerOverlay: View {
   @State private var manualOffset: CGSize = .zero
   @GestureState private var dragDelta: CGSize = .zero
   @FocusState private var inputFocused: Bool
+  @StateObject private var voiceDictation = AgentVoiceDictation()
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -79,6 +80,7 @@ struct ForgeBotQuickComposerOverlay: View {
 
   private var canSend: Bool {
     sendPhase == .composing
+      && !voiceDictation.blocksSend
       && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
@@ -118,6 +120,7 @@ struct ForgeBotQuickComposerOverlay: View {
         }
       }
       .onDisappear {
+        voiceDictation.cancel()
         dismissTask?.cancel()
         dismissTask = nil
       }
@@ -234,12 +237,29 @@ struct ForgeBotQuickComposerOverlay: View {
               .focused($inputFocused)
           }
 
+          VoiceDictationInlineAccessory(voiceDictation: voiceDictation) { transcript in
+            promptText = AgentVoiceDictation.mergedDraft(promptText, transcript: transcript)
+            inputFocused = true
+          }
+
           HStack(spacing: 8) {
             Text(L10n.t("quickComposer.headerHint"))
               .font(.system(size: 10.5))
               .foregroundStyle(theme.ink.tertiary.color)
 
             Spacer()
+
+            VoiceDictationTriggerButton(
+              voiceDictation: voiceDictation,
+              onInsertTranscript: { transcript in
+                promptText = AgentVoiceDictation.mergedDraft(promptText, transcript: transcript)
+                inputFocused = true
+              },
+              targetSize: 26,
+              iconSize: 12,
+              cornerRadius: 13,
+              accessibilityId: "quickComposer.voiceDictation"
+            )
 
             Button(action: triggerSend) {
               HStack(spacing: 5) {
@@ -311,6 +331,7 @@ struct ForgeBotQuickComposerOverlay: View {
   }
 
   private func triggerSend() {
+    guard !voiceDictation.blocksSend else { return }
     let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, sendPhase == .composing else { return }
     sentText = trimmed

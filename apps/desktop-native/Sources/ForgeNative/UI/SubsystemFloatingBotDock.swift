@@ -43,6 +43,7 @@ struct SubsystemFloatingBotDock: View {
   @State private var quotedDecision: BotQuotedDecision? = nil
   @State private var isNearBottom = true
   @State private var scrollViewportHeight: CGFloat = 220
+  @StateObject private var voiceDictation = AgentVoiceDictation()
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -149,6 +150,10 @@ struct SubsystemFloatingBotDock: View {
             quotedDecisionStrip(quote)
           }
 
+          VoiceDictationInlineAccessory(voiceDictation: voiceDictation) { transcript in
+            promptText = AgentVoiceDictation.mergedDraft(promptText, transcript: transcript)
+          }
+
           composerRow
         }
         .padding(12)
@@ -165,11 +170,15 @@ struct SubsystemFloatingBotDock: View {
     .padding(.trailing, 18)
     .padding(.bottom, 18)
     .onChange(of: subsystemId) { _ in
+      voiceDictation.cancel()
       sentQuestion = nil
       baselineAssistantMessageId = nil
       quotedDecision = nil
       promptText = ""
       isNearBottom = true
+    }
+    .onDisappear {
+      voiceDictation.cancel()
     }
     .onChange(of: isBusy) { nowBusy in
       if nowBusy {
@@ -388,12 +397,24 @@ struct SubsystemFloatingBotDock: View {
   }
 
   private var composerRow: some View {
-    let canSend = !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let canSend = !voiceDictation.blocksSend
+      && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     return HStack(spacing: 6) {
       TextField(L10n.t("subsystem.botDock.inputPlaceholder"), text: $promptText)
         .textFieldStyle(.plain)
         .font(.system(size: 12))
         .onSubmit { submitQuestion() }
+
+      VoiceDictationTriggerButton(
+        voiceDictation: voiceDictation,
+        onInsertTranscript: { transcript in
+          promptText = AgentVoiceDictation.mergedDraft(promptText, transcript: transcript)
+        },
+        targetSize: 26,
+        iconSize: 11.5,
+        cornerRadius: 7,
+        accessibilityId: "subsystem.botDock.voiceDictation"
+      )
 
       if isBusy {
         Button {
@@ -508,6 +529,7 @@ struct SubsystemFloatingBotDock: View {
   }
 
   private func submitQuestion() {
+    guard !voiceDictation.blocksSend else { return }
     let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     let outgoing = quotedDecision.map { $0.formattedPromptPrefix + trimmed } ?? trimmed

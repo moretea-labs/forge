@@ -19,6 +19,7 @@ struct BotSpotlightView: View {
   @State private var botSwitcherPresented = false
   @State private var isNearBottom: Bool = true
   @State private var scrollViewportHeight: CGFloat = 312
+  @StateObject private var voiceDictation = AgentVoiceDictation()
 
   let isPinned: Bool
   let pinnedBotId: String?
@@ -127,10 +128,13 @@ struct BotSpotlightView: View {
   private var hasExpandedContent: Bool {
     !messages.isEmpty || isEffectiveThreadBusy || !inlineSystemItems.isEmpty
       || !pendingDecisionCards.isEmpty || !waitingDecisionTasks.isEmpty || !pendingFollowUps.isEmpty
+      || voiceDictation.isStarting || voiceDictation.isRecording
+      || (voiceDictation.error?.isEmpty == false)
   }
 
   private var canSend: Bool {
-    !activeDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !voiceDictation.blocksSend
+      && !activeDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   var body: some View {
@@ -198,6 +202,19 @@ struct BotSpotlightView: View {
           .accessibilityLabel(L10n.t("botComposer.stop"))
         }
 
+        VoiceDictationTriggerButton(
+          voiceDictation: voiceDictation,
+          onInsertTranscript: { transcript in
+            let next = AgentVoiceDictation.mergedDraft(activeDraftText, transcript: transcript)
+            activeDraftBinding.wrappedValue = next
+            inputFocused = true
+          },
+          targetSize: ForgeRhythm.toolbarTarget,
+          iconSize: ForgeRhythm.toolbarIconSize,
+          cornerRadius: 14,
+          accessibilityId: "botSpotlight.voiceDictation"
+        )
+
         Button {
           submitDraft()
         } label: {
@@ -254,6 +271,14 @@ struct BotSpotlightView: View {
       }
       .padding(.horizontal, 18)
       .frame(height: 58)
+
+      VoiceDictationInlineAccessory(voiceDictation: voiceDictation) { transcript in
+        let next = AgentVoiceDictation.mergedDraft(activeDraftText, transcript: transcript)
+        activeDraftBinding.wrappedValue = next
+        inputFocused = true
+      }
+      .padding(.horizontal, 18)
+      .padding(.bottom, voiceDictation.isStarting || voiceDictation.isRecording || (voiceDictation.error?.isEmpty == false) ? 8 : 0)
 
       if hasExpandedContent {
         Rectangle()
@@ -575,6 +600,9 @@ struct BotSpotlightView: View {
     .onAppear {
       inputFocused = true
       onLayoutHeightChange(hasExpandedContent)
+    }
+    .onDisappear {
+      voiceDictation.cancel()
     }
     .onReceive(focusTrigger.receive(on: RunLoop.main)) { _ in
       inputFocused = true

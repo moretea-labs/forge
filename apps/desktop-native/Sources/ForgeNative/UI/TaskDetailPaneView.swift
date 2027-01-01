@@ -393,6 +393,7 @@ struct TaskDetailPaneView: View {
         }
       }
       if let request = activeRequest, let onResolvePendingRequest {
+        UserRequestProvenanceStrip(request: request)
         UserRequestDecisionActions(request: request, isBusy: loading || isResolvingDecision) {
           decision in
           onResolvePendingRequest(request, decision)

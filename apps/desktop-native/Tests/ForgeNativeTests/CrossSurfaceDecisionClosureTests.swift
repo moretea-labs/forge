@@ -95,4 +95,68 @@ final class CrossSurfaceDecisionClosureTests: XCTestCase {
     XCTAssertTrue(hostView.contains("pendingDecisionCards: model.cachedPendingDecisionCards(forBot:"))
     XCTAssertTrue(hostView.contains("pendingFollowUps: model.pendingBotFollowUps("))
   }
+
+  func testDecisionNoteFormattingAndShortRequestId() {
+    XCTAssertEqual(
+      UserRequestDecisionActions.formattedDecision(base: "approved", note: ""),
+      "approved"
+    )
+    XCTAssertEqual(
+      UserRequestDecisionActions.formattedDecision(base: "approved", note: "   "),
+      "approved"
+    )
+    XCTAssertEqual(
+      UserRequestDecisionActions.formattedDecision(base: "approved", note: " ship v0.1.161 "),
+      "approved: ship v0.1.161"
+    )
+    XCTAssertEqual(
+      UserRequestDecisionActions.formattedDecision(base: "rejected", note: "wait for tests"),
+      "rejected: wait for tests"
+    )
+    XCTAssertEqual(UserRequestProvenanceStrip.shortRequestId("ur-short"), "ur-short")
+    XCTAssertEqual(
+      UserRequestProvenanceStrip.shortRequestId("ur-1234567890abcdef"),
+      "ur-123456789…"
+    )
+  }
+
+  func testCrossSurfaceDraftOnlyVoiceDictationAndProvenanceParity() throws {
+    let spotlight = try String(
+      contentsOf: uiDir.appendingPathComponent("BotSpotlightView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(spotlight.contains("VoiceDictationTriggerButton("))
+    XCTAssertTrue(spotlight.contains("VoiceDictationInlineAccessory("))
+    XCTAssertTrue(spotlight.contains("!voiceDictation.blocksSend"))
+    XCTAssertTrue(spotlight.contains("AgentVoiceDictation.mergedDraft("))
+
+    let quickComposer = try String(
+      contentsOf: uiDir.appendingPathComponent("ForgeBotQuickComposerOverlay.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(quickComposer.contains("VoiceDictationTriggerButton("))
+    XCTAssertTrue(quickComposer.contains("VoiceDictationInlineAccessory("))
+    XCTAssertTrue(quickComposer.contains("!voiceDictation.blocksSend"))
+
+    let dock = try String(
+      contentsOf: uiDir.appendingPathComponent("SubsystemFloatingBotDock.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(dock.contains("VoiceDictationTriggerButton("))
+    XCTAssertTrue(dock.contains("VoiceDictationInlineAccessory("))
+    XCTAssertTrue(dock.contains("!voiceDictation.blocksSend"))
+
+    let cards = try String(
+      contentsOf: uiDir.appendingPathComponent("BotDecisionCardsSection.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(cards.contains("UserRequestProvenanceStrip(request: req)"))
+    XCTAssertTrue(cards.contains("decision.hasPrefix(\"approved\")"))
+
+    let taskDetail = try String(
+      contentsOf: uiDir.appendingPathComponent("TaskDetailPaneView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(taskDetail.contains("UserRequestProvenanceStrip(request: request)"))
+  }
 }
