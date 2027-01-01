@@ -144,10 +144,20 @@ export async function runPersistedCheckViaProcessRuntime(
   if (requestId && requestSemanticFingerprint) {
     const binding = getProcessRequestBinding(input.controllerHome, input.repoId, input.checkoutId, requestId);
     if (binding) {
+      if (
+        binding.repoId !== input.repoId
+        || (binding.checkoutId?.trim() || undefined) !== (input.checkoutId?.trim() || undefined)
+      ) {
+        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
+      }
       const record = getProcessRecord(input.controllerHome, input.repoId, binding.processId);
+      if (!record) {
+        throw new Error(
+          `PROCESS_REQUEST_INCOMPLETE: request ${requestId} is bound to missing process ${binding.processId}; refusing re-execution`,
+        );
+      }
       const exactIdentity = Boolean(
-        record
-        && record.repoId === input.repoId
+        record.repoId === input.repoId
         && (record.checkoutId?.trim() || undefined) === (input.checkoutId?.trim() || undefined)
         && record.origin?.surface === 'check'
         && record.origin.requestId === requestId

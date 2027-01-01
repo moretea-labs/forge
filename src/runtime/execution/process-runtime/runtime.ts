@@ -46,6 +46,7 @@ import {
 } from '../../resources/leases/store';
 import { assertRuntimeMayWrite, assertRuntimeMayWriteOrThrow, getRuntimeWriteClaim } from '../../root/write-fence';
 import { defaultProcessIdentityProbe, executableFingerprint } from '../../shared/process-identity';
+import { findOrphanedPreRecordRequestIds, reconcilePreSpawnRestartRecord } from './crash-window-recovery';
 import {
   claimProcessCheckExecution,
   claimProcessRequest,
@@ -1373,6 +1374,8 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
     }
   }
 
+  const logDir = processLogDir(input.controllerHome, input.repoId);
+  mkdirSync(logDir, { recursive: true });
   let processId = candidateProcessId;
   let semanticExisting = false;
   if (input.checkExecution) {
@@ -1440,8 +1443,6 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
   }
   const fenceToken = 1;
   const startedAt = nowIso();
-  const logDir = processLogDir(input.controllerHome, input.repoId);
-  mkdirSync(logDir, { recursive: true });
   const stdoutPath = join(logDir, `${processId}.stdout.log`);
   const stderrPath = join(logDir, `${processId}.stderr.log`);
   const exitReceiptPath = receiptPathFor(input.controllerHome, input.repoId, processId);
@@ -2346,6 +2347,7 @@ export function recoverManagedProcesses(
 ): {
   recovered: string[];
   orphaned: string[];
+  orphanedRequestBindings: string[];
   completedUnknown: string[];
   completedFromReceipt: string[];
   leasesReleased: string[];
@@ -2355,29 +2357,16 @@ export function recoverManagedProcesses(
   const completedUnknown: string[] = [];
   const completedFromReceipt: string[] = [];
   const leasesReleased: string[] = [];
-  // The v2 recovery index contains active records plus the narrow terminal
-  // subset whose leases still need exactly-once release. The first migration
-  // performs one full reconciliation; steady-state restarts no longer scan
-  // thousands of historical terminal Process records.
   for (const record of listRecoverableProcessRecords(controllerHome, repoId)) {
     const processId = record.processId;
-    if (liveMonitors.has(processId)) {
-      recovered.push(processId);
-      continue;
-    }
+    if (liveMonitors.has(processId)) { recovered.push(processId); continue; }
     if (isManagedProcessTerminal(record)) {
       const reconciled = reconcileObservedTerminalProcess(controllerHome, repoId, record);
       sanitizeTerminalProcessArtifacts(reconciled);
-      if (record.status === 'completed_unknown' && reconciled.status !== 'completed_unknown') {
-        completedFromReceipt.push(processId);
-      }
-      // Cleanup leftover leases after crash between terminal write and release.
-      if (record.leasesReleased !== true && (record.leaseRefs?.length ?? 0) > 0) {
-        if (reconciled.leasesReleased) leasesReleased.push(processId);
-      }
+      if (record.status === 'completed_unknown' && reconciled.status !== 'completed_unknown') completedFromReceipt.push(processId);
+      if (record.leasesReleased !== true && (record.leaseRefs?.length ?? 0) > 0 && reconciled.leasesReleased) leasesReleased.push(processId);
       continue;
     }
-
     const fromReceipt = applyReceiptIfPresent(controllerHome, repoId, processId, record);
     if (fromReceipt) {
       sanitizeTerminalProcessArtifacts(fromReceipt);
@@ -2385,69 +2374,45 @@ export function recoverManagedProcesses(
       if (fromReceipt.leasesReleased) leasesReleased.push(processId);
       continue;
     }
-
-    if (identityStillMatches(record.identity, record.identityUntrusted) && !processRuntimeIdentityMatches(record)) {
-      // The PID may still be alive, but it belongs to a different runtime
-      // generation/instance. Do not renew or release its leases from here.
-      continue;
-    }
-
+    if (identityStillMatches(record.identity, record.identityUntrusted) && !processRuntimeIdentityMatches(record)) continue;
     if (identityStillMatches(record.identity, record.identityUntrusted)) {
-      updateProcessRecord(
-        controllerHome,
-        repoId,
-        processId,
-        {
-          status: 'running_recovered',
-          route: 'managed',
-        },
-        { allowTerminal: false },
-      );
-      // Renew leases for recovered running processes when possible.
+      updateProcessRecord(controllerHome, repoId, processId, { status: 'running_recovered', route: 'managed' }, { allowTerminal: false });
       if ((record.leaseRefs?.length ?? 0) > 0) {
         try {
-          renewExecutionLeases(
-            controllerHome,
-            repoId,
-            processOwnerJobId(processId),
-            Math.max(30_000, record.timeoutMs),
-            record.leaseRefs!.map((ref) => ({
-              leaseId: ref.leaseId,
-              fencingToken: ref.fencingToken,
-              resourceKey: ref.resourceKey,
-            })),
-          );
-        } catch {
-          /* fenced or missing — leave for active writer */
-        }
+          renewExecutionLeases(controllerHome, repoId, processOwnerJobId(processId), Math.max(30_000, record.timeoutMs), record.leaseRefs!.map((ref) => ({ leaseId: ref.leaseId, fencingToken: ref.fencingToken, resourceKey: ref.resourceKey })));
+        } catch { /* fenced or missing — leave for active writer */ }
       }
       recovered.push(processId);
       continue;
     }
-
-    if (
-      record.identityUntrusted ||
-      record.identity?.processStartTime?.startsWith('untrusted:') ||
-      record.identity?.processStartTime?.startsWith('fallback:')
-    ) {
-      const completed = completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, {
-        status: 'completed_unknown',
-        errorMessage: 'process identity was untrusted; exit code cannot be recovered after restart',
-      });
+    if (record.identityUntrusted || record.identity?.processStartTime?.startsWith('untrusted:') || record.identity?.processStartTime?.startsWith('fallback:')) {
+      const completed = completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, { status: 'completed_unknown', errorMessage: 'process identity was untrusted; exit code cannot be recovered after restart' });
       if (completed) sanitizeTerminalProcessArtifacts(completed);
       completedUnknown.push(processId);
       continue;
     }
-
-    // PID gone, no receipt → completed_unknown (releases leases).
-    const completed = completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, {
-      status: 'completed_unknown',
-      errorMessage: 'process no longer running and no exit receipt after controller restart',
+    const preSpawn = reconcilePreSpawnRestartRecord({
+      record,
+      descriptorPath: record.commandDescriptorPath ?? descriptorPathFor(controllerHome, repoId, processId),
+      exitReceiptPath: record.exitReceiptPath ?? receiptPathFor(controllerHome, repoId, processId),
+      completePreSpawnAbandoned: () =>
+        completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, { status: 'failed', exitCode: 1, errorMessage: 'PROCESS_PRESPAWN_ABANDONED: controller restarted before spawn (no descriptor, receipt, or PID); refusing blind replay' }, { authority: 'durable_pre_spawn_abandonment' }),
+      sanitizeArtifacts: (completed) => sanitizeTerminalProcessArtifacts(completed),
     });
+    if (preSpawn.handled) {
+      if (preSpawn.leaseReleased) leasesReleased.push(processId);
+      orphaned.push(processId);
+      continue;
+    }
+    const completed = completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, { status: 'completed_unknown', errorMessage: 'process no longer running and no exit receipt after controller restart' });
     if (completed) sanitizeTerminalProcessArtifacts(completed);
     completedUnknown.push(processId);
   }
-  return { recovered, orphaned, completedUnknown, completedFromReceipt, leasesReleased };
+  const orphanedRequestBindings = findOrphanedPreRecordRequestIds(controllerHome, repoId, (pid) => ({
+    descriptorPath: descriptorPathFor(controllerHome, repoId, pid),
+    exitReceiptPath: receiptPathFor(controllerHome, repoId, pid),
+  }));
+  return { recovered, orphaned, orphanedRequestBindings, completedUnknown, completedFromReceipt, leasesReleased };
 }
 
 export function listLiveMonitorIds(): string[] {
