@@ -203,12 +203,10 @@ function main() {
   writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), targetCommit }), 'utf8');
   try {
     const prep = callLocalRecoveryHelper(args.repoRoot, 'prepare_runtime_release_session', {
-    repo_id: FORGE_REPO_ID,
-    commit: targetCommit,
-  });
-  const adv = callLocalRecoveryHelper(args.repoRoot, 'advance_runtime_release_session', {
-    session_id: prep?.sessionId || prep?.session?.sessionId,
-  });
+      source_repository_id: FORGE_REPO_ID,
+      expected_source_revision: targetCommit,
+    });
+    const adv = callLocalRecoveryHelper(args.repoRoot, 'advance_runtime_release_session', {});
     const result = { ...summary, outcome: 'advanced', prepare: prep, advance: adv };
     appendAudit(args.controllerHome, result);
     console.log(JSON.stringify(result, null, 2));
