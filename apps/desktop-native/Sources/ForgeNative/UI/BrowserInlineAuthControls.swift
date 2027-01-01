@@ -20,6 +20,31 @@ enum BrowserAuthHintsRouting {
   }
 }
 
+/// Strict scheme + host + non-default port origin matcher for inline vault entries.
+/// Fails closed if the requested origin is not a valid HTTP(S) origin so mismatched
+/// schemes (http vs https) or non-default ports never offer autofill.
+enum BrowserInlineVaultMatching {
+  static func normalizedOrigin(_ raw: String) -> String? {
+    ForgeBrowserAuthHints.originString(for: raw.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
+
+  static func displayOrigin(_ raw: String) -> String {
+    normalizedOrigin(raw) ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  static func matchingEntries(
+    _ entries: [LocalVaultEntryItem],
+    forOrigin origin: String
+  ) -> [LocalVaultEntryItem] {
+    guard let targetOrigin = normalizedOrigin(origin) else {
+      return []
+    }
+    return entries.filter { entry in
+      normalizedOrigin(entry.origin) == targetOrigin
+    }
+  }
+}
+
 struct BrowserAuthHintsSection: View {
   @ObservedObject var store: ForgeBrowserStore
   let tab: ForgeBrowserTabSnapshot
@@ -88,7 +113,11 @@ struct BrowserAuthHintsSection: View {
           origin: hints.origin,
           initialAction: inlineVaultPopoverAction ?? .unlockVault,
           onFillAccount: { account in
-            (try? await store.fillAccountInput(tabId: tab.id, account: account)) ?? false
+            try await store.fillAccountInput(
+              tabId: tab.id,
+              account: account,
+              expectedOrigin: hints.origin
+            )
           },
           onVaultStateChanged: { status, authorizedAccount in
             guard let currentHints = tab.authHints else { return }
@@ -221,7 +250,7 @@ struct BrowserHandoffQueueBar: View {
 struct BrowserInlineVaultPopoverView: View {
   let origin: String
   let initialAction: BrowserAuthHintsCredentialsAction
-  var onFillAccount: ((String) async -> Bool)? = nil
+  var onFillAccount: ((String) async throws -> Bool)? = nil
   var onVaultStateChanged: ((LocalVaultStatusSnapshot, String?) -> Void)? = nil
   let onOpenSettings: () -> Void
   let onDismiss: () -> Void
@@ -239,11 +268,7 @@ struct BrowserInlineVaultPopoverView: View {
   @State private var authorizeOnSave = true
 
   private var matchingEntries: [LocalVaultEntryItem] {
-    let targetHost = URL(string: origin)?.host?.lowercased() ?? origin.lowercased()
-    return entries.filter { entry in
-      let entryHost = URL(string: entry.origin)?.host?.lowercased() ?? entry.origin.lowercased()
-      return entryHost == targetHost || entry.origin.lowercased() == origin.lowercased()
-    }
+    BrowserInlineVaultMatching.matchingEntries(entries, forOrigin: origin)
   }
 
   var body: some View {
@@ -279,7 +304,12 @@ struct BrowserInlineVaultPopoverView: View {
 
       HStack {
         Button {
-          showAddForm.toggle()
+          if showAddForm {
+            resetAddForm()
+          } else {
+            errorMessage = nil
+            showAddForm = true
+          }
         } label: {
           HStack(spacing: 4) {
             ForgeIcon(systemName: showAddForm ? "chevron.up" : "plus", size: 10)
@@ -332,7 +362,7 @@ struct BrowserInlineVaultPopoverView: View {
         Text(L10n.t("browser.inlineVault.title"))
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
-        Text(URL(string: origin)?.host ?? origin)
+        Text(BrowserInlineVaultMatching.displayOrigin(origin))
           .font(.system(size: 10.5, design: .monospaced))
           .foregroundStyle(theme.ink.secondary.color)
           .lineLimit(1)
@@ -369,12 +399,20 @@ struct BrowserInlineVaultPopoverView: View {
           showDot: true
         )
         Spacer()
-        if status.nativeOwnerAttached && !status.unlocked {
-          Button(L10n.t("browser.inlineVault.unlockNow")) {
-            Task { await unlockVault() }
+        if status.nativeOwnerAttached {
+          if status.unlocked {
+            Button(L10n.t("browser.inlineVault.lockNow")) {
+              Task { await lockVault() }
+            }
+            .buttonStyle(.forgeSecondary)
+            .disabled(loading)
+          } else {
+            Button(L10n.t("browser.inlineVault.unlockNow")) {
+              Task { await unlockVault() }
+            }
+            .buttonStyle(.forgePrimary)
+            .disabled(loading)
           }
-          .buttonStyle(.forgePrimary)
-          .disabled(loading)
         }
       }
     }
@@ -398,13 +436,20 @@ struct BrowserInlineVaultPopoverView: View {
           if let onFillAccount {
             Button(L10n.t("browser.inlineVault.fillAccount")) {
               Task {
-                let filled = await onFillAccount(entry.account)
-                if filled {
-                  notice = L10n.t("browser.inlineVault.accountFilled", entry.account)
-                } else {
-                  NSPasteboard.general.clearContents()
-                  NSPasteboard.general.setString(entry.account, forType: .string)
-                  notice = L10n.t("browser.inlineVault.accountCopiedFallback", entry.account)
+                do {
+                  let filled = try await onFillAccount(entry.account)
+                  errorMessage = nil
+                  if filled {
+                    notice = L10n.t("browser.inlineVault.accountFilled", entry.account)
+                  } else {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(entry.account, forType: .string)
+                    notice = L10n.t("browser.inlineVault.accountCopiedFallback", entry.account)
+                  }
+                } catch {
+                  notice = nil
+                  let msg = ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+                  errorMessage = L10n.t("browser.inlineVault.fillFailed", msg)
                 }
               }
             }
@@ -511,30 +556,63 @@ struct BrowserInlineVaultPopoverView: View {
     }
   }
 
+  private func resetAddForm() {
+    accountInput = ""
+    secretInput = ""
+    authorizeOnSave = true
+    showAddForm = false
+    errorMessage = nil
+  }
+
   @MainActor
-  private func saveCredential() async {
+  private func lockVault() async {
     loading = true
     defer { loading = false }
     do {
       let dict = try await ForgeBridge.request(
         "local_vault_control",
+        ["operation": "lock"]
+      )
+      let parsed = NativeWorkspace.localVaultState(dict)
+      vaultStatus = parsed.status
+      entries = parsed.entries
+      errorMessage = nil
+      onVaultStateChanged?(parsed.status, nil)
+      notice = L10n.t("credential.vault.manuallyLocked")
+    } catch {
+      errorMessage = L10n.t(
+        "credential.vault.lockFailed",
+        ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message
+      )
+    }
+  }
+
+  @MainActor
+  private func saveCredential() async {
+    guard let normalizedOrigin = BrowserInlineVaultMatching.normalizedOrigin(origin) else {
+      notice = nil
+      errorMessage = L10n.t("browser.inlineVault.invalidOrigin")
+      return
+    }
+    loading = true
+    defer { loading = false }
+    do {
+      let savedAccount = accountInput.trimmingCharacters(in: .whitespacesAndNewlines)
+      let dict = try await ForgeBridge.request(
+        "local_vault_control",
         [
           "operation": "upsert",
-          "origin": origin.trimmingCharacters(in: .whitespacesAndNewlines),
-          "account": accountInput.trimmingCharacters(in: .whitespacesAndNewlines),
+          "origin": normalizedOrigin,
+          "account": savedAccount,
           "kind": "password",
           "secret": secretInput,
           "authorize": authorizeOnSave,
         ]
       )
-      let savedAccount = accountInput.trimmingCharacters(in: .whitespacesAndNewlines)
       let parsed = NativeWorkspace.localVaultState(dict)
       vaultStatus = parsed.status
       entries = parsed.entries
-      accountInput = ""
-      secretInput = ""
-      showAddForm = false
-      errorMessage = nil
+      resetAddForm()
       onVaultStateChanged?(
         parsed.status,
         authorizeOnSave && !savedAccount.isEmpty ? savedAccount : nil

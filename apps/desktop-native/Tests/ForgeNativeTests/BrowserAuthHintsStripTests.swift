@@ -410,4 +410,84 @@ final class BrowserAuthHintsStripTests: XCTestCase {
     XCTAssertTrue(BrowserAuthHintsRouting.shouldOpenInlinePopover(for: .authorizeCredential))
     XCTAssertTrue(BrowserAuthHintsRouting.shouldOpenInlinePopover(for: .manageCredentials))
   }
+
+  func testInlineVaultMatchingEnforcesStrictSchemeHostAndPortOrigin() {
+    let entries = [
+      LocalVaultEntryItem(id: "e1", origin: "https://login.example.com:443/auth", account: "https-default", kind: "password", createdAt: nil, updatedAt: nil),
+      LocalVaultEntryItem(id: "e2", origin: "http://login.example.com", account: "http-downgrade", kind: "password", createdAt: nil, updatedAt: nil),
+      LocalVaultEntryItem(id: "e3", origin: "https://login.example.com:8443", account: "other-port", kind: "password", createdAt: nil, updatedAt: nil),
+      LocalVaultEntryItem(id: "e4", origin: "https://evil-login.example.com", account: "subdomain-spoof", kind: "password", createdAt: nil, updatedAt: nil),
+      LocalVaultEntryItem(id: "e5", origin: "https://LOGIN.EXAMPLE.COM/callback", account: "upper-host", kind: "password", createdAt: nil, updatedAt: nil),
+    ]
+
+    let matches = BrowserInlineVaultMatching.matchingEntries(entries, forOrigin: "https://login.example.com")
+    XCTAssertEqual(matches.map(\.id), ["e1", "e5"])
+
+    let portMatches = BrowserInlineVaultMatching.matchingEntries(entries, forOrigin: "https://login.example.com:8443")
+    XCTAssertEqual(portMatches.map(\.id), ["e3"])
+
+    XCTAssertTrue(BrowserInlineVaultMatching.matchingEntries(entries, forOrigin: "file:///tmp/login.html").isEmpty)
+    XCTAssertEqual(BrowserInlineVaultMatching.displayOrigin("https://login.example.com:8443/signin"), "https://login.example.com:8443")
+    XCTAssertEqual(BrowserInlineVaultMatching.displayOrigin("http://login.example.com:80/signin"), "http://login.example.com")
+  }
+
+  func testUpdatingHintsSetsFutureExpiryForOptimisticGrant() {
+    let initial = ForgeBrowserAuthHints(
+      detectedAuthPage: true,
+      origin: "https://login.example.com",
+      browserProvider: "forge-client-webview",
+      localVaultAttached: true,
+      localVaultUnlocked: true,
+      matchingGrants: [],
+      recommendedAction: "enroll_or_authorize_credential",
+      requiresHumanSubmitConfirmation: true,
+      handoffRecommended: true,
+      guidance: ""
+    )
+    let before = Date()
+    let updated = BrowserAuthHintsPresentation.updatingHints(
+      initial,
+      vaultAttached: true,
+      vaultUnlocked: true,
+      authorizedAccount: "alice@example.com"
+    )
+    guard let expiresAt = updated.matchingGrants.first?.expiresAt,
+      let expiryDate = ForgeBrowserISO8601.date(from: expiresAt)
+    else {
+      return XCTFail("Expected valid ISO-8601 expiresAt on optimistic grant")
+    }
+    XCTAssertGreaterThan(expiryDate.timeIntervalSince(before), 3000)
+  }
+
+  @MainActor
+  func testFillAccountInputRejectsMismatchedAndInvalidOrigins() async throws {
+    let store = ForgeBrowserStore()
+    let tab = try store.openTab(urlString: "https://other.example.com/home", background: false)
+    do {
+      _ = try await store.fillAccountInput(
+        tabId: tab.id,
+        account: "alice@example.com",
+        expectedOrigin: "https://login.example.com"
+      )
+      XCTFail("Expected originMismatch error when tab URL does not match expectedOrigin")
+    } catch let error as ForgeBrowserError {
+      if case .originMismatch(let expected, let actual) = error {
+        XCTAssertEqual(expected, "https://login.example.com")
+        XCTAssertEqual(actual, "https://other.example.com")
+      } else {
+        XCTFail("Unexpected ForgeBrowserError: \(error)")
+      }
+    }
+
+    do {
+      _ = try await store.fillAccountInput(
+        tabId: tab.id,
+        account: "alice@example.com",
+        expectedOrigin: "file:///tmp/login.html"
+      )
+      XCTFail("Expected originMismatch error for non-HTTP(S) expectedOrigin")
+    } catch is ForgeBrowserError {
+      // expected
+    }
+  }
 }

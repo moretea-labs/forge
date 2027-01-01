@@ -432,14 +432,53 @@ public final class ForgeBrowserStore: ObservableObject {
 
   /// Safely injects a non-secret account/username identifier into the first visible
   /// login/email input on the active tab (dispatching React/Vue-compatible input/change events).
-  public func fillAccountInput(tabId: String, account: String) async throws -> Bool {
-    guard let encoded = try? JSONSerialization.data(withJSONObject: [account]),
+  public func fillAccountInput(
+    tabId: String,
+    account: String,
+    expectedOrigin: String? = nil
+  ) async throws -> Bool {
+    var normalizedExpected: String?
+    if let rawExpected = expectedOrigin {
+      guard let expected = ForgeBrowserAuthHints.originString(for: rawExpected) else {
+        let actual = sessions[tabId].flatMap { ForgeBrowserAuthHints.originString(for: $0.snapshot.url) }
+          ?? (sessions[tabId]?.snapshot.url ?? "")
+        throw ForgeBrowserError.originMismatch(expected: rawExpected, actual: actual)
+      }
+      guard let session = sessions[tabId] else { throw ForgeBrowserError.tabNotFound(tabId) }
+      let actualOrigin = ForgeBrowserAuthHints.originString(for: session.snapshot.url)
+      guard actualOrigin == expected else {
+        throw ForgeBrowserError.originMismatch(
+          expected: expected,
+          actual: actualOrigin ?? session.snapshot.url
+        )
+      }
+      normalizedExpected = expected
+    }
+    var payload: [String] = [account]
+    if let normalizedExpected {
+      payload.append(normalizedExpected)
+    }
+    guard let encoded = try? JSONSerialization.data(withJSONObject: payload),
       let jsonArray = String(data: encoded, encoding: .utf8)
     else {
       return false
     }
     let script = """
-      const account = \(jsonArray)[0];
+      const payload = \(jsonArray);
+      const account = payload[0];
+      const expectedOrigin = payload[1] || null;
+      if (expectedOrigin) {
+        const currentOrigin = (() => {
+          try {
+            const u = new URL(window.location.href);
+            if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+            const host = u.hostname.toLowerCase();
+            const isDefault = (u.protocol === 'https:' && u.port === '443') || (u.protocol === 'http:' && u.port === '80');
+            return u.port && !isDefault ? `${u.protocol}//${host}:${u.port}` : `${u.protocol}//${host}`;
+          } catch { return null; }
+        })();
+        if (currentOrigin !== expectedOrigin) return false;
+      }
       const selectors = [
         'input[autocomplete="username"]',
         'input[type="email"]',

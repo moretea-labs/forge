@@ -3140,6 +3140,10 @@
 "browser.inlineVault.accountCopied" = "已复制账号「%@」。";
 "browser.inlineVault.authorizeOrigin" = "授权 Forge 在此站点使用";
 "browser.inlineVault.saveAndAuthorize" = "保存并授权";
+"browser.inlineVault.lockNow" = "锁定保险库";
+"browser.inlineVault.invalidOrigin" = "仅支持有效的 http(s) 站点保存凭据。";
+"browser.inlineVault.fillFailed" = "无法填充账号：%@";
+"browser.error.originMismatch" = "已阻止自动填充：预期站点为 %@，当前标签页已跳转至 %@。";
 "funnel.filter.all" = "全部";
 "funnel.filter.inbox" = "收件箱";
 "funnel.filter.ready" = "已就绪";

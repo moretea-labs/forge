@@ -10,6 +10,7 @@ public enum ForgeBrowserError: LocalizedError, Sendable {
   case scriptFailed(String)
   case navigationTimeout(String)
   case unsupportedAction(String)
+  case originMismatch(expected: String, actual: String)
 
   public var errorDescription: String? {
     switch self {
@@ -18,6 +19,8 @@ public enum ForgeBrowserError: LocalizedError, Sendable {
     case .scriptFailed: return L10n.t("browser.error.scriptFailed")
     case .navigationTimeout(let url): return L10n.t("browser.error.navigationTimeout", url)
     case .unsupportedAction(let action): return L10n.t("browser.error.unsupportedAction", action)
+    case .originMismatch(let expected, let actual):
+      return L10n.t("browser.error.originMismatch", expected, actual)
     }
   }
 }

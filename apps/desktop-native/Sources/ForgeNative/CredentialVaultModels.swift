@@ -1,3 +1,4 @@
+import ForgeBrowserHost
 import Foundation
 
 struct BrokeredCredentialConnectionItem: Identifiable, Equatable {
@@ -472,7 +473,8 @@ extension NativeWorkspace {
         "local_vault_control",
         [
           "operation": "upsert",
-          "origin": origin.trimmingCharacters(in: .whitespacesAndNewlines),
+          "origin": ForgeBrowserAuthHints.originString(for: origin.trimmingCharacters(in: .whitespacesAndNewlines))
+            ?? origin.trimmingCharacters(in: .whitespacesAndNewlines),
           "account": account.trimmingCharacters(in: .whitespacesAndNewlines),
           "kind": kind,
           "secret": secret,

@@ -3140,6 +3140,10 @@
 "browser.inlineVault.accountCopied" = "Copied account \"%@\".";
 "browser.inlineVault.authorizeOrigin" = "Authorize Forge for this origin";
 "browser.inlineVault.saveAndAuthorize" = "Save & Authorize";
+"browser.inlineVault.lockNow" = "Lock Vault";
+"browser.inlineVault.invalidOrigin" = "Only valid http(s) origins can save credentials.";
+"browser.inlineVault.fillFailed" = "Couldn't fill account: %@";
+"browser.error.originMismatch" = "Blocked autofill: expected %@ but tab is now on %@.";
 "funnel.filter.all" = "All";
 "funnel.filter.inbox" = "Inbox";
 "funnel.filter.ready" = "Ready";

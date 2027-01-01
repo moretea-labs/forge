@@ -126,7 +126,8 @@ struct BrowserAuthHintsPresentation: Equatable {
     _ hints: ForgeBrowserAuthHints,
     vaultAttached: Bool,
     vaultUnlocked: Bool,
-    authorizedAccount: String? = nil
+    authorizedAccount: String? = nil,
+    grantExpiresAt: String? = nil
   ) -> ForgeBrowserAuthHints {
     var grants = hints.matchingGrants
     if let rawAccount = authorizedAccount?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -137,12 +138,13 @@ struct BrowserAuthHintsPresentation: Equatable {
           && ($0.account?.caseInsensitiveCompare(rawAccount) == .orderedSame)
       }
       if !alreadyPresent {
+        let fallbackExpiry = ForgeBrowserISO8601.string(from: Date().addingTimeInterval(3600))
         grants.append(
           ForgeBrowserAuthHintGrant(
             provider: "forge_local_vault",
             accountBound: true,
             account: rawAccount,
-            expiresAt: ForgeBrowserISO8601.nowString()
+            expiresAt: grantExpiresAt ?? fallbackExpiry
           )
         )
       }
