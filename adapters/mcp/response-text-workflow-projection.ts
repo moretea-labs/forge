@@ -18,22 +18,41 @@ function sliceUtf8(text: string, maxBytes: number): string {
 function compactWorkflowCatalogEntry(entry: unknown): Record<string, unknown> | undefined {
   const rec = asRecord(entry);
   if (!rec) return undefined;
-  const descriptor = asRecord(rec.descriptor);
+  // workflow.control(list|search) wraps each catalog item as { schemaVersion, workflow, packageStatus, package? }
+  const wf = asRecord(rec.workflow) ?? rec;
+  const descriptor = asRecord(wf.descriptor) ?? asRecord(rec.descriptor);
   const workflowId =
     (typeof descriptor?.workflowId === 'string' && descriptor.workflowId) ||
+    (typeof wf.workflowId === 'string' && wf.workflowId) ||
     (typeof rec.workflowId === 'string' && rec.workflowId) ||
     undefined;
   if (!workflowId) return undefined;
   const out: Record<string, unknown> = { workflowId };
-  const version = descriptor?.version ?? rec.version;
+  const version = descriptor?.version ?? wf.version ?? rec.version;
   if (typeof version === 'string' && version) out.version = version;
-  const title = descriptor?.title ?? rec.title;
+  const title = descriptor?.title ?? wf.title ?? rec.title;
   if (typeof title === 'string' && title) out.title = sliceUtf8(title, 100);
-  if (typeof rec.status === 'string' && rec.status) out.status = rec.status;
-  if (typeof rec.engine === 'string' && rec.engine) out.engine = rec.engine;
-  if (typeof rec.revision === 'number') out.revision = rec.revision;
-  if (typeof rec.packageStatus === 'string' && rec.packageStatus) out.packageStatus = rec.packageStatus;
-  if (Array.isArray(rec.bindings)) out.bindingCount = rec.bindings.length;
+  const status = wf.status ?? rec.status;
+  if (typeof status === 'string' && status) out.status = status;
+  const engine = wf.engine ?? rec.engine;
+  if (typeof engine === 'string' && engine) out.engine = engine;
+  const revision = wf.revision ?? rec.revision;
+  if (typeof revision === 'number') out.revision = revision;
+  const packageStatus = rec.packageStatus ?? wf.packageStatus;
+  if (typeof packageStatus === 'string' && packageStatus) out.packageStatus = packageStatus;
+  const bindings = wf.bindings ?? rec.bindings;
+  if (Array.isArray(bindings)) out.bindingCount = bindings.length;
+  const pkg = asRecord(rec.package);
+  if (pkg) {
+    const publisher = asRecord(pkg.publisher);
+    if (typeof publisher?.id === 'string' && publisher.id) out.publisher = publisher.id;
+    if (Array.isArray(pkg.tags) && pkg.tags.length > 0) {
+      out.tags = pkg.tags.filter((t): t is string => typeof t === 'string').slice(0, 6);
+    }
+  }
+  if (typeof rec.packageError === 'string' && rec.packageError) {
+    out.packageError = sliceUtf8(rec.packageError, 120);
+  }
   return out;
 }
 
@@ -111,14 +130,28 @@ function compactWorkflowRunOrEntry(value: unknown): Record<string, unknown> | un
 }
 
 /**
- * Compact projection for `workflow.control` payloads (`list`, `get`, `execute`, `reconcile`,
- * `sync_first_party`) so >16 KiB responses preserve actionable workflow summaries and receipts
- * instead of collapsing to an empty truncation banner.
+ * Compact projection for `workflow.control` payloads (`list`, `search`, `get`, `execute`,
+ * `reconcile`, `sync_first_party`, `preflight`, `install`, `update`, `uninstall`, `export`)
+ * so >16 KiB responses preserve actionable workflow summaries and receipts instead of
+ * collapsing to an empty truncation banner.
  */
 export function compactWorkflowControlProjection(
   structuredContent: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
   const projection: Record<string, unknown> = {};
+  if (typeof structuredContent.action === 'string' && structuredContent.action) {
+    projection.action = structuredContent.action;
+  }
+  if (Array.isArray(structuredContent.entries)) {
+    const entries = structuredContent.entries
+      .map(compactWorkflowCatalogEntry)
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry))
+      .slice(0, 40);
+    if (entries.length > 0 || structuredContent.entries.length === 0) {
+      projection.entries = entries;
+      projection.entryCount = structuredContent.entries.length;
+    }
+  }
   if (Array.isArray(structuredContent.workflows)) {
     const workflows = structuredContent.workflows
       .map(compactWorkflowCatalogEntry)
@@ -129,8 +162,40 @@ export function compactWorkflowControlProjection(
       projection.workflowCount = structuredContent.workflows.length;
     }
   }
+  if (Array.isArray(structuredContent.runs)) {
+    const runs = structuredContent.runs
+      .map(compactWorkflowRunOrEntry)
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry))
+      .slice(0, 20);
+    if (runs.length > 0) {
+      projection.runs = runs;
+      projection.runCount = structuredContent.runs.length;
+    }
+  }
   const workflow = compactWorkflowRunOrEntry(structuredContent.workflow);
   if (workflow) projection.workflow = workflow;
+  for (const opKey of ['preflight', 'install', 'update', 'uninstall'] as const) {
+    const op = asRecord(structuredContent[opKey]);
+    if (!op) continue;
+    const summary: Record<string, unknown> = {};
+    for (const k of ['ok', 'allowed', 'workflowId', 'version', 'status', 'packageStatus', 'revision', 'reason']) {
+      if (op[k] !== undefined) summary[k] = op[k];
+    }
+    if (Array.isArray(op.warnings) && op.warnings.length > 0) summary.warnings = op.warnings.slice(0, 8);
+    if (Array.isArray(op.errors) && op.errors.length > 0) summary.errors = op.errors.slice(0, 8);
+    if (Object.keys(summary).length > 0) projection[opKey] = summary;
+  }
+  const bundle = asRecord(structuredContent.bundle);
+  if (bundle) {
+    const meta = asRecord(bundle.metadata);
+    const wfDesc = asRecord(asRecord(bundle.workflow)?.descriptor);
+    projection.bundle = {
+      ...(typeof bundle.schemaVersion === 'number' ? { schemaVersion: bundle.schemaVersion } : {}),
+      ...(typeof wfDesc?.workflowId === 'string' ? { workflowId: wfDesc.workflowId } : {}),
+      ...(typeof wfDesc?.version === 'string' ? { version: wfDesc.version } : {}),
+      ...(typeof meta?.title === 'string' ? { title: sliceUtf8(meta.title, 100) } : {}),
+    };
+  }
   if (typeof structuredContent.reconciled === 'boolean') projection.reconciled = structuredContent.reconciled;
   if (typeof structuredContent.workflowEvidenceRef === 'string') {
     projection.workflowEvidenceRef = structuredContent.workflowEvidenceRef;
@@ -150,5 +215,8 @@ export function compactWorkflowControlProjection(
   if (Array.isArray(structuredContent.skippedUninstalled)) {
     projection.skippedUninstalled = structuredContent.skippedUninstalled.slice(0, 20);
   }
-  return Object.keys(projection).length > 0 ? projection : undefined;
+  // If only `action` was copied with no substantive payload, return undefined so other projections can run.
+  const keys = Object.keys(projection);
+  if (keys.length === 0 || (keys.length === 1 && keys[0] === 'action')) return undefined;
+  return projection;
 }

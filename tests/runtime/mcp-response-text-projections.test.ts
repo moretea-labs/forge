@@ -394,4 +394,210 @@ describe('MCP response-text compact projections (REQ-BOT-DISCOVERY-CECAD836)', (
     expect(runBudgeted.workflow?.publicationReceipt?.postId).toBe('2097000000000000003');
     expect(runBudgeted.workflow?.receipts?.[0]?.error?.code).toBe('WORKFLOW_PLUGIN_LOGIN_REQUIRED');
   });
+
+  test('preserves Record-shaped coreCapability.actions (bot.control / project_semantics) under >16KB budget', () => {
+    const actionsRecord: Record<string, unknown> = {};
+    for (let i = 0; i < 30; i += 1) {
+      actionsRecord[`action_${i}`] = {
+        readOnly: i % 2 === 0,
+        risk: i % 2 === 0 ? 'readonly' : 'workspace_write',
+        summary: `Detailed action ${i} ` + 'S'.repeat(600),
+        argumentsSchema: {
+          type: 'object',
+          required: ['repo_id', 'run_id'],
+          properties: {
+            repo_id: { type: 'string' },
+            run_id: { type: 'string' },
+            detail_level: { type: 'string' },
+          },
+        },
+      };
+    }
+    const payload = {
+      status: 'ok',
+      summary: 'Exact capability bot.control is available.',
+      data: {
+        capabilityLookup: {
+          requestedCapabilityId: 'bot.control',
+          found: true,
+          descriptor: { capabilityId: 'bot.control', title: 'Bot Control', executeWith: 'capability_execute' },
+          coreCapability: {
+            capabilityId: 'bot.control',
+            executeWith: 'capability_execute',
+            argumentsSchema: {
+              type: 'object',
+              properties: { repo_id: { type: 'string' }, run_id: { type: 'string' } },
+            },
+            actions: actionsRecord,
+          },
+        },
+      },
+    };
+    const budgeted = JSON.parse(budgetMcpTextMirror(JSON.stringify(payload), payload, false, 16 * 1024));
+    expect(budgeted.truncatedTextChannel).toBe(true);
+    expect(budgeted.capabilityLookup?.coreCapability?.actionCount).toBe(30);
+    expect(Array.isArray(budgeted.capabilityLookup?.coreCapability?.actions)).toBe(true);
+    expect(budgeted.capabilityLookup.coreCapability.actions[0]).toMatchObject({
+      action: 'action_0',
+      readOnly: true,
+      risk: 'readonly',
+      required: ['repo_id', 'run_id'],
+    });
+    expect(budgeted.capabilityLookup.coreCapability.parameters).toEqual(['repo_id', 'run_id']);
+  });
+
+  test('preserves workflow.control(list|search) entries and shrinks cleanly under tight budget (REQ-BOT-DISCOVERY-1E02426E)', () => {
+    const entries = Array.from({ length: 24 }, (_, i) => ({
+      schemaVersion: 1,
+      workflow: {
+        descriptor: {
+          workflowId: `firstparty.autopublish.${i}`,
+          version: '1.2.0',
+          title: `Autopublish Workflow ${i}`,
+          description: 'X'.repeat(900),
+        },
+        status: 'active',
+        engine: 'graph_v2',
+        revision: i + 1,
+        bindings: [{ capabilityId: 'plugin.app_store_connect.apps_list' }],
+      },
+      packageStatus: 'installed',
+      package: {
+        publisher: { id: 'forge.firstparty' },
+        tags: ['ios', 'publish'],
+      },
+    }));
+    const payload = { action: 'list', entries };
+    const raw = JSON.stringify(payload);
+    const budgeted = JSON.parse(budgetMcpTextMirror(raw, payload, false, 16 * 1024));
+    expect(budgeted.truncatedTextChannel).toBe(true);
+    expect(budgeted.action).toBe('list');
+    expect(budgeted.entryCount).toBe(24);
+    expect(Array.isArray(budgeted.entries)).toBe(true);
+    expect(budgeted.entries[0]).toMatchObject({
+      workflowId: 'firstparty.autopublish.0',
+      version: '1.2.0',
+      status: 'active',
+      packageStatus: 'installed',
+      publisher: 'forge.firstparty',
+      bindingCount: 1,
+    });
+
+    const tight = JSON.parse(budgetMcpTextMirror(raw, payload, false, 2048));
+    expect(Array.isArray(tight.entries)).toBe(true);
+    expect(tight.entries.length).toBeGreaterThan(0);
+    expect(tight.entries.length).toBeLessThan(budgeted.entries.length);
+  });
+
+  test('preserves rh_context cognitionAudit and learningRecall items under >16KB and tight budgets', () => {
+    const items = Array.from({ length: 14 }, (_, i) => ({
+      layer: 'knowledge',
+      memory: {
+        id: `learning:direct:${i}`,
+        scope: { kind: 'project', id: 'forge' },
+        tier: 'warm',
+        confidence: 0.92,
+        canonicalText: `Learned pattern ${i}: ` + 'M'.repeat(1600),
+        concepts: ['mcp', 'projection'],
+        facets: ['learning', 'verified'],
+      },
+      activation: { score: 0.875 },
+    }));
+    const payload = {
+      status: 'ok',
+      summary: 'Retrieved 14 bounded learned-memory audit item(s).',
+      data: {
+        operation: 'get',
+        repoId: 'repo_123',
+        cognitionAudit: {
+          items,
+          totalCount: 14,
+          inspected: 100,
+          hasMore: false,
+          truncated: false,
+          filters: { query: 'Extensions Hub' },
+        },
+      },
+    };
+    const raw = JSON.stringify(payload);
+    const budgeted = JSON.parse(budgetMcpTextMirror(raw, payload, false, 16 * 1024));
+    expect(budgeted.truncatedTextChannel).toBe(true);
+    expect(budgeted.cognitionAudit?.itemCount).toBe(14);
+    expect(Array.isArray(budgeted.cognitionAudit?.items)).toBe(true);
+    expect(budgeted.cognitionAudit.items[0]).toMatchObject({
+      id: 'learning:direct:0',
+      layer: 'knowledge',
+      scope: 'project:forge',
+      tier: 'warm',
+      score: 0.875,
+    });
+
+    const tight = JSON.parse(budgetMcpTextMirror(raw, payload, false, 2048));
+    expect(Array.isArray(tight.cognitionAudit?.items)).toBe(true);
+    expect(tight.cognitionAudit.items.length).toBeGreaterThan(0);
+    expect(tight.cognitionAudit.items.length).toBeLessThan(budgeted.cognitionAudit.items.length);
+  });
+
+  test('preserves schedule_list and plan_list summaries under >16KB and tight budgets', () => {
+    const schedules = Array.from({ length: 24 }, (_, i) => ({
+      scheduleId: `sched_${i}`,
+      name: `Schedule ${i}`,
+      enabled: i % 2 === 0,
+      operation: 'workflow_invoke',
+      workflowId: `wf_${i}`,
+      projectId: 'forge',
+      trigger: { kind: 'interval', everyMinutes: 60 },
+      consecutiveFailures: i % 3,
+      lastObservationStatus: 'succeeded',
+      inputs: { padding: 'P'.repeat(900) },
+    }));
+    const payload = {
+      status: 'ok',
+      summary: 'Found 24 schedule(s); returned 24.',
+      data: { schedules, totalCount: 24, truncated: false },
+    };
+    const raw = JSON.stringify(payload);
+    const budgeted = JSON.parse(budgetMcpTextMirror(raw, payload, false, 16 * 1024));
+    expect(budgeted.truncatedTextChannel).toBe(true);
+    expect(budgeted.scheduleCount).toBe(24);
+    expect(budgeted.schedules[0]).toMatchObject({
+      scheduleId: 'sched_0',
+      workflowId: 'wf_0',
+      operation: 'workflow_invoke',
+      consecutiveFailures: 0,
+    });
+
+    const tight = JSON.parse(budgetMcpTextMirror(raw, payload, false, 2048));
+    expect(Array.isArray(tight.schedules)).toBe(true);
+    expect(tight.schedules.length).toBeGreaterThan(0);
+    expect(tight.schedules.length).toBeLessThan(budgeted.schedules.length);
+  });
+
+  test('preserves non-release bot.control session_directive objective, exitCriteria and pendingSteeringNotes', () => {
+    const payload = {
+      run: {
+        runId: 'botrun-1',
+        botId: 'product-builder',
+        repoId: 'repo_123',
+        status: 'active',
+        activePhaseId: 'implement_slice',
+      },
+      directive: {
+        phaseId: 'implement_slice',
+        title: 'Implement coherent slice',
+        objective: 'Deliver a full user-visible vertical slice without micro-slicing.',
+        exitCriteria: ['Targeted unit tests pass', 'Typecheck passes'],
+        writePolicy: 'open',
+        dispatchHint: { mode: 'implement', preferBatch: true },
+        pendingSteeringNotes: [{ id: 'note_1', message: 'Focus on MCP text channel parity.' }],
+        extraPadding: 'Z'.repeat(18000),
+      },
+    };
+    const budgeted = JSON.parse(budgetMcpTextMirror(JSON.stringify(payload), payload, false, 16 * 1024));
+    expect(budgeted.truncatedTextChannel).toBe(true);
+    expect(budgeted.directive?.objective).toBeUndefined();
+    expect(budgeted.directive?.exitCriteria).toEqual(['Targeted unit tests pass', 'Typecheck passes']);
+    expect(budgeted.directive?.dispatchHint).toEqual({ mode: 'implement', preferBatch: true });
+    expect(budgeted.directive?.pendingSteeringNotes?.[0]?.message).toContain('MCP text channel parity');
+  });
 });
