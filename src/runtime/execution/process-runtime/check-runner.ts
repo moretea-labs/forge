@@ -1,14 +1,11 @@
 import { createHash, randomUUID } from 'crypto';
 import {
-  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readlinkSync,
   rmSync,
-  writeFileSync,
 } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'path';
@@ -21,6 +18,7 @@ import {
 import { atomicWriteFileSync } from '../../../effects/fs-transaction';
 import { runBoundedChild } from '../../shared/bounded-child-supervisor';
 import { signalProcessTree } from '../../shared/process-tree';
+import { acquireHeavyCheckLock, type HeavyCheckLease, tryAcquireHeavyCheckLock } from './heavy-check-lock';
 import { repositoryChildProcessEnvironment, resolveBunExecutable } from '../../shared/process-environment';
 import { materializeManagedWorkspaceCheckDependencies } from '../managed-workspace';
 import {
@@ -1104,7 +1102,7 @@ export function runControllerCheck(
     };
   }
   const heavy = controllerCheckConcurrencyClass(id) === 'heavy';
-  const lease = heavy ? tryAcquireHeavyCheckLock(storage, id) : undefined;
+  const lease = heavy ? tryAcquireHeavyCheckLock(storage.lockRoot, id) : undefined;
   if (heavy && !lease) throw new Error(`same heavy check already running: ${id}`);
   const structuredResultPath = structuredCheckResultPath(check);
   let result: ProcessRunResult;
@@ -1269,101 +1267,6 @@ export function controllerCheckConcurrencyClass(id: string): 'heavy' | 'light' {
   return /(?:^|:)(?:test(?::coverage)?|check:(?:ci|forge-runtime|public-export|release(?:-[a-z0-9-]+)?))$/.test(id)
     ? 'heavy'
     : 'light';
-}
-
-function isProcessAlive(pid: number | undefined): boolean {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (_error) {
-    return false;
-  }
-}
-
-interface HeavyCheckLockRecord {
-  lockId?: string;
-  pid?: number;
-  controllerPid?: number;
-  childPid?: number;
-  checkId: string;
-  createdAt: string;
-}
-
-interface HeavyCheckLease {
-  setChildPid(pid: number): void;
-  release(): void;
-}
-
-function heavyCheckLockName(checkId: string): string {
-  const identity = createHash('sha256').update(checkId).digest('hex').slice(0, 24);
-  return `heavy-check-${identity}.lock`;
-}
-
-function tryAcquireHeavyCheckLock(
-  storage: ResolvedRepositoryCheckStorage,
-  checkId: string,
-): HeavyCheckLease | undefined {
-  const path = join(storage.lockRoot, heavyCheckLockName(checkId));
-  mkdirSync(dirname(path), { recursive: true });
-  const lockId = `${process.pid}:${Date.now()}:${checkId}`;
-  const record: HeavyCheckLockRecord = {
-    lockId,
-    controllerPid: process.pid,
-    checkId,
-    createdAt: new Date().toISOString(),
-  };
-  try {
-    const fd = openSync(path, 'wx', 0o600);
-    try {
-      writeFileSync(fd, `${JSON.stringify(record)}\n`, 'utf-8');
-    } finally {
-      closeSync(fd);
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    let existing: HeavyCheckLockRecord | undefined;
-    try {
-      existing = JSON.parse(readFileSync(path, 'utf-8')) as HeavyCheckLockRecord;
-    } catch (_readError) {
-      existing = undefined;
-    }
-    const orphaned = !isProcessAlive(existing?.controllerPid ?? existing?.pid) && !isProcessAlive(existing?.childPid);
-    if (!existing || orphaned) {
-      rmSync(path, { force: true });
-      return tryAcquireHeavyCheckLock(storage, checkId);
-    }
-    return undefined;
-  }
-
-  const ownsLock = (): boolean => {
-    try {
-      return (JSON.parse(readFileSync(path, 'utf-8')) as HeavyCheckLockRecord).lockId === lockId;
-    } catch (_error) {
-      return false;
-    }
-  };
-  return {
-    setChildPid(pid: number): void {
-      if (ownsLock()) atomicWriteFileSync(path, `${JSON.stringify({ ...record, childPid: pid })}\n`);
-    },
-    release(): void {
-      if (ownsLock()) rmSync(path, { force: true });
-    },
-  };
-}
-
-async function acquireHeavyCheckLock(
-  storage: ResolvedRepositoryCheckStorage,
-  checkId: string,
-): Promise<HeavyCheckLease> {
-  const deadline = Date.now() + MAX_TIMEOUT_MS * 2;
-  while (true) {
-    const lease = tryAcquireHeavyCheckLock(storage, checkId);
-    if (lease) return lease;
-    if (Date.now() >= deadline) throw new Error(`timed out waiting for repository heavy-check lock before ${checkId}`);
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 50));
-  }
 }
 
 export interface ControllerCheckSubscriptionRelease {
@@ -1676,7 +1579,7 @@ export function runControllerCheckAsync(
   };
   const executeHeavy = async (): Promise<ControllerCheckResult> => {
     assertExecutionStillRequested();
-    const lease = await acquireHeavyCheckLock(storage, id);
+    const lease = await acquireHeavyCheckLock(storage.lockRoot, id, MAX_TIMEOUT_MS * 2);
     try {
       assertExecutionStillRequested();
       const currentRevision = currentControllerCheckRevision(repoRoot, check);

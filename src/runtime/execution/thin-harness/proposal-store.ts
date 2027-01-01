@@ -4,10 +4,8 @@
  */
 import { createHash, randomUUID } from 'crypto';
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -16,6 +14,7 @@ import {
 } from 'fs';
 import { join } from 'path';
 import { repositoryControllerRoot } from '../../../effects/controller-home';
+import { writeExclusiveFileSync } from '../../shared/file-lock';
 import { runBoundedGit } from './async-process';
 import {
   computePathFingerprintsAsync,
@@ -239,12 +238,7 @@ export async function createServerPatchProposal(input: CreateProposalInput): Pro
     status: 'active',
   };
   const path = proposalPath(input.controllerHome, input.repoId, proposalId);
-  const fd = openSync(path, 'wx', 0o600);
-  try {
-    writeFileSync(fd, `${JSON.stringify(proposal, null, 2)}\n`, 'utf8');
-  } finally {
-    closeSync(fd);
-  }
+  writeExclusiveFileSync(path, `${JSON.stringify(proposal, null, 2)}\n`);
   return proposal;
 }
 

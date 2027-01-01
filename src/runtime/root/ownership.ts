@@ -1,8 +1,6 @@
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
   renameSync,
   unlinkSync,
@@ -11,6 +9,7 @@ import {
 import { dirname, join } from 'path';
 import { resolveControllerHome } from '../../effects/controller-home';
 import { isProcessAlive, terminateProcessTree, type ProcessTreeTerminationResult } from '../shared/process-tree';
+import { readFileSnapshot, writeExclusiveFileSync } from '../shared/file-lock';
 import { forgeRuntimePersistentServiceLabel } from '../platform/service-inventory';
 import { systemdUserServiceOwnsPid } from '../platform/systemd-user';
 import { defaultProcessIdentityProbe, executableFingerprint, LINUX_PROCESS_START_TIME_PREFIX, processIdentityMatches, processIdentityMatchesAsync, type ProcessIdentityProbe } from '../shared/process-identity';
@@ -564,12 +563,7 @@ export function acquireRuntimeOwnership(
       ...(processIdentity ?? {}),
     };
     try {
-      const fd = openSync(path, 'wx', 0o600);
-      try {
-        writeFileSync(fd, `${JSON.stringify(record, null, 2)}\n`, 'utf8');
-      } finally {
-        closeSync(fd);
-      }
+      writeExclusiveFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
       try {
         writeRuntimeIncarnation({
           schemaVersion: 1,
@@ -596,7 +590,14 @@ export function acquireRuntimeOwnership(
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'EEXIST') throw error;
-      const current = readOwnerPath(path);
+      const staleSnapshot = readFileSnapshot(path);
+      if (staleSnapshot === null) continue;
+      let current: RuntimeOwnerRecord | undefined;
+      try {
+        current = JSON.parse(staleSnapshot.content) as RuntimeOwnerRecord;
+      } catch {
+        current = readOwnerPath(path);
+      }
       const currentAlive = Boolean(current && (
         current.processStartTime && current.executableFingerprint
           ? runtimeOwnerProcessIdentityMatches(current, controllerHome)
@@ -614,7 +615,11 @@ export function acquireRuntimeOwnership(
         (readRuntimeIncarnation(controllerHome)?.fencingGeneration ?? 0) + 1,
       );
       const stalePath = `${path}.stale-${Date.now()}-${attempt}`;
-      try { renameSync(path, stalePath); } catch (renameError) {
+      try {
+        const latestSnapshot = readFileSnapshot(path);
+        if (latestSnapshot === null || latestSnapshot.content !== staleSnapshot.content) continue;
+        renameSync(path, stalePath);
+      } catch (renameError) {
         if ((renameError as NodeJS.ErrnoException).code !== 'ENOENT') throw renameError;
       }
     }

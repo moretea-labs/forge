@@ -5,10 +5,8 @@
  */
 import { createHash, randomUUID } from 'crypto';
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -17,6 +15,7 @@ import {
 import { join } from 'path';
 import { repositoryControllerRoot } from '../../../effects/controller-home';
 import { withControllerLock } from '../../../effects/controller-locks';
+import { writeExclusiveFileSync } from '../../shared/file-lock';
 
 export type FastRequestLedgerStatus =
   | 'reserved'
@@ -233,12 +232,7 @@ export function beginFastRequest(input: {
   };
 
   try {
-    const fd = openSync(path, 'wx', 0o600);
-    try {
-      writeFileSync(fd, `${JSON.stringify(entry, null, 2)}\n`, 'utf8');
-    } finally {
-      closeSync(fd);
-    }
+    writeExclusiveFileSync(path, `${JSON.stringify(entry, null, 2)}\n`);
     // Immediately transition reserved → executing (same owner).
     const executing: FastRequestLedgerEntry = {
       ...entry,

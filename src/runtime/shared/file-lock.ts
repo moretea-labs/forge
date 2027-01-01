@@ -19,15 +19,27 @@ export interface TokenOwnedFileLockOptions {
   writeToken?: (fd: number, content: string) => void;
 }
 
-interface LockSnapshot {
+export interface FileSnapshot {
   content: string;
   mtimeMs: number;
 }
 
-function readLockSnapshot(lockPath: string): LockSnapshot | null {
+export interface ExclusiveFileWriteOptions {
+  /** File permissions for the newly created file (default: 0o600). */
+  mode?: number;
+  /** Optional internal hook for deterministic token/payload write failure injection tests. */
+  writeContent?: (fd: number, content: string) => void;
+}
+
+/**
+ * Read a file's UTF-8 content and mtime from the same open file descriptor so
+ * both values reflect the exact same inode during concurrent reclaim races.
+ * Returns null if the file does not exist (ENOENT).
+ */
+export function readFileSnapshot(filePath: string): FileSnapshot | null {
   let fd: number | null = null;
   try {
-    fd = openSync(lockPath, constants.O_RDONLY);
+    fd = openSync(filePath, constants.O_RDONLY);
     const content = readFileSync(fd, 'utf8');
     const mtimeMs = fstatSync(fd).mtimeMs;
     return { content, mtimeMs };
@@ -54,7 +66,7 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-function isLockSnapshotStale(snapshot: LockSnapshot, staleMs: number): boolean {
+function isLockSnapshotStale(snapshot: FileSnapshot, staleMs: number): boolean {
   const pidText = snapshot.content.trim().split(':')[0] ?? '';
   const pid = Number.parseInt(pidText, 10);
   if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
@@ -89,6 +101,40 @@ function writeFullSync(fd: number, content: string): void {
 }
 
 /**
+ * Atomically create a new file with O_CREAT|O_EXCL and write its full content.
+ * Guarantees that if writing fails after O_EXCL creation succeeds, the handle
+ * is closed and the partial/empty file is unlinked before rethrowing so it
+ * never poisons subsequent lock, ownership, or idempotency callers.
+ */
+export function writeExclusiveFileSync(
+  filePath: string,
+  content: string,
+  options: ExclusiveFileWriteOptions = {},
+): void {
+  let createdFd: number | null = null;
+  try {
+    createdFd = openSync(filePath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, options.mode ?? 0o600);
+    (options.writeContent ?? writeFullSync)(createdFd, content);
+    closeSync(createdFd);
+    createdFd = null;
+  } catch (error) {
+    if (createdFd !== null) {
+      try {
+        closeSync(createdFd);
+      } catch {
+        // Ignore close cleanup failure.
+      }
+      try {
+        rmSync(filePath, { force: true });
+      } catch {
+        // Best-effort cleanup of the partial/empty file we just created.
+      }
+    }
+    throw error;
+  }
+}
+
+/**
  * Acquire an exclusive, token-owned advisory file lock via O_CREAT|O_EXCL.
  *
  * Guarantees:
@@ -107,30 +153,13 @@ export function withTokenOwnedFileLock<T>(lockPath: string, options: TokenOwnedF
 
   let acquired = false;
   while (!acquired) {
-    let createdFd: number | null = null;
     try {
-      createdFd = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-      (options.writeToken ?? writeFullSync)(createdFd, lockToken);
-      closeSync(createdFd);
-      createdFd = null;
+      writeExclusiveFileSync(lockPath, lockToken, { writeContent: options.writeToken });
       acquired = true;
     } catch (error) {
-      if (createdFd !== null) {
-        try {
-          closeSync(createdFd);
-        } catch {
-          // Ignore close cleanup failure.
-        }
-        try {
-          rmSync(lockPath, { force: true });
-        } catch {
-          // Best-effort cleanup of the empty lock we just created.
-        }
-        throw error;
-      }
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
 
-      const snapshot = readLockSnapshot(lockPath);
+      const snapshot = readFileSnapshot(lockPath);
       if (snapshot === null) {
         continue;
       }

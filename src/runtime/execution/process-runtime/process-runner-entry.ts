@@ -36,6 +36,7 @@ import {
 import { dirname, join, resolve } from 'path';
 import { spawn, type ChildProcess } from 'child_process';
 import { repositoryChildProcessEnvironment } from '../../shared/process-environment.ts';
+import { writeExclusiveFileSync } from '../../shared/file-lock.ts';
 import { currentRuntimeWriteClaimEnvironment } from '../../root/write-fence.ts';
 import { readRuntimeReleaseAuthority } from '../../root/release-store.ts';
 import { StreamingSensitiveTextRedactor } from '../../evidence/sensitive-output.ts';
@@ -292,24 +293,19 @@ export function claimRunnerStarted(
   // O_EXCL-style create: write exclusive tmp then rename only if dest missing is racy;
   // use openSync with 'wx' for true atomic create on POSIX.
   try {
-    const fd = openSync(path, 'wx');
-    try {
-      writeFileSync(
-        fd,
-        `${JSON.stringify(
-          {
-            schemaVersion: 1,
-            processId,
-            runnerPid: process.pid,
-            claimedAt: new Date().toISOString(),
-          },
-          null,
-          2,
-        )}\n`,
-      );
-    } finally {
-      closeSync(fd);
-    }
+    writeExclusiveFileSync(
+      path,
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          processId,
+          runnerPid: process.pid,
+          claimedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      )}\n`,
+    );
     return { claimed: true, path };
   } catch (error) {
     const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: string }).code) : '';
