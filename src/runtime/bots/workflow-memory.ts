@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { BotExecutionProfile, BotProjectStage, BotSessionRun } from './types';
+import { writeJsonAtomic } from '../shared/json-files';
 import { getBotRepoPolicy, listBotProfiles } from './store';
 
 export const BOT_WORKFLOW_MEMORY_SCHEMA_VERSION = 1;
@@ -56,13 +57,6 @@ interface BotWorkflowMemoryStoreFile {
 
 export function botWorkflowMemoriesPath(controllerHome: string): string {
   return join(resolve(controllerHome), 'config', 'bots', 'workflow-memories.json');
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function readStore(controllerHome: string): BotWorkflowMemoryStoreFile {

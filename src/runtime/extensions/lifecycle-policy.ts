@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type { SubsystemManifest } from '../../../packages/protocols/client/extensions-contract';
+import { writeJsonAtomic as writeJsonFileAtomic } from '../shared/json-files';
 
 interface RevokedCapabilitiesLedger {
   schemaVersion: 1;
@@ -35,13 +36,6 @@ export function assertSafeCapabilities(allowedCapabilities: readonly string[]): 
       throw new Error(`SUBSYSTEM_WILDCARD_CAPABILITY_FORBIDDEN: ${cap}`);
     }
   }
-}
-
-function writeJsonFileAtomic(filePath: string, payload: unknown): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 export function loadRevokedSubsystemCapabilities(subsystemRoot: string): Set<string> {

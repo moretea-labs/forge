@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import type { BackupDomainSummary } from '../../../../packages/protocols/client/backup-contract';
+import { writeJsonAtomic } from '../../shared/json-files';
 import { type BackupProvider, measureDirectoryUsage } from '../provider';
 
 interface SettingsFileEntry {
@@ -27,13 +28,6 @@ function sha256Text(text: string): string {
 
 function sha256File(filePath: string): string {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex');
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function assertPathInside(baseDir: string, relPath: string, errorCode: string): string {

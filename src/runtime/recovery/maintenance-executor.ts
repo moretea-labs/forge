@@ -1,5 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
-import { basename, dirname, join, relative, resolve } from 'path';
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from 'fs';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
+import { basename, join, relative, resolve } from 'path';
 import { tmpdir } from 'os';
 import { assertStorageHeadroom } from '../shared/storage-capacity';
 import { runProcess } from '../../effects/process-runner';
@@ -248,14 +249,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
     requiredBytes: Buffer.byteLength(content),
     reserveBytes: 16 * 1024 * 1024,
   });
-  mkdirSync(dirname(path), { recursive: true });
-  const temporaryPath = `${path}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    writeFileSync(temporaryPath, content, { encoding: 'utf8', mode: 0o600 });
-    renameSync(temporaryPath, path);
-  } finally {
-    rmSync(temporaryPath, { force: true });
-  }
+  writeAtomicTextFile(path, content, 0o600);
 }
 
 function parseTime(value: string | undefined): number | undefined {

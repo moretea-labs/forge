@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { existsSync, readFileSync, rmSync } from 'fs';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
+import { join } from 'path';
 import {
   parseWorkflowPackageBundle,
   serializeWorkflowPackageBundle,
@@ -32,18 +33,7 @@ export function workflowPackageContentPath(
 }
 
 function writeAtomically(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.tmp-${process.pid}-${Date.now()}`;
-  try {
-    writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
-    renameSync(temporary, path);
-  } finally {
-    try {
-      rmSync(temporary, { force: true });
-    } catch {
-      // Best effort only; the authoritative path is written atomically.
-    }
-  }
+  writeAtomicTextFile(path, content, 0o600);
 }
 
 export function writeWorkflowPackageBundleContent(

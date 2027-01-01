@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import type {
   BackupDomainId,
@@ -19,6 +19,7 @@ import { memoryBackupProvider } from './providers/memory-provider';
 import { pluginsBackupProvider } from './providers/plugins-provider';
 import { settingsBackupProvider } from './providers/settings-provider';
 import { workflowsBackupProvider } from './providers/workflows-provider';
+import { writeJsonAtomic } from '../shared/json-files';
 import { withBackupMutationLock } from './restore-lock';
 
 export class BackupRestorePartialError extends Error {
@@ -63,12 +64,6 @@ export function resolveBackupsRoot(controllerHome: string): string {
 function readJsonIfExists<T>(filePath: string): T | null {
   if (!existsSync(filePath)) return null;
   return JSON.parse(readFileSync(filePath, 'utf8')) as T;
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function assertInside(baseDir: string, relPath: string, errorCode: string): string {

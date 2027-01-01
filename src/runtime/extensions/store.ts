@@ -5,10 +5,10 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { writeJsonAtomic } from '../shared/json-files';
 import { openSqliteRuntimeDatabase } from '../shared/sqlite-runtime';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
@@ -103,13 +103,6 @@ function sha256File(filePath: string): string {
   const hash = createHash('sha256');
   hash.update(readFileSync(filePath));
   return hash.digest('hex');
-}
-
-function writeJsonAtomic(filePath: string, value: unknown): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function readJsonIfExists<T>(filePath: string): T | undefined {

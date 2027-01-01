@@ -1,15 +1,13 @@
 import {
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { sharedBotProfilesPath } from '../shared/delegation-guard';
 import { withTokenOwnedFileLock } from '../shared/file-lock';
+import { writeJsonAtomic } from '../shared/json-files';
 import { buildRepoPolicyView, mergeRepoPolicyFields } from './repo-policy-helpers';
 import type {
   BotAntiSpinPolicy,
@@ -65,13 +63,6 @@ export function assertValidRunId(runId: string): string {
     throw new Error(`BOT_RUN_ID_INVALID: ${runId}`);
   }
   return trimmed;
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function normalizeStringArray(values: unknown, maxItems = 32): string[] | undefined {

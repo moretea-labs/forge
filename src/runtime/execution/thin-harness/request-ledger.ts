@@ -8,11 +8,10 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from 'fs';
 import { join } from 'path';
+import { writeJsonAtomic } from '../../shared/json-files';
 import { repositoryControllerRoot } from '../../../effects/controller-home';
 import { withControllerLock } from '../../../effects/controller-locks';
 import { writeExclusiveFileSync } from '../../shared/file-lock';
@@ -109,9 +108,7 @@ function readEntry(path: string): FastRequestLedgerEntry | undefined {
 }
 
 function writeEntryAtomic(path: string, entry: FastRequestLedgerEntry): void {
-  const temporary = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(entry, null, 2)}\n`, 'utf8');
-  renameSync(temporary, path);
+  writeJsonAtomic(path, entry);
 }
 
 function isActiveStatus(status: FastRequestLedgerStatus): boolean {

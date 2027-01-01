@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { recordUserRequest } from '../../../packages/kernel/identity/api/index';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import {
   evaluateEnvelopeAdmission,
   resolveEffectiveDelegationEnvelope,
@@ -16,6 +16,7 @@ import {
   type BotPlaybookWorkMode,
 } from './playbooks';
 import { DEFAULT_CONDUCTOR_FRESHNESS_MS, sharedConductorHistoryPath } from '../shared/delegation-guard';
+import { writeJsonAtomic } from '../shared/json-files';
 import { recordBotOutcomeTelemetry } from './evolution';
 import {
   aggregateUnitOutcomes,
@@ -87,11 +88,7 @@ function readConductorStore(controllerHome: string, repoId: string): ConductorSt
 }
 
 function writeConductorStore(controllerHome: string, repoId: string, store: ConductorStoreFile): void {
-  const filePath = conductorHistoryPath(controllerHome, repoId);
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(store, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
+  writeJsonAtomic(conductorHistoryPath(controllerHome, repoId), store);
 }
 
 export function mapWorkModeToDispatchLane(workMode: BotPlaybookWorkMode): BotDispatchLane {

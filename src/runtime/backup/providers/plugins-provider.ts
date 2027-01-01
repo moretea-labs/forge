@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BackupDomainSummary } from '../../../../packages/protocols/client/backup-contract';
 import { controllerSystemRoot } from '../../../effects/controller-home';
@@ -15,6 +15,7 @@ import {
   readFirstPartyPluginState,
   setFirstPartyPluginEnabled,
 } from '../../plugins/first-party-state';
+import { writeJsonAtomic } from '../../shared/json-files';
 import { type BackupProvider, measureDirectoryUsage } from '../provider';
 
 interface PluginsBackupBundle {
@@ -25,12 +26,6 @@ interface PluginsBackupBundle {
 
 function sha256File(filePath: string): string {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex');
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function readCurrentPluginsState(controllerHome: string): {

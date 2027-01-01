@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import type { BackupDomainSummary } from '../../../../packages/protocols/client/backup-contract';
 import type { EventRuleV1 } from '../../../../packages/kernel/events';
@@ -16,6 +16,7 @@ import {
   listWorkflowRegistryEntries,
 } from '../../control-plane/persistence/workflow-registry-store';
 import { listEventRules } from '../../events/event-rule-store';
+import { writeJsonAtomic } from '../../shared/json-files';
 import { type BackupProvider, measureDirectoryUsage } from '../provider';
 
 interface WorkflowContentFileEntry {
@@ -32,12 +33,6 @@ interface WorkflowsBackupBundle {
 
 function sha256File(filePath: string): string {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex');
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function assertPathInside(baseDir: string, relPath: string, errorCode: string): string {

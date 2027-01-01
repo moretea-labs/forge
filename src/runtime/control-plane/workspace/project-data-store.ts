@@ -1,6 +1,7 @@
 import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'fs';
+import { writeAtomicTextFile } from '../../shared/atomic-text-file';
 import { dirname, join } from 'path';
 import {
   assertSemanticSyncRecordBounds,
@@ -393,10 +394,7 @@ export function buildProjectDataSnapshot(input: {
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tempPath = `${path}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tempPath, `${stableJson(value)}\n`, 'utf8');
-  renameSync(tempPath, path);
+  writeAtomicTextFile(path, `${stableJson(value)}\n`, 0o644);
 }
 
 function readJsonFile<T>(path: string): T {

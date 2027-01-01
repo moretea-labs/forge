@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import type { MemoryEdge, MemoryUnit } from '../../../../packages/kernel/cognition/api/index';
 import { validateMemoryEdge, validateMemoryUnit } from '../../../../packages/kernel/cognition/api/index';
@@ -14,6 +14,7 @@ import {
   restoreCognitionBackupSnapshot,
 } from '../../control-plane/persistence/cognition-store';
 import { controlPlaneDatabasePath } from '../../control-plane/persistence/sqlite-store';
+import { writeJsonAtomic } from '../../shared/json-files';
 import { type BackupProvider, measureDirectoryUsage } from '../provider';
 
 interface MemoryPayloadBundleEntry {
@@ -37,12 +38,6 @@ function sha256Buffer(data: Buffer): string {
 
 function sha256File(filePath: string): string {
   return sha256Buffer(readFileSync(filePath));
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function assertPathInside(baseDir: string, relPath: string, errorCode: string): string {

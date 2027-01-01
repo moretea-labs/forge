@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   assertValidExternalMcpServerId,
   validateExternalMcpServerConfig,
   type ExternalMcpServerConfig,
 } from '../../../packages/protocols/client/external-mcp-contract';
+import { writeJsonAtomic } from '../shared/json-files';
 import { resolveExtensionsRoot } from './store';
 
 export interface ExternalMcpRegistryState {
@@ -23,13 +24,6 @@ export type UpsertExternalMcpServerInput = Omit<
 
 function externalMcpRegistryPath(controllerHome?: string): string {
   return join(resolveExtensionsRoot(controllerHome), 'mcp-servers.json');
-}
-
-function writeJsonAtomic(filePath: string, value: unknown): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
 }
 
 function loadRegistry(controllerHome?: string): ExternalMcpRegistryState {

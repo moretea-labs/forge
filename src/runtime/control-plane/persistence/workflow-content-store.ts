@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
-import { dirname, join, relative, resolve, sep } from 'path';
+import { readFileSync, rmSync } from 'fs';
+import { writeAtomicTextFile } from '../../shared/atomic-text-file';
+import { join, relative, resolve, sep } from 'path';
 import {
   materializeWorkflowAsset,
   materializeWorkflowGraphAsset,
@@ -78,18 +79,7 @@ export function workflowAssetContentPath(
 }
 
 function writeAtomically(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.tmp-${process.pid}-${Date.now()}`;
-  try {
-    writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
-    renameSync(temporary, path);
-  } finally {
-    try {
-      rmSync(temporary, { force: true });
-    } catch {
-      /* best effort */
-    }
-  }
+  writeAtomicTextFile(path, content, 0o600);
 }
 
 export function writeWorkflowAssetContent(

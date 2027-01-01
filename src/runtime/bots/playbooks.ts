@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeJsonAtomic } from '../shared/json-files';
 import type {
   BotExecutionProfile,
   BotPlaybookEffectClass,
@@ -240,13 +241,9 @@ export function upsertControllerPlaybook(controllerHome: string, input: UpsertBo
   if (!normalized) {
     throw new Error(`BOT_PLAYBOOK_INVALID: ${id}`);
   }
-  const dir = controllerPlaybooksDir(controllerHome);
-  mkdirSync(dir, { recursive: true });
-  const filePath = join(dir, `${id}.json`);
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const filePath = join(controllerPlaybooksDir(controllerHome), `${id}.json`);
   const { source: _source, ...persisted } = normalized;
-  writeFileSync(tmpPath, `${JSON.stringify(persisted, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
+  writeJsonAtomic(filePath, persisted);
   return normalized;
 }
 

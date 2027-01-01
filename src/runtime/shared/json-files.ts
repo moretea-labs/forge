@@ -20,10 +20,14 @@ export function writeJsonAtomic(path: string, value: unknown, options?: { mode?:
   ensureParent(path);
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', ...(options?.mode === undefined ? {} : { mode: options.mode }) });
+    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, {
+      encoding: 'utf8',
+      flag: 'wx',
+      ...(options?.mode === undefined ? {} : { mode: options.mode }),
+    });
     renameSync(temporary, path);
   } catch (error) {
-    rmSync(temporary, { force: true });
+    try { rmSync(temporary, { force: true }); } catch { /* preserve original write failure */ }
     throw error;
   }
 }

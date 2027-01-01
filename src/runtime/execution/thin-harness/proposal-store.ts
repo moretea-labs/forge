@@ -3,14 +3,13 @@
  * Integrator trusts proposalId / server record — not client-recomputable digests alone.
  */
 import { createHash, randomUUID } from 'crypto';
+import { writeJsonAtomic } from '../../shared/json-files';
 import {
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from 'fs';
 import { join } from 'path';
 import { repositoryControllerRoot } from '../../../effects/controller-home';
@@ -88,9 +87,7 @@ function normalizePath(path: string): string {
 }
 
 function writeAtomic(path: string, value: ServerPatchProposal): void {
-  const temporary = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  renameSync(temporary, path);
+  writeJsonAtomic(path, value);
 }
 
 function readProposalFile(path: string): ServerPatchProposal | undefined {
