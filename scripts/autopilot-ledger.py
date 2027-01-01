@@ -106,37 +106,119 @@ def load_repo_paths() -> dict:
     if isinstance(items, dict):
         for rid, rec in items.items():
             if isinstance(rec, dict):
-                p = rec.get("path") or rec.get("rootPath") or rec.get("canonicalPath")
+                p = (
+                    rec.get("localRoot")
+                    or rec.get("canonicalRoot")
+                    or rec.get("path")
+                    or rec.get("rootPath")
+                    or rec.get("canonicalPath")
+                )
                 if p:
                     out[rid] = p
     elif isinstance(items, list):
         for rec in items:
             if isinstance(rec, dict) and rec.get("repoId"):
-                p = rec.get("path") or rec.get("rootPath") or rec.get("canonicalPath")
+                p = (
+                    rec.get("localRoot")
+                    or rec.get("canonicalRoot")
+                    or rec.get("path")
+                    or rec.get("rootPath")
+                    or rec.get("canonicalPath")
+                )
                 if p:
                     out[rec["repoId"]] = p
     return out
 
 
 def git_info(repo_path: str | None) -> dict:
+    empty = {
+        "head": None,
+        "branch": None,
+        "dirtyCount": None,
+        "latestTag": None,
+        "latestTagDate": None,
+        "commitsSinceLatestTag": None,
+        "commitsLast24h": None,
+        "headAtTag": False,
+    }
     if not repo_path or not os.path.isdir(repo_path):
-        return {"head": None, "branch": None, "dirtyCount": None, "latestTag": None, "headAtTag": False}
+        return empty
     try:
-        head = subprocess.check_output(["git", "-C", repo_path, "rev-parse", "--short", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
-        branch = subprocess.check_output(["git", "-C", repo_path, "rev-parse", "--abbrev-ref", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
-        dirty = subprocess.check_output(["git", "-C", repo_path, "status", "--porcelain"], text=True, stderr=subprocess.DEVNULL).splitlines()
-        tags = subprocess.check_output(["git", "-C", repo_path, "tag", "--sort=-creatordate"], text=True, stderr=subprocess.DEVNULL).splitlines()
-        latest_tag = tags[0].strip() if tags else None
-        head_tags = subprocess.check_output(["git", "-C", repo_path, "tag", "--points-at", "HEAD"], text=True, stderr=subprocess.DEVNULL).splitlines()
+        head = subprocess.check_output(
+            ["git", "--no-optional-locks", "-C", repo_path, "rev-parse", "--short", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        branch = subprocess.check_output(
+            ["git", "--no-optional-locks", "-C", repo_path, "rev-parse", "--abbrev-ref", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        dirty = subprocess.check_output(
+            ["git", "--no-optional-locks", "-C", repo_path, "status", "--porcelain"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).splitlines()
+        tag_lines = subprocess.check_output(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                repo_path,
+                "for-each-ref",
+                "--sort=-creatordate",
+                "--format=%(refname:short)\t%(creatordate:iso-strict)",
+                "refs/tags",
+            ],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).splitlines()
+        preferred = None
+        for line in tag_lines:
+            name = line.split("\t")[0].strip()
+            if name.startswith(("v", "V", "tf-", "release-", "release/")):
+                preferred = line
+                break
+        if not preferred and tag_lines:
+            preferred = tag_lines[0]
+        latest_tag = None
+        latest_tag_date = None
+        commits_since_tag = None
+        if preferred:
+            parts = preferred.split("\t")
+            latest_tag = parts[0].strip() or None
+            latest_tag_date = parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
+            if latest_tag:
+                cnt_raw = subprocess.check_output(
+                    ["git", "--no-optional-locks", "-C", repo_path, "rev-list", "--count", f"{latest_tag}..HEAD"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                ).strip()
+                if cnt_raw.isdigit():
+                    commits_since_tag = int(cnt_raw)
+        c24_raw = subprocess.check_output(
+            ["git", "--no-optional-locks", "-C", repo_path, "rev-list", "--count", "--since=24.hours.ago", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        commits_24h = int(c24_raw) if c24_raw.isdigit() else None
+        head_tags = subprocess.check_output(
+            ["git", "--no-optional-locks", "-C", repo_path, "tag", "--points-at", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).splitlines()
         return {
             "head": head,
             "branch": branch,
             "dirtyCount": len(dirty),
             "latestTag": latest_tag,
+            "latestTagDate": latest_tag_date,
+            "commitsSinceLatestTag": commits_since_tag,
+            "commitsLast24h": commits_24h,
             "headAtTag": bool(head_tags),
         }
     except Exception:
-        return {"head": None, "branch": None, "dirtyCount": None, "latestTag": None, "headAtTag": False}
+        return empty
 
 
 def load_aso_metrics() -> dict:
@@ -383,6 +465,22 @@ def main():
         except Exception as exc:
             dispatcher_summary = {"ok": False, "error": str(exc)}
 
+    # Keep objective portfolio-signals.json continuously synchronized for model-owned decisions
+    portfolio_signals_refreshed = False
+    portfolio_conductor_path = pathlib.Path(__file__).with_name("forge-portfolio-conductor.mjs")
+    if portfolio_conductor_path.exists():
+        try:
+            node_bin = "/opt/homebrew/bin/node" if os.path.exists("/opt/homebrew/bin/node") else "node"
+            subprocess.check_output(
+                [node_bin, str(portfolio_conductor_path)],
+                text=True,
+                stderr=subprocess.STDOUT,
+                timeout=15,
+            )
+            portfolio_signals_refreshed = True
+        except Exception:
+            portfolio_signals_refreshed = False
+
     print(json.dumps({
         "ok": True,
         "updatedAt": now,
@@ -396,6 +494,7 @@ def main():
         "metricsDue72h": len(metrics_due_72h),
         "asoOpsSummary": growth_ledger["asoOpsSummary"],
         "publishDispatcher": dispatcher_summary,
+        "portfolioSignalsRefreshed": portfolio_signals_refreshed,
     }, ensure_ascii=False, indent=2))
 
 

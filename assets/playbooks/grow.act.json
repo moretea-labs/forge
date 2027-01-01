@@ -1,21 +1,22 @@
 {
   "schemaVersion": 1,
   "id": "grow.act",
-  "title": "Authorized Growth Publishing & Storefront Action",
-  "intent": "Execute an explicitly authorized external growth action (post, reply, or storefront update) through governed Workflows with durable receipts.",
+  "title": "Authorized Growth Publishing, Account Operations & Storefront Action",
+  "intent": "Execute real external growth operations (publishing ready drafts, genuine community nurturing/replies, account persona optimization, free web tools/SEO, or storefront updates) through governed Workflows with durable receipts.",
   "workMode": "grow_act",
   "effectClass": "remote_write",
   "resourceProfile": "zero_build_readonly",
   "suitableWhen": [
     "Delegation Envelope explicitly authorizes external growth publishing within daily limits",
-    "High-confidence hypothesis and validated content draft are ready",
+    "Authoritative publish-queue.json / growthReality shows readyNow drafts or channelsReadyNow with available quota",
+    "Live products remain unpromoted or social accounts need genuine non-spam nurturing, persona alignment, and community replies",
     "No un-reconciled unknown external effect blocks the channel"
   ],
-  "exitEvidence": ["workflowReceiptRef", "experimentId"],
+  "exitEvidence": ["workflowReceiptRef", "experimentId", "channelRealitySynced"],
   "parallelizableWith": ["implement", "verify", "discover", "design"],
   "defaultBudget": {
     "maxTurns": 4,
     "maxMinutes": 20
   },
-  "guidance": "Execute external writes only through governed Workflows with idempotent request identities. Never replay an unknown external effect before reconciling its authoritative receipt. Record an evaluation follow-up so real outcomes flow back into cognition."
+  "guidance": "Check authoritative channel cooldowns in publish-queue.json before acting. Prioritize consuming readyNow drafts and real account operations (publishing, genuine community replies/upvotes, fixing low-converting account names/profiles) over internal bookkeeping. Execute external writes with idempotent identities, never replay an unknown external effect before reconciling its receipt, and record an evaluation follow-up so real outcomes feed back into causal models and workflow self-review."
 }

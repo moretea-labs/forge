@@ -145,6 +145,15 @@ export {
 } from './orchestration-snapshot';
 
 export {
+  collectDeliveryRealityFacts,
+  collectGrowthRealityFacts,
+  evaluateWorkflowSelfReview,
+  type BotDeliveryRealityFacts,
+  type BotGrowthRealityFacts,
+  type BotWorkflowSelfReviewSignal,
+} from './world-state-facts';
+
+export {
   assertValidPlaybookId,
   botDeclaredPlaybooks,
   controllerPlaybooksDir,

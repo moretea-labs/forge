@@ -30,6 +30,14 @@ import {
 } from './stage';
 import { getBotRepoPolicy, listBotSessionRuns } from './store';
 import type { BotProjectStage, BotReleaseFacts } from './types';
+import {
+  collectDeliveryRealityFacts,
+  collectGrowthRealityFacts,
+  evaluateWorkflowSelfReview,
+  type BotDeliveryRealityFacts,
+  type BotGrowthRealityFacts,
+  type BotWorkflowSelfReviewSignal,
+} from './world-state-facts';
 
 export interface BotOrchestrationRunView {
   runId: string;
@@ -129,6 +137,9 @@ export interface BotOrchestrationSnapshot {
   stageDirective?: string;
   defaultBotId?: string;
   releaseFacts?: BotReleaseFacts;
+  deliveryFacts?: BotDeliveryRealityFacts;
+  growthReality?: BotGrowthRealityFacts;
+  workflowSelfReview?: BotWorkflowSelfReviewSignal;
   policyStaleHints?: string[];
   autonomyReminders?: string[];
   delegationEnvelope: ResolvedDelegationEnvelope;
@@ -380,6 +391,20 @@ export function buildOrchestrationSnapshot(
     directiveStale,
     delegationEnvelope,
   );
+  const deliveryFacts = collectDeliveryRealityFacts(controllerHome, cleanRepoId, {
+    repoRoot: options.repoRoot,
+    now,
+  });
+  const growthReality = collectGrowthRealityFacts(controllerHome, { now });
+  const includeGrowthAudit =
+    delegationEnvelope.growthPolicy?.allowExternalPublish === true ||
+    activeRuns.some((r) => r.botId === 'growth-operator');
+  const workflowSelfReview = evaluateWorkflowSelfReview({
+    deliveryFacts,
+    growthReality,
+    recentDecisions: allDecisions,
+    includeGrowthAudit,
+  });
   return {
     repoId: cleanRepoId,
     orchestrationMode: policy?.stage ? 'configured_stage' : 'model_owned_auto',
@@ -387,11 +412,15 @@ export function buildOrchestrationSnapshot(
     ...(policy?.stageDirective && !directiveStale ? { stageDirective: policy.stageDirective } : {}),
     ...(policy?.defaultBotId ? { defaultBotId: policy.defaultBotId } : {}),
     ...(policy?.releaseFacts ? { releaseFacts: policy.releaseFacts } : {}),
+    ...(deliveryFacts ? { deliveryFacts } : {}),
+    ...(growthReality ? { growthReality } : {}),
+    ...(workflowSelfReview.due ? { workflowSelfReview } : {}),
     ...(policyStaleHints.length > 0 ? { policyStaleHints } : {}),
     ...(delegationEnvelope.mode === 'full_delegation'
       ? {
           autonomyReminders: [
             'Model owns all commercial portfolio decisions (priority, promotion, dev, patch release) without asking user approval.',
+            'Periodically audit your own workflow against real external outcomes (deliveryFacts, growthReality, workflowSelfReview): avoid drifting into easy low-impact tasks or hoarding raw JSON logs; actively switch phases (e.g., implement -> release, grow.learn -> grow.act) and evolve your own playbooks, causal models, or executable scoring scripts.',
             'If a Forge capability is missing or creates friction, file/route a Forge requirement (repo_123b7cf58b6b17b5cbe46a56) to strengthen Forge.',
             'Zero-approval Forge self-upgrade is available on demand via scripts/forge-auto-upgrade.mjs (--status / --apply) using ReleaseSession; decide when to upgrade based on live context (no cron).',
           ],

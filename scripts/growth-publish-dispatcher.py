@@ -25,6 +25,8 @@ LEDGER_DIR = HOME / "ledger"
 DRAFTS_DIR = HOME / "marketing" / "drafts"
 STATUS_FILE = DRAFTS_DIR / "status.json"
 LOGIN_HEALTH_FILE = LEDGER_DIR / "login-health.json"
+NURTURE_LOG_FILE = LEDGER_DIR / "nurture-log.json"
+GROWTH_LEDGER_FILE = LEDGER_DIR / "growth-ledger.json"
 QUEUE_FILE = LEDGER_DIR / "publish-queue.json"
 REPORT_FILE = LEDGER_DIR / "publish-report.md"
 
@@ -283,19 +285,61 @@ def build_queue(now_dt: datetime.datetime | None = None) -> dict:
     status_data = read_json(STATUS_FILE, {"items": []})
     items = [it for it in status_data.get("items", []) if isinstance(it, dict) and it.get("id")]
 
-    # Compute recent publish counts & last action timestamp per channel
-    channel_recent_24h: dict[str, int] = {}
+    # Compute authoritative recent publish counts & last publish timestamp per channel
+    # by merging status.json, nurture-log.json, and growth-ledger.json (deduped by channel + minute).
+    channel_recent_events: dict[str, set[str]] = {}
     channel_last_action: dict[str, datetime.datetime] = {}
+
+    def record_publish_event(ch: str | None, ts: datetime.datetime | None, event_key: str) -> None:
+        if not ch or not ts:
+            return
+        if ch not in channel_last_action or ts > channel_last_action[ch]:
+            channel_last_action[ch] = ts
+        if (now_dt - ts).total_seconds() <= 86400:
+            channel_recent_events.setdefault(ch, set()).add(event_key)
+
     for it in items:
         ch = it.get("channel")
-        if not ch:
+        ts = parse_iso(it.get("postedAt") or it.get("publishedAt") or it.get("stagedAt"))
+        if ch and ts:
+            record_publish_event(ch, ts, f"status:{it.get('id') or ts.isoformat()}")
+
+    nurture_data = read_json(NURTURE_LOG_FILE, {"entries": []})
+    for entry in nurture_data.get("entries", []):
+        if not isinstance(entry, dict):
             continue
-        ts = parse_iso(it.get("postedAt") or it.get("stagedAt"))
-        if ts:
-            if ch not in channel_last_action or ts > channel_last_action[ch]:
-                channel_last_action[ch] = ts
-            if (now_dt - ts).total_seconds() <= 86400:
-                channel_recent_24h[ch] = channel_recent_24h.get(ch, 0) + 1
+        ts = parse_iso(entry.get("timestamp") or entry.get("at"))
+        if not ts:
+            continue
+        actions = entry.get("actions")
+        if isinstance(actions, list) and actions:
+            for idx, act in enumerate(actions):
+                if not isinstance(act, dict):
+                    continue
+                act_type = str(act.get("type") or "")
+                ch = act.get("channel")
+                if ch and re.search(r"publish|post|answer|thread", act_type, re.I):
+                    key = str(act.get("draftId") or act.get("mainUrl") or act.get("postUrl") or f"nurture:{ts.isoformat()}:{idx}")
+                    record_publish_event(ch, ts, key)
+        else:
+            act_type = str(entry.get("action") or "")
+            ch = entry.get("channel")
+            if ch and re.search(r"publish|post|answer|thread", act_type, re.I):
+                key = str(entry.get("targetUrl") or f"nurture:{ts.isoformat()}")
+                record_publish_event(ch, ts, key)
+
+    growth_data = read_json(GROWTH_LEDGER_FILE, {"items": []})
+    for git in growth_data.get("items", []):
+        if not isinstance(git, dict):
+            continue
+        st = str(git.get("status") or "")
+        ch = git.get("channel")
+        if ch in CHANNEL_POLICY and st in ("published", "posted", "live", "published_under_review"):
+            ts = parse_iso(git.get("publishedAt") or git.get("postedAt"))
+            if ts:
+                record_publish_event(ch, ts, f"ledger:{git.get('id') or ts.isoformat()}")
+
+    channel_recent_24h: dict[str, int] = {ch: len(evts) for ch, evts in channel_recent_events.items()}
 
     buckets: dict[str, list[dict]] = {
         "readyNow": [],
@@ -399,6 +443,10 @@ def build_queue(now_dt: datetime.datetime | None = None) -> dict:
     channel_summary = []
     for ch, pol in CHANNEL_POLICY.items():
         lrec = login_map.get(ch, {})
+        last_ts = channel_last_action.get(ch)
+        elapsed_h = round((now_dt - last_ts).total_seconds() / 3600.0, 1) if last_ts else None
+        min_cd = pol.get("minCooldownHours", 12)
+        cooldown_left = round(max(0.0, min_cd - elapsed_h), 1) if elapsed_h is not None else 0.0
         channel_summary.append({
             "channel": ch,
             "loginStatus": lrec.get("status", "needs_login"),
@@ -406,6 +454,10 @@ def build_queue(now_dt: datetime.datetime | None = None) -> dict:
             "autoExecuteWhenLoggedIn": pol["autoExecuteWhenLoggedIn"],
             "dailyLimit": pol["dailyLimit"],
             "used24h": channel_recent_24h.get(ch, 0),
+            "minCooldownHours": min_cd,
+            "lastPublishAt": last_ts.replace(microsecond=0).isoformat().replace("+00:00", "Z") if last_ts else None,
+            "hoursSinceLastPublish": elapsed_h,
+            "cooldownHoursLeft": cooldown_left,
             "publishUrl": pol.get("publishUrl"),
             "sessionId": lrec.get("sessionId"),
         })

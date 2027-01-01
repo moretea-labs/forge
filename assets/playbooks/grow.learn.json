@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
   "id": "grow.learn",
-  "title": "Growth & ASO Continuous Learning",
-  "intent": "Collect storefront rankings, analyze competitor keyword gaps, evaluate past growth experiments, and synthesize validated hypotheses without external mutations.",
+  "title": "Growth Causal Modeling, Outcome Attribution & Workflow Evolution",
+  "intent": "Analyze real external growth outcomes, design or refine compact causal models, scoring/attribution scripts, and upgraded playbooks/profiles instead of hoarding raw JSON logs.",
   "workMode": "grow_learn",
   "effectClass": "readonly",
   "resourceProfile": "zero_build_readonly",
   "suitableWhen": [
-    "Default safe mode for growth operations between authorized publishing windows",
-    "Engineering write or heavy build lanes are occupied so growth learning can run in parallel",
-    "Due growth experiments or keyword rank shifts need evaluation"
+    "Due external growth experiments (24h/72h/7d) have real outcome data ready for attribution",
+    "Channel performance stalled (e.g., low views/CTR/installs) and needs root-cause modeling or persona/workflow redesign",
+    "Authorized publishing channels are genuinely in cooldown and a focused modeling or capability upgrade has higher ROI than raw sample collection"
   ],
-  "exitEvidence": ["learningSignal", "experimentEvaluation"],
+  "exitEvidence": ["causalModelUpdate", "experimentEvaluation", "playbookOrProfileEvolution"],
   "parallelizableWith": ["discover", "design", "triage", "implement", "verify", "release"],
   "defaultBudget": {
-    "maxTurns": 6,
-    "maxMinutes": 30
+    "maxTurns": 4,
+    "maxMinutes": 20
   },
-  "guidance": "Separate learning from external publishing. Observe rankings and audience signals, record structured metrics, evaluate due hypotheses into validated or refuted memory, and prepare evidence-backed drafts ready for authorized publishing."
+  "guidance": "Learning is NOT appending endless raw JSON benchmark or banned-word rows. Start from real external results (views, CTR, replies, clicks, downloads, reviews) and growthReality balance. Distill findings into compact causal hypotheses, executable scoring/attribution scripts, channel-fit models, or direct workflow upgrades via evolve_profile / upsert_playbook, and compress or prune stale raw JSON bloat. If readyDraftsCount > 0 and channelsReadyNow is non-empty, pivot to grow.act instead of repeating pure research."
 }

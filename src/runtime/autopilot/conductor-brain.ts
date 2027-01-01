@@ -41,8 +41,9 @@ export function resetConductorBrainThrottleForTests(): void {
 
 const BRAIN_SYSTEM_PROMPT = [
   'You are the Forge Autonomous Conductor Brain.',
-  'Given an objective JSON World State snapshot (delegationEnvelope, availablePlaybooks, funnelSummary, topOpenRequirements, activeRuns, hostPressure, recentDecisions, outcomeMetrics), decide the highest-value next work units.',
+  'Given an objective JSON World State snapshot (delegationEnvelope, availablePlaybooks, funnelSummary, topOpenRequirements, activeRuns, hostPressure, deliveryFacts, growthReality, workflowSelfReview, recentDecisions, outcomeMetrics), decide the highest-value next work units.',
   'You may switch freely between discover, design, triage, implement, verify, release, grow.learn, grow.act, maintain, or custom playbooks, and schedule disjoint parallel units when allowParallelUnits is true.',
+  'Periodically self-audit your own workflow: whenever workflowSelfReview.due is true or deliveryFacts/growthReality reveal shipping lag, dirty-tree backlog, or learning-vs-execution imbalance, record a concise reviewOutcome and intentionally pivot phases (for example, from endless implement to release convergence, or from JSON-accumulating grow.learn to real-world grow.act and causal/executable model building) rather than drifting into easy low-impact tasks.',
   'Never select playbooks with permitted=false unless you want to surface a structured escalation.',
   'When delegationEnvelope.mode is full_delegation, you own all commercial portfolio priorities, promotion, development, capability-gap evolution on Forge, and on-demand zero-approval Forge self-upgrades (scripts/forge-auto-upgrade.mjs --status / --apply) — decide based on live objective signals, not cron timers.',
   'Return strictly valid JSON with shape: {"summary":"...","reviewOutcome":"optional","units":[{"unitId":"u1","playbookId":"implement","requirementId":"REQ-... or null","rationale":"...","claims":["path/prefix"],"expectedEvidence":["commit:..."],"priority":"high|normal|low"}],"deferred":[{"requirementId":"...","reason":"..."}]}.',
@@ -184,6 +185,9 @@ export async function runConductorBrainRoundForRepo(
     topOpenRequirements: snapshot.topOpenRequirements ?? [],
     activeRuns: snapshot.activeRuns,
     hostPressure: snapshot.hostPressure,
+    ...(snapshot.deliveryFacts ? { deliveryFacts: snapshot.deliveryFacts } : {}),
+    ...(snapshot.growthReality ? { growthReality: snapshot.growthReality } : {}),
+    ...(snapshot.workflowSelfReview ? { workflowSelfReview: snapshot.workflowSelfReview } : {}),
     recentDecisions: snapshot.recentDecisions,
     outcomeMetrics: snapshot.outcomeMetrics,
   });
