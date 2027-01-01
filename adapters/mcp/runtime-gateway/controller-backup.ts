@@ -1,6 +1,7 @@
 import type { BackupDomainId, BackupMode } from '../../../packages/protocols/client/backup-contract';
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import {
+  BackupRestorePartialError,
   exportGlobalBackup,
   inspectBackupDomains,
   previewGlobalBackupRestore,
@@ -40,7 +41,25 @@ export function executeControllerBackupAction(
     case 'restore': {
       const bundleDir = String(input.bundleDir ?? '').trim();
       const domains = parseDomains(input.domains);
-      return result(restoreGlobalBackup({ controllerHome, bundleDir, domains }));
+      const autoRollbackOnFailure =
+        typeof input.autoRollbackOnFailure === 'boolean' ? input.autoRollbackOnFailure : undefined;
+      try {
+        return result({ ...restoreGlobalBackup({ controllerHome, bundleDir, domains, autoRollbackOnFailure }) });
+      } catch (error) {
+        if (error instanceof BackupRestorePartialError) {
+          return result(
+            {
+              error: {
+                code: error.details.code,
+                message: error.message,
+              },
+              ...error.details,
+            },
+            true,
+          );
+        }
+        throw error;
+      }
     }
     default:
       return result(

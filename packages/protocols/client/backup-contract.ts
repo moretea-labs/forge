@@ -2,6 +2,12 @@ export type BackupDomainId = 'extensions' | 'settings' | 'plugins' | 'workflows'
 
 export type BackupMode = 'full_backup' | 'design_only';
 
+/**
+ * Distinguishes portable user-state backups (extensions, settings, plugins,
+ * workflows, memory) from live runtime database disaster recovery.
+ */
+export type BackupScopeKind = 'portable_user_state';
+
 export interface BackupDomainSummary {
   id: BackupDomainId;
   title: string;
@@ -27,10 +33,40 @@ export interface BackupDomainManifestEntry {
 export interface GlobalBackupManifest {
   schemaVersion: 1;
   backupId: string;
+  scopeKind?: BackupScopeKind;
   mode: BackupMode;
   createdAt: string;
   domains: BackupDomainManifestEntry[];
   checksums: Record<string, string>;
+}
+
+export interface BackupRestoreRollbackSummary {
+  attempted: boolean;
+  succeeded: boolean;
+  rolledBackDomains: BackupDomainId[];
+  failedRollbackDomains: Array<{ domain: BackupDomainId; error: string }>;
+}
+
+export interface BackupRestoreResult {
+  backupId: string;
+  scopeKind: BackupScopeKind;
+  status: 'restored';
+  preRestoreSnapshotDir: string;
+  restoredDomains: Array<{ domain: BackupDomainId; restoredIds: string[] }>;
+  pendingRestartIds: string[];
+}
+
+export interface BackupRestorePartialFailureDetails {
+  code: 'BACKUP_RESTORE_PARTIAL_FAILURE' | 'BACKUP_RESTORE_ROLLED_BACK';
+  backupId: string;
+  scopeKind: BackupScopeKind;
+  preRestoreSnapshotDir: string;
+  failedDomain: BackupDomainId;
+  failedError: string;
+  restoredDomains: Array<{ domain: BackupDomainId; restoredIds: string[] }>;
+  skippedDomains: BackupDomainId[];
+  resumeDomains: BackupDomainId[];
+  rollback: BackupRestoreRollbackSummary;
 }
 
 export interface BackupDomainRestorePreview {

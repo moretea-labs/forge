@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeControllerBackupAction } from '../../adapters/mcp/runtime-gateway/controller-backup';
 import {
+  backupMutationLockPath,
+  BackupRestorePartialError,
   exportGlobalBackup,
   inspectBackupDomains,
   previewGlobalBackupRestore,
@@ -500,6 +502,121 @@ describe('controller.backup global backup architecture', () => {
     } finally {
       rmSync(freshHome, { recursive: true, force: true });
       rmSync(previewTargetHome, { recursive: true, force: true });
+    }
+  });
+
+  test('rolls back already-restored domains and reports structured partial failure when a later domain fails (#754 A04)', () => {
+    const sourceHome = createTempHome('forge-backup-a04-src-');
+    const targetHome = createTempHome('forge-backup-a04-dst-');
+    try {
+      // Seed source with settings + workflows
+      mkdirSync(join(sourceHome, 'config'), { recursive: true });
+      writeFileSync(join(sourceHome, 'config', 'routing.json'), JSON.stringify({ mode: 'auto', preferredModelId: 'source-model' }), 'utf8');
+      const srcWfDir = join(sourceHome, 'workflows', 'daily-brief', '1.0.0');
+      mkdirSync(srcWfDir, { recursive: true });
+      writeFileSync(join(srcWfDir, 'workflow.json'), JSON.stringify({ id: 'daily-brief', version: '1.0.0' }), 'utf8');
+
+      // Seed target with existing settings (to verify rollback restores original state)
+      mkdirSync(join(targetHome, 'config'), { recursive: true });
+      writeFileSync(join(targetHome, 'config', 'routing.json'), JSON.stringify({ mode: 'manual', preferredModelId: 'target-original' }), 'utf8');
+
+      const exported = exportGlobalBackup({
+        controllerHome: sourceHome,
+        mode: 'full_backup',
+        domains: ['settings', 'workflows'],
+      });
+      expect(exported.manifest.scopeKind).toBe('portable_user_state');
+
+      // Make target workflows directory read-only so pre-restore snapshot succeeds, settings restores,
+      // and workflows restore fails with EACCES mid-flight.
+      const targetWfDir = join(targetHome, 'workflows');
+      mkdirSync(targetWfDir, { recursive: true });
+      chmodSync(targetWfDir, 0o500);
+
+      let caught: unknown;
+      try {
+        restoreGlobalBackup({
+          controllerHome: targetHome,
+          bundleDir: exported.bundleDir,
+          domains: ['settings', 'workflows'],
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(BackupRestorePartialError);
+      const partial = (caught as BackupRestorePartialError).details;
+      expect(partial.code).toBe('BACKUP_RESTORE_ROLLED_BACK');
+      expect(partial.scopeKind).toBe('portable_user_state');
+      expect(partial.failedDomain).toBe('workflows');
+      expect(partial.restoredDomains.map((d) => d.domain)).toEqual(['settings']);
+      expect(partial.skippedDomains).toEqual([]);
+      expect(partial.resumeDomains).toEqual(['workflows']);
+      expect(partial.rollback.attempted).toBe(true);
+      expect(partial.rollback.succeeded).toBe(true);
+      expect(partial.rollback.rolledBackDomains).toEqual(['settings']);
+      expect(existsSync(join(partial.preRestoreSnapshotDir, 'manifest.json'))).toBe(true);
+
+      // Verify target settings were compensated back to original value
+      const afterRollback = JSON.parse(readFileSync(join(targetHome, 'config', 'routing.json'), 'utf8')) as Record<string, unknown>;
+      expect(afterRollback.mode).toBe('manual');
+      expect(afterRollback.preferredModelId).toBe('target-original');
+
+      // Verify MCP gateway surfaces structured partial failure payload when autoRollbackOnFailure=false
+      const gatewayRes = executeControllerBackupAction(targetHome, 'restore', {
+        bundleDir: exported.bundleDir,
+        domains: ['settings', 'workflows'],
+        autoRollbackOnFailure: false,
+      });
+      expect(gatewayRes.isError).toBe(true);
+      const payload = JSON.parse((gatewayRes.content[0] as { text: string }).text) as Record<string, unknown>;
+      expect((payload.error as { code: string }).code).toBe('BACKUP_RESTORE_PARTIAL_FAILURE');
+      expect(payload.failedDomain).toBe('workflows');
+      expect(payload.resumeDomains).toEqual(['workflows']);
+      expect(typeof payload.preRestoreSnapshotDir).toBe('string');
+      expect((payload.rollback as { attempted: boolean }).attempted).toBe(false);
+    } finally {
+      try {
+        chmodSync(join(targetHome, 'workflows'), 0o700);
+      } catch {
+        /* ignore */
+      }
+      rmSync(sourceHome, { recursive: true, force: true });
+      rmSync(targetHome, { recursive: true, force: true });
+    }
+  });
+
+  test('enforces backup mutation lock against live holders and recovers stale dead-PID locks (#754 A04)', () => {
+    const home = createTempHome('forge-backup-lock-');
+    try {
+      mkdirSync(join(home, 'config'), { recursive: true });
+      writeFileSync(join(home, 'config', 'routing.json'), JSON.stringify({ mode: 'auto' }), 'utf8');
+
+      // Live lock held by current process must fail closed with BACKUP_MUTATION_LOCK_BUSY
+      const lockFile = backupMutationLockPath(home);
+      mkdirSync(join(home, 'backups'), { recursive: true });
+      writeFileSync(lockFile, `${process.pid}:restore:${Date.now()}\n`, 'utf8');
+      expect(() =>
+        exportGlobalBackup({
+          controllerHome: home,
+          mode: 'full_backup',
+          domains: ['settings'],
+          lockMaxWaitMs: 30,
+        }),
+      ).toThrow('BACKUP_MUTATION_LOCK_BUSY');
+
+      // Dead-PID stale lock must be automatically reclaimed
+      writeFileSync(lockFile, `999999:restore:${Date.now() - 120_000}\n`, 'utf8');
+      const exported = exportGlobalBackup({
+        controllerHome: home,
+        mode: 'full_backup',
+        domains: ['settings'],
+        lockMaxWaitMs: 200,
+      });
+      expect(existsSync(join(exported.bundleDir, 'manifest.json'))).toBe(true);
+      expect(existsSync(lockFile)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });

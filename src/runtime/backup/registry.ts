@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import type {
   BackupDomainId,
@@ -7,7 +7,10 @@ import type {
   BackupDomainRestorePreview,
   BackupInspectSnapshot,
   BackupMode,
+  BackupRestorePartialFailureDetails,
   BackupRestorePreview,
+  BackupRestoreResult,
+  BackupRestoreRollbackSummary,
   GlobalBackupManifest,
 } from '../../../packages/protocols/client/backup-contract';
 import type { BackupProvider } from './provider';
@@ -16,6 +19,26 @@ import { memoryBackupProvider } from './providers/memory-provider';
 import { pluginsBackupProvider } from './providers/plugins-provider';
 import { settingsBackupProvider } from './providers/settings-provider';
 import { workflowsBackupProvider } from './providers/workflows-provider';
+import { withBackupMutationLock } from './restore-lock';
+
+export class BackupRestorePartialError extends Error {
+  readonly code: BackupRestorePartialFailureDetails['code'];
+  readonly details: BackupRestorePartialFailureDetails;
+
+  constructor(details: BackupRestorePartialFailureDetails) {
+    const rollbackNote = details.rollback.attempted
+      ? details.rollback.succeeded
+        ? `rolled back [${details.rollback.rolledBackDomains.join(', ')}]`
+        : `rollback incomplete (failed: ${details.rollback.failedRollbackDomains.map((f) => f.domain).join(', ')})`
+      : 'rollback not attempted';
+    super(
+      `${details.code}: domain "${details.failedDomain}" failed (${details.failedError}); ${rollbackNote}; pre-restore snapshot preserved at ${details.preRestoreSnapshotDir}`,
+    );
+    this.name = 'BackupRestorePartialError';
+    this.code = details.code;
+    this.details = details;
+  }
+}
 
 const DEFAULT_PROVIDERS: BackupProvider[] = [
   extensionsBackupProvider,
@@ -91,7 +114,7 @@ export function inspectBackupDomains(controllerHome: string): BackupInspectSnaps
   };
 }
 
-export function exportGlobalBackup(options: {
+function exportGlobalBackupUnlocked(options: {
   controllerHome: string;
   mode: BackupMode;
   domains?: BackupDomainId[];
@@ -112,6 +135,7 @@ export function exportGlobalBackup(options: {
   }
 
   const backupId = `${options.idPrefix ?? 'forge-backup'}-${Date.now()}`;
+  const managedBundleDir = !options.outputDir;
   const bundleDir = options.outputDir
     ? resolve(options.outputDir)
     : join(resolveBackupsRoot(options.controllerHome), backupId);
@@ -120,31 +144,59 @@ export function exportGlobalBackup(options: {
   const domainEntries: BackupDomainManifestEntry[] = [];
   const checksums: Record<string, string> = {};
 
-  for (const provider of selectedProviders) {
-    const bundleRelativeDir = `domains/${provider.id}`;
-    const domainOutputDir = join(bundleDir, bundleRelativeDir);
-    mkdirSync(domainOutputDir, { recursive: true });
-    const exported = provider.exportDomain?.({
-      controllerHome: options.controllerHome,
-      mode: options.mode,
-      domainOutputDir,
-      bundleRelativeDir,
-    });
-    if (!exported) continue;
-    domainEntries.push(exported.entry);
-    Object.assign(checksums, exported.checksums);
-  }
+  try {
+    for (const provider of selectedProviders) {
+      const bundleRelativeDir = `domains/${provider.id}`;
+      const domainOutputDir = join(bundleDir, bundleRelativeDir);
+      mkdirSync(domainOutputDir, { recursive: true });
+      const exported = provider.exportDomain?.({
+        controllerHome: options.controllerHome,
+        mode: options.mode,
+        domainOutputDir,
+        bundleRelativeDir,
+      });
+      if (!exported) continue;
+      domainEntries.push(exported.entry);
+      Object.assign(checksums, exported.checksums);
+    }
 
-  const manifest: GlobalBackupManifest = {
-    schemaVersion: 1,
-    backupId,
-    mode: options.mode,
-    createdAt: new Date().toISOString(),
-    domains: domainEntries,
-    checksums,
-  };
-  writeJsonAtomic(join(bundleDir, 'manifest.json'), manifest);
-  return { bundleDir, manifest };
+    const manifest: GlobalBackupManifest = {
+      schemaVersion: 1,
+      backupId,
+      scopeKind: 'portable_user_state',
+      mode: options.mode,
+      createdAt: new Date().toISOString(),
+      domains: domainEntries,
+      checksums,
+    };
+    writeJsonAtomic(join(bundleDir, 'manifest.json'), manifest);
+    return { bundleDir, manifest };
+  } catch (error) {
+    if (managedBundleDir) {
+      try {
+        rmSync(bundleDir, { recursive: true, force: true });
+      } catch {
+        /* best-effort cleanup of incomplete export dir */
+      }
+    }
+    throw error;
+  }
+}
+
+export function exportGlobalBackup(options: {
+  controllerHome: string;
+  mode: BackupMode;
+  domains?: BackupDomainId[];
+  outputDir?: string;
+  idPrefix?: string;
+  lockMaxWaitMs?: number;
+}): { bundleDir: string; manifest: GlobalBackupManifest } {
+  return withBackupMutationLock(
+    options.controllerHome,
+    'export',
+    () => exportGlobalBackupUnlocked(options),
+    options.lockMaxWaitMs !== undefined ? { maxWaitMs: options.lockMaxWaitMs } : undefined,
+  );
 }
 
 function verifyManifestChecksums(bundleDir: string, checksums: Record<string, string>): string[] {
@@ -270,23 +322,101 @@ export function previewGlobalBackupRestore(options: {
   };
 }
 
+function rollbackRestoredDomainsFromSnapshot(
+  controllerHome: string,
+  preRestoreSnapshotDir: string,
+  restoredDomains: Array<{ domain: BackupDomainId; restoredIds: string[] }>,
+): BackupRestoreRollbackSummary {
+  const snapshotManifest = readJsonIfExists<GlobalBackupManifest>(join(preRestoreSnapshotDir, 'manifest.json'));
+  const rolledBackDomains: BackupDomainId[] = [];
+  const failedRollbackDomains: Array<{ domain: BackupDomainId; error: string }> = [];
+
+  for (let idx = restoredDomains.length - 1; idx >= 0; idx -= 1) {
+    const domain = restoredDomains[idx]!.domain;
+    const provider = getBackupProvider(domain);
+    const entry = snapshotManifest?.domains.find((d) => d.domain === domain);
+    if (!provider?.supported || !provider.restoreDomain || !entry) {
+      failedRollbackDomains.push({ domain, error: 'SNAPSHOT_DOMAIN_UNAVAILABLE' });
+      continue;
+    }
+    try {
+      const domainBundleDir = assertInside(preRestoreSnapshotDir, entry.bundleRelativeDir, 'INVALID_DOMAIN_BUNDLE_PATH');
+      provider.restoreDomain({ controllerHome, domainBundleDir });
+      rolledBackDomains.push(domain);
+    } catch (rollbackErr) {
+      failedRollbackDomains.push({
+        domain,
+        error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+      });
+    }
+  }
+
+  return {
+    attempted: true,
+    succeeded: failedRollbackDomains.length === 0,
+    rolledBackDomains,
+    failedRollbackDomains,
+  };
+}
+
 function restoreManifestDomains(
   controllerHome: string,
   resolvedBundle: string,
   allowedSet: Set<BackupDomainId> | null,
+  context: {
+    backupId: string;
+    preRestoreSnapshotDir: string;
+    autoRollbackOnFailure: boolean;
+  },
 ): { restoredDomains: Array<{ domain: BackupDomainId; restoredIds: string[] }>; pendingRestartIds: string[] } {
   const manifest = readJsonIfExists<GlobalBackupManifest>(join(resolvedBundle, 'manifest.json'));
   if (!manifest) throw new Error('INVALID_BACKUP_BUNDLE_MANIFEST');
+  const plannedEntries = manifest.domains.filter((domainEntry) => {
+    if (allowedSet && !allowedSet.has(domainEntry.domain)) return false;
+    const provider = getBackupProvider(domainEntry.domain);
+    return Boolean(provider?.supported && provider.restoreDomain);
+  });
+
   const restoredDomains: Array<{ domain: BackupDomainId; restoredIds: string[] }> = [];
   const pendingRestartIds = new Set<string>();
-  for (const domainEntry of manifest.domains) {
-    if (allowedSet && !allowedSet.has(domainEntry.domain)) continue;
-    const provider = getBackupProvider(domainEntry.domain);
-    if (!provider?.supported || !provider.restoreDomain) continue;
-    const domainBundleDir = assertInside(resolvedBundle, domainEntry.bundleRelativeDir, 'INVALID_DOMAIN_BUNDLE_PATH');
-    const restored = provider.restoreDomain({ controllerHome, domainBundleDir });
-    restoredDomains.push({ domain: domainEntry.domain, restoredIds: restored.restoredIds });
-    for (const id of restored.pendingRestartIds) pendingRestartIds.add(id);
+  for (let i = 0; i < plannedEntries.length; i += 1) {
+    const domainEntry = plannedEntries[i]!;
+    const provider = getBackupProvider(domainEntry.domain)!;
+    try {
+      const domainBundleDir = assertInside(resolvedBundle, domainEntry.bundleRelativeDir, 'INVALID_DOMAIN_BUNDLE_PATH');
+      const restored = provider.restoreDomain!({ controllerHome, domainBundleDir });
+      restoredDomains.push({ domain: domainEntry.domain, restoredIds: restored.restoredIds });
+      for (const id of restored.pendingRestartIds) pendingRestartIds.add(id);
+    } catch (err) {
+      const failedError = err instanceof Error ? err.message : String(err);
+      const skippedDomains = plannedEntries.slice(i + 1).map((entry) => entry.domain);
+      const resumeDomains = plannedEntries.slice(i).map((entry) => entry.domain);
+      const rollback: BackupRestoreRollbackSummary =
+        restoredDomains.length > 0 && context.autoRollbackOnFailure
+          ? rollbackRestoredDomainsFromSnapshot(controllerHome, context.preRestoreSnapshotDir, restoredDomains)
+          : {
+              attempted: false,
+              succeeded: restoredDomains.length === 0,
+              rolledBackDomains: [],
+              failedRollbackDomains: [],
+            };
+      const code: BackupRestorePartialFailureDetails['code'] =
+        restoredDomains.length > 0 && rollback.attempted && rollback.succeeded
+          ? 'BACKUP_RESTORE_ROLLED_BACK'
+          : 'BACKUP_RESTORE_PARTIAL_FAILURE';
+      throw new BackupRestorePartialError({
+        code,
+        backupId: context.backupId,
+        scopeKind: 'portable_user_state',
+        preRestoreSnapshotDir: context.preRestoreSnapshotDir,
+        failedDomain: domainEntry.domain,
+        failedError,
+        restoredDomains,
+        skippedDomains,
+        resumeDomains,
+        rollback,
+      });
+    }
   }
   return { restoredDomains, pendingRestartIds: [...pendingRestartIds] };
 }
@@ -295,50 +425,62 @@ export function restoreGlobalBackup(options: {
   controllerHome: string;
   bundleDir: string;
   domains?: BackupDomainId[];
-}): {
-  backupId: string;
-  preRestoreSnapshotDir: string;
-  restoredDomains: Array<{ domain: BackupDomainId; restoredIds: string[] }>;
-  pendingRestartIds: string[];
-} {
-  const resolvedBundle = resolve(options.bundleDir);
-  const preview = previewGlobalBackupRestore({
-    controllerHome: options.controllerHome,
-    bundleDir: resolvedBundle,
-  });
-  if (!preview.valid) {
-    throw new Error(`BACKUP_VERIFICATION_FAILED: ${preview.errors.join('; ')}`);
-  }
+  autoRollbackOnFailure?: boolean;
+  lockMaxWaitMs?: number;
+}): BackupRestoreResult {
+  return withBackupMutationLock(
+    options.controllerHome,
+    'restore',
+    () => {
+      const resolvedBundle = resolve(options.bundleDir);
+      const preview = previewGlobalBackupRestore({
+        controllerHome: options.controllerHome,
+        bundleDir: resolvedBundle,
+      });
+      if (!preview.valid) {
+        throw new Error(`BACKUP_VERIFICATION_FAILED: ${preview.errors.join('; ')}`);
+      }
 
-  // Always take a pre-restore safety snapshot before mutating ControllerHome
-  const snapshot = exportGlobalBackup({
-    controllerHome: options.controllerHome,
-    mode: 'full_backup',
-    idPrefix: 'pre-restore-snapshot',
-  });
+      // Always take a pre-restore safety snapshot before mutating ControllerHome
+      const snapshot = exportGlobalBackupUnlocked({
+        controllerHome: options.controllerHome,
+        mode: 'full_backup',
+        idPrefix: 'pre-restore-snapshot',
+      });
 
-  const allowedSet = options.domains && options.domains.length > 0 ? new Set(options.domains) : null;
-  if (preview.sourceKind === 'legacy_extensions_bundle') {
-    const restored =
-      !allowedSet || allowedSet.has('extensions')
-        ? extensionsBackupProvider.restoreDomain?.({
-            controllerHome: options.controllerHome,
-            domainBundleDir: resolvedBundle,
-          })
-        : undefined;
-    return {
-      backupId: preview.backupId,
-      preRestoreSnapshotDir: snapshot.bundleDir,
-      restoredDomains: restored ? [{ domain: 'extensions', restoredIds: restored.restoredIds }] : [],
-      pendingRestartIds: restored?.pendingRestartIds ?? [],
-    };
-  }
+      const allowedSet = options.domains && options.domains.length > 0 ? new Set(options.domains) : null;
+      if (preview.sourceKind === 'legacy_extensions_bundle') {
+        const restored =
+          !allowedSet || allowedSet.has('extensions')
+            ? extensionsBackupProvider.restoreDomain?.({
+                controllerHome: options.controllerHome,
+                domainBundleDir: resolvedBundle,
+              })
+            : undefined;
+        return {
+          backupId: preview.backupId,
+          scopeKind: 'portable_user_state',
+          status: 'restored',
+          preRestoreSnapshotDir: snapshot.bundleDir,
+          restoredDomains: restored ? [{ domain: 'extensions', restoredIds: restored.restoredIds }] : [],
+          pendingRestartIds: restored?.pendingRestartIds ?? [],
+        };
+      }
 
-  const outcome = restoreManifestDomains(options.controllerHome, resolvedBundle, allowedSet);
-  return {
-    backupId: preview.backupId,
-    preRestoreSnapshotDir: snapshot.bundleDir,
-    restoredDomains: outcome.restoredDomains,
-    pendingRestartIds: outcome.pendingRestartIds,
-  };
+      const outcome = restoreManifestDomains(options.controllerHome, resolvedBundle, allowedSet, {
+        backupId: preview.backupId,
+        preRestoreSnapshotDir: snapshot.bundleDir,
+        autoRollbackOnFailure: options.autoRollbackOnFailure !== false,
+      });
+      return {
+        backupId: preview.backupId,
+        scopeKind: 'portable_user_state',
+        status: 'restored',
+        preRestoreSnapshotDir: snapshot.bundleDir,
+        restoredDomains: outcome.restoredDomains,
+        pendingRestartIds: outcome.pendingRestartIds,
+      };
+    },
+    options.lockMaxWaitMs !== undefined ? { maxWaitMs: options.lockMaxWaitMs } : undefined,
+  );
 }
