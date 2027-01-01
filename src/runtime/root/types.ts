@@ -150,16 +150,3 @@ export interface RuntimeStatusObservation {
   snapshot?: RuntimeStatusSnapshot;
   observedAt: string;
 }
-
-export interface RuntimeControllerSnapshot {
-  runtimeInstanceId: string;
-  releaseId: string;
-  readiness: RuntimeReadiness;
-  database: {
-    integrity: 'ok';
-    schemaVersion: number;
-    recordCount: number;
-    auditEventCount: number;
-    orphanRecordCount: number;
-  };
-}

@@ -1637,9 +1637,7 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
     expect(MCP_SERVER_INSTRUCTIONS).toContain(
       'Track durable requirements in Forge Requirements (never per-edit gates); Plan is optional.',
     );
-    expect(MCP_SERVER_INSTRUCTIONS).toContain(
-      'do not mandatorily preflight rh_status, plan_list, or context lists',
-    );
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('do not mandatorily preflight rh_status, plan_list, or context lists');
   });
 
   test('run_check Process status and persisted failure Artifact agree', async () => {
@@ -1771,14 +1769,17 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
     const fx = fixture();
     roots.push(fx.root);
     const localBefore = listLocalBridgeJobSnapshots(fx.repoRoot).length;
-    const response = await callRepositoryTool(fx.controllerHome, 'execute_command', {
-      repo_id: fx.repository.repoId,
-      command: ['git', 'rev-parse', 'HEAD'],
-      timeout_ms: 5_000,
-      mode: 'durable',
-      __from_durable_worker: true,
-      __execution_job_id: 'job-test-1',
-    });
+    const response = await callRepositoryTool(
+      fx.controllerHome,
+      'execute_command',
+      {
+        repo_id: fx.repository.repoId,
+        command: ['git', 'rev-parse', 'HEAD'],
+        timeout_ms: 5_000,
+        mode: 'durable',
+      },
+      { durableWorker: { executionJobId: 'job-test-1' } },
+    );
     expect(response?.isError).not.toBe(true);
     const payload = response?.structuredContent as Record<string, unknown>;
     expect(payload.path).toBe('durable_worker_inline');

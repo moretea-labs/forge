@@ -55,6 +55,13 @@ export interface RepositoryToolCallerContext {
   sessionId?: string;
   principalId?: string;
   controllerInstanceId?: string;
+  /**
+   * Trusted in-process worker boundary passed exclusively by the durable worker
+   * executor. Public MCP/tool arguments must never populate this field.
+   */
+  durableWorker?: {
+    executionJobId: string;
+  };
 }
 
 export function resolveRepositorySelectionForTool(

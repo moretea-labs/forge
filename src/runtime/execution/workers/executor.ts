@@ -362,15 +362,20 @@ export async function executeExecutionJob(
       );
     }
     if (job.payload.target === 'repository-tool') {
-      // Mark worker-owned calls so repository tools never create a nested
-      // ExecutionJob (or re-enter Gateway durable routing) while settling this job.
+      // Pass trusted durable worker identity through the internal caller context
+      // (never via public args) and strip any untrusted internal flags from payload args.
+      const {
+        __from_durable_worker: _untrustedFromWorker,
+        __execution_job_id: _untrustedJobId,
+        ...sanitizedPayloadArgs
+      } = job.payload.arguments ?? {};
       const workerArgs = {
-        ...(job.payload.arguments ?? {}),
-        __from_durable_worker: true,
-        __execution_job_id: job.jobId,
+        ...sanitizedPayloadArgs,
         mode: 'durable',
       };
-      const output = await callRepositoryTool(controllerHome, job.payload.operation, workerArgs);
+      const output = await callRepositoryTool(controllerHome, job.payload.operation, workerArgs, {
+        durableWorker: { executionJobId: job.jobId },
+      });
       if (!output) throw new Error(`UNKNOWN_REPOSITORY_TOOL: ${job.payload.operation}`);
       let record = toolResultRecord(output);
       if (output.isError) {

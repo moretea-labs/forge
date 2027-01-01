@@ -549,13 +549,7 @@ export class CanonicalForgeRuntime {
       this.publishStatus();
 
       stage = 'database';
-      this.controller = new RuntimeControllerServices(
-        this.config.controllerHome,
-        this.runtimeInstanceId,
-        this.release,
-        () => this.readiness(),
-        this.dependencies.inspectDatabase,
-      );
+      this.controller = new RuntimeControllerServices(this.config.controllerHome, this.dependencies.inspectDatabase);
       this.controller.initialize();
       normalizeLegacyRequirementAcceptance({ controllerHome: this.config.controllerHome });
       ensureAllFirstPartyWorkflowsInstalled(this.config.controllerHome);

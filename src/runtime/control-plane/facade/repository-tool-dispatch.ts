@@ -21,7 +21,7 @@ import { handleRepositoryRegistrationAndReadTool } from './repository-tool-handl
 import { handleRepositoryGitAndPatchTool } from './repository-tool-handlers/git-and-patch';
 import { handleRepositoryExecutionAndLanesTool } from './repository-tool-handlers/execution-and-lanes';
 
-export type { RepositoryToolResult };
+export type { RepositoryToolCallerContext, RepositoryToolResult };
 
 export async function callRepositoryTool(
   controllerHome: string,

@@ -24,40 +24,93 @@ export {
 } from './runtime-tool-definitions';
 import { callRhProjectAdapter, runFacadeRepair } from './rh-project-adapter';
 
+type RuntimeToolRouteHandler = (
+  ctx: MultiRepositoryMcpToolContext,
+  name: string,
+  args: Record<string, unknown>,
+) => Promise<CallToolResult | undefined> | CallToolResult | undefined;
+
+const statusInboxRoute: RuntimeToolRouteHandler = (ctx, name, args) =>
+  callStatusInboxAdapter(ctx, name, args, { repair: runFacadeRepair });
+
+const rhProjectRoute: RuntimeToolRouteHandler = async (ctx, name, args) => {
+  const autopilot = await callAutopilotAdapter(ctx, name, args);
+  if (autopilot) return autopilot;
+  return callRhProjectAdapter(ctx, args);
+};
+
+// Explicit O(1) route map to existing domain adapters (no second registry and no
+// sequential 14-adapter waterfall). Security/admission stays in each domain owner.
+const RUNTIME_TOOL_ROUTES: Readonly<Record<string, RuntimeToolRouteHandler>> = {
+  // Status & Inbox
+  rh_status: statusInboxRoute,
+  rh_inbox: statusInboxRoute,
+  // Context & Capability Discovery
+  rh_context: callContextAdapter,
+  capability_execute: callCoreCapabilityAdapter,
+  // Plugins & Workspace Auth
+  list_plugins: callPluginAdapter,
+  get_plugin: callPluginAdapter,
+  plugin_action_execute: callPluginAdapter,
+  workspace_auth_status: callPluginAdapter,
+  workspace_auth_login_prepare: callPluginAdapter,
+  toolchain_plugin_summary: callPluginAdapter,
+  // Recovery & Maintenance Status
+  capability_recovery_probe: callRecoveryAdapter,
+  capability_recovery_plan: callRecoveryAdapter,
+  runtime_maintenance_status: callRecoveryAdapter,
+  runtime_maintenance_apply: callRecoveryAdapter,
+  capability_recovery_apply: callRecoveryAdapter,
+  runtime_storage_repair_preview: callRecoveryAdapter,
+  runtime_storage_repair_apply: callRecoveryAdapter,
+  // Review Artifacts
+  review_artifacts_prepare: callArtifactAdapter,
+  review_artifacts_index: callArtifactAdapter,
+  browser_review_packet: callArtifactAdapter,
+  ios_review_packet: callArtifactAdapter,
+  // External Filesystem Grants
+  external_filesystem_targets_list: callFilesystemAdapter,
+  external_filesystem_grant_preview: callFilesystemAdapter,
+  external_filesystem_grant_apply: callFilesystemAdapter,
+  external_filesystem_text_snapshot: callFilesystemAdapter,
+  // Scheduler Dedupe
+  schedule_dedupe_report: callSchedulerAdapter,
+  schedule_dedupe_apply: callSchedulerAdapter,
+  // Runtime Observation & Diagnostics
+  local_bridge_status: callRuntimeObservationAdapter,
+  get_local_job: callRuntimeObservationAdapter,
+  controller_context: callRuntimeObservationAdapter,
+  get_job: callRuntimeObservationAdapter,
+  get_artifact: callRuntimeObservationAdapter,
+  list_jobs: callRuntimeObservationAdapter,
+  controller_ready: callRuntimeObservationAdapter,
+  repository_runtime_snapshot: callRuntimeObservationAdapter,
+  runtime_performance_diagnostics: callRuntimeObservationAdapter,
+  workflow_watchdog_report: callRuntimeObservationAdapter,
+  // Execution Control
+  cancel_job: callExecutionControlAdapter,
+  // Runtime Cleanup Maintenance
+  runtime_cleanup_preview: callMaintenanceAdapter,
+  runtime_cleanup_apply: callMaintenanceAdapter,
+  // Credentials (rh_access returns undefined when operation is not credential_*)
+  rh_credential: callCredentialAdapter,
+  rh_access: callCredentialAdapter,
+  // Autopilot & Project Semantics
+  rh_autopilot: callAutopilotAdapter,
+  rh_project: rhProjectRoute,
+};
+
+export const RUNTIME_TOOL_ROUTE_NAMES: readonly string[] = Object.freeze(Object.keys(RUNTIME_TOOL_ROUTES));
+
 async function callRuntimeToolUnchecked(
   ctx: MultiRepositoryMcpToolContext,
   name: string,
   args: Record<string, unknown>,
 ): Promise<CallToolResult | undefined> {
+  const route = Object.prototype.hasOwnProperty.call(RUNTIME_TOOL_ROUTES, name) ? RUNTIME_TOOL_ROUTES[name] : undefined;
+  if (!route) return undefined;
   try {
-    const statusInbox = await callStatusInboxAdapter(ctx, name, args, { repair: runFacadeRepair });
-    if (statusInbox) return statusInbox;
-    const context = await callContextAdapter(ctx, name, args);
-    if (context) return context;
-    const coreCapability = await callCoreCapabilityAdapter(ctx, name, args);
-    if (coreCapability) return coreCapability;
-    const plugin = await callPluginAdapter(ctx, name, args);
-    if (plugin) return plugin;
-    const recovery = await callRecoveryAdapter(ctx, name, args);
-    if (recovery) return recovery;
-    const artifact = callArtifactAdapter(ctx, name, args);
-    if (artifact) return artifact;
-    const filesystem = callFilesystemAdapter(ctx, name, args);
-    if (filesystem) return filesystem;
-    const scheduler = await callSchedulerAdapter(ctx, name, args);
-    if (scheduler) return scheduler;
-    const runtimeObservation = await callRuntimeObservationAdapter(ctx, name, args);
-    if (runtimeObservation) return runtimeObservation;
-    const executionControl = await callExecutionControlAdapter(ctx, name, args);
-    if (executionControl) return executionControl;
-    const maintenance = await callMaintenanceAdapter(ctx, name, args);
-    if (maintenance) return maintenance;
-    const credential = await callCredentialAdapter(ctx, name, args);
-    if (credential) return credential;
-    const autopilot = await callAutopilotAdapter(ctx, name, args);
-    if (autopilot) return autopilot;
-    if (name === 'rh_project') return callRhProjectAdapter(ctx, args);
-    return undefined;
+    return await route(ctx, name, args);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const errorCode =

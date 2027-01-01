@@ -98,8 +98,11 @@ export async function handleRepositoryExecutionAndLanesTool(
             ? Number(args.max_output_bytes)
             : undefined;
       // Worker-owned durable executions must not re-enter Fast Path or create a
-      // nested ExecutionJob. Local Job remains the worker settlement surface.
-      const fromDurableWorker = args.__from_durable_worker === true || typeof args.__execution_job_id === 'string';
+      // nested ExecutionJob. Derive worker identity strictly from the trusted
+      // in-process caller context—never from untrusted public tool arguments.
+      const fromDurableWorker =
+        typeof caller?.durableWorker?.executionJobId === 'string' &&
+        caller.durableWorker.executionJobId.trim().length > 0;
       // Process Runtime owns local async execution. apply_mode=async means
       // return its Process handle immediately; it must not promote a local
       // command into the retired ExecutionJob path. Explicit mode=durable
