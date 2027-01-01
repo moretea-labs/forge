@@ -13,12 +13,15 @@ export {
   disableControlPlaneReadConnectionReuse,
   enableControlPlaneReadConnectionReuse,
   openControlPlaneDatabaseChangeObserver,
+  readControlPlaneSqliteContentionStats,
+  resetControlPlaneSqliteContentionStats,
   sha256ControlPlaneDatabaseFile,
   withControlPlaneReadDatabase,
   withControlPlaneTransaction,
   type ControlPlaneDatabaseChangeObserver,
   type ControlPlaneDatabaseInspection,
   type ControlPlaneRecord,
+  type ControlPlaneSqliteContentionStats,
   type SqliteDatabase,
 } from './sqlite-connection';
 

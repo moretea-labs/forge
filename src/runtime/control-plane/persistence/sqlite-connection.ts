@@ -327,6 +327,60 @@ function initializeSchema(database: SqliteDatabase): void {
   );
 }
 
+export interface ControlPlaneSqliteContentionStats {
+  transactionCount: number;
+  busyErrorCount: number;
+  rollbackErrorCount: number;
+  maxBeginWaitMs: number;
+  totalBeginWaitMs: number;
+  walModeCheckCount: number;
+  walModeSwitchCount: number;
+  lastBusyAt?: string;
+  lastBusyMessage?: string;
+}
+
+const sqliteContentionStats: ControlPlaneSqliteContentionStats = {
+  transactionCount: 0,
+  busyErrorCount: 0,
+  rollbackErrorCount: 0,
+  maxBeginWaitMs: 0,
+  totalBeginWaitMs: 0,
+  walModeCheckCount: 0,
+  walModeSwitchCount: 0,
+};
+
+export function readControlPlaneSqliteContentionStats(): ControlPlaneSqliteContentionStats {
+  return { ...sqliteContentionStats };
+}
+
+export function resetControlPlaneSqliteContentionStats(): void {
+  sqliteContentionStats.transactionCount = 0;
+  sqliteContentionStats.busyErrorCount = 0;
+  sqliteContentionStats.rollbackErrorCount = 0;
+  sqliteContentionStats.maxBeginWaitMs = 0;
+  sqliteContentionStats.totalBeginWaitMs = 0;
+  sqliteContentionStats.walModeCheckCount = 0;
+  sqliteContentionStats.walModeSwitchCount = 0;
+  delete sqliteContentionStats.lastBusyAt;
+  delete sqliteContentionStats.lastBusyMessage;
+}
+
+function recordSqliteBusyEvent(error: ControlPlaneSqliteError): void {
+  sqliteContentionStats.busyErrorCount += 1;
+  sqliteContentionStats.lastBusyAt = now();
+  sqliteContentionStats.lastBusyMessage = error.message;
+}
+
+function ensureWalJournalMode(database: SqliteDatabase): void {
+  sqliteContentionStats.walModeCheckCount += 1;
+  const currentMode = String(
+    withSqliteStatement(database, 'PRAGMA journal_mode;', (statement) => scalar(statement.get())) ?? '',
+  ).toLowerCase();
+  if (currentMode === 'wal') return;
+  sqliteContentionStats.walModeSwitchCount += 1;
+  database.exec('PRAGMA journal_mode = WAL;');
+}
+
 export function controlPlaneDatabasePath(controllerHome: string): string {
   const home = durableControllerHome(controllerHome);
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -362,7 +416,7 @@ export function openDatabase(controllerHome: string): SqliteDatabase {
         );
       }
     }
-    database.exec('PRAGMA journal_mode = WAL;');
+    ensureWalJournalMode(database);
     // Schema DDL is bootstrap work, not transaction work. Existing supported
     // databases have already crossed the fail-closed schema boundary above;
     // rerunning CREATE INDEX/TABLE + INSERT OR IGNORE on every write only burns
@@ -374,6 +428,11 @@ export function openDatabase(controllerHome: string): SqliteDatabase {
     return database;
   } catch (error) {
     database.close();
+    const busy = sqliteBusyError(path, error);
+    if (busy) {
+      recordSqliteBusyEvent(busy);
+      throw busy;
+    }
     throw error;
   }
 }
@@ -506,18 +565,50 @@ export function integerPragma(database: SqliteDatabase, sql: string, label: stri
 
 /** Execute a read/modify/write sequence under SQLite's cross-process write lock. */
 export function withControlPlaneTransaction<T>(controllerHome: string, operation: (database: SqliteDatabase) => T): T {
-  const database = openDatabase(controllerHome);
+  const path = controlPlaneDatabasePath(controllerHome);
+  let database: SqliteDatabase | undefined;
+  let transactionOpen = false;
   try {
-    database.exec('BEGIN IMMEDIATE');
+    database = openDatabase(controllerHome);
+    const beginStartedAt = Date.now();
+    try {
+      database.exec('BEGIN IMMEDIATE');
+      transactionOpen = true;
+    } finally {
+      const waitMs = Math.max(0, Date.now() - beginStartedAt);
+      sqliteContentionStats.totalBeginWaitMs += waitMs;
+      if (waitMs > sqliteContentionStats.maxBeginWaitMs) {
+        sqliteContentionStats.maxBeginWaitMs = waitMs;
+      }
+    }
+    sqliteContentionStats.transactionCount += 1;
     try {
       const result = operation(database);
       database.exec('COMMIT');
+      transactionOpen = false;
       return result;
     } catch (error) {
-      database.exec('ROLLBACK');
+      if (transactionOpen) {
+        try {
+          database.exec('ROLLBACK');
+        } catch {
+          sqliteContentionStats.rollbackErrorCount += 1;
+          /* preserve the original error when SQLite already rolled back */
+        }
+        transactionOpen = false;
+      }
       throw error;
     }
+  } catch (error) {
+    const busy = sqliteBusyError(path, error);
+    if (busy) {
+      if (error !== busy) {
+        recordSqliteBusyEvent(busy);
+      }
+      throw busy;
+    }
+    throw error;
   } finally {
-    database.close();
+    database?.close();
   }
 }
