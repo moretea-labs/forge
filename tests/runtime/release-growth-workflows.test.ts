@@ -320,4 +320,85 @@ describe('first-party release and growth Workflow assets (#652)', () => {
       articles: [{ text: 'reply' }], links: [{ href: 'https://evil.example/status/1' }],
     }).status).not.toBe(0);
   });
+
+  test('retains multi-version ASC payloads over 16 KiB and preserves receipt error details above 128 KiB', async () => {
+    const asset = materializedReleaseGrowthWorkflow(RELEASE_GROWTH_WORKFLOW_IDS.releaseObservation);
+    const makeVersion = (versionString: string, padSize: number) => ({
+      type: 'appStoreVersions',
+      id: `ver-${versionString}`,
+      attributes: {
+        versionString,
+        appStoreState: 'READY_FOR_SALE',
+        appVersionState: 'READY_FOR_DISTRIBUTION',
+        releaseType: 'AFTER_APPROVAL',
+        downloadable: true,
+      },
+      relationships: { padding: 'x'.repeat(padSize) },
+    });
+
+    const okRun = await executeWorkflow({
+      asset,
+      binding: { scopeId: 'test:release-growth', runId: 'asc-4-versions-over-16k' },
+      inputs: { app_id: '6831952477', version_string: '1.5' },
+    }, {
+        executeCapability: async ({ step }) => {
+          if (step.stepId === 'read-version') {
+            const payload = {
+              data: [
+                makeVersion('1.5', 4500),
+                makeVersion('1.4', 4500),
+                makeVersion('1.3', 4500),
+                makeVersion('1.2', 4500),
+              ],
+              links: { self: 'https://api.appstoreconnect.apple.com/v1/apps/6831952477/appStoreVersions?limit=20' },
+            };
+            expect(Buffer.byteLength(JSON.stringify(payload), 'utf8')).toBeGreaterThan(16 * 1024);
+            return { outcome: 'succeeded', receiptRef: 'PLG-OBS-4VER', output: payload };
+          }
+          return {
+            outcome: 'succeeded',
+            receiptRef: 'PLG-OBS-CHN',
+            output: {
+              data: [{ attributes: { available: true, contentStatuses: ['AVAILABLE'], releaseDate: '2026-11-13' }, relationships: { territory: { data: { id: 'CHN' } } } }],
+              links: { self: 'https://api.appstoreconnect.apple.com/v2/appAvailabilities/6831952477/territoryAvailabilities' },
+            },
+          };
+        },
+        executeScript: async ({ script: scriptDef, arguments: args }) => {
+          const run = Bun.spawnSync(['node', '-e', scriptDef.body, JSON.stringify(args)], { stdout: 'pipe', stderr: 'pipe' });
+          if (run.exitCode !== 0) return { outcome: 'failed', receiptRef: 'script-fail', error: { code: 'SCRIPT_FAIL', message: new TextDecoder().decode(run.stderr) } };
+          return { outcome: 'succeeded', receiptRef: 'script-ok', output: JSON.parse(new TextDecoder().decode(run.stdout)) };
+        },
+      });
+    expect(okRun.status).toBe('succeeded');
+    expect(okRun.outputs['decide-verified-next-action']).toEqual({
+      next_action: 'verify_cn_storefront_download',
+      public_storefront_and_download_proof_required: true,
+    });
+
+    const oversizeRun = await executeWorkflow({
+      asset,
+      binding: { scopeId: 'test:release-growth', runId: 'asc-oversize-over-128k' },
+      inputs: { app_id: '6831952477', version_string: '1.5' },
+    }, {
+        executeCapability: async () => ({
+          outcome: 'succeeded',
+          receiptRef: 'PLG-OBS-OVERSIZE',
+          output: {
+            data: [makeVersion('1.5', 140 * 1024)],
+            links: { self: 'https://api.appstoreconnect.apple.com/v1/apps/6831952477/appStoreVersions?limit=20' },
+          },
+        }),
+        executeScript: async ({ script: scriptDef, arguments: args }) => {
+          const run = Bun.spawnSync(['node', '-e', scriptDef.body, JSON.stringify(args)], { stdout: 'pipe', stderr: 'pipe' });
+          return { outcome: 'succeeded', receiptRef: 'script-ok', output: JSON.parse(new TextDecoder().decode(run.stdout)) };
+        },
+      });
+    expect(oversizeRun.status).toBe('failed');
+    const failedReceipt = oversizeRun.receipts.find((r) => r.stepId === 'read-version');
+    expect(failedReceipt?.outcome).toBe('failed');
+    expect(failedReceipt?.receiptRef).toBe('PLG-OBS-OVERSIZE');
+    expect(failedReceipt?.error?.code).toBe('WORKFLOW_STEP_INTERRUPTED');
+    expect(failedReceipt?.error?.message).toBe('WORKFLOW_OUTPUT_BYTE_LIMIT');
+  });
 });

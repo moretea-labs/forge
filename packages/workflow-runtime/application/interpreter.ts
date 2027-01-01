@@ -25,6 +25,7 @@ export interface WorkflowStepReceipt {
   stepId: string;
   outcome: WorkflowStepExecutionResult['outcome'];
   receiptRef?: string;
+  error?: { code: string; message: string };
   recordedAt: string;
 }
 
@@ -198,7 +199,9 @@ export function retainWorkflowOutput(step: WorkflowStepDefinition, output: Recor
     selected[key] = value;
   }
   const encoded = JSON.stringify(selected);
-  if (Buffer.byteLength(encoded, 'utf8') > 16 * 1024) throw new Error('WORKFLOW_OUTPUT_BYTE_LIMIT');
+  // Stay within the 256 KiB workflow_run SQLite record cap while allowing real
+  // multi-page provider responses (e.g. App Store Connect appStoreVersions >= 4 items).
+  if (Buffer.byteLength(encoded, 'utf8') > 128 * 1024) throw new Error('WORKFLOW_OUTPUT_BYTE_LIMIT');
   return JSON.parse(encoded) as Record<string, unknown>;
 }
 
@@ -299,18 +302,33 @@ export async function executeWorkflow(
     checkpoint = { ...checkpoint, inFlightStepId: step.stepId };
     await persist(ports, checkpoint);
     let execution: WorkflowStepExecutionResult;
+    let capturedReceiptRef: string | undefined;
     try {
       execution = step.kind === 'script'
         ? await ports.executeScript({ binding, asset, step, script: asset.scripts![step.scriptRef]!, arguments: args })
         : await ports.executeCapability({ binding, asset, step, arguments: args });
+      capturedReceiptRef = execution.receiptRef;
       if (execution.outcome === 'succeeded') outputs[step.stepId] = retainWorkflowOutput(step, execution.output);
     } catch (error) {
-      execution = { outcome: step.idempotency === 'non_idempotent' ? 'outcome_unknown' : 'failed', error: { code: 'WORKFLOW_STEP_INTERRUPTED', message: error instanceof Error ? error.message : String(error) } };
+      const message = (error instanceof Error ? error.message : String(error)).slice(0, 512);
+      execution = {
+        outcome: step.idempotency === 'non_idempotent' ? 'outcome_unknown' : 'failed',
+        ...(capturedReceiptRef ? { receiptRef: capturedReceiptRef } : {}),
+        error: { code: 'WORKFLOW_STEP_INTERRUPTED', message },
+      };
     }
     const receipt: WorkflowStepReceipt = {
       stepId: step.stepId,
       outcome: execution.outcome,
-      receiptRef: execution.receiptRef,
+      ...(execution.receiptRef ? { receiptRef: execution.receiptRef } : {}),
+      ...(execution.outcome !== 'succeeded' && execution.error
+        ? {
+            error: {
+              code: String(execution.error.code).slice(0, 128),
+              message: String(execution.error.message).slice(0, 512),
+            },
+          }
+        : {}),
       recordedAt: (ports.now?.() ?? new Date()).toISOString(),
     };
     receipts.push(receipt);
