@@ -44,16 +44,6 @@ struct WorkflowRunSheet: View {
   @StateObject var uiState = WorkflowRunSheetState()
   @State private var savingOutcomeToMemory = false
 
-  private var missingRequiredFields: [String] {
-    workflow.inputContract.compactMap { field in
-      guard field.required else { return nil }
-      if field.type == "boolean" { return nil }
-      let val = uiState.draftValues[field.key] ?? field.defaultValue
-      let str = val?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      return str.isEmpty ? field.title : nil
-    }
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 8) {
@@ -623,32 +613,7 @@ struct WorkflowRunSheet: View {
     .padding(18)
     .frame(width: 520)
     .background(theme.surfaces.warmCanvas.color)
-    .onAppear {
-      uiState.savedPresets = WorkflowInputPresetStore.loadPresets(workflowId: workflow.workflowId)
-      if uiState.draftValues.isEmpty && !workflow.inputContract.isEmpty {
-        var merged = WorkflowInputPresetStore.loadLastUsed(workflowId: workflow.workflowId)
-        for (k, v) in initialDraftValues {
-          merged[k] = v
-        }
-        if !merged.isEmpty {
-          uiState.draftValues = merged
-        }
-      }
-      if initialDraftValues.isEmpty {
-        uiState.availableInboundHandoff = WorkflowFollowUpHandoff.resolve(
-          forTargetWorkflowId: workflow.workflowId
-        )
-      }
-      if let pending = WorkflowRunReceiptStore.loadPendingReconcile(workflowId: workflow.workflowId)
-      {
-        uiState.latestReceipt = pending
-        uiState.resultBanner = pending.toOutcome()
-        uiState.lastExecutedInputsSummary = pending.inputsSummary
-        uiState.restoredFromPendingReconcile = true
-      } else {
-        uiState.latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
-      }
-    }
+    .onAppear { handleOnAppear() }
     .task(id: hasActiveCountdown) {
       guard hasActiveCountdown else { return }
       while !Task.isCancelled {

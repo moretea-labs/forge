@@ -532,7 +532,7 @@ struct ExportWorkflowPackageSheet: View {
           .foregroundStyle(theme.semantic.decision.color)
           .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
       } else {
-        ScrollView {
+        ForgeScrollView {
           Text(exportedJSON)
             .font(.system(size: 11, design: .monospaced))
             .textSelection(.enabled)

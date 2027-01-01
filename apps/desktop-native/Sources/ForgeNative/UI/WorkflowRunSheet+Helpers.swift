@@ -2,6 +2,42 @@ import AppKit
 import SwiftUI
 
 extension WorkflowRunSheet {
+  var missingRequiredFields: [String] {
+    workflow.inputContract.compactMap { field in
+      guard field.required else { return nil }
+      if field.type == "boolean" { return nil }
+      let val = uiState.draftValues[field.key] ?? field.defaultValue
+      let str = val?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      return str.isEmpty ? field.title : nil
+    }
+  }
+
+  func handleOnAppear() {
+    uiState.savedPresets = WorkflowInputPresetStore.loadPresets(workflowId: workflow.workflowId)
+    if uiState.draftValues.isEmpty && !workflow.inputContract.isEmpty {
+      var merged = WorkflowInputPresetStore.loadLastUsed(workflowId: workflow.workflowId)
+      for (k, v) in initialDraftValues {
+        merged[k] = v
+      }
+      if !merged.isEmpty {
+        uiState.draftValues = merged
+      }
+    }
+    if initialDraftValues.isEmpty {
+      uiState.availableInboundHandoff = WorkflowFollowUpHandoff.resolve(
+        forTargetWorkflowId: workflow.workflowId
+      )
+    }
+    if let pending = WorkflowRunReceiptStore.loadPendingReconcile(workflowId: workflow.workflowId) {
+      uiState.latestReceipt = pending
+      uiState.resultBanner = pending.toOutcome()
+      uiState.lastExecutedInputsSummary = pending.inputsSummary
+      uiState.restoredFromPendingReconcile = true
+    } else {
+      uiState.latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
+    }
+  }
+
   var presetNameAlreadyExists: Bool {
     let trimmed = uiState.newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return false }
