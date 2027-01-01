@@ -3,6 +3,7 @@ import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import {
   applyScheduleDedupe,
   buildScheduleDedupeReport,
+  createSchedule,
   deleteSchedule,
   getSchedule,
   getScheduleDecision,
@@ -20,7 +21,6 @@ import {
 import { createSupervisorHealthSchedule } from '../../../src/runtime/workflow/schedules/supervisor-health';
 import { createGithubIssueWatchSchedule } from '../../../src/runtime/workflow/schedules/github-issue-watch';
 import { createMailWatchPollSchedule } from '../../../src/runtime/workflow/schedules/mail-watch-poll';
-import { randomUUID } from 'crypto';
 import { evaluateSchedule } from '../../../src/runtime/workflow/schedules/engine';
 import { WORKFLOW_SCHEDULE_OPERATION } from '../../../src/runtime/workflows/schedule-invocation';
 import { result } from './result-adapter';
@@ -47,7 +47,13 @@ const RH_PROJECT_SCHEDULE_OPERATIONS = new Set<RhProjectScheduleOperation>([
   'schedule_trigger',
 ]);
 
-const OPERATOR_OBSERVATION_OPERATIONS = new Set(['browser_probe', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll', WORKFLOW_SCHEDULE_OPERATION]);
+const OPERATOR_OBSERVATION_OPERATIONS = new Set([
+  'browser_probe',
+  'supervisor_healthcheck',
+  'github_issue_watch',
+  'mail_watch_poll',
+  WORKFLOW_SCHEDULE_OPERATION,
+]);
 
 function assertOperatorObservationSchedule(operation: string): void {
   if (!OPERATOR_OBSERVATION_OPERATIONS.has(operation)) throw new Error('SCHEDULE_NOT_BROWSER_OBSERVATION');
@@ -108,9 +114,14 @@ export async function callRhProjectScheduleAdapter(
         : undefined;
       const scheduleModeRaw = String(args.schedule_mode ?? 'browser_watch').trim();
       if (
-        !['browser_watch', 'browser_keepalive', 'supervisor_healthcheck', 'github_issue_watch', 'mail_watch_poll', 'workflow_invoke'].includes(
-          scheduleModeRaw,
-        )
+        ![
+          'browser_watch',
+          'browser_keepalive',
+          'supervisor_healthcheck',
+          'github_issue_watch',
+          'mail_watch_poll',
+          'workflow_invoke',
+        ].includes(scheduleModeRaw)
       )
         throw new Error('SCHEDULE_MODE_INVALID');
       if (scheduleModeRaw === 'supervisor_healthcheck') {
@@ -146,27 +157,40 @@ export async function callRhProjectScheduleAdapter(
           args.inputs && typeof args.inputs === 'object' && !Array.isArray(args.inputs)
             ? (args.inputs as Record<string, unknown>)
             : undefined;
-        const resolvedTriggerType = triggerType ?? (typeof args.cron_expression === 'string' && args.cron_expression.trim() ? 'cron' : 'interval');
-        const now = new Date().toISOString();
-        const createdScheduleId =
-          scheduleId || `sched-wf-${randomUUID().slice(0, 8)}`;
-        const scheduleName =
-          typeof args.schedule_name === 'string' && args.schedule_name.trim()
-            ? args.schedule_name.trim()
-            : `Workflow: ${workflowId}`;
-        const everyMinutes =
-          typeof args.every_minutes === 'number' && Number.isFinite(args.every_minutes) && args.every_minutes > 0
-            ? Math.trunc(args.every_minutes)
-            : 60;
         const cronExpression =
           typeof args.cron_expression === 'string' && args.cron_expression.trim()
             ? args.cron_expression.trim()
             : undefined;
-        const saved = saveSchedule(ctx.controllerHome, {
-          schemaVersion: 1,
-          revision: 1,
-          scheduleId: createdScheduleId,
-          requestId: String(args.schedule_request_id ?? `workflow-schedule:${createdScheduleId}`).trim(),
+        if (triggerTypeRaw && !['interval', 'cron', 'manual'].includes(triggerTypeRaw)) {
+          throw new Error('SCHEDULE_TRIGGER_TYPE_UNSUPPORTED');
+        }
+        const resolvedTriggerType =
+          (triggerTypeRaw as 'interval' | 'cron' | 'manual' | '') || (cronExpression ? 'cron' : 'interval');
+        let everyMinutes = 60;
+        if (resolvedTriggerType === 'interval') {
+          if (args.every_minutes !== undefined) {
+            if (
+              typeof args.every_minutes !== 'number' ||
+              !Number.isFinite(args.every_minutes) ||
+              args.every_minutes <= 0
+            ) {
+              throw new Error('SCHEDULE_INTERVAL_MINUTES_REQUIRED');
+            }
+            everyMinutes = Math.trunc(args.every_minutes);
+          }
+        } else if (resolvedTriggerType === 'cron' && !cronExpression) {
+          throw new Error('SCHEDULE_CRON_EXPRESSION_REQUIRED');
+        }
+        const scheduleName =
+          typeof args.schedule_name === 'string' && args.schedule_name.trim()
+            ? args.schedule_name.trim()
+            : `Workflow: ${workflowId}`;
+        const explicitRequestId = typeof args.schedule_request_id === 'string' ? args.schedule_request_id.trim() : '';
+        const fallbackRequestId = scheduleId
+          ? `workflow-schedule:${scheduleId}`
+          : `workflow-schedule:${repository.repoId}:${workflowId}:${resolvedTriggerType}:${resolvedTriggerType === 'interval' ? everyMinutes : (cronExpression ?? 'manual')}`;
+        const saved = createSchedule(ctx.controllerHome, {
+          requestId: explicitRequestId || fallbackRequestId,
           repoId: repository.repoId,
           name: scheduleName,
           enabled: args.enabled !== false,
@@ -181,7 +205,8 @@ export async function callRhProjectScheduleAdapter(
           policy: {
             maxActiveOccurrences: 1,
             maxFailures: typeof args.max_failures === 'number' ? Math.max(1, Math.trunc(args.max_failures)) : 3,
-            cooldownMinutes: typeof args.cooldown_minutes === 'number' ? Math.max(0, Math.trunc(args.cooldown_minutes)) : 5,
+            cooldownMinutes:
+              typeof args.cooldown_minutes === 'number' ? Math.max(0, Math.trunc(args.cooldown_minutes)) : 5,
             dailyBudgetMinutes:
               typeof args.daily_budget_minutes === 'number' ? Math.max(1, Math.trunc(args.daily_budget_minutes)) : 120,
             shadowMode: args.shadow_mode === true,
@@ -196,9 +221,6 @@ export async function callRhProjectScheduleAdapter(
             },
           },
           stopConditions: Array.isArray(args.stop_conditions) ? args.stop_conditions.map(String) : [],
-          createdAt: now,
-          updatedAt: now,
-          consecutiveFailures: 0,
         });
         return result(
           buildFacadeResult({
@@ -357,6 +379,7 @@ export async function callRhProjectScheduleAdapter(
         .map(
           ({
             scheduleId,
+            revision,
             name,
             enabled,
             trigger,
@@ -365,6 +388,9 @@ export async function callRhProjectScheduleAdapter(
             lastTriggeredAt,
             nextEligibleAt,
             pausedReason,
+            lastOccurrenceId,
+            consecutiveFailures,
+            lastObservationStatus,
           }) => {
             const rawArgs =
               action.arguments && typeof action.arguments === 'object' && !Array.isArray(action.arguments)
@@ -387,6 +413,7 @@ export async function callRhProjectScheduleAdapter(
                 : undefined;
             return {
               scheduleId,
+              revision,
               name,
               enabled,
               trigger,
@@ -398,6 +425,9 @@ export async function callRhProjectScheduleAdapter(
               lastTriggeredAt,
               nextEligibleAt,
               pausedReason,
+              lastOccurrenceId,
+              consecutiveFailures,
+              lastObservationStatus,
             };
           },
         );
@@ -435,36 +465,76 @@ export async function callRhProjectScheduleAdapter(
       const existing = getSchedule(ctx.controllerHome, repository.repoId, scheduleId);
       assertOperatorObservationSchedule(existing.action.operation);
       const nextName =
-        typeof args.schedule_name === 'string' && args.schedule_name.trim()
-          ? args.schedule_name.trim()
-          : existing.name;
+        typeof args.schedule_name === 'string' && args.schedule_name.trim() ? args.schedule_name.trim() : existing.name;
       const nextEnabled = typeof args.enabled === 'boolean' ? args.enabled : existing.enabled;
       const nextTriggerTypeRaw = typeof args.trigger_type === 'string' ? args.trigger_type.trim() : '';
-      const nextTriggerType = ['interval', 'cron', 'manual'].includes(nextTriggerTypeRaw)
+      if (nextTriggerTypeRaw && !['interval', 'cron', 'manual'].includes(nextTriggerTypeRaw)) {
+        throw new Error('SCHEDULE_TRIGGER_TYPE_UNSUPPORTED');
+      }
+      const nextTriggerType = nextTriggerTypeRaw
         ? (nextTriggerTypeRaw as 'interval' | 'cron' | 'manual')
         : existing.trigger.type;
       const nextTrigger = { ...existing.trigger, type: nextTriggerType };
       if (nextTriggerType === 'interval') {
-        if (typeof args.every_minutes === 'number' && Number.isFinite(args.every_minutes) && args.every_minutes > 0) {
+        if (args.every_minutes !== undefined) {
+          if (
+            typeof args.every_minutes !== 'number' ||
+            !Number.isFinite(args.every_minutes) ||
+            args.every_minutes <= 0
+          ) {
+            throw new Error('SCHEDULE_INTERVAL_MINUTES_REQUIRED');
+          }
           nextTrigger.everyMinutes = Math.trunc(args.every_minutes);
+        } else if (
+          existing.trigger.type !== 'interval' ||
+          typeof nextTrigger.everyMinutes !== 'number' ||
+          !Number.isFinite(nextTrigger.everyMinutes) ||
+          nextTrigger.everyMinutes <= 0
+        ) {
+          throw new Error('SCHEDULE_INTERVAL_MINUTES_REQUIRED');
         }
         delete nextTrigger.cronExpression;
+        delete nextTrigger.calendarAt;
+        delete nextTrigger.condition;
+        delete nextTrigger.eventName;
+        delete nextTrigger.dependencyJobIds;
       } else if (nextTriggerType === 'cron') {
-        if (typeof args.cron_expression === 'string' && args.cron_expression.trim()) {
+        if (args.cron_expression !== undefined) {
+          if (typeof args.cron_expression !== 'string' || !args.cron_expression.trim()) {
+            throw new Error('SCHEDULE_CRON_EXPRESSION_REQUIRED');
+          }
           nextTrigger.cronExpression = args.cron_expression.trim();
+        } else if (
+          existing.trigger.type !== 'cron' ||
+          typeof nextTrigger.cronExpression !== 'string' ||
+          !nextTrigger.cronExpression.trim()
+        ) {
+          throw new Error('SCHEDULE_CRON_EXPRESSION_REQUIRED');
         }
         delete nextTrigger.everyMinutes;
+        delete nextTrigger.calendarAt;
+        delete nextTrigger.condition;
+        delete nextTrigger.eventName;
+        delete nextTrigger.dependencyJobIds;
       } else if (nextTriggerType === 'manual') {
         delete nextTrigger.everyMinutes;
         delete nextTrigger.cronExpression;
+        delete nextTrigger.calendarAt;
+        delete nextTrigger.condition;
+        delete nextTrigger.eventName;
+        delete nextTrigger.dependencyJobIds;
       }
       if (typeof args.schedule_timezone === 'string') {
         nextTrigger.timezone = args.schedule_timezone.trim() || undefined;
       }
+      const triggerChanged = JSON.stringify(nextTrigger) !== JSON.stringify(existing.trigger);
+      const reenabling = !existing.enabled && nextEnabled;
       const nextAction = { ...existing.action };
       if (existing.action.operation === WORKFLOW_SCHEDULE_OPERATION) {
         const prevArgs =
-          existing.action.arguments && typeof existing.action.arguments === 'object' && !Array.isArray(existing.action.arguments)
+          existing.action.arguments &&
+          typeof existing.action.arguments === 'object' &&
+          !Array.isArray(existing.action.arguments)
             ? { ...(existing.action.arguments as Record<string, unknown>) }
             : {};
         if (typeof args.workflow_id === 'string' && args.workflow_id.trim()) {
@@ -487,6 +557,8 @@ export async function callRhProjectScheduleAdapter(
         action: nextAction,
         updatedAt: new Date().toISOString(),
         ...(nextEnabled ? { pausedReason: undefined } : {}),
+        ...(reenabling ? { consecutiveFailures: 0, nextEligibleAt: undefined } : {}),
+        ...(!reenabling && nextEnabled && triggerChanged ? { nextEligibleAt: undefined } : {}),
       });
       return result(
         buildFacadeResult({
@@ -521,6 +593,7 @@ export async function callRhProjectScheduleAdapter(
               enabled: true,
               pausedReason: undefined,
               consecutiveFailures: 0,
+              nextEligibleAt: undefined,
             });
       return result(
         buildFacadeResult({

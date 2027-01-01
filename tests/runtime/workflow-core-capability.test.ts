@@ -653,6 +653,7 @@ describe('workflow.control core capability', () => {
       pluginId: 'computer',
       actionId: 'verify_state',
       semanticKey: 'sem-1',
+      scopeKey: 'repo:test',
       status: 'succeeded' as const,
       createdAt: new Date().toISOString(),
     };

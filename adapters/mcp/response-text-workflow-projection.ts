@@ -87,7 +87,7 @@ function compactWorkflowRunOrEntry(value: unknown): Record<string, unknown> | un
     const receipts = rec.receipts
       .slice(-8)
       .map(compactWorkflowStepReceipt)
-      .filter((item): item is Record<string, unknown> => Boolean(item));
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
     if (receipts.length > 0) {
       out.receipts = receipts;
       out.receiptCount = rec.receipts.length;
@@ -95,18 +95,17 @@ function compactWorkflowRunOrEntry(value: unknown): Record<string, unknown> | un
   }
   if (Array.isArray(rec.nodes) && rec.nodes.length > 0) {
     out.nodeCount = rec.nodes.length;
-    out.nodes = rec.nodes
-      .slice(0, 12)
-      .map((node) => {
-        const n = asRecord(node);
-        if (!n || typeof n.nodeId !== 'string') return undefined;
-        return {
+    out.nodes = rec.nodes.slice(0, 12).flatMap((node) => {
+      const n = asRecord(node);
+      if (!n || typeof n.nodeId !== 'string') return [];
+      return [
+        {
           nodeId: n.nodeId,
           ...(typeof n.status === 'string' ? { status: n.status } : {}),
           ...(typeof n.attempts === 'number' ? { attempts: n.attempts } : {}),
-        };
-      })
-      .filter((item): item is Record<string, unknown> => Boolean(item));
+        },
+      ];
+    });
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

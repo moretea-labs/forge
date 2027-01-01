@@ -336,6 +336,27 @@ extension AutomationWorkspaceStore {
     }
   }
 
+  nonisolated static func mergeRefreshedSchedules(
+    existing: [ProjectScheduleDetail],
+    refreshed: [ProjectScheduleDetail],
+    repoId: String,
+    scopedRepoId: String?
+  ) -> [ProjectScheduleDetail] {
+    if scopedRepoId == repoId {
+      return refreshed
+    }
+    guard scopedRepoId == nil else {
+      return existing
+    }
+    let otherRepos = existing.filter { $0.repoId != nil && $0.repoId != repoId }
+    var merged: [ProjectScheduleDetail] = []
+    var seenKeys = Set<String>()
+    for item in refreshed + otherRepos where seenKeys.insert("\(item.repoId ?? "")::\(item.id)").inserted {
+      merged.append(item)
+    }
+    return merged
+  }
+
   @discardableResult
   func createProjectSchedule(
     repoId: String,
@@ -362,9 +383,13 @@ extension AutomationWorkspaceStore {
     do {
       _ = try await ForgeBridge.request("create_project_schedule", args)
       let value = try await ForgeBridge.request("read_project_schedules", ["repoId": repoId])
-      if schedulesRepoId == repoId {
-        schedules = Self.projectScheduleRows(value, repoId: repoId)
-      }
+      let refreshed = Self.projectScheduleRows(value, repoId: repoId)
+      schedules = Self.mergeRefreshedSchedules(
+        existing: schedules,
+        refreshed: refreshed,
+        repoId: repoId,
+        scopedRepoId: schedulesRepoId
+      )
       schedulesError = nil
       return nil
     } catch {
@@ -402,9 +427,13 @@ extension AutomationWorkspaceStore {
     do {
       _ = try await ForgeBridge.request("update_project_schedule", args)
       let value = try await ForgeBridge.request("read_project_schedules", ["repoId": repoId])
-      if schedulesRepoId == repoId {
-        schedules = Self.projectScheduleRows(value, repoId: repoId)
-      }
+      let refreshed = Self.projectScheduleRows(value, repoId: repoId)
+      schedules = Self.mergeRefreshedSchedules(
+        existing: schedules,
+        refreshed: refreshed,
+        repoId: repoId,
+        scopedRepoId: schedulesRepoId
+      )
       schedulesError = nil
       return nil
     } catch {

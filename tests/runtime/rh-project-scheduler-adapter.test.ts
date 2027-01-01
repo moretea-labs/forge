@@ -471,4 +471,217 @@ describe('rh_project Scheduler MCP adapter', () => {
     );
     expect(missing.status).toBe('blocked');
   });
+
+  test('creates workflow_invoke schedules idempotently via createSchedule and exposes diagnostic health fields in schedule_list', async () => {
+    const { controllerHome, repository, ctx } = fixture();
+    const invalidCron = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_create',
+        schedule_mode: 'workflow_invoke',
+        workflow_id: 'appstore.observe-release',
+        trigger_type: 'cron',
+      }),
+    );
+    expect(invalidCron.status).toBe('blocked');
+    expect(invalidCron.summary).toContain('SCHEDULE_CRON_EXPRESSION_REQUIRED');
+
+    const invalidInterval = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_create',
+        schedule_mode: 'workflow_invoke',
+        workflow_id: 'appstore.observe-release',
+        trigger_type: 'interval',
+        every_minutes: 0,
+      }),
+    );
+    expect(invalidInterval.status).toBe('blocked');
+    expect(invalidInterval.summary).toContain('SCHEDULE_INTERVAL_MINUTES_REQUIRED');
+
+    const created = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_create',
+        schedule_mode: 'workflow_invoke',
+        schedule_name: 'Release Observation Hourly',
+        schedule_request_id: 'workflow-schedule-create-fixture',
+        workflow_id: 'appstore.observe-release',
+        project_id: 'forge',
+        trigger_type: 'interval',
+        every_minutes: 60,
+        inputs: { app_id: '6771288893' },
+      }),
+    );
+    expect(created.status).toBe('ok');
+    const schedule = created.data.schedule;
+    expect(schedule.action.operation).toBe('workflow.invoke');
+    expect(schedule.trigger).toEqual({ type: 'interval', everyMinutes: 60 });
+    expect(schedule.revision).toBe(1);
+
+    const replay = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_create',
+        schedule_mode: 'workflow_invoke',
+        schedule_name: 'Release Observation Hourly',
+        schedule_request_id: 'workflow-schedule-create-fixture',
+        workflow_id: 'appstore.observe-release',
+        project_id: 'forge',
+        trigger_type: 'interval',
+        every_minutes: 60,
+        inputs: { app_id: '6771288893' },
+      }),
+    );
+    expect(replay.status).toBe('ok');
+    expect(replay.data.schedule.scheduleId).toBe(schedule.scheduleId);
+
+    const stored = getSchedule(controllerHome, repository.repoId, schedule.scheduleId);
+    const updated = saveSchedule(controllerHome, {
+      ...stored,
+      lastOccurrenceId: 'OCC-diag-001',
+      consecutiveFailures: 2,
+      lastObservationStatus: 'changed',
+      nextEligibleAt: '2027-01-02T00:00:00.000Z',
+    });
+
+    const listed = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_list',
+      }),
+    );
+    expect(listed.status).toBe('ok');
+    const row = listed.data.schedules.find((s: { scheduleId: string }) => s.scheduleId === schedule.scheduleId);
+    expect(row).toMatchObject({
+      scheduleId: schedule.scheduleId,
+      revision: updated.revision,
+      lastOccurrenceId: 'OCC-diag-001',
+      consecutiveFailures: 2,
+      lastObservationStatus: 'changed',
+      nextEligibleAt: '2027-01-02T00:00:00.000Z',
+      workflowId: 'appstore.observe-release',
+      projectId: 'forge',
+    });
+  });
+
+  test('schedule_resume and schedule_update clear nextEligibleAt backoff and validate trigger type switches', async () => {
+    const { controllerHome, repository, ctx } = fixture();
+    const created = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_create',
+        schedule_mode: 'workflow_invoke',
+        schedule_name: 'Backoff Recovery Fixture',
+        schedule_request_id: 'workflow-backoff-recovery-fixture',
+        workflow_id: 'x.observe-post-metrics',
+        trigger_type: 'interval',
+        every_minutes: 30,
+      }),
+    );
+    expect(created.status).toBe('ok');
+    const scheduleId = created.data.schedule.scheduleId as string;
+
+    // Simulate exponential backoff and failure pause
+    const backedOff = saveSchedule(controllerHome, {
+      ...getSchedule(controllerHome, repository.repoId, scheduleId),
+      enabled: false,
+      pausedReason: 'MAX_FAILURES_EXCEEDED',
+      consecutiveFailures: 3,
+      nextEligibleAt: '2027-01-03T12:00:00.000Z',
+    });
+    expect(backedOff.nextEligibleAt).toBe('2027-01-03T12:00:00.000Z');
+
+    // Resuming non-browser_probe schedule clears nextEligibleAt, consecutiveFailures, pausedReason
+    const resumed = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_resume',
+        schedule_id: scheduleId,
+      }),
+    );
+    expect(resumed.status).toBe('ok');
+    expect(resumed.data.schedule.enabled).toBe(true);
+    expect(resumed.data.schedule.consecutiveFailures).toBe(0);
+    expect(resumed.data.schedule.pausedReason).toBeUndefined();
+    expect(resumed.data.schedule.nextEligibleAt).toBeUndefined();
+
+    // Switching trigger type without required parameter fails closed
+    const badCronSwitch = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_update',
+        schedule_id: scheduleId,
+        trigger_type: 'cron',
+      }),
+    );
+    expect(badCronSwitch.status).toBe('blocked');
+    expect(badCronSwitch.summary).toContain('SCHEDULE_CRON_EXPRESSION_REQUIRED');
+
+    const badUnsupportedSwitch = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_update',
+        schedule_id: scheduleId,
+        trigger_type: 'bogus',
+      }),
+    );
+    expect(badUnsupportedSwitch.status).toBe('blocked');
+    expect(badUnsupportedSwitch.summary).toContain('SCHEDULE_TRIGGER_TYPE_UNSUPPORTED');
+
+    // Simulate paused + backed off + foreign trigger field, then re-enable and switch to cron via schedule_update
+    saveSchedule(controllerHome, {
+      ...getSchedule(controllerHome, repository.repoId, scheduleId),
+      enabled: false,
+      pausedReason: 'BACKOFF_PAUSE',
+      consecutiveFailures: 2,
+      nextEligibleAt: '2027-01-04T00:00:00.000Z',
+      trigger: { type: 'calendar', calendarAt: '2027-01-05T00:00:00.000Z' },
+    });
+
+    const missingIntervalOnSwitch = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_update',
+        schedule_id: scheduleId,
+        trigger_type: 'interval',
+      }),
+    );
+    expect(missingIntervalOnSwitch.status).toBe('blocked');
+    expect(missingIntervalOnSwitch.summary).toContain('SCHEDULE_INTERVAL_MINUTES_REQUIRED');
+
+    const switchedToCron = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_update',
+        schedule_id: scheduleId,
+        enabled: true,
+        trigger_type: 'cron',
+        cron_expression: '15 9 * * *',
+      }),
+    );
+    expect(switchedToCron.status).toBe('ok');
+    expect(switchedToCron.data.schedule.enabled).toBe(true);
+    expect(switchedToCron.data.schedule.pausedReason).toBeUndefined();
+    expect(switchedToCron.data.schedule.consecutiveFailures).toBe(0);
+    expect(switchedToCron.data.schedule.nextEligibleAt).toBeUndefined();
+    expect(switchedToCron.data.schedule.trigger).toEqual({ type: 'cron', cronExpression: '15 9 * * *' });
+
+    // Updating cadence while already enabled also clears stale nextEligibleAt
+    saveSchedule(controllerHome, {
+      ...getSchedule(controllerHome, repository.repoId, scheduleId),
+      nextEligibleAt: '2027-01-05T00:00:00.000Z',
+    });
+    const switchedToManual = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'schedule_update',
+        schedule_id: scheduleId,
+        trigger_type: 'manual',
+      }),
+    );
+    expect(switchedToManual.status).toBe('ok');
+    expect(switchedToManual.data.schedule.trigger).toEqual({ type: 'manual' });
+    expect(switchedToManual.data.schedule.nextEligibleAt).toBeUndefined();
+  });
 });

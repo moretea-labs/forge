@@ -61,4 +61,117 @@ final class AutomationScopeTests: XCTestCase {
     XCTAssertEqual(L10n.t("nav.workflows", language: .en), "Flywheel")
     XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .needsMe, .ended])
   }
+
+  func testScheduleEditorAllowsNonWorkflowSchedulesWithoutWorkflowId() {
+    XCTAssertFalse(
+      ProjectScheduleEditorSheet.canSaveSchedule(
+        isWorkflowSchedule: true,
+        workflowId: "",
+        triggerType: "interval",
+        everyMinutesText: "60",
+        cronExpression: "",
+        isSaving: false
+      )
+    )
+    XCTAssertTrue(
+      ProjectScheduleEditorSheet.canSaveSchedule(
+        isWorkflowSchedule: false,
+        workflowId: "",
+        triggerType: "interval",
+        everyMinutesText: "30",
+        cronExpression: "",
+        isSaving: false
+      )
+    )
+    XCTAssertFalse(
+      ProjectScheduleEditorSheet.canSaveSchedule(
+        isWorkflowSchedule: false,
+        workflowId: "",
+        triggerType: "interval",
+        everyMinutesText: "0",
+        cronExpression: "",
+        isSaving: false
+      )
+    )
+    XCTAssertFalse(
+      ProjectScheduleEditorSheet.canSaveSchedule(
+        isWorkflowSchedule: false,
+        workflowId: "",
+        triggerType: "cron",
+        everyMinutesText: "30",
+        cronExpression: "   ",
+        isSaving: false
+      )
+    )
+    XCTAssertTrue(
+      ProjectScheduleEditorSheet.canSaveSchedule(
+        isWorkflowSchedule: false,
+        workflowId: "",
+        triggerType: "cron",
+        everyMinutesText: "",
+        cronExpression: "0 9 * * *",
+        isSaving: false
+      )
+    )
+    XCTAssertTrue(
+      ProjectScheduleEditorSheet.canSaveSchedule(
+        isWorkflowSchedule: false,
+        workflowId: "",
+        triggerType: "manual",
+        everyMinutesText: "",
+        cronExpression: "",
+        isSaving: false
+      )
+    )
+  }
+
+  func testMergeRefreshedSchedulesSupportsSingleRepoAndBotMultiRepoModes() throws {
+    let repoAOld = try XCTUnwrap(
+      AutomationWorkspaceStore.projectScheduleRows([
+        "schedules": [["scheduleId": "s1", "name": "Old A", "enabled": true, "revision": 1, "consecutiveFailures": 2, "lastOccurrenceId": "occ-1", "lastObservationStatus": "changed"]]
+      ], repoId: "repoA").first
+    )
+    XCTAssertEqual(repoAOld.revision, 1)
+    XCTAssertEqual(repoAOld.consecutiveFailures, 2)
+    XCTAssertEqual(repoAOld.lastOccurrenceId, "occ-1")
+    XCTAssertEqual(repoAOld.lastObservationStatus, "changed")
+
+    let repoB = try XCTUnwrap(
+      AutomationWorkspaceStore.projectScheduleRows([
+        "schedules": [["scheduleId": "s2", "name": "Repo B", "enabled": true]]
+      ], repoId: "repoB").first
+    )
+    let repoANew = try XCTUnwrap(
+      AutomationWorkspaceStore.projectScheduleRows([
+        "schedules": [["scheduleId": "s1", "name": "Updated A", "enabled": false]]
+      ], repoId: "repoA").first
+    )
+
+    // Bot multi-repo mode (scopedRepoId == nil) merges refreshed repoA while preserving repoB
+    let mergedBot = AutomationWorkspaceStore.mergeRefreshedSchedules(
+      existing: [repoAOld, repoB],
+      refreshed: [repoANew],
+      repoId: "repoA",
+      scopedRepoId: nil
+    )
+    XCTAssertEqual(mergedBot.map(\.name), ["Updated A", "Repo B"])
+
+    // Single-repo mode replaces current repo list directly
+    let mergedSingle = AutomationWorkspaceStore.mergeRefreshedSchedules(
+      existing: [repoAOld],
+      refreshed: [repoANew],
+      repoId: "repoA",
+      scopedRepoId: "repoA"
+    )
+    XCTAssertEqual(mergedSingle.map(\.name), ["Updated A"])
+
+    // Unrelated scoped repo leaves existing list untouched
+    let ignored = AutomationWorkspaceStore.mergeRefreshedSchedules(
+      existing: [repoB],
+      refreshed: [repoANew],
+      repoId: "repoA",
+      scopedRepoId: "repoB"
+    )
+    XCTAssertEqual(ignored.map(\.name), ["Repo B"])
+  }
 }
