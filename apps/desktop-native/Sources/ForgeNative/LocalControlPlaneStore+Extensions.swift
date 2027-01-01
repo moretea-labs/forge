@@ -112,11 +112,16 @@ extension LocalControlPlaneStore {
       subsystems.append(manifest)
     }
 
+    let mcpServersURL = root.appendingPathComponent("mcp-servers.json")
+    let externalMcpServers =
+      (readJSONObject(at: mcpServersURL)?["servers"] as? [[String: Any]]) ?? []
+
     return [
       "schemaVersion": registryObj["schemaVersion"] as? Int ?? 1,
       "entries": rawEntries,
       "components": components,
       "subsystems": subsystems,
+      "externalMcpServers": externalMcpServers,
       "source": "local_disk",
     ]
   }

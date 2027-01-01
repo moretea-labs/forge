@@ -7,8 +7,26 @@ struct ExternalMcpServersSection: View {
   @ObservedObject private var extensionsStore: ExtensionsWorkspaceStore
   @Environment(\.forgeTheme) private var theme
 
-  @State private var editingServer: ExternalMcpServerItem?
-  @State private var showingEditor = false
+  private enum EditorTarget: Identifiable {
+    case create
+    case edit(ExternalMcpServerItem)
+
+    var id: String {
+      switch self {
+      case .create: return "__create__"
+      case .edit(let server): return "edit:\(server.id)"
+      }
+    }
+
+    var initialServer: ExternalMcpServerItem? {
+      switch self {
+      case .create: return nil
+      case .edit(let server): return server
+      }
+    }
+  }
+
+  @State private var editorTarget: EditorTarget?
   @State private var inspectingServer: ExternalMcpServerItem?
   @State private var pendingRemove: ExternalMcpServerItem?
 
@@ -47,8 +65,7 @@ struct ExternalMcpServersSection: View {
         }
         Spacer()
         Button {
-          editingServer = nil
-          showingEditor = true
+          editorTarget = .create
         } label: {
           HStack(spacing: 4) {
             ForgeIcon(systemName: "plus", size: 11)
@@ -92,17 +109,17 @@ struct ExternalMcpServersSection: View {
         }
       }
     }
-    .sheet(isPresented: $showingEditor) {
+    .sheet(item: $editorTarget) { target in
       ExternalMcpServerEditorSheet(
-        initial: editingServer,
+        initial: target.initialServer,
         onSave: { item in
           let err = await model.upsertExternalMcpServer(item)
           if err == nil {
-            showingEditor = false
+            editorTarget = nil
           }
           return err
         },
-        onCancel: { showingEditor = false }
+        onCancel: { editorTarget = nil }
       )
     }
     .sheet(item: $inspectingServer) { server in
@@ -198,8 +215,7 @@ struct ExternalMcpServersSection: View {
             inspectingServer = server
           }
           Button(L10n.t("mcp.action.edit")) {
-            editingServer = server
-            showingEditor = true
+            editorTarget = .edit(server)
           }
           Button(L10n.t("mcp.action.remove"), role: .destructive) {
             pendingRemove = server
@@ -216,17 +232,46 @@ private struct ExternalMcpServerEditorSheet: View {
   let onSave: (ExternalMcpServerItem) async -> String?
   let onCancel: () -> Void
 
-  @State private var id = ""
-  @State private var title = ""
-  @State private var description = ""
-  @State private var transport = "http"
-  @State private var url = ""
-  @State private var bearerTokenEnvVar = ""
-  @State private var command = ""
-  @State private var argsText = ""
-  @State private var requireConfirmation = true
+  @State private var id: String
+  @State private var title: String
+  @State private var description: String
+  @State private var transport: String
+  @State private var url: String
+  @State private var bearerTokenEnvVar: String
+  @State private var bearerTokenFilePath: String
+  @State private var bearerTokenFileJsonKey: String
+  @State private var command: String
+  @State private var argsText: String
+  @State private var envKeysText: String
+  @State private var requireConfirmation: Bool
   @State private var saving = false
   @State private var errorMessage: String?
+
+  init(
+    initial: ExternalMcpServerItem?,
+    onSave: @escaping (ExternalMcpServerItem) async -> String?,
+    onCancel: @escaping () -> Void
+  ) {
+    self.initial = initial
+    self.onSave = onSave
+    self.onCancel = onCancel
+    self._id = State(initialValue: initial?.id ?? "")
+    self._title = State(initialValue: initial?.title ?? "")
+    self._description = State(initialValue: initial?.description ?? "")
+    self._transport = State(
+      initialValue: initial?.transport.lowercased() == "stdio" ? "stdio" : "http")
+    self._url = State(initialValue: initial?.url ?? "")
+    self._bearerTokenEnvVar = State(initialValue: initial?.bearerTokenEnvVar ?? "")
+    self._bearerTokenFilePath = State(initialValue: initial?.bearerTokenFile?.path ?? "")
+    self._bearerTokenFileJsonKey = State(initialValue: initial?.bearerTokenFile?.jsonKey ?? "")
+    self._command = State(initialValue: initial?.command ?? "")
+    self._argsText = State(
+      initialValue: ExternalMcpServerItem.formatShellArgs(initial?.args ?? []))
+    self._envKeysText = State(
+      initialValue: ExternalMcpServerItem.formatEnvKeys(initial?.envKeys ?? []))
+    self._requireConfirmation = State(
+      initialValue: initial?.requireHumanConfirmationForMutations ?? true)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -250,9 +295,14 @@ private struct ExternalMcpServerEditorSheet: View {
         if transport == "stdio" {
           TextField(L10n.t("mcp.editor.command"), text: $command)
           TextField(L10n.t("mcp.editor.args"), text: $argsText)
+          TextField(L10n.t("mcp.editor.envKeys"), text: $envKeysText)
         } else {
           TextField(L10n.t("mcp.editor.url"), text: $url)
           TextField(L10n.t("mcp.editor.tokenEnvVar"), text: $bearerTokenEnvVar)
+          TextField(L10n.t("mcp.editor.tokenFilePath"), text: $bearerTokenFilePath)
+          if !bearerTokenFilePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            TextField(L10n.t("mcp.editor.tokenFileJsonKey"), text: $bearerTokenFileJsonKey)
+          }
         }
 
         Toggle(L10n.t("mcp.editor.requireConfirm"), isOn: $requireConfirmation)
@@ -283,40 +333,44 @@ private struct ExternalMcpServerEditorSheet: View {
       }
     }
     .padding(20)
-    .frame(width: 460)
-    .onAppear {
-      guard let initial else { return }
-      id = initial.id
-      title = initial.title
-      description = initial.description ?? ""
-      transport = initial.transport.lowercased() == "stdio" ? "stdio" : "http"
-      url = initial.url ?? ""
-      bearerTokenEnvVar = initial.bearerTokenEnvVar ?? ""
-      command = initial.command ?? ""
-      argsText = ExternalMcpServerItem.formatShellArgs(initial.args ?? [])
-      requireConfirmation = initial.requireHumanConfirmationForMutations
-    }
+    .frame(width: 480)
   }
 
   private func saveServer() {
     saving = true
     errorMessage = nil
+    let trimmedId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedDesc = description.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedTokenEnv = bearerTokenEnvVar.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedTokenFilePath = bearerTokenFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedTokenJsonKey = bearerTokenFileJsonKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
     let parsedArgs = ExternalMcpServerItem.parseShellArgs(argsText)
+    let parsedEnvKeys = ExternalMcpServerItem.parseEnvKeys(envKeysText)
     let isStdio = transport == "stdio"
+    let tokenFileRef: ExternalMcpBearerTokenFileRef? =
+      !isStdio && !trimmedTokenFilePath.isEmpty
+      ? ExternalMcpBearerTokenFileRef(
+        path: trimmedTokenFilePath,
+        jsonKey: trimmedTokenJsonKey.isEmpty ? nil : trimmedTokenJsonKey
+      )
+      : nil
     let item = ExternalMcpServerItem(
-      id: id,
-      title: title.isEmpty ? id : title,
-      description: description.isEmpty ? nil : description,
+      id: trimmedId,
+      title: trimmedTitle.isEmpty ? trimmedId : trimmedTitle,
+      description: trimmedDesc.isEmpty ? nil : trimmedDesc,
       enabled: initial?.enabled ?? true,
       transport: transport,
-      url: isStdio ? nil : url,
-      bearerTokenEnvVar: isStdio ? nil : bearerTokenEnvVar,
-      bearerTokenFile: isStdio ? nil : initial?.bearerTokenFile,
+      url: isStdio ? nil : (trimmedUrl.isEmpty ? nil : trimmedUrl),
+      bearerTokenEnvVar: isStdio ? nil : (trimmedTokenEnv.isEmpty ? nil : trimmedTokenEnv),
+      bearerTokenFile: tokenFileRef,
       headers: isStdio ? nil : initial?.headers,
       oauthSupported: isStdio ? nil : initial?.oauthSupported,
-      command: isStdio ? command : nil,
+      command: isStdio ? (trimmedCommand.isEmpty ? nil : trimmedCommand) : nil,
       args: isStdio && !parsedArgs.isEmpty ? parsedArgs : nil,
-      envKeys: isStdio ? initial?.envKeys : nil,
+      envKeys: isStdio && !parsedEnvKeys.isEmpty ? parsedEnvKeys : nil,
       requireHumanConfirmationForMutations: requireConfirmation
     )
     Task {

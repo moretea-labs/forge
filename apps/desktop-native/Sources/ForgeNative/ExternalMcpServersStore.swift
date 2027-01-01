@@ -178,6 +178,23 @@ struct ExternalMcpServerItem: Identifiable, Decodable, Equatable {
     return result
   }
 
+  /// Parses comma-, semicolon-, or whitespace-separated env var names, deduplicating in order.
+  static func parseEnvKeys(_ raw: String) -> [String] {
+    var seen = Set<String>()
+    var result: [String] = []
+    let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;"))
+    for token in raw.components(separatedBy: separators) {
+      let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+      result.append(trimmed)
+    }
+    return result
+  }
+
+  static func formatEnvKeys(_ keys: [String]) -> String {
+    keys.joined(separator: ", ")
+  }
+
   /// Serializes argv tokens so paths with spaces or quotes round-trip losslessly via `parseShellArgs`.
   static func formatShellArgs(_ args: [String]) -> String {
     args.map { token in
@@ -237,6 +254,8 @@ struct ExternalMcpProbeResult: Equatable {
   let status: String?
   let toolCount: Int?
   let latencyMs: Int?
+  let httpStatus: Int?
+  let oauthChallenge: Bool
   let missingEnvKeys: [String]
   let detail: String?
   let message: String
@@ -246,6 +265,8 @@ struct ExternalMcpProbeResult: Equatable {
     status: String? = nil,
     toolCount: Int? = nil,
     latencyMs: Int? = nil,
+    httpStatus: Int? = nil,
+    oauthChallenge: Bool = false,
     missingEnvKeys: [String] = [],
     detail: String? = nil,
     message: String
@@ -254,6 +275,8 @@ struct ExternalMcpProbeResult: Equatable {
     self.status = status
     self.toolCount = toolCount
     self.latencyMs = latencyMs
+    self.httpStatus = httpStatus
+    self.oauthChallenge = oauthChallenge
     self.missingEnvKeys = missingEnvKeys
     self.detail = detail
     self.message = message
@@ -268,6 +291,8 @@ struct ExternalMcpProbeResult: Equatable {
     let latencyMs: Int? =
       (raw["latencyMs"] as? Int)
       ?? (raw["latencyMs"] as? Double).map { Int($0.rounded()) }
+    let httpStatus = (raw["httpStatus"] as? Int) ?? (raw["httpStatus"] as? NSNumber)?.intValue
+    let oauthChallenge = (raw["oauthChallenge"] as? Bool) ?? false
     let missingEnvKeys = (raw["missingEnvKeys"] as? [String]) ?? []
     let detail = (raw["detail"] as? String)?
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -283,6 +308,8 @@ struct ExternalMcpProbeResult: Equatable {
         status: status ?? "ready",
         toolCount: count,
         latencyMs: latencyMs,
+        httpStatus: httpStatus,
+        oauthChallenge: oauthChallenge,
         missingEnvKeys: missingEnvKeys,
         detail: detail,
         message: label
@@ -298,8 +325,10 @@ struct ExternalMcpProbeResult: Equatable {
     let statusFallback: String? = {
       switch status?.lowercased() {
       case "disabled": return L10n.t("mcp.probe.status.disabled")
+      case "auth_required": return L10n.t("mcp.probe.status.authRequired")
       case "command_missing": return L10n.t("mcp.probe.status.commandMissing")
       case "credential_missing": return L10n.t("mcp.probe.status.credentialMissing")
+      case "unreachable": return L10n.t("mcp.probe.status.unreachable")
       case "timeout": return L10n.t("mcp.probe.status.timeout")
       case "error": return L10n.t("mcp.probe.status.error")
       default: return nil
@@ -319,6 +348,8 @@ struct ExternalMcpProbeResult: Equatable {
       status: status,
       toolCount: count,
       latencyMs: latencyMs,
+      httpStatus: httpStatus,
+      oauthChallenge: oauthChallenge,
       missingEnvKeys: missingEnvKeys,
       detail: detail ?? nestedErrMsg ?? topMsg,
       message: resolvedMsg
@@ -329,8 +360,10 @@ struct ExternalMcpProbeResult: Equatable {
     switch status?.lowercased() {
     case "ready": return L10n.t("mcp.probe.status.ready")
     case "disabled": return L10n.t("mcp.probe.status.disabled")
+    case "auth_required": return L10n.t("mcp.probe.status.authRequired")
     case "command_missing": return L10n.t("mcp.probe.status.commandMissing")
     case "credential_missing": return L10n.t("mcp.probe.status.credentialMissing")
+    case "unreachable": return L10n.t("mcp.probe.status.unreachable")
     case "timeout": return L10n.t("mcp.probe.status.timeout")
     case "error": return L10n.t("mcp.probe.status.error")
     default: return ok ? L10n.t("mcp.probe.ok") : L10n.t("mcp.probe.failed")

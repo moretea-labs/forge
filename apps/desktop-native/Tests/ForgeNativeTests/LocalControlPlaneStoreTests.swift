@@ -323,4 +323,37 @@ final class LocalControlPlaneStoreTests: XCTestCase {
       XCTAssertEqual(entriesRolledBack.first?["enabled"] as? Bool, false)
     }
   }
+
+  func testReadExtensionCatalogIncludesExternalMcpServersFromDisk() throws {
+    let fm = FileManager.default
+    let extRoot = tempDir.appendingPathComponent("extensions-mcp")
+    try fm.createDirectory(at: extRoot, withIntermediateDirectories: true)
+
+    try LocalControlPlaneStore.writeJSONObjectAtomic(
+      ["schemaVersion": 1, "entries": []],
+      to: extRoot.appendingPathComponent("registry.json")
+    )
+    try LocalControlPlaneStore.writeJSONObjectAtomic(
+      [
+        "schemaVersion": 1,
+        "servers": [
+          [
+            "id": "linear-mcp",
+            "title": "Linear",
+            "enabled": true,
+            "transport": "http",
+            "url": "https://mcp.linear.app/mcp",
+          ]
+        ],
+      ],
+      to: extRoot.appendingPathComponent("mcp-servers.json")
+    )
+
+    let catalog = try XCTUnwrap(LocalControlPlaneStore.readExtensionCatalog(overrideRoot: extRoot))
+    let servers = try XCTUnwrap(catalog["externalMcpServers"] as? [[String: Any]])
+    XCTAssertEqual(servers.count, 1)
+    XCTAssertEqual(servers.first?["id"] as? String, "linear-mcp")
+    XCTAssertEqual(servers.first?["transport"] as? String, "http")
+    XCTAssertEqual(servers.first?["url"] as? String, "https://mcp.linear.app/mcp")
+  }
 }

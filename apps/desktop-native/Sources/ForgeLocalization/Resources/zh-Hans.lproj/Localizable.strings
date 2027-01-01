@@ -3326,7 +3326,15 @@
 "mcp.probe.status.commandMissing" = "未找到命令";
 "mcp.probe.status.credentialMissing" = "缺少凭据";
 "mcp.probe.status.timeout" = "连接超时";
+"mcp.probe.status.authRequired" = "需要认证";
+"mcp.probe.status.unreachable" = "无法连接";
 "mcp.probe.status.error" = "探测异常";
+"mcp.editor.envKeys" = "透传环境变量（逗号分隔）";
+"mcp.editor.tokenFilePath" = "Bearer 令牌文件路径（可选）";
+"mcp.editor.tokenFileJsonKey" = "令牌 JSON 键路径（可选）";
+"mcp.inspector.disabledNotice" = "该 MCP 服务当前已停用，启用后即可检视其工具清单。";
+"mcp.inspector.enableAndInspect" = "启用并检视";
+"mcp.inspector.truncatedNotice" = "已显示 %@ / %@ 个工具";
 "common.save" = "保存";
 "common.close" = "关闭";
 "requirementEdit.triageStageLabel" = "分拣阶段";

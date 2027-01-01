@@ -189,4 +189,46 @@ final class ExternalMcpServerItemTests: XCTestCase {
     XCTAssertTrue(server.matchesStatusFilter(.attention, probe: failedProbe))
     XCTAssertFalse(server.matchesStatusFilter(.attention, probe: nil))
   }
+
+  func testEnvKeysParseAndFormatRoundTripAndDeduplicates() {
+    let parsed = ExternalMcpServerItem.parseEnvKeys("  FS_ROOT, LOG_LEVEL\nFS_ROOT  OPENAI_API_KEY , ")
+    XCTAssertEqual(parsed, ["FS_ROOT", "LOG_LEVEL", "OPENAI_API_KEY"])
+    XCTAssertEqual(
+      ExternalMcpServerItem.formatEnvKeys(parsed),
+      "FS_ROOT, LOG_LEVEL, OPENAI_API_KEY"
+    )
+    XCTAssertEqual(ExternalMcpServerItem.parseEnvKeys("   \n , "), [])
+  }
+
+  func testProbeResultDecodesAuthRequiredAndUnreachableWithHttpStatusAndOAuthChallenge() {
+    let authRequired = ExternalMcpProbeResult.decode(from: [
+      "ok": false,
+      "status": "auth_required",
+      "httpStatus": 401,
+      "oauthChallenge": true,
+      "latencyMs": 42,
+      "detail": "Server requires OAuth bearer token",
+    ])
+    XCTAssertFalse(authRequired.ok)
+    XCTAssertEqual(authRequired.status, "auth_required")
+    XCTAssertEqual(authRequired.httpStatus, 401)
+    XCTAssertTrue(authRequired.oauthChallenge)
+    XCTAssertEqual(authRequired.latencyMs, 42)
+    XCTAssertFalse(authRequired.localizedStatusLabel.isEmpty)
+    XCTAssertNotEqual(authRequired.localizedStatusLabel, "auth_required")
+
+    let unreachable = ExternalMcpProbeResult.decode(from: [
+      "ok": false,
+      "status": "unreachable",
+      "httpStatus": 503,
+      "oauthChallenge": false,
+      "detail": "Connection refused",
+    ])
+    XCTAssertFalse(unreachable.ok)
+    XCTAssertEqual(unreachable.status, "unreachable")
+    XCTAssertEqual(unreachable.httpStatus, 503)
+    XCTAssertFalse(unreachable.oauthChallenge)
+    XCTAssertFalse(unreachable.localizedStatusLabel.isEmpty)
+    XCTAssertNotEqual(unreachable.localizedStatusLabel, "unreachable")
+  }
 }

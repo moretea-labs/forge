@@ -10,6 +10,8 @@ struct ExternalMcpToolInspectorSheet: View {
 
   @State private var searchQuery = ""
   @State private var loadingTools = false
+  @State private var loadGeneration = 0
+  @State private var enablingServer = false
   @State private var toolsOutcome: ExternalMcpToolsListOutcome?
 
   init(model: NativeWorkspace, server: ExternalMcpServerItem, onClose: @escaping () -> Void) {
@@ -19,12 +21,16 @@ struct ExternalMcpToolInspectorSheet: View {
     self._extensionsStore = ObservedObject(wrappedValue: model.extensionsStore)
   }
 
+  private var currentServer: ExternalMcpServerItem {
+    extensionsStore.externalMcpServers.first(where: { $0.id == server.id }) ?? server
+  }
+
   private var probe: ExternalMcpProbeResult? {
-    extensionsStore.externalMcpProbeResults[server.id]
+    extensionsStore.externalMcpProbeResults[currentServer.id]
   }
 
   private var isProbing: Bool {
-    extensionsStore.externalMcpProbingIds.contains(server.id)
+    extensionsStore.externalMcpProbingIds.contains(currentServer.id)
   }
 
   private var filteredTools: [ExternalMcpToolSummary] {
@@ -63,7 +69,9 @@ struct ExternalMcpToolInspectorSheet: View {
     .padding(20)
     .frame(width: 580, height: 500)
     .task(id: server.id) {
-      await loadTools()
+      if currentServer.enabled {
+        await loadTools(force: true)
+      }
     }
   }
 
@@ -72,21 +80,21 @@ struct ExternalMcpToolInspectorSheet: View {
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 6) {
           ForgeIcon(
-            systemName: server.transport.lowercased() == "stdio" ? "terminal" : "globe",
+            systemName: currentServer.transport.lowercased() == "stdio" ? "terminal" : "globe",
             size: 13
           )
           .foregroundStyle(theme.ink.secondary.color)
-          Text(server.title)
+          Text(currentServer.title)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           badgePill(
-            server.transportLabel,
-            foreground: server.transportLabel == "stdio"
+            currentServer.transportLabel,
+            foreground: currentServer.transportLabel == "stdio"
               ? theme.ink.secondary.color : theme.semantic.accent.color
           )
         }
-        if !server.endpointSummary.isEmpty {
-          Text(server.endpointSummary)
+        if !currentServer.endpointSummary.isEmpty {
+          Text(currentServer.endpointSummary)
             .font(.system(size: 11.5, design: .monospaced))
             .foregroundStyle(theme.ink.tertiary.color)
             .lineLimit(2)
@@ -98,8 +106,10 @@ struct ExternalMcpToolInspectorSheet: View {
         Button {
           guard !isProbing else { return }
           Task {
-            _ = await model.probeExternalMcpServer(id: server.id)
-            await loadTools()
+            _ = await model.probeExternalMcpServer(id: currentServer.id)
+            if currentServer.enabled {
+              await loadTools(force: true)
+            }
           }
         } label: {
           HStack(spacing: 4) {
@@ -120,8 +130,9 @@ struct ExternalMcpToolInspectorSheet: View {
           helpText: L10n.t("common.refresh"),
           isLoading: loadingTools
         ) {
-          Task { await loadTools() }
+          Task { await loadTools(force: true) }
         }
+        .disabled(!currentServer.enabled)
 
         ForgeFlatIconButton(
           systemName: "xmark",
@@ -144,6 +155,12 @@ struct ExternalMcpToolInspectorSheet: View {
           .foregroundStyle(theme.ink.primary.color)
         if let latencyMs = probe.latencyMs, latencyMs > 0 {
           badgePill("\(latencyMs)ms", foreground: theme.ink.secondary.color)
+        }
+        if let httpStatus = probe.httpStatus, httpStatus > 0 {
+          badgePill("HTTP \(httpStatus)", foreground: theme.semantic.decision.color)
+        }
+        if probe.oauthChallenge {
+          badgePill("OAuth", foreground: theme.semantic.decision.color)
         }
         if let toolCount = probe.toolCount {
           badgePill(
@@ -177,7 +194,33 @@ struct ExternalMcpToolInspectorSheet: View {
 
   @ViewBuilder
   private var toolsContent: some View {
-    if loadingTools && toolsOutcome == nil {
+    if !currentServer.enabled {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 6) {
+          ForgeIcon(systemName: "pause.circle.fill", size: 12)
+            .foregroundStyle(theme.ink.tertiary.color)
+          Text(L10n.t("mcp.inspector.disabledNotice"))
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+        Button(L10n.t("mcp.inspector.enableAndInspect")) {
+          guard !enablingServer else { return }
+          enablingServer = true
+          Task {
+            defer { enablingServer = false }
+            let err = await model.setExternalMcpServerEnabled(id: currentServer.id, enabled: true)
+            if err == nil {
+              await loadTools(force: true)
+            }
+          }
+        }
+        .buttonStyle(.forgePrimary)
+        .disabled(enablingServer)
+        Spacer()
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.top, 6)
+    } else if loadingTools && toolsOutcome == nil {
       VStack {
         Spacer()
         ProgressView()
@@ -196,7 +239,7 @@ struct ExternalMcpToolInspectorSheet: View {
             .textSelection(.enabled)
         }
         Button(L10n.t("task.action.retry")) {
-          Task { await loadTools() }
+          Task { await loadTools(force: true) }
         }
         .buttonStyle(.forgeSecondary)
         Spacer()
@@ -249,6 +292,18 @@ struct ExternalMcpToolInspectorSheet: View {
             .padding(.vertical, 8)
             .background(theme.surfaces.canvasRecessed.color, in: RoundedRectangle(cornerRadius: 8))
           }
+          if let outcome = toolsOutcome, outcome.tools.count < outcome.totalCount {
+            Text(
+              L10n.t(
+                "mcp.inspector.truncatedNotice",
+                "\(outcome.tools.count)",
+                "\(outcome.totalCount)"
+              )
+            )
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.top, 4)
+          }
         }
         .padding(.vertical, 2)
       }
@@ -264,10 +319,19 @@ struct ExternalMcpToolInspectorSheet: View {
       .background(foreground.opacity(0.12), in: Capsule())
   }
 
-  private func loadTools() async {
-    guard !loadingTools else { return }
+  private func loadTools(force: Bool = false) async {
+    guard currentServer.enabled else { return }
+    if !force && loadingTools { return }
+    loadGeneration &+= 1
+    let myGen = loadGeneration
     loadingTools = true
-    defer { loadingTools = false }
-    toolsOutcome = await model.listExternalMcpTools(id: server.id)
+    defer {
+      if loadGeneration == myGen {
+        loadingTools = false
+      }
+    }
+    let outcome = await model.listExternalMcpTools(id: currentServer.id, limit: 200)
+    guard loadGeneration == myGen else { return }
+    toolsOutcome = outcome
   }
 }

@@ -3326,7 +3326,15 @@
 "mcp.probe.status.commandMissing" = "Command not found";
 "mcp.probe.status.credentialMissing" = "Credential missing";
 "mcp.probe.status.timeout" = "Timed out";
+"mcp.probe.status.authRequired" = "Auth required";
+"mcp.probe.status.unreachable" = "Unreachable";
 "mcp.probe.status.error" = "Probe error";
+"mcp.editor.envKeys" = "Environment variables (comma-separated)";
+"mcp.editor.tokenFilePath" = "Bearer token file path (optional)";
+"mcp.editor.tokenFileJsonKey" = "Token JSON key path (optional)";
+"mcp.inspector.disabledNotice" = "This MCP server is currently disabled. Enable it to inspect its tools.";
+"mcp.inspector.enableAndInspect" = "Enable & Inspect";
+"mcp.inspector.truncatedNotice" = "Showing %@ of %@ tools";
 "common.save" = "Save";
 "common.close" = "Close";
 "requirementEdit.triageStageLabel" = "Triage";

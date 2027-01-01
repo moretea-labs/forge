@@ -68,7 +68,7 @@ actor ForgeBridgeReadCoalescer {
 
   static func shouldInvalidateReadCache(_ name: String, arguments: [String: Any]) -> Bool {
     if isCoalesceable(name) { return false }
-    if name == "ext_invoke" || name == "runtime_process_wait"
+    if name == "ext_invoke" || name == "ext_mcp_read" || name == "runtime_process_wait"
       || name == "runtime_cleanup_preview" || name == "verify_recovery_runtime"
       || name == "run_local_security_scan"
     {

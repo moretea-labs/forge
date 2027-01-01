@@ -164,7 +164,7 @@ struct ExtensionsWorkspaceView: View {
             systemName: "arrow.clockwise",
             helpText: L10n.t("common.refresh"),
             isLoading: model.pluginManagementLoading || model.pluginsLoading
-              || model.extensionCatalogLoading
+              || model.extensionCatalogLoading || extensionsStore.externalMcpLoading
           ) {
             refreshCatalog()
           }
@@ -196,8 +196,10 @@ struct ExtensionsWorkspaceView: View {
       if model.plugins.isEmpty && !model.pluginsLoading {
         await model.loadPluginsPage()
       }
-      if !model.extensionCatalogLoading {
-        await model.refreshExtensionCatalog()
+      let catalogRefreshed: Bool? =
+        model.extensionCatalogLoading ? nil : await model.refreshExtensionCatalog()
+      if catalogRefreshed != true && extensionsStore.externalMcpServers.isEmpty {
+        await model.loadExternalMcpServers()
       }
     }
     .sheet(item: $selectedOfficialPlugin) { item in
@@ -611,7 +613,10 @@ struct ExtensionsWorkspaceView: View {
   private func refreshCatalog() {
     Task {
       await model.loadPluginsPage()
-      await model.refreshExtensionCatalog()
+      let catalogRefreshed = await model.refreshExtensionCatalog()
+      if catalogRefreshed != true {
+        await model.loadExternalMcpServers()
+      }
     }
   }
 }

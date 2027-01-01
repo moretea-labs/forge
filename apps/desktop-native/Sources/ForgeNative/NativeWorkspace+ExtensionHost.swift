@@ -65,6 +65,10 @@ extension NativeWorkspace {
       )
       if let mcpServers = decoded.externalMcpServers?.elements {
         extensionsStore.externalMcpServers = mcpServers
+        let validIds = Set(mcpServers.map(\.id))
+        extensionsStore.externalMcpProbeResults = extensionsStore.externalMcpProbeResults.filter {
+          validIds.contains($0.key)
+        }
       }
       let cacheURL = extensionCatalogCacheURL
       let snapshot = ExtensionCatalogDiskSnapshot(

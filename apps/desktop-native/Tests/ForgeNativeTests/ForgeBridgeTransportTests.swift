@@ -60,6 +60,8 @@ final class ForgeBridgeTransportTests: XCTestCase {
     XCTAssertTrue(ForgeBridgeReadCoalescer.isCoalesceable("ext_subsystem_ui"))
     XCTAssertTrue(ForgeBridgeReadCoalescer.isCoalesceable("ext_catalog"))
     XCTAssertFalse(ForgeBridgeReadCoalescer.shouldInvalidateReadCache("ext_invoke"))
+    XCTAssertFalse(ForgeBridgeReadCoalescer.shouldInvalidateReadCache("ext_mcp_read"))
+    XCTAssertTrue(ForgeBridgeReadCoalescer.shouldInvalidateReadCache("ext_mcp_mutate"))
     XCTAssertFalse(
       ForgeBridgeReadCoalescer.shouldInvalidateReadCache(
         "managed_api_credential_control", arguments: ["operation": "list"]))
