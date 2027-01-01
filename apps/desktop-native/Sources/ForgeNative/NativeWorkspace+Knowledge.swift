@@ -74,13 +74,27 @@ extension NativeWorkspace {
     )
   }
 
+  func knowledgeOverviewRequestIsCurrent(
+    _ generation: Int,
+    repoId targetRepoId: String?,
+    checkoutId targetCheckoutId: String?,
+    currentProjectOnly targetCurrentProjectOnly: Bool,
+    contextGeneration: Int
+  ) -> Bool {
+    generation == knowledgeStore.overviewRequestGeneration
+      && repoId == targetRepoId
+      && checkoutId == targetCheckoutId
+      && knowledgeStore.currentProjectOnly == targetCurrentProjectOnly
+      && projectContextGeneration == contextGeneration
+  }
+
   func markKnowledgeStale(_ item: KnowledgeItemDetail) async -> Bool {
     let outcome = await knowledgeStore.markKnowledgeStale(
       item,
       repoId: repoId,
       checkoutId: checkoutId,
       refresh: { [weak self] in
-        await self?.searchKnowledge()
+        await self?.searchKnowledge(requireKnowledgePage: false)
       }
     )
     self.error = outcome.errorMessage
@@ -89,5 +103,6 @@ extension NativeWorkspace {
 
   func invalidateKnowledgeSearchRequests() {
     knowledgeStore.invalidateSearchRequests()
+    knowledgeStore.invalidateOverviewRequests()
   }
 }

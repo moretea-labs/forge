@@ -14,6 +14,8 @@ final class KnowledgeWorkspaceStore: ObservableObject {
   @Published var overviewLoading = false
   @Published var overviewExpanded = false
   var searchRequestGeneration = 0
+  var overviewRequestGeneration = 0
+  var overviewScopeKey: String? = nil
 }
 
 @MainActor

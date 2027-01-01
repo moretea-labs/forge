@@ -153,6 +153,46 @@ extension KnowledgeWorkspaceStore {
     result = nil
   }
 
+  func invalidateOverviewRequests() {
+    overviewRequestGeneration &+= 1
+    overviewLoading = false
+    overview = nil
+    overviewScopeKey = nil
+  }
+
+  nonisolated static func overviewScopeKey(
+    repoId: String?,
+    checkoutId: String?,
+    currentProjectOnly: Bool
+  ) -> String {
+    guard currentProjectOnly, let repoId, !repoId.isEmpty else {
+      return "workspace"
+    }
+    return "project:\(repoId):\(checkoutId ?? "")"
+  }
+
+  nonisolated static func feedbackRequestArgs(
+    item: KnowledgeItemDetail,
+    repoId: String?,
+    checkoutId: String?,
+    requestId: String
+  ) -> [String: Any] {
+    let memory = item.memory
+    var args: [String: Any] = [
+      "requestId": requestId,
+      "scopeKind": memory.scope.kind,
+      "scopeId": memory.scope.id,
+      "memoryId": memory.id,
+    ]
+    if memory.scope.kind.lowercased() != "workspace", let repoId, !repoId.isEmpty {
+      args["repoId"] = repoId
+      if let checkoutId, !checkoutId.isEmpty {
+        args["checkoutId"] = checkoutId
+      }
+    }
+    return args
+  }
+
   func searchKnowledge(
     repoId targetRepoId: String?,
     checkoutId targetCheckoutId: String?,
@@ -249,6 +289,9 @@ extension KnowledgeWorkspaceStore {
     _ item: KnowledgeItemDetail,
     repoId: String?,
     checkoutId: String?,
+    bridgeRequest: @escaping (String, [String: Any]) async throws -> [String: Any] = {
+      try await ForgeBridge.request($0, $1)
+    },
     refresh: @MainActor () async -> Void
   ) async -> (ok: Bool, errorMessage: String?) {
     let memory = item.memory
@@ -256,19 +299,13 @@ extension KnowledgeWorkspaceStore {
       return (false, L10n.t("knowledge.memory.ownershipUnconfirmed"))
     }
     do {
-      var args: [String: Any] = [
-        "requestId": "native-knowledge-feedback-\(UUID().uuidString)",
-        "scopeKind": memory.scope.kind,
-        "scopeId": memory.scope.id,
-        "memoryId": memory.id,
-      ]
-      if let repoId, !repoId.isEmpty {
-        args["repoId"] = repoId
-        if let checkoutId, !checkoutId.isEmpty {
-          args["checkoutId"] = checkoutId
-        }
-      }
-      let response = try await ForgeBridge.request("record_knowledge_feedback", args)
+      let args = Self.feedbackRequestArgs(
+        item: item,
+        repoId: repoId,
+        checkoutId: checkoutId,
+        requestId: "native-knowledge-feedback-\(UUID().uuidString)"
+      )
+      let response = try await bridgeRequest("record_knowledge_feedback", args)
       guard response["recorded"] as? Bool == true else {
         throw ForgeBridgeError.invalidResponse
       }
@@ -288,13 +325,32 @@ extension KnowledgeWorkspaceStore {
   func loadMemoryOverview(
     repoId targetRepoId: String?,
     checkoutId targetCheckoutId: String?,
-    forceRefresh: Bool = false
+    forceRefresh: Bool = false,
+    isCurrent: (@MainActor (Int) -> Bool)? = nil,
+    bridgeRequest: @escaping (String, [String: Any]) async throws -> [String: Any] = {
+      try await ForgeBridge.request($0, $1)
+    }
   ) async {
-    guard !overviewLoading else { return }
-    overviewLoading = true
-    defer { overviewLoading = false }
     let effectiveRepoId = (currentProjectOnly && targetRepoId != nil) ? targetRepoId : nil
     let effectiveCheckoutId = effectiveRepoId != nil ? targetCheckoutId : nil
+    let targetScopeKey = Self.overviewScopeKey(
+      repoId: targetRepoId,
+      checkoutId: targetCheckoutId,
+      currentProjectOnly: currentProjectOnly
+    )
+    overviewRequestGeneration &+= 1
+    let requestGeneration = overviewRequestGeneration
+    let scopeChanged = overviewScopeKey != targetScopeKey
+    if scopeChanged {
+      overview = nil
+      overviewScopeKey = targetScopeKey
+    }
+    overviewLoading = true
+    defer {
+      if overviewRequestGeneration == requestGeneration {
+        overviewLoading = false
+      }
+    }
     var args: [String: Any] = ["forceRefresh": forceRefresh]
     if let effectiveRepoId, !effectiveRepoId.isEmpty {
       args["repoId"] = effectiveRepoId
@@ -303,15 +359,29 @@ extension KnowledgeWorkspaceStore {
       }
     }
     do {
-      let value = try await ForgeBridge.request("read_memory_overview", args)
+      let value = try await bridgeRequest("read_memory_overview", args)
+      guard overviewRequestGeneration == requestGeneration,
+        isCurrent?(requestGeneration) ?? true
+      else { return }
       guard JSONSerialization.isValidJSONObject(value) else {
         Self.logger.error("MemoryOverviewSnapshotDetail payload is not a valid JSON object")
+        if scopeChanged { overview = nil }
         return
       }
       let bytes = try JSONSerialization.data(withJSONObject: value)
       let parsed = try JSONDecoder().decode(MemoryOverviewSnapshotDetail.self, from: bytes)
+      guard overviewRequestGeneration == requestGeneration,
+        isCurrent?(requestGeneration) ?? true
+      else { return }
+      overviewScopeKey = targetScopeKey
       overview = parsed
     } catch {
+      guard overviewRequestGeneration == requestGeneration,
+        isCurrent?(requestGeneration) ?? true
+      else { return }
+      if scopeChanged || forceRefresh {
+        overview = nil
+      }
       // Overview is advisory; log failures without disrupting the primary memory canvas.
       Self.logger.warning("Failed to load or decode memory overview: \(error.localizedDescription, privacy: .public)")
     }

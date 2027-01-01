@@ -31,19 +31,11 @@ fn required(arguments: &Value, field: &str) -> Result<String, String> {
     required_bounded(arguments, field, 4096)
 }
 
-fn knowledge_memory_address(
-    scope_kind: &str,
-    scope_id: &str,
-    memory_id: &str,
-) -> Result<String, String> {
-    if !matches!(scope_kind, "project" | "workspace" | "requirement")
-        || scope_id.trim().is_empty()
-        || memory_id.trim().is_empty()
-    {
-        return Err("FORGE_NATIVE_KNOWLEDGE_FEEDBACK_INPUT_INVALID".to_string());
-    }
-    Ok(json!([scope_kind, scope_id, memory_id]).to_string())
-}
+mod knowledge;
+use knowledge::{
+    knowledge_memory_address, resolve_knowledge_feedback_repository_binding,
+    resolve_user_knowledge_repository_binding,
+};
 
 const PLUGIN_AUTHORIZATION_RESULT_MAX_BYTES: usize = 4 * 1024 * 1024;
 
@@ -627,16 +619,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             {
                 return Err("FORGE_NATIVE_KNOWLEDGE_INPUT_INVALID".to_string());
             }
-            let repo_id = if scope == "project" {
-                Some(required_bounded(args, "repoId", 256)?)
-            } else {
-                optional_project_text(args, "repoId", 256)?
-            };
-            let checkout_id = if scope == "project" {
-                Some(required_bounded(args, "checkoutId", 256)?)
-            } else {
-                optional_project_text(args, "checkoutId", 256)?
-            };
+            let (repo_id, checkout_id) = resolve_user_knowledge_repository_binding(&scope, args)?;
             if repo_id.is_some() || checkout_id.is_some() {
                 if !resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref())
                     .await?
@@ -674,13 +657,13 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             Ok(json!({"storedMemoryIds": ids}))
         }
         "record_knowledge_feedback" => {
-            let repo_id = optional_project_text(args, "repoId", 256)?;
-            let checkout_id = optional_project_text(args, "checkoutId", 256)?;
             let request = required_bounded(args, "requestId", 160)?;
             let scope_kind = required_bounded(args, "scopeKind", 16)?;
             let scope_id = required_bounded(args, "scopeId", 512)?;
             let memory_id = required_bounded(args, "memoryId", 512)?;
             let memory_address = knowledge_memory_address(&scope_kind, &scope_id, &memory_id)?;
+            let (repo_id, checkout_id) =
+                resolve_knowledge_feedback_repository_binding(&scope_kind, args)?;
             if repo_id.is_some() || checkout_id.is_some() {
                 if !resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref())
                     .await?

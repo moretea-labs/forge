@@ -15,8 +15,8 @@ private struct KnowledgeReloadKey: Equatable {
 /// Features topic/tag filtering, scannable headline+preview cards, and Bot-assisted revision.
 struct KnowledgeWorkspaceView: View {
   let model: NativeWorkspace
-  @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
-  @ObservedObject private var navigationStore: NavigationAndSearchStore
+  @ObservedObject var knowledgeStore: KnowledgeWorkspaceStore
+  @ObservedObject var navigationStore: NavigationAndSearchStore
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @Binding var sidebarCollapsed: Bool
   let onUseInBot: (KnowledgeMemoryDetail) -> Void
@@ -37,162 +37,21 @@ struct KnowledgeWorkspaceView: View {
     self.onReviseInBot = onReviseInBot
   }
 
-  @State private var selectedMemoryId: String?
-  @State private var selectedTag: String?
+  @State var selectedMemoryId: String?
+  @State var selectedTag: String?
   @State private var promotedOnly = false
   @State private var copiedMemoryId: String?
-  @State private var markingStaleId: String?
-  @State private var markedStaleId: String?
-  @State private var knowledgeError: String?
+  @State var markingStaleId: String?
+  @State var markedStaleId: String?
+  @State var knowledgeError: String?
   @State private var workspaceScopeRevision: UInt64 = 0
+  @State private var forceNextOverviewRefresh = false
   @State private var addSheetShown = false
   @State private var promotingDraft: WorkflowPromotionDraft?
   @State private var runningWorkflow: WorkflowCatalogItem?
   @State private var runningWorkflowPrefill: [String: WorkflowConfigValue] = [:]
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  static func splitHeadlineAndBody(_ text: String) -> (headline: String, preview: String) {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return ("", "") }
-    let lines = trimmed
-      .components(separatedBy: .newlines)
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-    guard let firstLine = lines.first else { return (trimmed, "") }
-    let cleanedFirst = firstLine
-      .replacingOccurrences(of: #"^#{1,6}\s*"#, with: "", options: .regularExpression)
-      .replacingOccurrences(of: #"^[-*•]\s+"#, with: "", options: .regularExpression)
-      .replacingOccurrences(of: "**", with: "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-
-    if lines.count > 1 {
-      let headline = cleanedFirst.count > 68 ? String(cleanedFirst.prefix(68)) + "…" : cleanedFirst
-      let rest = lines.dropFirst().joined(separator: " ")
-        .replacingOccurrences(of: "**", with: "")
-      return (headline, rest)
-    }
-
-    // Prefer splitting at a short topic-prefix colon ("主题：正文" or "Topic: body")
-    // so cards and detail headers never duplicate the entire first sentence.
-    if let colonRange = cleanedFirst.range(of: "：") ?? cleanedFirst.range(of: ": ") {
-      let dist = cleanedFirst.distance(from: cleanedFirst.startIndex, to: colonRange.lowerBound)
-      if dist >= 4 && dist <= 36 {
-        let headline = String(cleanedFirst[..<colonRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-        let rest = String(cleanedFirst[colonRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-        if !rest.isEmpty {
-          return (headline, rest)
-        }
-      }
-    }
-
-    let separators: [Character] = ["。", "；", ";", "\n"]
-    if let sepIdx = cleanedFirst.firstIndex(where: { separators.contains($0) }) {
-      let dist = cleanedFirst.distance(from: cleanedFirst.startIndex, to: sepIdx)
-      if dist >= 10 && dist <= 72 {
-        let headline = String(cleanedFirst[..<sepIdx]).trimmingCharacters(in: .whitespaces)
-        let afterIdx = cleanedFirst.index(after: sepIdx)
-        let rest = String(cleanedFirst[afterIdx...]).trimmingCharacters(in: .whitespaces)
-        return (headline, rest)
-      }
-    }
-
-    if cleanedFirst.count > 48 {
-      let splitIdx = cleanedFirst.index(cleanedFirst.startIndex, offsetBy: 48)
-      return (String(cleanedFirst[..<splitIdx]) + "…", cleanedFirst)
-    }
-    return (cleanedFirst, "")
-  }
-
-  private func shortDateLabel(from iso: String?) -> String? {
-    guard let iso, iso.count >= 10 else { return nil }
-    let start = iso.index(iso.startIndex, offsetBy: 5)
-    let end = iso.index(iso.startIndex, offsetBy: 10)
-    return String(iso[start..<end])
-  }
-
-  private func topTags(from items: [KnowledgeItemDetail]) -> [(tag: String, count: Int)] {
-    var counts: [String: Int] = [:]
-    var canonicalLabel: [String: String] = [:]
-    for item in items {
-      var seenInItem: Set<String> = []
-      for concept in item.memory.concepts {
-        let trimmed = concept.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { continue }
-        let key = trimmed.lowercased()
-        guard seenInItem.insert(key).inserted else { continue }
-        counts[key, default: 0] += 1
-        if canonicalLabel[key] == nil || trimmed == key {
-          canonicalLabel[key] = trimmed
-        }
-      }
-    }
-    return counts
-      .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-      .prefix(10)
-      .map { (canonicalLabel[$0.key] ?? $0.key, $0.value) }
-  }
-
-  private func localizedScopeLabel(_ kind: String) -> String {
-    switch kind.lowercased() {
-    case "project": return L10n.t("sidebar.projects")
-    case "workspace", "global", "controller": return L10n.t("knowledgeWorkspace.global")
-    case "requirement": return L10n.t("nav.requirements")
-    case "unknown", "": return L10n.t("knowledgeWorkspace.unknownOwner")
-    default: return kind
-    }
-  }
-
-  private func localizedLayerLabel(_ layer: String?) -> String? {
-    switch layer?.lowercased() {
-    case "knowledge": return L10n.t("knowledgeWorkspace.layerKnowledge")
-    case "memory": return L10n.t("knowledgeWorkspace.layerMemory")
-    default: return nil
-    }
-  }
-
-  private func resolveSelectedItem(in items: [KnowledgeItemDetail]) -> KnowledgeItemDetail? {
-    if let selectedMemoryId, let match = items.first(where: { $0.memory.id == selectedMemoryId }) {
-      return match
-    }
-    return items.first
-  }
-
-  private func countBadgeText(items: [KnowledgeItemDetail], visibleCount: Int) -> String? {
-    guard !items.isEmpty else { return nil }
-    if selectedTag != nil { return "\(visibleCount) / \(items.count)" }
-    let total = knowledgeStore.result?.totalCount ?? items.count
-    if knowledgeStore.result?.hasMore == true && total > items.count {
-      return "\(items.count) / \(total)"
-    }
-    return "\(total)"
-  }
-
-  private func runKnowledgeSearch() async {
-    let targetRepoId = model.repoId
-    let targetCheckoutId = model.checkoutId
-    let contextGeneration = model.projectContextGeneration
-    await knowledgeStore.searchKnowledge(
-      repoId: targetRepoId,
-      checkoutId: targetCheckoutId,
-      isCurrent: { generation, targetQuery in
-        model.knowledgeSearchRequestIsCurrent(
-          generation,
-          repoId: targetRepoId,
-          checkoutId: targetCheckoutId,
-          query: targetQuery,
-          contextGeneration: contextGeneration
-        )
-      },
-      onError: { message in knowledgeError = message }
-    )
-    if knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      await knowledgeStore.loadMemoryOverview(
-        repoId: targetRepoId,
-        checkoutId: targetCheckoutId
-      )
-    }
-  }
 
   private func layerFilterChip(title: String, value: String?) -> some View {
     let active = knowledgeStore.layerFilter == value
@@ -509,6 +368,7 @@ struct KnowledgeWorkspaceView: View {
       promotedOnly = false
       knowledgeError = nil
       if model.repoId == nil { knowledgeStore.currentProjectOnly = false }
+      knowledgeStore.invalidateOverviewRequests()
       workspaceScopeRevision &+= 1
     }
     .task(
@@ -518,20 +378,26 @@ struct KnowledgeWorkspaceView: View {
         collapseDerived: knowledgeStore.collapseDerived
       )
     ) {
+      let forceOverview = forceNextOverviewRefresh
+      forceNextOverviewRefresh = false
       let trimmed = knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmed.isEmpty && knowledgeStore.result == nil {
-        if !knowledgeStore.loading { await runKnowledgeSearch() }
+        await runKnowledgeSearch(forceOverviewRefresh: forceOverview)
         return
       }
       try? await Task.sleep(for: .milliseconds(100))
       guard !Task.isCancelled else { return }
-      await runKnowledgeSearch()
+      await runKnowledgeSearch(forceOverviewRefresh: forceOverview)
     }
     .sheet(isPresented: $addSheetShown) {
       RecordKnowledgeSheet(
         repoId: model.repoId, checkoutId: model.checkoutId,
         onDismiss: { addSheetShown = false },
-        onSaved: { addSheetShown = false; workspaceScopeRevision &+= 1 }
+        onSaved: {
+          addSheetShown = false
+          forceNextOverviewRefresh = true
+          workspaceScopeRevision &+= 1
+        }
       )
     }
     .sheet(item: $promotingDraft) { draft in
@@ -610,39 +476,5 @@ struct KnowledgeWorkspaceView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(32)
-  }
-
-  private func applyPendingKnowledgeDeepLink() {
-    guard let pendingId = navigationStore.pendingKnowledgeMemoryId, !pendingId.isEmpty else { return }
-    selectedTag = nil; selectedMemoryId = pendingId; navigationStore.pendingKnowledgeMemoryId = nil
-  }
-
-  private func routeToBot(_ prompt: String) {
-    if let onReviseInBot { onReviseInBot(prompt) }
-    else { ForgeWindowRouter.shared.summonBot(ForgeBotSummonRequest(prompt: prompt, contextTitle: L10n.t("nav.workflows"))) }
-  }
-
-  private func refreshKnowledge() { Task { await runKnowledgeSearch() } }
-  private func refreshMemoryOverview() {
-    Task { await knowledgeStore.loadMemoryOverview(repoId: model.repoId, checkoutId: model.checkoutId, forceRefresh: true) }
-  }
-
-  private func markMemoryStale(_ target: KnowledgeItemDetail) {
-    markingStaleId = target.memory.id
-    knowledgeError = nil
-    Task {
-      let outcome = await knowledgeStore.markKnowledgeStale(
-        target, repoId: model.repoId, checkoutId: model.checkoutId,
-        refresh: { await runKnowledgeSearch() }
-      )
-      markingStaleId = nil
-      if outcome.ok {
-        markedStaleId = target.memory.id
-        try? await Task.sleep(for: .seconds(2))
-        if markedStaleId == target.memory.id { markedStaleId = nil }
-      } else if let err = outcome.errorMessage, !err.isEmpty {
-        knowledgeError = err
-      }
-    }
   }
 }

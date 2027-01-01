@@ -172,11 +172,9 @@ extension NativeWorkspace {
       "summary": parts.joined(separator: "\n"),
       "concept": "workflow.\(workflow.workflowId)",
     ]
-    if let repoId, !repoId.isEmpty {
+    if hasBoundProject, let repoId, let checkoutId {
       args["repoId"] = repoId
-      if let checkoutId, !checkoutId.isEmpty {
-        args["checkoutId"] = checkoutId
-      }
+      args["checkoutId"] = checkoutId
     }
     do {
       _ = try await ForgeBridge.request("record_user_knowledge", args)

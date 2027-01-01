@@ -120,6 +120,29 @@ struct RecordKnowledgeSheet: View {
     .background(theme.surfaces.warmCanvas.color)
   }
 
+  static func requestArgs(
+    scope: String,
+    summary: String,
+    concept: String,
+    repoId: String?,
+    checkoutId: String?,
+    requestId: String = "ui-knowledge-\(UUID().uuidString.lowercased())"
+  ) -> [String: Any] {
+    var args: [String: Any] = [
+      "requestId": requestId,
+      "scope": scope,
+      "summary": summary,
+      "concept": concept,
+    ]
+    if scope == "project", let repoId, !repoId.isEmpty {
+      args["repoId"] = repoId
+      if let checkoutId, !checkoutId.isEmpty {
+        args["checkoutId"] = checkoutId
+      }
+    }
+    return args
+  }
+
   private func submit() async {
     if scope == "project", (repoId == nil || checkoutId == nil) {
       errorMessage = L10n.t("knowledgeWorkspace.selectProjectToRecord")
@@ -131,18 +154,13 @@ struct RecordKnowledgeSheet: View {
     errorMessage = nil
     defer { saving = false }
     do {
-      var args: [String: Any] = [
-        "requestId": "ui-knowledge-\(UUID().uuidString.lowercased())",
-        "scope": scope,
-        "summary": cleanSummary,
-        "concept": normalizedConcept,
-      ]
-      if let repoId, !repoId.isEmpty {
-        args["repoId"] = repoId
-        if let checkoutId, !checkoutId.isEmpty {
-          args["checkoutId"] = checkoutId
-        }
-      }
+      let args = Self.requestArgs(
+        scope: scope,
+        summary: cleanSummary,
+        concept: normalizedConcept,
+        repoId: repoId,
+        checkoutId: checkoutId
+      )
       _ = try await ForgeBridge.request("record_user_knowledge", args)
       onSaved()
     } catch {
