@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { sharedBotProfilesPath } from '../shared/delegation-guard';
 import { buildRepoPolicyView, mergeRepoPolicyFields } from './repo-policy-helpers';
@@ -359,12 +360,24 @@ export function mutateProfilesStore<T>(
   mkdirSync(dirname(filePath), { recursive: true });
   const lockPath = `${filePath}.lock`;
   const deadline = Date.now() + PROFILES_LOCK_TIMEOUT_MS;
+  const lockToken = `${process.pid}:${Date.now()}:${randomBytes(8).toString('hex')}\n`;
   let fd: number | null = null;
   while (fd === null) {
+    let createdFd: number | null = null;
     try {
-      fd = openSync(lockPath, 'wx');
-      writeFileSync(fd, `${process.pid}:${Date.now()}\n`, 'utf8');
+      createdFd = openSync(lockPath, 'wx');
+      writeFileSync(createdFd, lockToken, 'utf8');
+      fd = createdFd;
     } catch (err) {
+      if (createdFd !== null) {
+        try {
+          closeSync(createdFd);
+        } catch {
+          // Ignore close error on failed lock initialization.
+        }
+        rmSync(lockPath, { force: true });
+        throw err;
+      }
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code !== 'EEXIST') throw err;
       try {
@@ -391,8 +404,16 @@ export function mutateProfilesStore<T>(
   } finally {
     try {
       closeSync(fd);
-    } catch {}
-    rmSync(lockPath, { force: true });
+    } catch {
+      // Ignore close error during lock release.
+    }
+    try {
+      if (readFileSync(lockPath, 'utf8') === lockToken) {
+        rmSync(lockPath, { force: true });
+      }
+    } catch {
+      // Lock was already removed or replaced; never unlink another holder's lock.
+    }
   }
 }
 

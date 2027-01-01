@@ -421,9 +421,38 @@ export async function processEventIngressWithRules(
     return buildDuplicateIngressResult(startedAt, input.event, ingress.record);
   }
 
+  const isReceiptTransitionConflict = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : String(err);
+    return msg === 'EVENT_INGRESS_RECEIPT_REVISION_CONFLICT' || msg === 'EVENT_INGRESS_RECEIPT_TERMINAL';
+  };
+
+  const settleReceiptOrDuplicate = (
+    activeReceipt: ControlPlaneRecord<EventIngressReceiptV1>,
+    reconcileRequired: boolean,
+  ):
+    | { settled: true; receipt: ControlPlaneRecord<EventIngressReceiptV1> }
+    | { settled: false; duplicate: ProcessEventIngressResult } => {
+    try {
+      const receipt = reconcileRequired
+        ? markEventIngressReconcileRequired(input.controllerHome, activeReceipt.key, activeReceipt.revision)
+        : acknowledgeEventIngress(input.controllerHome, activeReceipt.key, activeReceipt.revision);
+      return { settled: true, receipt };
+    } catch (err) {
+      if (!isReceiptTransitionConflict(err)) throw err;
+      const latest = readEventIngressReceipt(input.controllerHome, activeReceipt.key);
+      if (latest && latest.value.state !== 'received') {
+        return { settled: false, duplicate: buildDuplicateIngressResult(startedAt, input.event, latest) };
+      }
+      throw err;
+    }
+  };
+
   const flightKey = `${resolve(input.controllerHome)}\0${ingress.record.key}`;
-  const existingFlight = inFlightIngressByReceiptKey.get(flightKey);
-  if (existingFlight) {
+  // Loop so multiple concurrent waiters cannot stampede past a failed in-flight attempt;
+  // only one waiter may claim the next execution slot for the receipt key.
+  while (true) {
+    const existingFlight = inFlightIngressByReceiptKey.get(flightKey);
+    if (!existingFlight) break;
     try {
       await existingFlight;
     } catch {
@@ -453,9 +482,9 @@ export async function processEventIngressWithRules(
       const waitWake = await resumeMatchingWorkflowEventWaits(input, activeReceipt.key);
       if (matches.length === 0) {
         const dispatchLatencyMs = roundMs(performance.now() - dispatchStart);
-        activeReceipt = waitWake.anyReconcileRequired
-          ? markEventIngressReconcileRequired(input.controllerHome, activeReceipt.key, activeReceipt.revision)
-          : acknowledgeEventIngress(input.controllerHome, activeReceipt.key, activeReceipt.revision);
+        const settled = settleReceiptOrDuplicate(activeReceipt, waitWake.anyReconcileRequired);
+        if (!settled.settled) return settled.duplicate;
+        activeReceipt = settled.receipt;
         const totalLatencyMs = roundMs(performance.now() - startedAt);
         return {
           receiptKind,
@@ -486,9 +515,9 @@ export async function processEventIngressWithRules(
       const allDispatches = [...waitWake.dispatches, ...dispatches];
       const allReconcileRequired = waitWake.anyReconcileRequired || anyReconcileRequired;
 
-      activeReceipt = allReconcileRequired
-        ? markEventIngressReconcileRequired(input.controllerHome, activeReceipt.key, activeReceipt.revision)
-        : acknowledgeEventIngress(input.controllerHome, activeReceipt.key, activeReceipt.revision);
+      const settled = settleReceiptOrDuplicate(activeReceipt, allReconcileRequired);
+      if (!settled.settled) return settled.duplicate;
+      activeReceipt = settled.receipt;
 
       const totalLatencyMs = roundMs(performance.now() - startedAt);
       return {
@@ -512,9 +541,15 @@ export async function processEventIngressWithRules(
         },
       };
     } catch (error) {
-      const latest = readEventIngressReceipt(input.controllerHome, activeReceipt.key);
-      if (latest?.value.state === 'received') {
-        quarantineEventIngress(input.controllerHome, latest.key, latest.revision);
+      try {
+        const latest = readEventIngressReceipt(input.controllerHome, activeReceipt.key);
+        if (latest?.value.state === 'received') {
+          quarantineEventIngress(input.controllerHome, latest.key, latest.revision);
+        }
+      } catch (quarantineErr) {
+        if (!isReceiptTransitionConflict(quarantineErr)) {
+          // Preserve original pipeline error even if quarantine fails concurrently.
+        }
       }
       throw error;
     }
