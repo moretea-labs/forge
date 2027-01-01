@@ -153,11 +153,19 @@ extension ForgeExtensionsGalleryView {
     mutatingKeys.wrappedValue.insert(entryKey)
     defer { mutatingKeys.wrappedValue.remove(entryKey) }
     exportedBundlePath.wrappedValue = nil
-    let action = entry.kind == .subsystem ? "rollback_subsystem" : "rollback_component"
-    let kindLabel =
-      entry.kind == .subsystem
-      ? L10n.t("sidebar.subsystems")
-      : L10n.t("extensionsHub.action.component")
+    let action: String
+    let kindLabel: String
+    switch entry.kind {
+    case .subsystem:
+      action = "rollback_subsystem"
+      kindLabel = L10n.t("sidebar.subsystems")
+    case .plugin:
+      action = "rollback_plugin"
+      kindLabel = L10n.t("extensionsHub.action.plugin")
+    case .component:
+      action = "rollback_component"
+      kindLabel = L10n.t("extensionsHub.action.component")
+    }
     do {
       _ = try await ForgeBridge.request(
         "ext_mutate_def",
@@ -182,6 +190,7 @@ extension ForgeExtensionsGalleryView {
 
   func uninstallExtension(
     _ entry: ForgeExtensionRegistryEntry,
+    retainData: Bool = false,
     mutatingKeys: Binding<Set<String>>,
     loading: Binding<Bool>,
     catalogReadFailed: Binding<Bool>,
@@ -195,10 +204,13 @@ extension ForgeExtensionsGalleryView {
     mutatingKeys.wrappedValue.insert(entryKey)
     defer { mutatingKeys.wrappedValue.remove(entryKey) }
     exportedBundlePath.wrappedValue = nil
-    let kindLabel =
-      entry.kind == .subsystem
-      ? L10n.t("sidebar.subsystems")
-      : L10n.t("extensionsHub.action.component")
+    let kindLabel: String = {
+      switch entry.kind {
+      case .subsystem: return L10n.t("sidebar.subsystems")
+      case .plugin: return L10n.t("extensionsHub.action.plugin")
+      case .component: return L10n.t("extensionsHub.action.component")
+      }
+    }()
     do {
       _ = try await ForgeBridge.request(
         "ext_mutate_def",
@@ -206,6 +218,7 @@ extension ForgeExtensionsGalleryView {
           "action": "uninstall_extension",
           "kind": entry.kind.rawValue,
           "id": entry.id,
+          "retainData": retainData,
         ]
       )
       if confirmingUninstallKey.wrappedValue == entryKey {
@@ -221,7 +234,9 @@ extension ForgeExtensionsGalleryView {
       }
       await loadCatalog(loading: loading, catalogReadFailed: catalogReadFailed, showSpinner: false)
       statusBanner.wrappedValue = (
-        L10n.t("extensionsHub.action.uninstalled", "\(kindLabel)", "\(entry.title)"),
+        L10n.t(
+          retainData ? "extensionsHub.action.uninstalledKeptData" : "extensionsHub.action.uninstalled",
+          "\(kindLabel)", "\(entry.title)"),
         false
       )
     } catch {
@@ -277,6 +292,7 @@ extension ForgeExtensionsGalleryView {
   func exportBlueprint(
     kind: ForgeExtensionKind,
     id: String,
+    includeData: Bool = false,
     mutatingKeys: Binding<Set<String>>,
     statusBanner: Binding<(text: String, isError: Bool)?>,
     exportedBundlePath: Binding<String?>,
@@ -286,15 +302,21 @@ extension ForgeExtensionsGalleryView {
     mutatingKeys.wrappedValue.insert(entryKey)
     defer { mutatingKeys.wrappedValue.remove(entryKey) }
     copiedExportPath.wrappedValue = false
+    let mode = includeData ? "full_backup" : "design_only"
     do {
       let raw = try await ForgeBridge.request(
         "ext_backup",
-        ["action": "export_backup", "mode": "design_only", "kind": kind.rawValue, "id": id]
+        ["action": "export_backup", "mode": mode, "kind": kind.rawValue, "id": id]
       )
       if let path = raw["bundleDir"] as? String, !path.isEmpty {
         exportedBundlePath.wrappedValue = path
         statusBanner.wrappedValue = (
-          L10n.t("extensionsHub.action.blueprintExportedPath", "\(path)"), false
+          L10n.t(
+            includeData
+              ? "extensionsHub.action.backupWithDataExportedPath"
+              : "extensionsHub.action.blueprintExportedPath",
+            "\(path)"),
+          false
         )
       } else {
         exportedBundlePath.wrappedValue = nil
@@ -344,6 +366,87 @@ extension ForgeExtensionsGalleryView {
       statusBanner.wrappedValue = (
         ForgeBridgeErrorLocalizer.presentableNotice(error.localizedDescription).message, true
       )
+    }
+  }
+
+  /// Live 2D visual specimen viewport: renders real synthetic component output when available,
+  /// falling back to a quiet native symbol stage for subsystems or non-declarative components.
+  @ViewBuilder
+  func specimenViewport(
+    entry: ForgeExtensionRegistryEntry,
+    component: ForgeComponentManifest?,
+    subsystem: ForgeSubsystemManifest?
+  ) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    if filterKind == .component,
+      let component,
+      let payload = ForgeInstalledComponentPreview.syntheticPayload(for: component)
+    {
+      var previewManifest = component
+      let _ = { previewManifest.enabled = true }()
+      ZStack(alignment: .topLeading) {
+        shape.fill(theme.surfaces.canvasRecessed.color.opacity(0.65))
+        Color.clear
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .overlay(alignment: .topLeading) {
+            ForgeComponentHostBlockView(
+              payload: payload, manifest: previewManifest, showHeader: false
+            )
+            .allowsHitTesting(false)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+          }
+      }
+      .frame(maxWidth: .infinity)
+      .frame(height: 126, alignment: .top)
+      .overlay(alignment: .bottom) {
+        LinearGradient(
+          colors: [.clear, theme.surfaces.canvasRecessed.color.opacity(0.96)],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+        .frame(height: 26)
+        .allowsHitTesting(false)
+      }
+      .clipShape(shape)
+      .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5))
+      .contentShape(shape)
+    } else {
+      let summaryText = [subsystem?.description, component?.description]
+        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .first { !$0.isEmpty } ?? entry.id
+      let linkedCount = subsystem?.linkedComponentIds.count ?? 0
+      let grantedPermissionsCount = subsystem?.permissions?.allowedCapabilities.count ?? 0
+
+      ZStack(alignment: .topLeading) {
+        shape.fill(theme.surfaces.canvasRecessed.color.opacity(0.65))
+
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 6) {
+            ForgeIcon(systemName: filterKind == .component ? "square.grid.2x2" : "square.stack.3d.up", size: 15)
+              .foregroundStyle(entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
+            if linkedCount > 0 {
+              ForgeMetaBadge(text: L10n.t("extensionsHub.linkedComponentsCount", "\(linkedCount)"), tone: .neutral)
+            }
+            if grantedPermissionsCount > 0 {
+              ForgeMetaBadge(text: L10n.t("extensionsHub.grantedPermissionsCount", "\(grantedPermissionsCount)"), tone: .neutral)
+            }
+            Spacer(minLength: 0)
+          }
+
+          Text(summaryText)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+
+          Spacer(minLength: 0)
+        }
+        .padding(12)
+      }
+      .frame(height: 92)
+      .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5))
+      .contentShape(shape)
     }
   }
 }

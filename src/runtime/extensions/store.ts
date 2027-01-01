@@ -31,6 +31,14 @@ import {
 } from '../../../packages/protocols/client/extensions-contract';
 import { resolveControllerHome } from '../../effects/controller-home';
 import {
+  applyRevokedCapabilitiesFilter,
+  assertSafeCapabilities,
+  assertSafeSubsystemSql,
+  loadRevokedSubsystemCapabilities,
+  recordRevokedSubsystemCapabilities,
+  removeSubsystemRuntimeArtifacts,
+} from './lifecycle-policy';
+import {
   collectFilesRecursive,
   computeBackupDiffCounts,
   exportExternalMcpBackup,
@@ -318,33 +326,6 @@ export function setExtensionEnabled(
   return entry;
 }
 
-const FORBIDDEN_SUBSYSTEM_SQL_PATTERN = /\b(ATTACH|DETACH|PRAGMA|VACUUM|LOAD_EXTENSION)\b/i;
-
-function assertSafeSubsystemSql(sql: string, context: string, singleStatement = false): void {
-  const trimmed = sql.trim();
-  if (!trimmed) {
-    throw new Error(`SUBSYSTEM_FORBIDDEN_SQL: empty SQL in ${context}`);
-  }
-  if (FORBIDDEN_SUBSYSTEM_SQL_PATTERN.test(trimmed)) {
-    throw new Error(`SUBSYSTEM_FORBIDDEN_SQL: forbidden directive in ${context}`);
-  }
-  if (singleStatement) {
-    const withoutTrailingSemicolon = trimmed.replace(/;+\s*$/, '');
-    if (withoutTrailingSemicolon.includes(';')) {
-      throw new Error(`SUBSYSTEM_FORBIDDEN_SQL: multi-statement SQL not allowed in ${context}`);
-    }
-  }
-}
-
-function assertSafeCapabilities(allowedCapabilities: readonly string[]): void {
-  for (const cap of allowedCapabilities) {
-    const trimmed = cap.trim();
-    if (!trimmed || trimmed === '*' || trimmed === '**' || trimmed.startsWith('*')) {
-      throw new Error(`SUBSYSTEM_WILDCARD_CAPABILITY_FORBIDDEN: ${cap}`);
-    }
-  }
-}
-
 export function saveSubsystem(
   manifest: SubsystemManifest,
   uiFiles?: Record<string, string>,
@@ -356,31 +337,32 @@ export function saveSubsystem(
   assertExpectedActiveVersion('subsystem', manifest.id, options?.expectedActiveVersion, controllerHome);
   assertSafeCapabilities(manifest.permissions.allowedCapabilities);
   const root = subsystemDir(manifest.id, controllerHome);
+  const effectiveManifest = applyRevokedCapabilitiesFilter(root, manifest);
   const uiRoot = join(root, 'ui');
-  assertPathInside(uiRoot, manifest.ui.entry, 'INVALID_UI_RELATIVE_PATH', manifest.ui.entry);
+  assertPathInside(uiRoot, effectiveManifest.ui.entry, 'INVALID_UI_RELATIVE_PATH', effectiveManifest.ui.entry);
   if (uiFiles) {
     for (const relPath of Object.keys(uiFiles)) {
       assertPathInside(uiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
     }
   }
-  for (const migration of manifest.migrations) {
-    assertSafeSubsystemSql(migration.sql, `${manifest.id}@m${migration.version}`);
+  for (const migration of effectiveManifest.migrations) {
+    assertSafeSubsystemSql(migration.sql, `${effectiveManifest.id}@m${migration.version}`);
   }
-  for (const action of manifest.actions) {
+  for (const action of effectiveManifest.actions) {
     if (action.sqlTemplate) {
-      assertSafeSubsystemSql(action.sqlTemplate, `${manifest.id}.${action.name}`, true);
+      assertSafeSubsystemSql(action.sqlTemplate, `${effectiveManifest.id}.${action.name}`, true);
     }
   }
 
   // Phase 2: Stage immutable version bundle without mutating the currently active version
-  const stagingRoot = join(root, 'staging', `v${manifest.version}-${Date.now()}`);
+  const stagingRoot = join(root, 'staging', `v${effectiveManifest.version}-${Date.now()}`);
   mkdirSync(stagingRoot, { recursive: true });
   const dbPath = join(root, 'data.sqlite');
   let snapshotPath: string | undefined;
   const appliedMigrations: number[] = [];
 
   try {
-    writeJsonAtomic(join(stagingRoot, 'manifest.json'), manifest);
+    writeJsonAtomic(join(stagingRoot, 'manifest.json'), effectiveManifest);
     if (uiFiles) {
       const stagedUiRoot = join(stagingRoot, 'ui');
       for (const [relPath, content] of Object.entries(uiFiles)) {
@@ -449,18 +431,18 @@ export function saveSubsystem(
         writeFileSync(activeTarget, content, 'utf8');
       }
     }
-    writeJsonAtomic(join(versionRoot, 'manifest.json'), manifest);
-    writeJsonAtomic(join(root, 'manifest.json'), manifest);
+    writeJsonAtomic(join(versionRoot, 'manifest.json'), effectiveManifest);
+    writeJsonAtomic(join(root, 'manifest.json'), effectiveManifest);
 
     const entry: ExtensionRegistryEntry = {
       kind: 'subsystem',
-      id: manifest.id,
-      title: manifest.title,
-      activeVersion: manifest.version,
-      enabled: manifest.enabled,
-      tier: manifest.tier,
-      pendingRestart: manifest.tier === 'tier2_restart',
-      updatedAt: manifest.updatedAt,
+      id: effectiveManifest.id,
+      title: effectiveManifest.title,
+      activeVersion: effectiveManifest.version,
+      enabled: effectiveManifest.enabled,
+      tier: effectiveManifest.tier,
+      pendingRestart: effectiveManifest.tier === 'tier2_restart',
+      updatedAt: effectiveManifest.updatedAt,
     };
     upsertRegistryEntry(entry, controllerHome);
     return { entry, snapshotPath, appliedMigrations };
@@ -503,10 +485,10 @@ export function rollbackSubsystemVersion(
       copyFileSync(srcFile, destFile);
     }
   }
-  const restored: SubsystemManifest = {
+  const restored: SubsystemManifest = applyRevokedCapabilitiesFilter(root, {
     ...archived,
     updatedAt: new Date().toISOString(),
-  };
+  });
   writeJsonAtomic(join(root, 'manifest.json'), restored);
   upsertRegistryEntry(
     {
@@ -530,19 +512,18 @@ export function revokeSubsystemCapabilities(
   controllerHome?: string,
 ): SubsystemManifest {
   const manifest = getSubsystem(id, controllerHome);
-  if (!manifest) {
-    throw new Error(`SUBSYSTEM_NOT_FOUND: ${id}`);
-  }
-  const revokeSet = new Set(capabilitiesToRevoke);
+  if (!manifest) throw new Error(`SUBSYSTEM_NOT_FOUND: ${id}`);
+  const root = subsystemDir(id, controllerHome);
+  const revoked = recordRevokedSubsystemCapabilities(root, capabilitiesToRevoke);
   const updated: SubsystemManifest = {
     ...manifest,
     permissions: {
       ...manifest.permissions,
-      allowedCapabilities: manifest.permissions.allowedCapabilities.filter((cap) => !revokeSet.has(cap)),
+      allowedCapabilities: manifest.permissions.allowedCapabilities.filter((cap) => !revoked.has(cap)),
     },
     updatedAt: new Date().toISOString(),
   };
-  writeJsonAtomic(join(subsystemDir(id, controllerHome), 'manifest.json'), updated);
+  writeJsonAtomic(join(root, 'manifest.json'), updated);
   return updated;
 }
 
@@ -606,20 +587,25 @@ export function rollbackUserPluginVersion(
   return restored;
 }
 
-export function uninstallExtension(kind: ExtensionKind, id: string, controllerHome?: string): { removed: boolean } {
+export function uninstallExtension(
+  kind: ExtensionKind,
+  id: string,
+  controllerHome?: string,
+  options?: { retainData?: boolean },
+): { removed: boolean; dataRetained: boolean; dataPath?: string } {
   assertValidExtensionId(id);
   const registry = loadRegistry(controllerHome);
   const nextEntries = registry.entries.filter((item) => !(item.kind === kind && item.id === id));
   const removedFromRegistry = nextEntries.length !== registry.entries.length;
-  if (removedFromRegistry) {
-    saveRegistry({ ...registry, entries: nextEntries }, controllerHome);
-  }
+  if (removedFromRegistry) saveRegistry({ ...registry, entries: nextEntries }, controllerHome);
   const targetDir = extensionDir(kind, id, controllerHome);
   const dirExisted = existsSync(targetDir);
-  if (dirExisted) {
-    rmSync(targetDir, { recursive: true, force: true });
+  if (options?.retainData === true && kind === 'subsystem' && dirExisted) {
+    const retained = removeSubsystemRuntimeArtifacts(targetDir);
+    return { removed: removedFromRegistry || dirExisted, dataRetained: true, ...retained };
   }
-  return { removed: removedFromRegistry || dirExisted };
+  if (dirExisted) rmSync(targetDir, { recursive: true, force: true });
+  return { removed: removedFromRegistry || dirExisted, dataRetained: false };
 }
 
 export function getSubsystemUiFile(
@@ -753,6 +739,9 @@ export function assertSubsystemCapabilityAllowed(id: string, capabilityId: strin
   const normalizedCap = capabilityId.trim();
   if (!normalizedCap) {
     throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${id} empty capability`);
+  }
+  if (loadRevokedSubsystemCapabilities(subsystemDir(id, controllerHome)).has(normalizedCap)) {
+    throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${id} revoked "${normalizedCap}"`);
   }
   if (!isSubsystemCapabilityGranted(manifest.permissions.allowedCapabilities, normalizedCap)) {
     throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${id} is not granted "${normalizedCap}"`);
@@ -894,7 +883,7 @@ export function exportExtensionBackup(options: {
 }): { bundleDir: string; bundle: ExtensionBackupBundle } {
   const root = resolveExtensionsRoot(options.controllerHome);
   const bundleId = options.filter
-    ? `blueprint-${options.filter.kind}-${options.filter.id}-${Date.now()}`
+    ? `${options.mode === 'full_backup' ? 'backup' : 'blueprint'}-${options.filter.kind}-${options.filter.id}-${Date.now()}`
     : `backup-${Date.now()}`;
   const bundleDir = options.outputDir ?? join(root, 'backups', bundleId);
   mkdirSync(bundleDir, { recursive: true });
@@ -943,13 +932,18 @@ export function exportExtensionBackup(options: {
 }
 
 function rehydrateRestoredExtension(kind: ExtensionKind, id: string, controllerHome?: string): boolean {
-  const manifest =
+  const loaded =
     kind === 'component'
       ? getComponent(id, controllerHome)
       : kind === 'subsystem'
         ? getSubsystem(id, controllerHome)
         : getUserPlugin(id, controllerHome);
-  if (!manifest) return false;
+  if (!loaded) return false;
+  const manifest =
+    kind === 'subsystem'
+      ? applyRevokedCapabilitiesFilter(subsystemDir(id, controllerHome), loaded as SubsystemManifest)
+      : loaded;
+  if (kind === 'subsystem' && manifest !== loaded) writeJsonAtomic(join(subsystemDir(id, controllerHome), 'manifest.json'), manifest);
   const pendingRestart = manifest.tier === 'tier2_restart';
   upsertRegistryEntry(
     {

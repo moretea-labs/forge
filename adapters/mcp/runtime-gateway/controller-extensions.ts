@@ -332,7 +332,8 @@ export function executeControllerExtensionsAction(
     case 'uninstall_extension': {
       const kind = String(input.kind ?? '') as ExtensionKind;
       const id = String(input.id ?? '').trim();
-      return result(uninstallExtension(kind, id, controllerHome));
+      const retainData = input.retainData === true;
+      return result(uninstallExtension(kind, id, controllerHome, { retainData }));
     }
     case 'export_backup': {
       const mode = (input.mode === 'design_only' ? 'design_only' : 'full_backup') as ExtensionBackupMode;

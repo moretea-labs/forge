@@ -78,7 +78,7 @@ pub(crate) fn bot_extension_tool_catalog(allow_effects: bool) -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "forge_ext_query",
-                "description": "Run a read-only query action on an enabled Forge Subsystem (for example, investment-tracker -> query_recent_summary or list_entries).",
+                "description": "Run a read-only query action on an enabled Forge Subsystem (for example, my-subsystem -> list_items).",
                 "parameters": {
                     "type": "object",
                     "properties": {

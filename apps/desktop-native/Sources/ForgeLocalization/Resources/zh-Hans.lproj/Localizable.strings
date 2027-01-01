@@ -1458,7 +1458,10 @@
 "extensionsHub.action.uninstallFailed" = "卸载失败：%@";
 "extensionsHub.action.exportBlueprintFailed" = "导出蓝图失败：%@";
 "extensionsHub.action.uninstalled" = "已卸载%@：%@";
+"extensionsHub.action.uninstalledKeptData" = "已卸载%@：%@（已保留本地数据）";
+"extensionsHub.action.plugin" = "插件";
 "extensionsHub.action.blueprintExportedPath" = "已导出单品蓝图（不含隐私数据）：%@";
+"extensionsHub.action.backupWithDataExportedPath" = "已导出完整备份（含数据）：%@";
 "extensionsHub.action.rolledBack" = "已将%@ %@ 回退至 v%@";
 "extensionsHub.action.permissionRevoked" = "已撤销子系统 %@ 权限：%@";
 "extensionsHub.action.revokePermissionFailed" = "撤销权限失败：%@";
@@ -1467,6 +1470,7 @@
 "extensionsHub.aiTune" = "AI 调整";
 "extensionsHub.uninstall" = "卸载";
 "extensionsHub.exportBlueprint" = "导出蓝图";
+"extensionsHub.exportBackupWithData" = "导出完整备份（含数据）";
 "extensionsHub.emptySubsystems" = "尚未安装内嵌子系统，可通过「让 Bot 创建」或导入扩展包添加。";
 "extensionsHub.emptyComponents" = "尚未安装展示组件，可通过「让 Bot 创建」或导入扩展包添加。";
 "extensionsHub.installedSubsystems" = "已安装子系统";
@@ -1482,6 +1486,8 @@
 "extensionsHub.moreActions" = "更多扩展操作";
 "extensionsHub.loadingCatalog" = "正在读取扩展目录…";
 "extensionsHub.confirmUninstall" = "确认卸载";
+"extensionsHub.uninstallKeepData" = "保留数据";
+"extensionsHub.uninstallDeleteData" = "删除数据";
 "extensionsHub.createWithBot" = "让 Bot 创建";
 "extensionsHub.detailsAndNotes" = "详情与说明…";
 "extensionsHub.promptOptimizeExtension" = "请帮我优化%@ `%@`（%@）的展示风格或功能：";

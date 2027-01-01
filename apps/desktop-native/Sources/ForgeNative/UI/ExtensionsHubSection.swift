@@ -38,7 +38,7 @@ struct ForgeExtensionsGalleryView: View {
   @State private var exportedBundlePath: String?
   @State private var copiedExportPath = false
   @State private var exportCopyResetTask: Task<Void, Never>?
-  @Environment(\.forgeTheme) private var theme
+  @Environment(\.forgeTheme) var theme
 
   init(model: NativeWorkspace, filterKind: ForgeExtensionKind) {
     self.model = model
@@ -480,24 +480,28 @@ struct ForgeExtensionsGalleryView: View {
 
         let uninstallKey = "\(entry.kind.rawValue):\(entry.id)"
         if confirmingUninstallKey == uninstallKey {
-          Button(L10n.t("extensionsHub.confirmUninstall")) {
+          let triggerUninstall: (Bool) -> Void = { retainData in
             confirmingUninstallKey = nil
             Task {
               await uninstallExtension(
-                entry, mutatingKeys: $mutatingKeys, loading: $loading,
-                catalogReadFailed: $catalogReadFailed,
-                confirmingUninstallKey: $confirmingUninstallKey,
+                entry, retainData: retainData, mutatingKeys: $mutatingKeys, loading: $loading,
+                catalogReadFailed: $catalogReadFailed, confirmingUninstallKey: $confirmingUninstallKey,
                 detailEntry: $detailEntry, previewComponent: $previewComponent,
                 statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath)
             }
           }
+          if entry.kind == .subsystem {
+            Button(L10n.t("extensionsHub.uninstallKeepData")) { triggerUninstall(true) }
+              .buttonStyle(.forgeSecondary)
+              .disabled(isMutating)
+          }
+          Button(L10n.t(entry.kind == .subsystem ? "extensionsHub.uninstallDeleteData" : "extensionsHub.confirmUninstall")) {
+            triggerUninstall(false)
+          }
           .buttonStyle(.forgeDestructive)
           .disabled(isMutating)
-
-          Button(L10n.t("browser.tab.cancel")) {
-            confirmingUninstallKey = nil
-          }
-          .buttonStyle(.forgeGhost)
+          Button(L10n.t("browser.tab.cancel")) { confirmingUninstallKey = nil }
+            .buttonStyle(.forgeGhost)
         } else {
           ForgeFlatMenuTrigger(
             systemName: "ellipsis", helpText: L10n.t("extensionsHub.moreActions")
@@ -519,9 +523,19 @@ struct ForgeExtensionsGalleryView: View {
             Button(L10n.t("extensionsHub.exportBlueprint")) {
               Task {
                 await exportBlueprint(
-                  kind: entry.kind, id: entry.id, mutatingKeys: $mutatingKeys,
+                  kind: entry.kind, id: entry.id, includeData: false, mutatingKeys: $mutatingKeys,
                   statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath,
                   copiedExportPath: $copiedExportPath)
+              }
+            }
+            if entry.kind == .subsystem {
+              Button(L10n.t("extensionsHub.exportBackupWithData")) {
+                Task {
+                  await exportBlueprint(
+                    kind: entry.kind, id: entry.id, includeData: true, mutatingKeys: $mutatingKeys,
+                    statusBanner: $statusBanner, exportedBundlePath: $exportedBundlePath,
+                    copiedExportPath: $copiedExportPath)
+                }
               }
             }
             if entry.activeVersion > 1 {
@@ -555,86 +569,4 @@ struct ForgeExtensionsGalleryView: View {
     .opacity(entry.enabled ? 1.0 : 0.72)
     .animation(.easeInOut(duration: 0.18), value: entry.enabled)
   }
-
-  /// Live 2D visual specimen viewport: renders real synthetic component output when available,
-  /// falling back to a quiet native symbol stage for subsystems or non-declarative components.
-  @ViewBuilder
-  private func specimenViewport(
-    entry: ForgeExtensionRegistryEntry,
-    component: ForgeComponentManifest?,
-    subsystem: ForgeSubsystemManifest?
-  ) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-    if filterKind == .component,
-      let component,
-      let payload = ForgeInstalledComponentPreview.syntheticPayload(for: component)
-    {
-      var previewManifest = component
-      let _ = { previewManifest.enabled = true }()
-      ZStack(alignment: .topLeading) {
-        shape.fill(theme.surfaces.canvasRecessed.color.opacity(0.65))
-        Color.clear
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .overlay(alignment: .topLeading) {
-            ForgeComponentHostBlockView(
-              payload: payload, manifest: previewManifest, showHeader: false
-            )
-            .allowsHitTesting(false)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-          }
-      }
-      .frame(maxWidth: .infinity)
-      .frame(height: 126, alignment: .top)
-      .overlay(alignment: .bottom) {
-        LinearGradient(
-          colors: [.clear, theme.surfaces.canvasRecessed.color.opacity(0.96)],
-          startPoint: .top,
-          endPoint: .bottom
-        )
-        .frame(height: 26)
-        .allowsHitTesting(false)
-      }
-      .clipShape(shape)
-      .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5))
-      .contentShape(shape)
-    } else {
-      let summaryText = [subsystem?.description, component?.description]
-        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .first { !$0.isEmpty } ?? entry.id
-      let linkedCount = subsystem?.linkedComponentIds.count ?? 0
-      let grantedPermissionsCount = subsystem?.permissions?.allowedCapabilities.count ?? 0
-
-      ZStack(alignment: .topLeading) {
-        shape.fill(theme.surfaces.canvasRecessed.color.opacity(0.65))
-
-        VStack(alignment: .leading, spacing: 8) {
-          HStack(spacing: 6) {
-            ForgeIcon(systemName: filterKind == .component ? "square.grid.2x2" : "square.stack.3d.up", size: 15)
-              .foregroundStyle(entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
-            if linkedCount > 0 {
-              ForgeMetaBadge(text: L10n.t("extensionsHub.linkedComponentsCount", "\(linkedCount)"), tone: .neutral)
-            }
-            if grantedPermissionsCount > 0 {
-              ForgeMetaBadge(text: L10n.t("extensionsHub.grantedPermissionsCount", "\(grantedPermissionsCount)"), tone: .neutral)
-            }
-            Spacer(minLength: 0)
-          }
-
-          Text(summaryText)
-            .font(.system(size: 11.5))
-            .foregroundStyle(theme.ink.secondary.color)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-
-          Spacer(minLength: 0)
-        }
-        .padding(12)
-      }
-      .frame(height: 92)
-      .overlay(shape.strokeBorder(theme.strokes.hairline.color.opacity(0.75), lineWidth: 0.5))
-      .contentShape(shape)
-    }
-  }
-
 }

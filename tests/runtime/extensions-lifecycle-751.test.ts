@@ -15,6 +15,7 @@ import {
   invokeSubsystemActionAsync,
   pinComponentAsSubsystem,
   revokeSubsystemCapabilities,
+  rollbackSubsystemVersion,
   saveComponent,
   saveSubsystem,
   subsystemDir,
@@ -395,5 +396,69 @@ describe('Forge Extensions lifecycle, CAS, permissions & output contract (#751)'
       currency: string;
     }>;
     expect(after.some((row) => row.symbol === 'NVDA' && row.amount === 1446 && row.currency === 'USD')).toBe(true);
+  });
+
+  test('revoked subsystem capabilities never resurrect across upgrade, rollback, or backup import, and uninstall supports retainData vs full delete', () => {
+    const home = tempHome();
+    const v1 = baseSubsystem(1);
+    saveSubsystem(v1, { 'index.html': '<h1>v1</h1>' }, home, { expectedActiveVersion: 0 });
+    invokeSubsystemAction('portfolio_pilot', 'upsert_position', { symbol: 'MSFT', shares: 42 }, home);
+
+    // Export full backup before revoking so backup payload still lists gmail.read
+    const fullBackup = exportExtensionBackup({
+      mode: 'full_backup',
+      controllerHome: home,
+      filter: { kind: 'subsystem', id: 'portfolio_pilot' },
+    });
+    expect(fullBackup.bundle.bundleId.startsWith('backup-subsystem-portfolio_pilot-')).toBe(true);
+    expect(fullBackup.bundle.entries.some((e) => e.includesData)).toBe(true);
+
+    // Revoke gmail.read
+    const afterRevoke = revokeSubsystemCapabilities('portfolio_pilot', ['gmail.read'], home);
+    expect(afterRevoke.permissions.allowedCapabilities).toEqual(['finance.quote']);
+    expect(() => assertSubsystemCapabilityAllowed('portfolio_pilot', 'gmail.read', home)).toThrow();
+
+    // Upgrade to v2 requesting gmail.read again -> must NOT resurrect
+    const v2 = baseSubsystem(2);
+    saveSubsystem(v2, { 'index.html': '<h1>v2</h1>' }, home, { expectedActiveVersion: 1 });
+    expect(getSubsystem('portfolio_pilot', home)?.permissions.allowedCapabilities).toEqual(['finance.quote']);
+
+    // Rollback to archived v1 (which originally had gmail.read) -> must NOT resurrect
+    const rolledBack = rollbackSubsystemVersion('portfolio_pilot', 1, home);
+    expect(rolledBack.permissions.allowedCapabilities).toEqual(['finance.quote']);
+    expect(() => assertSubsystemCapabilityAllowed('portfolio_pilot', 'gmail.read', home)).toThrow();
+
+    // Uninstall with retainData=true removes manifest/UI/registry while preserving data.sqlite and revocation ledger
+    const kept = uninstallExtension('subsystem', 'portfolio_pilot', home, { retainData: true });
+    expect(kept.removed).toBe(true);
+    expect(kept.dataRetained).toBe(true);
+    expect(getSubsystem('portfolio_pilot', home)).toBeUndefined();
+    expect(existsSync(join(subsystemDir('portfolio_pilot', home), 'data.sqlite'))).toBe(true);
+
+    // Re-install directly with saveSubsystem -> preserves retained data.sqlite AND still enforces revocation ledger
+    saveSubsystem(baseSubsystem(1), { 'index.html': '<h1>reinstalled</h1>' }, home, { expectedActiveVersion: 0 });
+    expect(getSubsystem('portfolio_pilot', home)?.permissions.allowedCapabilities).toEqual(['finance.quote']);
+    expect(() => assertSubsystemCapabilityAllowed('portfolio_pilot', 'gmail.read', home)).toThrow();
+    const retainedRows = invokeSubsystemAction('portfolio_pilot', 'list_positions', {}, home) as Array<{
+      symbol: string;
+      shares: number;
+    }>;
+    expect(retainedRows).toEqual([{ symbol: 'MSFT', shares: 42 }]);
+
+    // Uninstall again with retainData=true then re-import backup -> recovers MSFT row AND still enforces local revocation of gmail.read
+    uninstallExtension('subsystem', 'portfolio_pilot', home, { retainData: true });
+    importExtensionBackup({ bundleDir: fullBackup.bundleDir, controllerHome: home });
+    expect(getSubsystem('portfolio_pilot', home)?.permissions.allowedCapabilities).toEqual(['finance.quote']);
+    const restoredRows = invokeSubsystemAction('portfolio_pilot', 'list_positions', {}, home) as Array<{
+      symbol: string;
+      shares: number;
+    }>;
+    expect(restoredRows).toEqual([{ symbol: 'MSFT', shares: 42 }]);
+
+    // Uninstall with retainData=false purges directory and isolated SQLite data completely
+    const purged = uninstallExtension('subsystem', 'portfolio_pilot', home, { retainData: false });
+    expect(purged.removed).toBe(true);
+    expect(purged.dataRetained).toBe(false);
+    expect(existsSync(subsystemDir('portfolio_pilot', home))).toBe(false);
   });
 });

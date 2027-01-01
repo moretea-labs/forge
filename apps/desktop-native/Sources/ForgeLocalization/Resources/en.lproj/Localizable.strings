@@ -1458,7 +1458,10 @@
 "extensionsHub.action.uninstallFailed" = "Uninstall failed: %@";
 "extensionsHub.action.exportBlueprintFailed" = "Failed to export blueprint: %@";
 "extensionsHub.action.uninstalled" = "Uninstalled %@: %@";
+"extensionsHub.action.uninstalledKeptData" = "Uninstalled %@: %@ (local data preserved)";
+"extensionsHub.action.plugin" = "Plugin";
 "extensionsHub.action.blueprintExportedPath" = "Exported single-item blueprint (without private data): %@";
+"extensionsHub.action.backupWithDataExportedPath" = "Exported full backup (with data): %@";
 "extensionsHub.action.rolledBack" = "Rolled back %@ %@ to v%@";
 "extensionsHub.action.permissionRevoked" = "Revoked permission for subsystem %@: %@";
 "extensionsHub.action.revokePermissionFailed" = "Failed to revoke permission: %@";
@@ -1467,6 +1470,7 @@
 "extensionsHub.aiTune" = "Refine with AI";
 "extensionsHub.uninstall" = "Uninstall";
 "extensionsHub.exportBlueprint" = "Export Blueprint";
+"extensionsHub.exportBackupWithData" = "Export Backup (with Data)";
 "extensionsHub.emptySubsystems" = "No embedded subsystems installed yet. Use \"Create with Bot\" or import an extension pack to add one.";
 "extensionsHub.emptyComponents" = "No display components installed yet. Use \"Create with Bot\" or import an extension pack to add one.";
 "extensionsHub.installedSubsystems" = "Installed Subsystems";
@@ -1482,6 +1486,8 @@
 "extensionsHub.moreActions" = "More Extension Actions";
 "extensionsHub.loadingCatalog" = "Loading extension catalog…";
 "extensionsHub.confirmUninstall" = "Confirm Uninstall";
+"extensionsHub.uninstallKeepData" = "Keep Data";
+"extensionsHub.uninstallDeleteData" = "Delete Data";
 "extensionsHub.createWithBot" = "Create with Bot";
 "extensionsHub.detailsAndNotes" = "Details & Notes…";
 "extensionsHub.promptOptimizeExtension" = "Please help me refine the style or behavior of %@ `%@` (%@):";
