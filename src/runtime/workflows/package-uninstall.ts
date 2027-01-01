@@ -160,7 +160,7 @@ export function uninstallWorkflowPackage(input: {
       });
       assertNoNonterminalWorkflowRuns(
         input.controllerHome,
-        registry.value,
+        { workflowId: registry.value.workflowId },
         'WORKFLOW_PACKAGE_UNINSTALL_NONTERMINAL_RUNS',
       );
       const deleted = deleteControlPlaneRecord(input.controllerHome, {
@@ -238,7 +238,7 @@ export function uninstallWorkflow(input: {
       });
       assertNoNonterminalWorkflowRuns(
         input.controllerHome,
-        registry.value,
+        { workflowId: registry.value.workflowId },
         'WORKFLOW_PACKAGE_UNINSTALL_NONTERMINAL_RUNS',
       );
       const deleted = deleteControlPlaneRecord(input.controllerHome, {

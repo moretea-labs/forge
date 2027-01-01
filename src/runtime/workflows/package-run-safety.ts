@@ -14,22 +14,22 @@ const TERMINAL_RUN_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'comp
 
 export function listNonterminalWorkflowRuns(
   controllerHome: string,
-  identity: { workflowId: string; version: string; contentDigest: string },
+  identity: { workflowId: string; version?: string; contentDigest?: string },
 ): WorkflowRunIdentityRecord[] {
   return listAllControlPlaneRecords<WorkflowRunIdentityRecord>(controllerHome, { namespace: 'workflow_run' })
     .map((record) => record.value)
     .filter(
       (run) =>
         run.workflowId === identity.workflowId &&
-        run.version === identity.version &&
-        run.contentDigest === identity.contentDigest &&
+        (identity.version === undefined || run.version === identity.version) &&
+        (identity.contentDigest === undefined || run.contentDigest === identity.contentDigest) &&
         !TERMINAL_RUN_STATUSES.has(run.status),
     );
 }
 
 export function assertNoNonterminalWorkflowRuns(
   controllerHome: string,
-  identity: { workflowId: string; version: string; contentDigest: string },
+  identity: { workflowId: string; version?: string; contentDigest?: string },
   errorCode: string,
 ): void {
   const matching = listNonterminalWorkflowRuns(controllerHome, identity);

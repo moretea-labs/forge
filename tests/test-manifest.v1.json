@@ -1819,6 +1819,10 @@
       "module": "workflow",
       "resource": "pure"
     },
+    "tests/runtime/workflow-learn-once-acceptance.test.ts": {
+      "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/workflow-lifecycle.test.ts": {
       "module": "workflow",
       "resource": "controller-home-isolated"
