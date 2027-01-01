@@ -347,8 +347,8 @@ fn local_api_terminal_progress_distinguishes_pause_cancel_and_error() {
 
 #[test]
 fn agent_git_inspector_forwards_exact_staged_selection() {
-    assert_eq!(agent_git_diff_arguments(false), json!({"max_bytes": 20000, "staged": false}));
-    assert_eq!(agent_git_diff_arguments(true), json!({"max_bytes": 20000, "staged": true}));
+    assert_eq!(agent_git_diff_arguments(false), json!({"max_bytes": MAX_AGENT_GIT_DIFF_BYTES, "staged": false}));
+    assert_eq!(agent_git_diff_arguments(true), json!({"max_bytes": MAX_AGENT_GIT_DIFF_BYTES, "staged": true}));
 }
 
 #[test]
