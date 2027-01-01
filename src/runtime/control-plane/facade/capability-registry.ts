@@ -925,8 +925,7 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
           readOnly: false,
           risk: 'local_repo_write',
           argumentsSchema: {
-            type: 'object',
-            additionalProperties: false,
+            type: 'object', additionalProperties: false, required: ['operations'],
             properties: {
               purpose: { type: 'string', maxLength: 2000 },
               operations: { type: 'array', minItems: 1, maxItems: 100, items: EDIT_OPERATION_INPUT_SCHEMA },

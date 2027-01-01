@@ -2,12 +2,9 @@ import { failureCodeFromUnknown } from '../../../../packages/protocols/failure';
 import { existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { applySessionlessMutationBatch, isSessionlessTextEditBatch } from '../../repositories/safe-patch';
+import { hasRetiredSafePatchValidationFlags } from '../../repositories/safe-patch-contract';
 import { commitSelectedWorkingTreePaths } from '../../repositories/selected-path-actions';
-import {
-  executeRepositoryCommandAsync,
-  previewRepositoryCommandExecutionAsync,
-  type RepositoryCommandSnapshot,
-} from '../../repositories/command-executor';
+import { executeRepositoryCommandAsync, previewRepositoryCommandExecutionAsync, type RepositoryCommandSnapshot } from '../../repositories/command-executor';
 import { getToolPolicy } from '../../control-plane/tool-policy';
 import { readRepositoryRange } from '../../repositories/inspector';
 import type { RepositoryRecord } from '../../../core/repository/types';
@@ -725,13 +722,7 @@ export async function executeFast(ctx: FastExecutorContext, request: FastExecute
             throw new Error(`PATH_SCOPE_REJECTED: operations target paths outside allowed scope: ${bad.join(', ')}`);
           }
         }
-        const explicitLegacyValidation = Boolean(
-          request.input.validation_only === true ||
-            request.input.check_ids ||
-            request.input.validation_request_id ||
-            request.input.continue_on_error === true,
-        );
-        if (explicitLegacyValidation) {
+        if (hasRetiredSafePatchValidationFlags(request.input)) {
           ok = false;
           outcome = 'failed';
           policyDecision = 'failed';
@@ -767,20 +758,26 @@ export async function executeFast(ctx: FastExecutorContext, request: FastExecute
             applySessionlessMutationBatch(ctx.repository, {
               operations: request.input.operations,
               allowedPaths: allowed,
+              refreshFingerprints: request.input.refresh_fingerprints,
             }),
           );
           changedPaths = atomic.changedFiles;
           repositoryChanged = changedPaths.length > 0;
           ok = atomic.status === 'applied';
+          const partial = atomic.status === 'partial';
           outcome = ok ? 'succeeded' : 'failed';
           policyDecision = ok ? 'allowed' : 'failed';
           resultPayload = ok
-            ? { applied: atomic, changedPaths, fencingToken }
+            ? { applied: atomic, status: atomic.status, partial: false, changedPaths, fencingToken }
             : {
                 applied: atomic,
+                status: atomic.status,
+                partial,
+                changedPaths,
                 error: {
                   code: atomic.failures[0]?.code ?? 'PATCH_FAILED',
                   message: atomic.failures[0]?.message ?? 'Atomic patch was not applied',
+                  partial,
                   cleanupRequired: false,
                   reconciliationRequired: false,
                   repositoryChanged,

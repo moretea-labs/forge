@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import { join, relative, resolve } from 'path';
 import type { EditOperation } from '../../runtime/editing/edit-operation-contract';
 import { applySessionlessMutationBatch } from '../../runtime/repositories/safe-patch';
+import { DEFAULT_SAFE_PATCH_LEASE_WAIT_MS } from '../../runtime/repositories/safe-patch-contract';
 import { resolveRepositorySelection } from '../../runtime/repositories/registry';
 import { resolveRepoPreferredControllerHome } from '../../effects/controller-home';
 import { claimPathWrites } from '../../runtime/execution/process-runtime/resource-claims';
@@ -451,11 +452,10 @@ function applyIntegrationPlan(
             operations: plan.operations,
             allowedPaths,
           }),
-        60_000,
+        DEFAULT_SAFE_PATCH_LEASE_WAIT_MS,
         claimPathWrites(extractPatchPaths(plan.operations), repository.activeCheckoutId, repository.repoId),
       );
       for (const path of mutation.changedFiles) changedFiles.add(path);
-
       if (mutation.status !== 'applied') {
         const refreshedPlan = planFromCurrentWorkspace(repoRoot, run, policy);
         const retryable =

@@ -7,6 +7,10 @@ import {
   buildSafePatchPlan,
   isSessionlessTextEditBatch,
 } from '../../../repositories/safe-patch';
+import {
+  assertNoRetiredSafePatchValidationFlags,
+  resolveSafePatchLeaseWaitMs,
+} from '../../../repositories/safe-patch-contract';
 import { buildSyncOperationDigest, classifyUserFacingError } from '../operation-digest';
 import {
   repositoryGitCommit,
@@ -190,14 +194,7 @@ export async function handleRepositoryGitAndPatchTool(
       const startedAt = performance.now();
       const repository = resolveRepositorySelectionForTool(controllerHome, args, repoIdValue);
       const patchPaths = extractPatchPaths(args.operations);
-      if (
-        args.validation_only === true ||
-        args.check_ids ||
-        args.validation_request_id ||
-        args.continue_on_error === true
-      ) {
-        throw new Error('SAFE_PATCH_LEGACY_SESSION_RETIRED');
-      }
+      assertNoRetiredSafePatchValidationFlags(args);
       if (!isSessionlessTextEditBatch(args.operations)) {
         throw new Error('SAFE_PATCH_MUTATION_NOT_SUPPORTED_BY_SESSIONLESS_PLANNER');
       }
@@ -213,7 +210,7 @@ export async function handleRepositoryGitAndPatchTool(
             allowedPaths: args.allowed_paths,
             refreshFingerprints: args.refresh_fingerprints,
           }),
-        60_000,
+        resolveSafePatchLeaseWaitMs(args.lease_wait_ms),
         atomicClaims,
       );
       const firstFailure = atomic.failures[0];

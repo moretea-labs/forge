@@ -1279,69 +1279,7 @@ async function buildConnectivityObservability(ctx: ConsoleFacadeContext, freshne
 /**
  * Interactive safe patch for console/GUI: always sync, returns readable digest.
  */
-export function applyConsoleSafePatch(
-  ctx: ConsoleFacadeContext,
-  input: {
-    operations: unknown;
-    purpose?: string;
-    allowedPaths?: string[];
-  },
-): Record<string, unknown> {
-  if (!isSessionlessTextEditBatch(input.operations)) {
-    throw new Error('SAFE_PATCH_MUTATION_NOT_SUPPORTED_BY_SESSIONLESS_PLANNER');
-  }
-  // Same exact-path claims as the MCP safe-patch entry (#713): a Console edit
-  // fences only the files it writes and no longer holds the repository-wide
-  // ControllerLock, which vetoed every concurrent Process source write lease.
-  const mutationClaims = claimPathWrites(
-    extractPatchPaths(input.operations),
-    ctx.repository.activeCheckoutId,
-    ctx.repository.repoId,
-  );
-  const applied = withRepositoryMutationExclusion(
-    ctx.controllerHome,
-    ctx.repository.repoId,
-    'console:safe_patch_apply',
-    () =>
-      applySessionlessMutationBatch(ctx.repository, {
-        operations: input.operations,
-        allowedPaths: input.allowedPaths,
-      }),
-    60_000,
-    mutationClaims,
-  );
-  const changedFiles = [...new Set((applied.appliedChunks ?? []).flatMap((chunk) => chunk.paths ?? []))];
-  const ok = applied.status === 'applied';
-  const firstFailure = applied.failures?.[0];
-  const digest = buildSyncOperationDigest({
-    ok,
-    operation: 'safe_patch_apply',
-    summary: ok
-      ? `已保存修改（${changedFiles.length} 个文件）。`
-      : `修改失败：${firstFailure?.message || '请检查路径或内容后重试'}`,
-    changedFiles,
-    errorClass: ok
-      ? undefined
-      : classifyUserFacingError({
-          code: firstFailure?.code,
-          message: firstFailure?.message,
-        }),
-    errorMessage: firstFailure?.message,
-  });
-  return {
-    ...applied,
-    digest,
-    summary: digest.summary,
-    phase: digest.phase,
-    statusLabel: digest.statusLabel,
-    terminal: true,
-    applyMode: 'sync',
-    changedFiles,
-    errorClass: digest.errorClass,
-    errorMessage: digest.errorMessage,
-    suggestedNextActions: digest.suggestedNextActions,
-  };
-}
+export { applyConsoleSafePatch } from './console-safe-patch';
 
 /** Keep advanced/debug payload separate from primary console models. */
 export async function buildAdvancedDiagnosticsEnvelope(rawSnapshot: unknown, ctx: ConsoleFacadeContext) {

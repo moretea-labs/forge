@@ -1,16 +1,7 @@
 import { createHash } from 'crypto';
 import { spawnSync } from 'child_process';
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readlinkSync,
-  readdirSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from 'fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, statSync } from 'fs';
+import { writeJsonAtomic } from '../../src/runtime/shared/json-files';
 import { dirname, isAbsolute, join, relative, resolve } from 'path';
 import {
   classifyTestSignal,
@@ -568,9 +559,15 @@ export function selectTests(
       ? explicitTestFiles
       : meaningfulChangedPaths.filter((path) => Boolean(manifest.tests[path])),
   );
+  if (explicitTestFiles.length > 0) {
+    const unknown = explicitTestFiles.filter((file) => !manifest.tests[file]);
+    if (unknown.length > 0) {
+      throw new Error(`UNKNOWN_EXPLICIT_TEST_PATHS: unregistered test path(s): ${unknown.join(', ')}`);
+    }
+  }
   const selected =
     explicitTestFiles.length > 0
-      ? explicitTestFiles.filter((file) => Boolean(manifest.tests[file]))
+      ? [...new Set(explicitTestFiles)]
       : Object.entries(manifest.tests)
           .filter(([file, entry]) =>
             isSelectedForGate(gate, file, entry, meaningfulChangedPaths, changedModules, direct),
@@ -607,10 +604,7 @@ interface TestCheckpoint {
 }
 
 function atomicJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(temporary, path);
+  writeJsonAtomic(path, value);
 }
 
 function toolchainSignature(): string {

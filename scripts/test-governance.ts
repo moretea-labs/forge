@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs';
-import { dirname, isAbsolute, resolve } from 'path';
+import { rmSync } from 'fs';
+import { isAbsolute, resolve } from 'path';
+import { writeJsonAtomic } from '../src/runtime/shared/json-files';
 import { ensureControllerHome } from '../src/effects/controller-home';
 import {
   committedChangedPaths,
@@ -68,10 +69,7 @@ export function consumeStructuredCheckResultPath(env: NodeJS.ProcessEnv = proces
 
 function writeStructuredCheckEvidence(path: string | undefined, evidence: StructuredCheckFailureEvidence): void {
   if (!path) return;
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, evidence, { mode: 0o600 });
 }
 
 export async function main(args: string[]): Promise<number> {

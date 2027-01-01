@@ -66,7 +66,6 @@ export async function executeRepositorySafePatchComposite(
     reviewer: _reviewer,
     note: _note,
     check_timeout_ms: _checkTimeoutMs,
-    lease_wait_ms: _leaseWaitMs,
     interactive_wait_ms: _interactiveWaitMs,
     timeout_ms: _timeoutMs,
     ...patchArgs

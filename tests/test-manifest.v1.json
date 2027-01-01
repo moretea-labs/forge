@@ -522,12 +522,20 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/atomic-write-convergence-754.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/authorization-delegation.test.ts": {
       "module": "controller",
       "resource": "pure"
     },
     "tests/runtime/autonomous-convergence.test.ts": {
       "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/autonomy-hardening.test.ts": {
+      "module": "controller",
       "resource": "controller-home-isolated"
     },
     "tests/runtime/autopilot-codex-model-round.test.ts": {
@@ -595,10 +603,6 @@
       "resource": "controller-home-isolated"
     },
     "tests/runtime/bot-bound-workflow.test.ts": {
-      "module": "controller",
-      "resource": "controller-home-isolated"
-    },
-    "tests/runtime/autonomy-hardening.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
     },
@@ -834,10 +838,6 @@
       "module": "controller",
       "resource": "temp-isolated"
     },
-    "tests/runtime/conductor-brain.test.ts": {
-      "module": "controller",
-      "resource": "controller-home-isolated"
-    },
     "tests/runtime/composer-voice-approval-644.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
@@ -857,6 +857,10 @@
     "tests/runtime/concurrency-arbitration-725.test.ts": {
       "module": "core",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/conductor-brain.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/connectivity-observability-i18n.test.ts": {
       "module": "core",
@@ -954,6 +958,10 @@
       "module": "process-runtime",
       "resource": "temp-isolated"
     },
+    "tests/runtime/direct-edit-and-governance-754.test.ts": {
+      "module": "repository",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/dispatch-exact-work.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -985,6 +993,10 @@
     "tests/runtime/event-inbox-projection-718.test.ts": {
       "module": "workflow",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/event-ingress-and-bot-lock-754.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/event-ingress-pipeline-718.test.ts": {
       "module": "core",
@@ -1033,6 +1045,10 @@
     "tests/runtime/evidence-store-754.test.ts": {
       "module": "core",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/exclusive-file-write-and-lock-754.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
     },
     "tests/runtime/executable-discovery.test.ts": {
       "module": "process-runtime",
@@ -1302,6 +1318,14 @@
       "module": "core",
       "resource": "pure"
     },
+    "tests/runtime/mcp-response-text-projections.test.ts": {
+      "module": "routing",
+      "resource": "pure"
+    },
+    "tests/runtime/mcp-routing-and-worker-boundary-754.test.ts": {
+      "module": "routing",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/mcp-runtime-http-timing.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -1410,6 +1434,10 @@
       "module": "process-runtime",
       "resource": "process-tree"
     },
+    "tests/runtime/process-crash-window-recovery.test.ts": {
+      "module": "process-runtime",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/process-environment.test.ts": {
       "module": "process-runtime",
       "resource": "temp-isolated"
@@ -1417,6 +1445,10 @@
     "tests/runtime/process-resource-claims.test.ts": {
       "module": "process-runtime",
       "resource": "process-tree"
+    },
+    "tests/runtime/process-runtime-dedup-754.test.ts": {
+      "module": "process-runtime",
+      "resource": "temp-isolated"
     },
     "tests/runtime/process-runtime.test.ts": {
       "module": "process-runtime",
@@ -1618,9 +1650,21 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/sqlite-runtime-and-router-754.test.ts": {
+      "module": "core",
+      "resource": "pure"
+    },
+    "tests/runtime/sqlite-write-contention-754.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/standalone-recovery-core-health-url-boundary.test.ts": {
       "module": "release",
       "resource": "pure"
+    },
+    "tests/runtime/standalone-recovery-fault-matrix-754.test.ts": {
+      "module": "release",
+      "resource": "temp-isolated"
     },
     "tests/runtime/standalone-recovery-gateway-health-and-installer-url-boundary.test.ts": {
       "module": "release",
@@ -1650,6 +1694,10 @@
       "module": "core",
       "resource": "pure"
     },
+    "tests/runtime/substrate-convergence-754.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/supervisor-health-report.test.ts": {
       "module": "workflow",
       "resource": "pure"
@@ -1670,6 +1718,10 @@
     "tests/runtime/thin-launcher.test.ts": {
       "module": "controller",
       "resource": "process-tree"
+    },
+    "tests/runtime/token-owned-file-lock-754.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
     },
     "tests/runtime/unified-effect-broker.test.ts": {
       "module": "controller",

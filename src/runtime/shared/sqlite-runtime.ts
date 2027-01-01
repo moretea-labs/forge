@@ -49,9 +49,12 @@ export function loadSqliteRuntime(options?: {
     mod = req(runtimeModule) as SqliteRuntimeModule;
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
+    const currentRuntime = options?.versions?.bun
+      ? `Bun ${options.versions.bun}`
+      : `Node.js ${process.version}`;
     throw new SqliteRuntimeUnavailableError(
       runtimeModule,
-      `SQLITE_RUNTIME_UNAVAILABLE: failed to load ${runtimeModule} (${detail}). SQLite-backed features require Bun or Node.js with node:sqlite support.`,
+      `SQLITE_RUNTIME_UNAVAILABLE: failed to load ${runtimeModule} (${detail}). SQLite-backed features require Bun >= 1.0 or Node.js >= 22.5.0 with node:sqlite support (current: ${currentRuntime}).`,
     );
   }
   const Constructor = (mod?.Database ?? mod?.DatabaseSync) as LoadedSqliteRuntime['Constructor'] | undefined;
