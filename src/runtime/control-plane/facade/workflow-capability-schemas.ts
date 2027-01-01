@@ -164,6 +164,21 @@ export function workflowControlCapabilitySchema(): Record<string, unknown> {
           },
         },
       },
+      update_package: {
+        readOnly: false,
+        risk: 'workspace_write',
+        argumentsSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['workflow_id', 'bundle'],
+          properties: {
+            ...scopeProperties,
+            workflow_id: { type: 'string', minLength: 1, maxLength: 128 },
+            bundle: { type: 'object', additionalProperties: true },
+            expected_revision: { type: 'number', minimum: 1 },
+          },
+        },
+      },
       uninstall: {
         readOnly: false,
         risk: 'workspace_write',
@@ -211,7 +226,9 @@ export function workflowControlCapabilitySchema(): Record<string, unknown> {
         argumentsSchema: {
           type: 'object',
           additionalProperties: false,
-          properties: {},
+          properties: {
+            reinstall_uninstalled: { type: 'boolean' },
+          },
         },
       },
       save_config: {

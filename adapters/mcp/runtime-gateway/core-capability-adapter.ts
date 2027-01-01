@@ -55,6 +55,7 @@ import { preflightWorkflowProposal } from '../../../src/runtime/workflows/author
 import { applyPackagedWorkflowProposal } from '../../../src/runtime/workflows/packaged-authoring';
 import { setWorkflowLifecycle } from '../../../src/runtime/workflows/lifecycle';
 import { executeWorkflowPackageControl } from '../../../src/runtime/workflows/package-control';
+import { uninstallWorkflow } from '../../../src/runtime/workflows/package-uninstall';
 import { listWorkflowDiscoveryCatalog } from '../../../src/runtime/workflows/package-catalog';
 import {
   listWorkflowConfigs,
@@ -380,20 +381,44 @@ export async function callCoreCapabilityAdapter(
           workflow: readWorkflowRegistryEntry(ctx.controllerHome, scope, installed.install.workflowId),
         });
       }
+      if (action === 'update_package') {
+        if (scope.kind !== 'controller')
+          throw new Error('WORKFLOW_CAPABILITY_PROJECT_INSTALL_REQUIRES_PROJECT_CONTENT_AUTHORITY');
+        const id = workflowId(input);
+        const existing = readWorkflowRegistryEntry(ctx.controllerHome, scope, id);
+        const expectedRevision =
+          typeof input.expected_revision === 'number' ? Math.trunc(input.expected_revision) : existing?.revision;
+        if (expectedRevision === undefined) throw new Error('WORKFLOW_PACKAGE_UPDATE_NOT_INSTALLED:' + id);
+        const updated = executeWorkflowPackageControl(ctx.controllerHome, {
+          action: 'update',
+          scope,
+          location: { kind: 'controller', controllerHome: ctx.controllerHome },
+          workflowId: id,
+          bundle: input.bundle,
+          runtimeVersion: FORGE_VERSION,
+          expectedRegistryRevision: expectedRevision,
+          authorization: { canUpdateWorkflows: true },
+        });
+        if (updated.action !== 'update') throw new Error('WORKFLOW_PACKAGE_UPDATE_FAILED');
+        return result({
+          ...updated,
+          workflow: readWorkflowRegistryEntry(ctx.controllerHome, scope, updated.update.workflowId),
+        });
+      }
       if (action === 'uninstall') {
         const id = workflowId(input);
         const existing = readWorkflowRegistryEntry(ctx.controllerHome, scope, id);
         const expectedRevision =
           typeof input.expected_revision === 'number' ? Math.trunc(input.expected_revision) : existing?.revision;
         if (expectedRevision === undefined) throw new Error('WORKFLOW_PACKAGE_UNINSTALL_NOT_INSTALLED:' + id);
-        const uninstalled = executeWorkflowPackageControl(ctx.controllerHome, {
-          action: 'uninstall',
+        const uninstalled = uninstallWorkflow({
+          controllerHome: ctx.controllerHome,
           scope,
           workflowId: id,
           expectedRegistryRevision: expectedRevision,
           authorization: { canUninstallWorkflows: true },
         });
-        return result(uninstalled);
+        return result({ action: 'uninstall', uninstall: uninstalled });
       }
       if (action === 'export_package') {
         const id = workflowId(input);
@@ -565,7 +590,9 @@ export async function callCoreCapabilityAdapter(
         });
       }
       if (action === 'sync_first_party') {
-        const synced = ensureAllFirstPartyWorkflowsInstalled(ctx.controllerHome);
+        const synced = ensureAllFirstPartyWorkflowsInstalled(ctx.controllerHome, {
+          reinstallUninstalled: input.reinstall_uninstalled === true,
+        });
         return result({ ...synced });
       }
       if (action === 'reconcile') {

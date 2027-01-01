@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowAssetDraft, WorkflowGraphAssetDraft } from '../../packages/workflow-runtime/api/index';
+import { materializeWorkflowAsset } from '../../packages/workflow-runtime/domain/workflow-asset';
+import { materializeWorkflowPackageBundle } from '../../packages/workflow-runtime/domain/workflow-package-bundle';
 import {
   getCoreCapabilityExecutionSchema,
   listCapabilityDescriptors,
@@ -475,5 +477,159 @@ describe('workflow.control core capability', () => {
     expect(second.installed.map((entry: { revision: number }) => entry.revision)).toEqual(
       first.installed.map((entry: { revision: number }) => entry.revision),
     );
+  });
+
+  test('uninstall removes deactivated first-party workflows and sync_first_party skips them until reinstall_uninstalled is true (#756)', async () => {
+    const h = home();
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'workflow.control',
+      action: 'sync_first_party',
+      request_id: 'fp-sync-init',
+      arguments: {},
+    });
+
+    const deactivated = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'deactivate',
+        request_id: 'fp-deactivate',
+        arguments: { workflow_id: 'x.publish-post' },
+      }),
+    );
+    expect(deactivated.workflow.value.status).toBe('inactive');
+
+    const resyncWhileInactive = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'sync_first_party',
+        request_id: 'fp-sync-inactive',
+        arguments: {},
+      }),
+    );
+    expect(
+      resyncWhileInactive.installed.find((entry: { workflowId: string }) => entry.workflowId === 'x.publish-post')
+        ?.status,
+    ).toBe('inactive');
+
+    const uninstalled = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'uninstall',
+        request_id: 'fp-uninstall',
+        arguments: {
+          workflow_id: 'x.publish-post',
+          expected_revision: deactivated.workflow.revision,
+        },
+      }),
+    );
+    expect(uninstalled.uninstall).toMatchObject({
+      workflowId: 'x.publish-post',
+      mode: 'legacy',
+      uninstalled: true,
+    });
+
+    const resyncAfterUninstall = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'sync_first_party',
+        request_id: 'fp-sync-after-uninstall',
+        arguments: {},
+      }),
+    );
+    expect(resyncAfterUninstall.skippedUninstalled).toEqual(['x.publish-post']);
+    expect(resyncAfterUninstall.installed).toHaveLength(4);
+    expect(readWorkflowRegistryEntry(h, { kind: 'controller' }, 'x.publish-post')).toBeUndefined();
+
+    const reinstalled = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'sync_first_party',
+        request_id: 'fp-sync-reinstall',
+        arguments: { reinstall_uninstalled: true },
+      }),
+    );
+    expect(reinstalled.skippedUninstalled).toEqual([]);
+    expect(reinstalled.installed).toHaveLength(5);
+    expect(readWorkflowRegistryEntry(h, { kind: 'controller' }, 'x.publish-post')?.value.status).toBe('active');
+  });
+
+  test('update_package is exposed on workflow.control, enforces CAS revision, and requires explicit reactivation (#756)', async () => {
+    const schema = getCoreCapabilityExecutionSchema('workflow.control');
+    const actions = schema?.actions as
+      | Record<string, { readOnly?: boolean; argumentsSchema?: { required?: string[] } }>
+      | undefined;
+    expect(actions?.update_package).toMatchObject({
+      readOnly: false,
+      argumentsSchema: { required: ['workflow_id', 'bundle'] },
+    });
+
+    const h = home();
+    const makeBundle = (version: string) =>
+      materializeWorkflowPackageBundle(
+        materializeWorkflowAsset({
+          schemaVersion: 1,
+          workflowId: 'pkg.updatable',
+          version,
+          steps: [{ stepId: 'noop', kind: 'script', scriptRef: 'noop' }],
+          scripts: { noop: { runtime: 'node', deterministic: true, body: `process.stdout.write("${version}")` } },
+        }),
+        {
+          risk: { level: 'read', requiresApproval: false },
+          publisher: { kind: 'user', id: 'owner' },
+        },
+      );
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'workflow.control',
+      action: 'install_package',
+      request_id: 'pkg-install-1',
+      arguments: { bundle: makeBundle('1') },
+    });
+    const activated = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'activate',
+        request_id: 'pkg-activate-1',
+        arguments: { workflow_id: 'pkg.updatable' },
+      }),
+    );
+    expect(activated.workflow.value.status).toBe('active');
+
+    const stale = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'update_package',
+        request_id: 'pkg-update-stale',
+        arguments: {
+          workflow_id: 'pkg.updatable',
+          bundle: makeBundle('2'),
+          expected_revision: activated.workflow.revision + 5,
+        },
+      }),
+    );
+    expect(JSON.stringify(stale)).toContain('WORKFLOW_PACKAGE_UPDATE_REVISION_CONFLICT');
+
+    const updated = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'update_package',
+        request_id: 'pkg-update-ok',
+        arguments: {
+          workflow_id: 'pkg.updatable',
+          bundle: makeBundle('2'),
+          expected_revision: activated.workflow.revision,
+        },
+      }),
+    );
+    expect(updated.update).toMatchObject({
+      workflowId: 'pkg.updatable',
+      previousVersion: '1',
+      version: '2',
+      lifecycleStatus: 'installed',
+      activation: 'required',
+    });
+    const entry = readWorkflowRegistryEntry(h, { kind: 'controller' }, 'pkg.updatable');
+    expect(entry?.value.version).toBe('2');
+    expect(entry?.value.status).toBe('installed');
   });
 });

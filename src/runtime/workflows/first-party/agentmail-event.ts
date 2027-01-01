@@ -9,6 +9,7 @@ import {
   recordWorkflowBindings,
   registerWorkflowAsset,
 } from '../../control-plane/persistence/workflow-registry-store';
+import { clearWorkflowUninstallTombstone } from '../package-uninstall';
 
 export const AGENTMAIL_EVENT_WORKFLOW_ID = 'agentmail.mail-watch-event';
 
@@ -157,11 +158,12 @@ export function ensureAgentMailEventWorkflowInstalled(controllerHome: string) {
   const written = writeWorkflowAssetContent({ kind: 'controller', controllerHome }, draft);
   const scope = { kind: 'controller' } as const;
   const existing = readWorkflowRegistryEntry(controllerHome, scope, AGENTMAIL_EVENT_WORKFLOW_ID);
+  const desiredStatus = existing?.value.status === 'inactive' ? 'inactive' : 'active';
   if (
     existing &&
     existing.value.version === written.asset.version &&
     existing.value.contentDigest === written.asset.contentDigest &&
-    existing.value.status === 'active' &&
+    existing.value.status === desiredStatus &&
     existing.value.bindings.length === 0
   ) {
     return existing;
@@ -171,9 +173,10 @@ export function ensureAgentMailEventWorkflowInstalled(controllerHome: string) {
     scope,
     asset: written.asset,
     contentLocation: { kind: 'controller', path: written.path },
-    status: 'active',
+    status: desiredStatus,
     expectedRevision: existing?.revision ?? null,
   });
+  clearWorkflowUninstallTombstone(controllerHome, scope, AGENTMAIL_EVENT_WORKFLOW_ID);
   return recordWorkflowBindings({
     controllerHome,
     scope,

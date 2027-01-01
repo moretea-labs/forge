@@ -27,6 +27,7 @@ import { assertWorkflowPackageExecutableTarget } from './package-content-guard';
 import { preflightWorkflowPackageImport } from './package-import';
 import { assertWorkflowPackageLocationMatchesScope } from './package-location';
 import { recordWorkflowPackageInstallation } from './package-installation-store';
+import { clearWorkflowUninstallTombstone } from './package-uninstall';
 
 export interface WorkflowPackageInstallAuthorization {
   canInstallWorkflows: boolean;
@@ -143,6 +144,7 @@ function persistInstall(
       status: existing?.value.status ?? 'installed',
       expectedRevision: existing?.revision ?? null,
     });
+    clearWorkflowUninstallTombstone(input.controllerHome, input.scope, registered.value.workflowId);
     return {
       schemaVersion: 1,
       workflowId: registered.value.workflowId,

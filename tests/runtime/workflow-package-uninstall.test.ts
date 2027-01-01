@@ -4,12 +4,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { materializeWorkflowAsset } from '../../packages/workflow-runtime/domain/workflow-asset';
 import { materializeWorkflowPackageBundle } from '../../packages/workflow-runtime/domain/workflow-package-bundle';
-import { readWorkflowRegistryEntry } from '../../src/runtime/control-plane/persistence/workflow-registry-store';
+import { writeWorkflowAssetContent } from '../../src/runtime/control-plane/persistence/workflow-content-store';
+import {
+  readWorkflowRegistryEntry,
+  registerWorkflowAsset,
+  setWorkflowRegistryStatus,
+} from '../../src/runtime/control-plane/persistence/workflow-registry-store';
 import { writeWorkflowRunCheckpoint } from '../../src/runtime/control-plane/persistence/workflow-run-store';
 import { installWorkflowPackage } from '../../src/runtime/workflows/package-install';
 import { readWorkflowPackageInstallation } from '../../src/runtime/workflows/package-installation-store';
 import { activateWorkflowPackage, deactivateWorkflowPackage } from '../../src/runtime/workflows/package-lifecycle';
-import { uninstallWorkflowPackage } from '../../src/runtime/workflows/package-uninstall';
+import {
+  readWorkflowUninstallTombstone,
+  uninstallWorkflow,
+  uninstallWorkflowPackage,
+} from '../../src/runtime/workflows/package-uninstall';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -212,5 +221,128 @@ describe('Workflow Package uninstall', () => {
     });
     expect(reinstalled.lifecycleStatus).toBe('installed');
     expect(readWorkflowRegistryEntry(h, scope, 'uninstall.demo')).toBeDefined();
+    expect(readWorkflowUninstallTombstone(h, scope, 'uninstall.demo')).toBeUndefined();
+  });
+  test('packaged uninstall records durable tombstone until explicitly reinstalled (#756)', () => {
+    const h = home();
+    install(h);
+    const registry = readWorkflowRegistryEntry(h, scope, 'uninstall.demo')!;
+    uninstallWorkflowPackage({
+      controllerHome: h,
+      scope,
+      workflowId: 'uninstall.demo',
+      expectedRegistryRevision: registry.revision,
+      authorization: { canUninstallWorkflows: true },
+    });
+    const tombstone = readWorkflowUninstallTombstone(h, scope, 'uninstall.demo');
+    expect(tombstone?.value).toMatchObject({
+      workflowId: 'uninstall.demo',
+      version: '1',
+    });
+  });
+  test('uninstallWorkflow supports legacy non-packaged workflows with active, revision, and run guards (#756)', () => {
+    const h = home();
+    const written = writeWorkflowAssetContent(
+      { kind: 'controller', controllerHome: h },
+      {
+        schemaVersion: 1,
+        workflowId: 'legacy.demo',
+        version: '1',
+        steps: [{ stepId: 'noop', kind: 'script', scriptRef: 'noop' }],
+        scripts: { noop: { runtime: 'node', deterministic: true, body: 'process.stdout.write("ok")' } },
+      },
+    );
+    const registered = registerWorkflowAsset({
+      controllerHome: h,
+      scope,
+      asset: written.asset,
+      contentLocation: { kind: 'controller', path: written.path },
+      status: 'active',
+      expectedRevision: null,
+    });
+    expect(() =>
+      uninstallWorkflow({
+        controllerHome: h,
+        scope,
+        workflowId: 'legacy.demo',
+        expectedRegistryRevision: registered.revision,
+        authorization: { canUninstallWorkflows: true },
+      }),
+    ).toThrow('WORKFLOW_PACKAGE_UNINSTALL_ACTIVE');
+
+    const inactive = setWorkflowRegistryStatus({
+      controllerHome: h,
+      scope,
+      workflowId: 'legacy.demo',
+      status: 'inactive',
+      expectedRevision: registered.revision,
+    });
+    expect(() =>
+      uninstallWorkflow({
+        controllerHome: h,
+        scope,
+        workflowId: 'legacy.demo',
+        expectedRegistryRevision: inactive.revision + 1,
+        authorization: { canUninstallWorkflows: true },
+      }),
+    ).toThrow('WORKFLOW_PACKAGE_UNINSTALL_REVISION_CONFLICT');
+
+    writeWorkflowRunCheckpoint({
+      controllerHome: h,
+      inputs: {},
+      checkpoint: {
+        schemaVersion: 1,
+        binding: { scopeId: 'repository:r:checkout:c:workflow:legacy.demo', runId: 'legacy-run-1' },
+        workflowId: 'legacy.demo',
+        version: '1',
+        contentDigest: written.asset.contentDigest,
+        status: 'running',
+        nextStepIndex: 0,
+        receipts: [],
+        outputs: {},
+      },
+    });
+    expect(() =>
+      uninstallWorkflow({
+        controllerHome: h,
+        scope,
+        workflowId: 'legacy.demo',
+        expectedRegistryRevision: inactive.revision,
+        authorization: { canUninstallWorkflows: true },
+      }),
+    ).toThrow(/WORKFLOW_PACKAGE_UNINSTALL_NONTERMINAL_RUNS:1:.*legacy-run-1:running/);
+
+    writeWorkflowRunCheckpoint({
+      controllerHome: h,
+      inputs: {},
+      checkpoint: {
+        schemaVersion: 1,
+        binding: { scopeId: 'repository:r:checkout:c:workflow:legacy.demo', runId: 'legacy-run-1' },
+        workflowId: 'legacy.demo',
+        version: '1',
+        contentDigest: written.asset.contentDigest,
+        status: 'succeeded',
+        nextStepIndex: 1,
+        receipts: [],
+        outputs: {},
+      },
+    });
+    const removed = uninstallWorkflow({
+      controllerHome: h,
+      scope,
+      workflowId: 'legacy.demo',
+      expectedRegistryRevision: inactive.revision,
+      authorization: { canUninstallWorkflows: true },
+    });
+    expect(removed).toMatchObject({
+      workflowId: 'legacy.demo',
+      version: '1',
+      mode: 'legacy',
+      uninstalled: true,
+      retainedVersionedContent: true,
+      retainedInstallationIdentity: false,
+    });
+    expect(readWorkflowRegistryEntry(h, scope, 'legacy.demo')).toBeUndefined();
+    expect(readWorkflowUninstallTombstone(h, scope, 'legacy.demo')?.value.workflowId).toBe('legacy.demo');
   });
 });

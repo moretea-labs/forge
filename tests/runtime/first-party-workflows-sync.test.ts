@@ -8,8 +8,11 @@ import {
 } from '../../src/runtime/workflows/first-party/sync';
 import {
   listWorkflowRegistryEntries,
+  readWorkflowRegistryEntry,
   registerWorkflowAsset,
+  setWorkflowRegistryStatus,
 } from '../../src/runtime/control-plane/persistence/workflow-registry-store';
+import { readWorkflowUninstallTombstone, uninstallWorkflow } from '../../src/runtime/workflows/package-uninstall';
 import { writeWorkflowAssetContent } from '../../src/runtime/control-plane/persistence/workflow-content-store';
 import type { WorkflowAssetDraft } from '../../packages/workflow-runtime/api/index';
 
@@ -139,5 +142,86 @@ describe('first-party workflow catalog sync (REQ-FORGE-AUTOPUBLISH-PROMOTE-THREE
     for (const id of FIRST_PARTY_WORKFLOW_IDS) {
       expect(entries.some((e) => e.value.workflowId === id && e.value.status === 'active')).toBe(true);
     }
+  });
+
+  test('preserves inactive status across repeated syncs without resurrecting deactivated first-party workflows (#756)', () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-fp-inactive-'));
+    homes.push(controllerHome);
+
+    ensureAllFirstPartyWorkflowsInstalled(controllerHome);
+    const mailEntry = readWorkflowRegistryEntry(controllerHome, { kind: 'controller' }, 'agentmail.mail-watch-event')!;
+    const publishEntry = readWorkflowRegistryEntry(controllerHome, { kind: 'controller' }, 'x.publish-post')!;
+
+    setWorkflowRegistryStatus({
+      controllerHome,
+      scope: { kind: 'controller' },
+      workflowId: 'agentmail.mail-watch-event',
+      status: 'inactive',
+      expectedRevision: mailEntry.revision,
+    });
+    setWorkflowRegistryStatus({
+      controllerHome,
+      scope: { kind: 'controller' },
+      workflowId: 'x.publish-post',
+      status: 'inactive',
+      expectedRevision: publishEntry.revision,
+    });
+
+    const resynced = ensureAllFirstPartyWorkflowsInstalled(controllerHome);
+    expect(resynced.skippedUninstalled).toEqual([]);
+    expect(resynced.installed.find((i) => i.workflowId === 'agentmail.mail-watch-event')?.status).toBe('inactive');
+    expect(resynced.installed.find((i) => i.workflowId === 'x.publish-post')?.status).toBe('inactive');
+    expect(resynced.installed.find((i) => i.workflowId === 'x.reply-to-comment')?.status).toBe('active');
+    expect(
+      readWorkflowRegistryEntry(controllerHome, { kind: 'controller' }, 'agentmail.mail-watch-event')?.value.status,
+    ).toBe('inactive');
+    expect(readWorkflowRegistryEntry(controllerHome, { kind: 'controller' }, 'x.publish-post')?.value.status).toBe(
+      'inactive',
+    );
+  });
+
+  test('does not resurrect uninstalled first-party workflows on sync until reinstallUninstalled is true (#756)', () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-fp-uninstall-'));
+    homes.push(controllerHome);
+
+    ensureAllFirstPartyWorkflowsInstalled(controllerHome);
+    const replyEntry = readWorkflowRegistryEntry(controllerHome, { kind: 'controller' }, 'x.reply-to-comment')!;
+    const deactivated = setWorkflowRegistryStatus({
+      controllerHome,
+      scope: { kind: 'controller' },
+      workflowId: 'x.reply-to-comment',
+      status: 'inactive',
+      expectedRevision: replyEntry.revision,
+    });
+
+    const uninstalled = uninstallWorkflow({
+      controllerHome,
+      scope: { kind: 'controller' },
+      workflowId: 'x.reply-to-comment',
+      expectedRegistryRevision: deactivated.revision,
+      authorization: { canUninstallWorkflows: true },
+    });
+    expect(uninstalled).toMatchObject({
+      workflowId: 'x.reply-to-comment',
+      mode: 'legacy',
+      uninstalled: true,
+    });
+    expect(readWorkflowRegistryEntry(controllerHome, { kind: 'controller' }, 'x.reply-to-comment')).toBeUndefined();
+    expect(readWorkflowUninstallTombstone(controllerHome, { kind: 'controller' }, 'x.reply-to-comment')).toBeDefined();
+
+    const afterRestart = ensureAllFirstPartyWorkflowsInstalled(controllerHome);
+    expect(afterRestart.skippedUninstalled).toEqual(['x.reply-to-comment']);
+    expect(afterRestart.installed.map((i) => i.workflowId)).not.toContain('x.reply-to-comment');
+    expect(readWorkflowRegistryEntry(controllerHome, { kind: 'controller' }, 'x.reply-to-comment')).toBeUndefined();
+
+    const reinstalled = ensureAllFirstPartyWorkflowsInstalled(controllerHome, { reinstallUninstalled: true });
+    expect(reinstalled.skippedUninstalled).toEqual([]);
+    expect(reinstalled.installed.map((i) => i.workflowId)).toEqual([...FIRST_PARTY_WORKFLOW_IDS]);
+    expect(readWorkflowRegistryEntry(controllerHome, { kind: 'controller' }, 'x.reply-to-comment')?.value.status).toBe(
+      'active',
+    );
+    expect(
+      readWorkflowUninstallTombstone(controllerHome, { kind: 'controller' }, 'x.reply-to-comment'),
+    ).toBeUndefined();
   });
 });
