@@ -53,6 +53,12 @@ export function stepsFor(gate: Gate): Step[] {
         timeoutMs: 2 * 60_000,
       },
       {
+        label: 'perf hygiene ratchet',
+        command: 'python3',
+        args: ['scripts/check_perf_hygiene.py'],
+        timeoutMs: 60_000,
+      },
+      {
         label: 'main synchronization contract',
         command: 'bash',
         args: ['scripts/test-sync-main.sh'],

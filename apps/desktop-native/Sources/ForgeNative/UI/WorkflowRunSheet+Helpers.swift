@@ -3,21 +3,21 @@ import SwiftUI
 
 extension WorkflowRunSheet {
   var presetNameAlreadyExists: Bool {
-    let trimmed = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = uiState.newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return false }
-    return savedPresets.contains { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+    return uiState.savedPresets.contains { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
   }
 
   func saveCurrentPreset() {
-    let trimmed = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = uiState.newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
-    savedPresets = WorkflowInputPresetStore.savePreset(
+    uiState.savedPresets = WorkflowInputPresetStore.savePreset(
       workflowId: workflow.workflowId,
       name: trimmed,
-      values: draftValues
+      values: uiState.draftValues
     )
-    newPresetName = ""
-    isSavingPreset = false
+    uiState.newPresetName = ""
+    uiState.isSavingPreset = false
   }
 
   var presetMenuButton: some View {
@@ -27,20 +27,20 @@ extension WorkflowRunSheet {
       title: L10n.t("workflow.runSheet.presets")
     ) {
       Button(L10n.t("workflow.runSheet.saveCurrentPreset")) {
-        isSavingPreset = true
+        uiState.isSavingPreset = true
       }
-      if !savedPresets.isEmpty {
+      if !uiState.savedPresets.isEmpty {
         Divider()
-        ForEach(savedPresets) { preset in
+        ForEach(uiState.savedPresets) { preset in
           Button(preset.name) {
-            draftValues = preset.values.mapValues(\.toConfigValue)
+            uiState.draftValues = preset.values.mapValues(\.toConfigValue)
           }
         }
         Divider()
         Menu(L10n.t("workflow.runSheet.deletePreset")) {
-          ForEach(savedPresets) { preset in
+          ForEach(uiState.savedPresets) { preset in
             Button(preset.name, role: .destructive) {
-              savedPresets = WorkflowInputPresetStore.deletePreset(
+              uiState.savedPresets = WorkflowInputPresetStore.deletePreset(
                 workflowId: workflow.workflowId,
                 presetId: preset.id
               )
@@ -70,8 +70,8 @@ extension WorkflowRunSheet {
       if field.type == "boolean" {
         Toggle(
           isOn: Binding(
-            get: { (draftValues[field.key] ?? field.defaultValue)?.boolValue ?? false },
-            set: { draftValues[field.key] = .bool($0) }
+            get: { (uiState.draftValues[field.key] ?? field.defaultValue)?.boolValue ?? false },
+            set: { uiState.draftValues[field.key] = .bool($0) }
           )
         ) {
           Text(L10n.t("activitySchedules.enable")).font(.system(size: 12))
@@ -82,9 +82,9 @@ extension WorkflowRunSheet {
           field.type == "json"
             ? L10n.t("workflow.runSheet.jsonInputPlaceholder") : (field.type == "number" ? L10n.t("workflow.runSheet.numberInputPlaceholder") : L10n.t("workflow.runSheet.inputPlaceholderFormat", "\(field.key)")),
           text: Binding(
-            get: { (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? "" },
+            get: { (uiState.draftValues[field.key] ?? field.defaultValue)?.stringValue ?? "" },
             set: { newValue in
-              draftValues[field.key] = field.type == "json" ? .json(newValue) : .string(newValue)
+              uiState.draftValues[field.key] = field.type == "json" ? .json(newValue) : .string(newValue)
             }
           )
         )
@@ -104,15 +104,15 @@ extension WorkflowRunSheet {
   }
 
   func triggerExecute() async {
-    running = true
-    resultBanner = nil
-    savedOutcomeToMemory = false
-    defer { running = false }
+    uiState.running = true
+    uiState.resultBanner = nil
+    uiState.savedOutcomeToMemory = false
+    defer { uiState.running = false }
 
     var inputs: [String: Any] = [:]
     var summaryParts: [String] = []
     for field in workflow.inputContract {
-      let resolvedVal = draftValues[field.key] ?? field.defaultValue
+      let resolvedVal = uiState.draftValues[field.key] ?? field.defaultValue
       if field.type == "boolean" {
         let b = resolvedVal?.boolValue ?? false
         inputs[field.key] = b
@@ -126,7 +126,7 @@ extension WorkflowRunSheet {
         inputs[field.key] = converted
         summaryParts.append("\(field.key)=\(rawStr)")
       } else {
-        resultBanner = WorkflowExecutionOutcome(
+        uiState.resultBanner = WorkflowExecutionOutcome(
           ok: false,
           summary: L10n.t("workflow.runSheet.invalidFieldFormat", "\(field.title)", "\(field.type)")
         )
@@ -134,19 +134,19 @@ extension WorkflowRunSheet {
       }
     }
 
-    if !draftValues.isEmpty {
-      WorkflowInputPresetStore.saveLastUsed(workflowId: workflow.workflowId, values: draftValues)
+    if !uiState.draftValues.isEmpty {
+      WorkflowInputPresetStore.saveLastUsed(workflowId: workflow.workflowId, values: uiState.draftValues)
     }
-    lastExecutedInputsSummary = summaryParts.isEmpty ? nil : summaryParts.joined(separator: ", ")
+    uiState.lastExecutedInputsSummary = summaryParts.isEmpty ? nil : summaryParts.joined(separator: ", ")
 
     let outcome = await onExecute(inputs)
-    restoredFromPendingReconcile = false
-    showUnlockReconcileConfirm = false
-    resultBanner = outcome
-    latestReceipt = WorkflowRunReceiptStore.record(
+    uiState.restoredFromPendingReconcile = false
+    uiState.showUnlockReconcileConfirm = false
+    uiState.resultBanner = outcome
+    uiState.latestReceipt = WorkflowRunReceiptStore.record(
       workflowId: workflow.workflowId,
       outcome: outcome,
-      inputsSummary: lastExecutedInputsSummary,
+      inputsSummary: uiState.lastExecutedInputsSummary,
       handoffInputs: WorkflowFollowUpHandoff.extractHandoffInputs(from: inputs)
     )
     onReceiptChanged?()
@@ -154,30 +154,30 @@ extension WorkflowRunSheet {
 
   func triggerReconcile(runId: String) async {
     guard let onReconcile else { return }
-    reconciling = true
-    defer { reconciling = false }
+    uiState.reconciling = true
+    defer { uiState.reconciling = false }
 
     let outcome = await onReconcile(runId)
-    restoredFromPendingReconcile = false
-    showUnlockReconcileConfirm = false
-    resultBanner = outcome
-    latestReceipt = WorkflowRunReceiptStore.recordReconciled(
+    uiState.restoredFromPendingReconcile = false
+    uiState.showUnlockReconcileConfirm = false
+    uiState.resultBanner = outcome
+    uiState.latestReceipt = WorkflowRunReceiptStore.recordReconciled(
       workflowId: workflow.workflowId,
       outcome: outcome,
-      existing: latestReceipt,
-      inputsSummary: lastExecutedInputsSummary
+      existing: uiState.latestReceipt,
+      inputsSummary: uiState.lastExecutedInputsSummary
     )
     onReceiptChanged?()
   }
 
   var hasActiveCountdown: Bool {
-    if let handoff = availableInboundHandoff, handoff.dueAt != nil, !handoff.isDue(now: countdownNow) {
+    if let handoff = uiState.availableInboundHandoff, handoff.dueAt != nil, !handoff.isDue(now: uiState.countdownNow) {
       return true
     }
-    if let receipt = latestReceipt,
+    if let receipt = uiState.latestReceipt,
       let handoff = WorkflowFollowUpHandoff.activeFrom(receipt: receipt),
       handoff.dueAt != nil,
-      !handoff.isDue(now: countdownNow)
+      !handoff.isDue(now: uiState.countdownNow)
     {
       return true
     }
@@ -248,9 +248,9 @@ extension WorkflowRunSheet {
   }
 
   func triggerSyncFirstParty() async {
-    guard let onSyncFirstPartyWorkflows, !syncingFirstParty else { return }
-    syncingFirstParty = true
-    defer { syncingFirstParty = false }
+    guard let onSyncFirstPartyWorkflows, !uiState.syncingFirstParty else { return }
+    uiState.syncingFirstParty = true
+    defer { uiState.syncingFirstParty = false }
     _ = await onSyncFirstPartyWorkflows()
     onReceiptChanged?()
   }
@@ -272,7 +272,7 @@ extension WorkflowRunSheet {
           Task { await triggerSyncFirstParty() }
         } label: {
           HStack(spacing: 3) {
-            if syncingFirstParty {
+            if uiState.syncingFirstParty {
               ProgressView().controlSize(.mini).frame(width: 10, height: 10)
             } else {
               ForgeIcon(systemName: "arrow.down.circle", size: 10)
@@ -282,7 +282,7 @@ extension WorkflowRunSheet {
           }
         }
         .buttonStyle(.forgeSecondary(size: .sm))
-        .disabled(syncingFirstParty)
+        .disabled(uiState.syncingFirstParty)
         .help(L10n.t("workflow.runSheet.installBuiltInWorkflowsHelp"))
         .accessibilityIdentifier("workflow.runSheet.installBuiltInWorkflows")
       }
@@ -299,7 +299,7 @@ extension WorkflowRunSheet {
   func buildBotHandoffPrompt() -> String {
     var parts: [String] = []
     for field in workflow.inputContract {
-      if let val = draftValues[field.key]?.stringValue.trimmingCharacters(
+      if let val = uiState.draftValues[field.key]?.stringValue.trimmingCharacters(
         in: .whitespacesAndNewlines),
         !val.isEmpty
       {

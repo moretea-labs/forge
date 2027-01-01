@@ -65,25 +65,21 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function gitResult(root: string, args: string[], ignoreOutput = false): { status: number | null; stdout: string } {
+function gitText(root: string, args: string[]): string | undefined {
   const result = spawnSync('git', ['-C', root, ...args], {
     encoding: 'utf-8',
-    stdio: ignoreOutput ? 'ignore' : ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 10_000,
   });
-  return {
-    status: result.status,
-    stdout: typeof result.stdout === 'string' ? result.stdout : '',
-  };
-}
-
-function gitText(root: string, args: string[]): string | undefined {
-  const result = gitResult(root, args, false);
   return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : undefined;
 }
 
 function gitOk(root: string, args: string[]): boolean {
-  return gitResult(root, args, true).status === 0;
+  const result = spawnSync('git', ['-C', root, ...args], {
+    stdio: 'ignore',
+    timeout: 10_000,
+  });
+  return result.status === 0;
 }
 
 interface ImmutableRuntimeReleaseIdentity {

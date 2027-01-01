@@ -8,9 +8,9 @@ extension BotInspectorPanel {
       HStack(spacing: 12) {
         HStack(spacing: 4) {
           ForEach(BotProgressDisplayMode.allCases) { mode in
-            let active = progressDisplayMode == mode
+            let active = uiState.progressDisplayMode == mode
             Button {
-              progressDisplayMode = mode
+              uiState.progressDisplayMode = mode
             } label: {
               Text(mode.title)
                 .font(.system(size: 11.5, weight: active ? .medium : .regular))
@@ -33,7 +33,7 @@ extension BotInspectorPanel {
         .buttonStyle(.forgeGhost)
       }
 
-      if progressDisplayMode == .tree {
+      if uiState.progressDisplayMode == .tree {
         inspectorProgressTreeView
       } else {
         inspectorProgressTimelineView
@@ -91,7 +91,7 @@ extension BotInspectorPanel {
         if let rawOutput = ev.output?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawOutput.isEmpty
         {
-          let outputExpanded = expandedEventOutputIds.contains(ev.id)
+          let outputExpanded = uiState.expandedEventOutputIds.contains(ev.id)
           VStack(alignment: .leading, spacing: 4) {
             Button(
               outputExpanded
@@ -99,9 +99,9 @@ extension BotInspectorPanel {
                 : L10n.t("botInspector.processViewLogs")
             ) {
               if outputExpanded {
-                expandedEventOutputIds.remove(ev.id)
+                uiState.expandedEventOutputIds.remove(ev.id)
               } else {
-                expandedEventOutputIds.insert(ev.id)
+                uiState.expandedEventOutputIds.insert(ev.id)
               }
             }
             .buttonStyle(.forgeGhost)
@@ -242,11 +242,11 @@ extension BotInspectorPanel {
         }
         if !activeAutopilotItems.isEmpty {
           Rectangle().fill(theme.strokes.hairline.color).frame(width: 1, height: 10)
-          let visibleAutopilot = showAllAutopilotItems ? activeAutopilotItems : Array(activeAutopilotItems.prefix(4))
+          let visibleAutopilot = uiState.showAllAutopilotItems ? activeAutopilotItems : Array(activeAutopilotItems.prefix(4))
           ForEach(visibleAutopilot) { item in
             progressTreeNode(title: item.title, subtitle: item.blocker ?? item.stageSummary, tone: item.blocker != nil ? .caution : .positive)
           }
-          if activeAutopilotItems.count > 4 { expandToggle($showAllAutopilotItems, count: activeAutopilotItems.count) }
+          if activeAutopilotItems.count > 4 { expandToggle($uiState.showAllAutopilotItems, count: activeAutopilotItems.count) }
         }
       }
       .padding(10)

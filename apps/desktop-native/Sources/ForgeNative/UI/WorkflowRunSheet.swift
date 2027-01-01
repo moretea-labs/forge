@@ -4,6 +4,25 @@ import SwiftUI
 /// Native structured workflow execution sheet generated from `workflow.inputContract`.
 /// Supports direct runtime invocation (`execute_workflow`) with structured `runId` receipt,
 /// live run jump-to navigation, per-workflow input presets, and optional outcome-to-memory capture.
+@MainActor
+final class WorkflowRunSheetState: ObservableObject {
+  @Published var draftValues: [String: WorkflowConfigValue] = [:]
+  @Published var savedPresets: [WorkflowInputPreset] = []
+  @Published var isSavingPreset = false
+  @Published var newPresetName = ""
+  @Published var running = false
+  @Published var reconciling = false
+  @Published var syncingFirstParty = false
+  @Published var resultBanner: WorkflowExecutionOutcome?
+  @Published var savedOutcomeToMemory = false
+  @Published var lastExecutedInputsSummary: String?
+  @Published var latestReceipt: WorkflowRunReceipt?
+  @Published var restoredFromPendingReconcile = false
+  @Published var showUnlockReconcileConfirm = false
+  @Published var availableInboundHandoff: WorkflowFollowUpHandoff?
+  @Published var countdownNow = Date()
+}
+
 struct WorkflowRunSheet: View {
   let workflow: WorkflowCatalogItem
   let onExecute: ([String: Any]) async -> WorkflowExecutionOutcome
@@ -19,29 +38,15 @@ struct WorkflowRunSheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) var theme
-  @State var draftValues: [String: WorkflowConfigValue] = [:]
-  @State var savedPresets: [WorkflowInputPreset] = []
-  @State var isSavingPreset = false
-  @State var newPresetName = ""
-  @State var running = false
-  @State var reconciling = false
-  @State var syncingFirstParty = false
-  @State var resultBanner: WorkflowExecutionOutcome?
   @StateObject var copyFeedback = ForgeCopyFeedbackController()
+  @StateObject var uiState = WorkflowRunSheetState()
   @State private var savingOutcomeToMemory = false
-  @State var savedOutcomeToMemory = false
-  @State var lastExecutedInputsSummary: String?
-  @State var latestReceipt: WorkflowRunReceipt?
-  @State var restoredFromPendingReconcile = false
-  @State var showUnlockReconcileConfirm = false
-  @State var availableInboundHandoff: WorkflowFollowUpHandoff?
-  @State var countdownNow = Date()
 
   private var missingRequiredFields: [String] {
     workflow.inputContract.compactMap { field in
       guard field.required else { return nil }
       if field.type == "boolean" { return nil }
-      let val = draftValues[field.key] ?? field.defaultValue
+      let val = uiState.draftValues[field.key] ?? field.defaultValue
       let str = val?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       return str.isEmpty ? field.title : nil
     }
@@ -105,10 +110,10 @@ struct WorkflowRunSheet: View {
 
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
-      if isSavingPreset {
+      if uiState.isSavingPreset {
         VStack(alignment: .leading, spacing: 5) {
           HStack(spacing: 8) {
-            TextField(L10n.t("workflow.runSheet.presetNamePlaceholder"), text: $newPresetName)
+            TextField(L10n.t("workflow.runSheet.presetNamePlaceholder"), text: $uiState.newPresetName)
               .textFieldStyle(.plain)
               .font(.system(size: 12))
               .padding(.horizontal, 10)
@@ -137,10 +142,10 @@ struct WorkflowRunSheet: View {
               saveCurrentPreset()
             }
             .buttonStyle(.forgePrimary(size: .sm))
-            .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(uiState.newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button(L10n.t("browser.tab.cancel")) {
-              newPresetName = ""
-              isSavingPreset = false
+              uiState.newPresetName = ""
+              uiState.isSavingPreset = false
             }
             .buttonStyle(.forgeGhost)
           }
@@ -157,18 +162,18 @@ struct WorkflowRunSheet: View {
         }
       }
 
-      if let handoff = availableInboundHandoff {
+      if let handoff = uiState.availableInboundHandoff {
         HStack(spacing: 8) {
           ForgeIcon(.clock, size: 11.5)
             .foregroundStyle(
-              handoff.isDue(now: countdownNow) ? theme.semantic.delivered.color : theme.semantic.accent.color
+              handoff.isDue(now: uiState.countdownNow) ? theme.semantic.delivered.color : theme.semantic.accent.color
             )
           VStack(alignment: .leading, spacing: 1) {
             Text(
               handoff.dueAt != nil
-                ? (handoff.isDue(now: countdownNow)
+                ? (handoff.isDue(now: uiState.countdownNow)
                   ? L10n.t("workflow.runSheet.followUpDueBanner")
-                  : L10n.t("workflow.runSheet.followUpCountdownBanner", handoff.remainingDurationLabel(now: countdownNow)))
+                  : L10n.t("workflow.runSheet.followUpCountdownBanner", handoff.remainingDurationLabel(now: uiState.countdownNow)))
                 : L10n.t("workflow.runSheet.inboundReceiptBanner")
             )
             .font(.system(size: 11.5, weight: .medium))
@@ -182,9 +187,9 @@ struct WorkflowRunSheet: View {
           Spacer(minLength: 4)
           Button(L10n.t("workflow.runSheet.fillFromReceipt")) {
             for (k, v) in handoff.prefillValues {
-              draftValues[k] = v
+              uiState.draftValues[k] = v
             }
-            availableInboundHandoff = nil
+            uiState.availableInboundHandoff = nil
           }
           .buttonStyle(.forgeSecondary(size: .sm))
           .accessibilityIdentifier("workflow.runSheet.fillFromReceipt")
@@ -212,7 +217,7 @@ struct WorkflowRunSheet: View {
         .frame(maxHeight: 340)
       }
 
-      if let banner = resultBanner {
+      if let banner = uiState.resultBanner {
         VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 8) {
             ForgeIcon(banner.ok ? .checkCircle : .alertTriangle, size: 13)
@@ -237,8 +242,8 @@ struct WorkflowRunSheet: View {
                 .foregroundStyle(theme.semantic.decision.color)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("workflow.runSheet.reconcileOutcomeHint")
-              if restoredFromPendingReconcile,
-                let recordedAt = latestReceipt?.recordedAt,
+              if uiState.restoredFromPendingReconcile,
+                let recordedAt = uiState.latestReceipt?.recordedAt,
                 let rel = TaskRelativeTimeFormatter.relativeLabel(for: ISO8601DateFormatter().string(from: recordedAt))
               {
                 Text(L10n.t("workflow.runSheet.reconcileRestoredNotice", "\(rel)"))
@@ -253,16 +258,16 @@ struct WorkflowRunSheet: View {
 
           if banner.ok, !banner.requiresReconciliation,
             let onOpenFollowUpWorkflow,
-            let receipt = latestReceipt,
+            let receipt = uiState.latestReceipt,
             let handoff = activeFollowUpHandoff(for: receipt)
           {
             HStack(spacing: 6) {
               if handoff.dueAt != nil {
                 ForgeMetaBadge(
-                  text: handoff.isDue(now: countdownNow)
+                  text: handoff.isDue(now: uiState.countdownNow)
                     ? L10n.t("workflow.runSheet.followUpDueShort")
-                    : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel(now: countdownNow)),
-                  tone: handoff.isDue(now: countdownNow) ? .positive : .accent
+                    : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel(now: uiState.countdownNow)),
+                  tone: handoff.isDue(now: uiState.countdownNow) ? .positive : .accent
                 )
               }
               Spacer(minLength: 0)
@@ -358,7 +363,7 @@ struct WorkflowRunSheet: View {
                     Task { await triggerReconcile(runId: runId) }
                   } label: {
                     HStack(spacing: 4) {
-                      if reconciling {
+                      if uiState.reconciling {
                         ProgressView().controlSize(.mini).frame(width: 10, height: 10)
                       } else {
                         ForgeIcon(systemName: "arrow.clockwise", size: 10)
@@ -368,19 +373,19 @@ struct WorkflowRunSheet: View {
                     }
                   }
                   .buttonStyle(.forgePrimary(size: .sm))
-                  .disabled(reconciling || running)
+                  .disabled(uiState.reconciling || uiState.running)
                   .help(L10n.t("workflow.runSheet.reconcileNowHelp"))
                   .accessibilityIdentifier("workflow.runSheet.reconcileNow")
                 }
 
                 Button {
-                  showUnlockReconcileConfirm.toggle()
+                  uiState.showUnlockReconcileConfirm.toggle()
                 } label: {
                   Text(L10n.t("workflow.runSheet.unlockReconcile"))
                     .font(.system(size: 11, weight: .medium))
                 }
                 .buttonStyle(.forgeGhost)
-                .disabled(reconciling)
+                .disabled(uiState.reconciling)
                 .accessibilityIdentifier("workflow.runSheet.unlockReconcile")
 
                 Button {
@@ -389,7 +394,7 @@ struct WorkflowRunSheet: View {
                     title: workflow.displayTitle,
                     runId: banner.runId,
                     status: banner.status,
-                    inputsSummary: lastExecutedInputsSummary ?? latestReceipt?.inputsSummary
+                    inputsSummary: uiState.lastExecutedInputsSummary ?? uiState.latestReceipt?.inputsSummary
                   )
                   dismiss()
                   onContinueInBot(prompt)
@@ -411,7 +416,7 @@ struct WorkflowRunSheet: View {
                     runId: banner.runId,
                     status: banner.status,
                     summary: banner.summary,
-                    inputsSummary: lastExecutedInputsSummary ?? latestReceipt?.inputsSummary
+                    inputsSummary: uiState.lastExecutedInputsSummary ?? uiState.latestReceipt?.inputsSummary
                   )
                   dismiss()
                   onContinueInBot(prompt)
@@ -432,10 +437,10 @@ struct WorkflowRunSheet: View {
                     let ok = await onSaveOutcomeToMemory(
                       banner.summary,
                       banner.runId,
-                      lastExecutedInputsSummary
+                      uiState.lastExecutedInputsSummary
                     )
                     savingOutcomeToMemory = false
-                    if ok { savedOutcomeToMemory = true }
+                    if ok { uiState.savedOutcomeToMemory = true }
                   }
                 } label: {
                   HStack(spacing: 4) {
@@ -444,16 +449,16 @@ struct WorkflowRunSheet: View {
                         .controlSize(.mini)
                         .frame(width: 10, height: 10)
                     } else {
-                      ForgeIcon(savedOutcomeToMemory ? .check : .bookOpen, size: 10)
+                      ForgeIcon(uiState.savedOutcomeToMemory ? .check : .bookOpen, size: 10)
                         .foregroundStyle(
-                          savedOutcomeToMemory
+                          uiState.savedOutcomeToMemory
                             ? theme.semantic.delivered.color
                             : theme.ink.secondary.color
                         )
                     }
                     Text(
                       L10n.t(
-                        savedOutcomeToMemory
+                        uiState.savedOutcomeToMemory
                           ? "workflow.runSheet.savedToMemory"
                           : "workflow.runSheet.saveToMemory"
                       )
@@ -462,14 +467,14 @@ struct WorkflowRunSheet: View {
                   }
                 }
                 .buttonStyle(.forgeGhost)
-                .disabled(savingOutcomeToMemory || savedOutcomeToMemory)
+                .disabled(savingOutcomeToMemory || uiState.savedOutcomeToMemory)
                 .help(L10n.t("workflow.runSheet.saveToMemoryHelp"))
                 .accessibilityIdentifier("workflow.runSheet.saveToMemory")
               }
             }
           }
 
-          if banner.requiresReconciliation && showUnlockReconcileConfirm {
+          if banner.requiresReconciliation && uiState.showUnlockReconcileConfirm {
             HStack(spacing: 8) {
               Text(L10n.t("workflow.runSheet.unlockReconcileConfirmPrompt"))
                 .font(.system(size: 10.5))
@@ -478,10 +483,10 @@ struct WorkflowRunSheet: View {
               Spacer(minLength: 4)
               Button(L10n.t("workflow.runSheet.unlockReconcileConfirmButton")) {
                 WorkflowRunReceiptStore.clearPendingReconcile(workflowId: workflow.workflowId)
-                showUnlockReconcileConfirm = false
-                restoredFromPendingReconcile = false
-                resultBanner = nil
-                latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
+                uiState.showUnlockReconcileConfirm = false
+                uiState.restoredFromPendingReconcile = false
+                uiState.resultBanner = nil
+                uiState.latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
                 onReceiptChanged?()
               }
               .buttonStyle(.forgeSecondary(size: .sm))
@@ -497,7 +502,7 @@ struct WorkflowRunSheet: View {
           in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       }
 
-      if resultBanner == nil, let receipt = latestReceipt {
+      if uiState.resultBanner == nil, let receipt = uiState.latestReceipt {
         HStack(spacing: 6) {
           ForgeIcon(receipt.ok ? .checkCircle : .alertTriangle, size: 11)
             .foregroundStyle(
@@ -515,10 +520,10 @@ struct WorkflowRunSheet: View {
           if let handoff = activeFollowUpHandoff(for: receipt) {
             if handoff.dueAt != nil {
               ForgeMetaBadge(
-                text: handoff.isDue(now: countdownNow)
+                text: handoff.isDue(now: uiState.countdownNow)
                   ? L10n.t("workflow.runSheet.followUpDueShort")
-                  : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel(now: countdownNow)),
-                tone: handoff.isDue(now: countdownNow) ? .positive : .accent
+                  : L10n.t("workflow.runSheet.followUpInShort", handoff.remainingDurationLabel(now: uiState.countdownNow)),
+                tone: handoff.isDue(now: uiState.countdownNow) ? .positive : .accent
               )
             }
             if let onOpenFollowUpWorkflow {
@@ -577,14 +582,14 @@ struct WorkflowRunSheet: View {
         Button(L10n.t("browser.tab.cancel")) { dismiss() }
           .buttonStyle(.forgeSecondary)
 
-        Button(running ? L10n.t("workflow.runSheet.running") : L10n.t("workflow.runSheet.runNow")) {
+        Button(uiState.running ? L10n.t("workflow.runSheet.running") : L10n.t("workflow.runSheet.runNow")) {
           Task { await triggerExecute() }
         }
         .buttonStyle(.forgePrimary)
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(running || !missingRequiredFields.isEmpty || (resultBanner?.requiresReconciliation == true))
+        .disabled(uiState.running || !missingRequiredFields.isEmpty || (uiState.resultBanner?.requiresReconciliation == true))
         .help(
-          resultBanner?.requiresReconciliation == true
+          uiState.resultBanner?.requiresReconciliation == true
             ? L10n.t("workflow.runSheet.reconcileBeforeRerunHelp")
             : (missingRequiredFields.isEmpty
               ? L10n.t("workflow.runSheet.triggerDirectly")
@@ -595,28 +600,28 @@ struct WorkflowRunSheet: View {
     .frame(width: 520)
     .background(theme.surfaces.warmCanvas.color)
     .onAppear {
-      savedPresets = WorkflowInputPresetStore.loadPresets(workflowId: workflow.workflowId)
-      if draftValues.isEmpty && !workflow.inputContract.isEmpty {
+      uiState.savedPresets = WorkflowInputPresetStore.loadPresets(workflowId: workflow.workflowId)
+      if uiState.draftValues.isEmpty && !workflow.inputContract.isEmpty {
         var merged = WorkflowInputPresetStore.loadLastUsed(workflowId: workflow.workflowId)
         for (k, v) in initialDraftValues {
           merged[k] = v
         }
         if !merged.isEmpty {
-          draftValues = merged
+          uiState.draftValues = merged
         }
       }
       if initialDraftValues.isEmpty {
-        availableInboundHandoff = WorkflowFollowUpHandoff.resolve(
+        uiState.availableInboundHandoff = WorkflowFollowUpHandoff.resolve(
           forTargetWorkflowId: workflow.workflowId
         )
       }
       if let pending = WorkflowRunReceiptStore.loadPendingReconcile(workflowId: workflow.workflowId) {
-        latestReceipt = pending
-        resultBanner = pending.toOutcome()
-        lastExecutedInputsSummary = pending.inputsSummary
-        restoredFromPendingReconcile = true
+        uiState.latestReceipt = pending
+        uiState.resultBanner = pending.toOutcome()
+        uiState.lastExecutedInputsSummary = pending.inputsSummary
+        uiState.restoredFromPendingReconcile = true
       } else {
-        latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
+        uiState.latestReceipt = WorkflowRunReceiptStore.loadLatest(workflowId: workflow.workflowId)
       }
     }
     .task(id: hasActiveCountdown) {
@@ -624,7 +629,7 @@ struct WorkflowRunSheet: View {
       while !Task.isCancelled {
         try? await Task.sleep(nanoseconds: 60_000_000_000)
         guard !Task.isCancelled else { return }
-        countdownNow = Date()
+        uiState.countdownNow = Date()
       }
     }
   }

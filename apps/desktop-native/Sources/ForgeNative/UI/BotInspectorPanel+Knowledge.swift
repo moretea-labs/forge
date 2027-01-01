@@ -16,7 +16,7 @@ extension BotInspectorPanel {
       FlywheelPromotionBannerView(
         candidates: pendingFlywheelCandidates,
         onPromote: { item in
-          promotingWorkflowDraft = .fromWorkflowMemory(item)
+          uiState.promotingWorkflowDraft = .fromWorkflowMemory(item)
         },
         onViewAllMemories: {
           ForgeWindowRouter.shared.navigate(to: .workflows)
@@ -36,7 +36,7 @@ extension BotInspectorPanel {
       }
     } else if !items.isEmpty {
       ForgeSectionHeader(L10n.t("botInspector.projectMemory"), count: items.count)
-      let visibleItems = showAllKnowledgeItems ? items : Array(items.prefix(12))
+      let visibleItems = uiState.showAllKnowledgeItems ? items : Array(items.prefix(12))
       ForgeListContainer {
         ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, item in
           ForgeListRow(showDivider: idx < visibleItems.count - 1, verticalPadding: 7) {
@@ -54,7 +54,7 @@ extension BotInspectorPanel {
         }
       }
       if items.count > 12 {
-        expandToggle($showAllKnowledgeItems, count: items.count).padding(.top, -4)
+        expandToggle($uiState.showAllKnowledgeItems, count: items.count).padding(.top, -4)
       }
     }
   }
@@ -64,12 +64,12 @@ extension BotInspectorPanel {
       model: model,
       draft: draft,
       onPromoteInBot: { prompt in
-        promotingWorkflowDraft = nil
+        uiState.promotingWorkflowDraft = nil
         model.draft = prompt
         Task { await model.sendOrAppendInBot() }
       },
       onOpenExistingCanvas: { wfId in
-        promotingWorkflowDraft = nil
+        uiState.promotingWorkflowDraft = nil
         ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: wfId)
       },
       onPromoted: { _, scheduleAttached in
@@ -82,7 +82,7 @@ extension BotInspectorPanel {
   }
 
   func loadInspectorKnowledgeData() {
-    showAllKnowledgeItems = false
+    uiState.showAllKnowledgeItems = false
     Task {
       async let knowledge: Void = model.searchKnowledge(requireKnowledgePage: false, forceCurrentProject: true)
       async let memories: Void = botControlStore.refreshWorkflowMemoriesAsync()

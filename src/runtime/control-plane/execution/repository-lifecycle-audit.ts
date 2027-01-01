@@ -29,26 +29,14 @@ interface LinkedWorktree {
   branch?: string;
 }
 
-function gitResult(
-  repositoryRoot: string,
-  args: string[],
-  ignoreStdout = false,
-): { status: number | null; stdout: string } {
+function git(repositoryRoot: string, args: string[]): string | undefined {
   const result = spawnSync('git', ['-C', repositoryRoot, ...args], {
     encoding: 'utf8',
-    stdio: ['ignore', ignoreStdout ? 'ignore' : 'pipe', 'ignore'],
+    stdio: ['ignore', 'pipe', 'ignore'],
     timeout: 10_000,
-    ...(ignoreStdout ? {} : { maxBuffer: 4 * 1024 * 1024 }),
+    maxBuffer: 4 * 1024 * 1024,
   });
-  return {
-    status: result.status,
-    stdout: typeof result.stdout === 'string' ? result.stdout : '',
-  };
-}
-
-function git(repositoryRoot: string, args: string[]): string | undefined {
-  const result = gitResult(repositoryRoot, args);
-  return result.status === 0 ? result.stdout.trim() : undefined;
+  return result.status === 0 && typeof result.stdout === 'string' ? result.stdout.trim() : undefined;
 }
 
 export interface WorktreeGitSnapshot {
@@ -103,7 +91,11 @@ function canonicalPath(path: string): string {
 }
 
 function refReachableFromTarget(repositoryRoot: string, ref: string, targetBranch: string): boolean | undefined {
-  const result = gitResult(repositoryRoot, ['merge-base', '--is-ancestor', ref, targetBranch], true);
+  const result = spawnSync('git', ['-C', repositoryRoot, 'merge-base', '--is-ancestor', ref, targetBranch], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'ignore', 'ignore'],
+    timeout: 10_000,
+  });
   if (result.status === 0) return true;
   if (result.status === 1) return false;
   return undefined;
@@ -148,8 +140,13 @@ function branchIntegrated(
 
   // Rebase/cherry-pick delivery can preserve every patch while changing ancestry.
   // Treat the branch as integrated only when Git proves it has no unique patches.
-  const cherry = gitResult(repositoryRoot, ['cherry', targetBranch, branch]);
-  if (cherry.status !== 0) return false;
+  const cherry = spawnSync('git', ['-C', repositoryRoot, 'cherry', targetBranch, branch], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 10_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (cherry.status !== 0 || typeof cherry.stdout !== 'string') return false;
   return !cherry.stdout.split('\n').some((line) => line.startsWith('+ '));
 }
 

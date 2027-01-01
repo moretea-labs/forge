@@ -4,6 +4,15 @@ import SwiftUI
 
 /// On-demand right-side Inspector for `BotWorkspaceView`:
 /// surfaces turn progress (timeline & execution tree), attachments, workspace diff, memory, and capabilities.
+@MainActor
+final class BotInspectorUIState: ObservableObject {
+  @Published var expandedEventOutputIds: Set<String> = []
+  @Published var showAllKnowledgeItems = false
+  @Published var promotingWorkflowDraft: WorkflowPromotionDraft? = nil
+  @Published var showAllAutopilotItems = false
+  @Published var progressDisplayMode: BotProgressDisplayMode = .timeline
+}
+
 struct BotInspectorPanel: View {
   let model: NativeWorkspace
   @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
@@ -19,13 +28,10 @@ struct BotInspectorPanel: View {
   let onChooseImages: () -> Void
   let onChooseContextFiles: () -> Void
   @StateObject var diffState = BotInspectorDiffState()
+  @StateObject var uiState = BotInspectorUIState()
   @State private var perFileDiffErrors: [String: String] = [:]
   @State private var truncatedPerFilePaths: Set<String> = []
   @State private var diffScopeGeneration = 0
-  @State var expandedEventOutputIds: Set<String> = []
-  @State var showAllKnowledgeItems = false
-  @State var promotingWorkflowDraft: WorkflowPromotionDraft? = nil
-  @State var showAllAutopilotItems = false
 
   init(
     model: NativeWorkspace,
@@ -52,7 +58,6 @@ struct BotInspectorPanel: View {
     self.onChooseContextFiles = onChooseContextFiles
   }
 
-  @State var progressDisplayMode: BotProgressDisplayMode = .timeline
   @State private var existingSentPaths: Set<String> = []
   @Environment(\.forgeTheme) var theme
 
@@ -197,7 +202,7 @@ struct BotInspectorPanel: View {
       resetDiffCaches()
     }
     .sheet(isPresented: $diffState.showFullDiffSheet) { fullDiffViewerSheet }
-    .sheet(item: $promotingWorkflowDraft) { workflowPromotionSheet(for: $0) }
+    .sheet(item: $uiState.promotingWorkflowDraft) { workflowPromotionSheet(for: $0) }
   }
 
   func confirmRevertTarget(_ target: AgentGitDiff) {

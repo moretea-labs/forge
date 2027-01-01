@@ -270,35 +270,7 @@ private struct ExternalMcpServerEditorSheet: View {
         Button(L10n.t("common.cancel"), action: onCancel)
           .buttonStyle(.forgeSecondary)
           .disabled(saving)
-        Button(L10n.t("common.save")) {
-          saving = true
-          errorMessage = nil
-          let parsedArgs = ExternalMcpServerItem.parseShellArgs(argsText)
-          let isStdio = transport == "stdio"
-          let item = ExternalMcpServerItem(
-            id: id,
-            title: title.isEmpty ? id : title,
-            description: description.isEmpty ? nil : description,
-            enabled: initial?.enabled ?? true,
-            transport: transport,
-            url: isStdio ? nil : url,
-            bearerTokenEnvVar: isStdio ? nil : bearerTokenEnvVar,
-            bearerTokenFile: isStdio ? nil : initial?.bearerTokenFile,
-            headers: isStdio ? nil : initial?.headers,
-            oauthSupported: isStdio ? nil : initial?.oauthSupported,
-            command: isStdio ? command : nil,
-            args: isStdio && !parsedArgs.isEmpty ? parsedArgs : nil,
-            envKeys: isStdio ? initial?.envKeys : nil,
-            requireHumanConfirmationForMutations: requireConfirmation
-          )
-          Task {
-            let err = await onSave(item)
-            saving = false
-            if let err {
-              errorMessage = err
-            }
-          }
-        }
+        Button(L10n.t("common.save"), action: saveServer)
         .buttonStyle(.forgePrimary)
         .disabled(
           saving
@@ -323,5 +295,35 @@ private struct ExternalMcpServerEditorSheet: View {
       argsText = ExternalMcpServerItem.formatShellArgs(initial.args ?? [])
       requireConfirmation = initial.requireHumanConfirmationForMutations
     }
+  }
+
+  private func saveServer() {
+        saving = true
+        errorMessage = nil
+        let parsedArgs = ExternalMcpServerItem.parseShellArgs(argsText)
+        let isStdio = transport == "stdio"
+        let item = ExternalMcpServerItem(
+          id: id,
+          title: title.isEmpty ? id : title,
+          description: description.isEmpty ? nil : description,
+          enabled: initial?.enabled ?? true,
+          transport: transport,
+          url: isStdio ? nil : url,
+          bearerTokenEnvVar: isStdio ? nil : bearerTokenEnvVar,
+          bearerTokenFile: isStdio ? nil : initial?.bearerTokenFile,
+          headers: isStdio ? nil : initial?.headers,
+          oauthSupported: isStdio ? nil : initial?.oauthSupported,
+          command: isStdio ? command : nil,
+          args: isStdio && !parsedArgs.isEmpty ? parsedArgs : nil,
+          envKeys: isStdio ? initial?.envKeys : nil,
+          requireHumanConfirmationForMutations: requireConfirmation
+        )
+        Task {
+          let err = await onSave(item)
+          saving = false
+          if let err {
+            errorMessage = err
+          }
+        }
   }
 }

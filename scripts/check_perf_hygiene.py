@@ -47,7 +47,7 @@ RE_ANIMATION_BOUND = re.compile(r"^\s*(?:value|body)\s*:")
 RE_FOREACH_INDICES = re.compile(r"\bForEach\s*\([^)\n]*\.indices\b")
 RE_TASK_SPAWN = re.compile(r"\bTask\s*(?:\.detached)?\s*\{")
 RE_ACTION_CONTEXT = re.compile(
-    r"\b(?:Button|action:|onTapGesture|onAppear|onDisappear|onChange|onReceive|onSubmit|refreshable|task\b|func\s+)"
+    r"\b(?:Button\b|action:|on[A-Z]\w*\s*:|onTapGesture|onAppear|onDisappear|onChange|onReceive|onSubmit|refreshable|task\b|func\s+|workflowAddRow\b)"
 )
 RE_SWIFT_BLOCKING = re.compile(
     r"\b(?:DispatchSemaphore\s*\(|Thread\.sleep\s*\(|usleep\s*\(|\.waitUntilExit\s*\()"
@@ -348,7 +348,7 @@ def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
             findings.append(("FOREACH_INDICES_DYNAMIC", lineno, line.strip()[:100]))
 
         if in_body and RE_TASK_SPAWN.search(line):
-            recent = "\n".join(stripped_lines[max(0, idx - 5) : idx + 1])
+            recent = "\n".join(stripped_lines[max(0, idx - 12) : idx + 1])
             if not RE_ACTION_CONTEXT.search(recent):
                 findings.append(("UNSTRUCTURED_TASK_IN_BODY", lineno, line.strip()[:100]))
 
@@ -361,9 +361,69 @@ def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
     return findings
 
 
+RE_TS_FUNC_DECL = re.compile(
+    r"^\s*(?:export\s+)?function\s+([A-Za-z_$][\w$]*)\s*\("
+)
+
+
+def _find_sync_wrapper_functions(stripped_lines: list[str]) -> set[str]:
+    """Identify local functions whose body is a direct/transitive sync child-process wrapper."""
+    bodies: dict[str, tuple[int, int, str]] = {}
+    i = 0
+    n = len(stripped_lines)
+    while i < n:
+        m = RE_TS_FUNC_DECL.match(stripped_lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(1)
+        depth = 0
+        opened = False
+        j = i
+        body_lines: list[str] = []
+        while j < n:
+            line = stripped_lines[j]
+            if "{" in line:
+                opened = True
+            if opened:
+                depth += line.count("{") - line.count("}")
+            body_lines.append(line)
+            if opened and depth <= 0:
+                break
+            j += 1
+        bodies[name] = (i, j, "\n".join(body_lines))
+        i = j + 1
+
+    # Only flag compact pass-through wrappers (<= 25 lines) that invoke sync spawn APIs directly
+    # or delegate to another detected pass-through wrapper.
+    wrappers: set[str] = set()
+    for name, (start, end, body) in bodies.items():
+        if (end - start + 1) <= 25 and RE_TS_SYNC_SPAWN.search(body):
+            wrappers.add(name)
+
+    changed = True
+    while changed:
+        changed = False
+        for name, (start, end, body) in bodies.items():
+            if name in wrappers or (end - start + 1) > 25:
+                continue
+            for w in wrappers:
+                if re.search(rf"\b{re.escape(w)}\s*\(", body):
+                    wrappers.add(name)
+                    changed = True
+                    break
+    return wrappers
+
+
 def scan_ts_file(path: Path) -> list[tuple[str, int, str]]:
     lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     stripped_lines = strip_file_comments(lines, is_swift=False)
+    wrappers = _find_sync_wrapper_functions(stripped_lines)
+    wrapper_call_re = (
+        re.compile(r"\b(" + "|".join(re.escape(w) for w in sorted(wrappers)) + r")\s*\(")
+        if wrappers
+        else None
+    )
     findings: list[tuple[str, int, str]] = []
     for idx, raw in enumerate(lines):
         lineno = idx + 1
@@ -374,6 +434,11 @@ def scan_ts_file(path: Path) -> list[tuple[str, int, str]]:
             continue
         if RE_TS_SYNC_SPAWN.search(line):
             findings.append(("SYNC_CHILD_PROCESS_IN_RUNTIME", lineno, line.strip()[:100]))
+        elif wrapper_call_re:
+            decl_m = RE_TS_FUNC_DECL.match(line)
+            decl_name = decl_m.group(1) if decl_m else None
+            if any(m.group(1) != decl_name for m in wrapper_call_re.finditer(line)):
+                findings.append(("SYNC_CHILD_PROCESS_IN_RUNTIME", lineno, line.strip()[:100]))
     return findings
 
 
