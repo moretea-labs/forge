@@ -105,7 +105,7 @@ extension NativeWorkspace {
   }
 
   nonisolated static func pluginAuthorizationSnapshot(
-    _ result: [String: Any], pluginId: String
+    _ result: [String: Any], pluginId: String?
   ) -> PluginAuthorizationSnapshot? {
     let candidates = [
       result,
@@ -118,7 +118,9 @@ extension NativeWorkspace {
     else { return nil }
     let items = rows.compactMap { row -> PluginAuthorizationItem? in
       guard let grantId = row["grantId"] as? String,
-        let rowPluginId = row["pluginId"] as? String, rowPluginId == pluginId,
+        let rowPluginId = row["pluginId"] as? String,
+        !rowPluginId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        pluginId == nil || rowPluginId == pluginId,
         let capabilityId = row["capabilityId"] as? String,
         let target = row["target"] as? [String: Any],
         let targetKind = target["kind"] as? String,
@@ -135,7 +137,8 @@ extension NativeWorkspace {
     }
     guard items.count == rows.count else { return nil }
     return PluginAuthorizationSnapshot(
-      pluginId: pluginId, items: items,
+      pluginId: pluginId ?? PluginAuthorizationSnapshot.allPluginsScopeId,
+      items: items,
       totalCount: (payload["totalCount"] as? NSNumber)?.intValue ?? items.count,
       truncated: payload["truncated"] as? Bool ?? false
     )
@@ -188,34 +191,78 @@ extension NativeWorkspace {
     }
   }
 
+  func loadAllPluginAuthorizations() async {
+    extensionsStore.allPluginAuthorizationsGeneration &+= 1
+    let gen = extensionsStore.allPluginAuthorizationsGeneration
+    allPluginAuthorizationsLoading = true
+    defer {
+      if extensionsStore.allPluginAuthorizationsGeneration == gen {
+        allPluginAuthorizationsLoading = false
+      }
+    }
+    do {
+      let value = try await ForgeBridge.request("read_plugin_authorizations", [:])
+      guard extensionsStore.allPluginAuthorizationsGeneration == gen else { return }
+      guard let snapshot = Self.pluginAuthorizationSnapshot(value, pluginId: nil) else {
+        allPluginAuthorizationsError = ForgeBridgeErrorLocalizer.presentableNotice(
+          "PLUGIN_AUTHORIZATION_RESPONSE_INVALID"
+        ).message
+        return
+      }
+      allPluginAuthorizationsSnapshot = snapshot
+      allPluginAuthorizationsError = nil
+    } catch {
+      guard extensionsStore.allPluginAuthorizationsGeneration == gen else { return }
+      allPluginAuthorizationsError = ForgeBridgeErrorLocalizer.presentableNotice(
+        error.localizedDescription
+      ).message
+    }
+  }
+
   func revokePluginAuthorization(_ item: PluginAuthorizationItem) async {
-    guard !pluginAuthorizationLoading, pluginAuthorizationRequestedPluginId == item.pluginId else {
+    guard !revokingPluginAuthorizationIds.contains(item.grantId) else {
       return
     }
-    pluginAuthorizationLoading = true
+    revokingPluginAuthorizationIds.insert(item.grantId)
+    let isViewingItemPlugin = pluginAuthorizationRequestedPluginId == item.pluginId
+    if isViewingItemPlugin { pluginAuthorizationLoading = true }
+    defer {
+      revokingPluginAuthorizationIds.remove(item.grantId)
+      if isViewingItemPlugin { pluginAuthorizationLoading = false }
+    }
     do {
       _ = try await ForgeBridge.request(
         "revoke_plugin_authorization",
         [
           "grantId": item.grantId,
-          "reason": "Revoked from Forge Client plugin settings",
+          "reason": "Revoked from Forge Client settings",
         ])
-      let value = try await ForgeBridge.request(
-        "read_plugin_authorizations", ["pluginId": item.pluginId])
-      guard let refreshed = Self.pluginAuthorizationSnapshot(value, pluginId: item.pluginId) else {
-        pluginAuthorizationError = L10n.t("workspace.pluginAuth.revokeResultUnconfirmed")
-        pluginAuthorizationLoading = false
-        await loadPluginsPage()
-        return
+      let allValue = try await ForgeBridge.request("read_plugin_authorizations", [:])
+      if let refreshedAll = Self.pluginAuthorizationSnapshot(allValue, pluginId: nil) {
+        allPluginAuthorizationsSnapshot = refreshedAll
+        allPluginAuthorizationsError = Self.pluginAuthorizationRevocationWarning(
+          grantId: item.grantId, refreshed: refreshedAll
+        )
+      } else {
+        allPluginAuthorizationsError = L10n.t("workspace.pluginAuth.revokeResultUnconfirmed")
       }
-      pluginAuthorizationSnapshot = refreshed
-      pluginAuthorizationError = Self.pluginAuthorizationRevocationWarning(
-        grantId: item.grantId, refreshed: refreshed
-      )
+      if isViewingItemPlugin || pluginAuthorizationSnapshot?.pluginId == item.pluginId {
+        let pluginValue = try await ForgeBridge.request(
+          "read_plugin_authorizations", ["pluginId": item.pluginId])
+        if let refreshed = Self.pluginAuthorizationSnapshot(pluginValue, pluginId: item.pluginId) {
+          pluginAuthorizationSnapshot = refreshed
+          pluginAuthorizationError = Self.pluginAuthorizationRevocationWarning(
+            grantId: item.grantId, refreshed: refreshed
+          )
+        } else {
+          pluginAuthorizationError = L10n.t("workspace.pluginAuth.revokeResultUnconfirmed")
+        }
+      }
     } catch {
-      pluginAuthorizationError = L10n.t("workspace.pluginAuth.revokeResultUnconfirmed")
+      let unconfirmed = L10n.t("workspace.pluginAuth.revokeResultUnconfirmed")
+      allPluginAuthorizationsError = unconfirmed
+      if isViewingItemPlugin { pluginAuthorizationError = unconfirmed }
     }
-    pluginAuthorizationLoading = false
     await loadPluginsPage()
   }
 }

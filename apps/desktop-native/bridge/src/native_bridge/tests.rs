@@ -823,12 +823,11 @@ fn native_project_and_plan_bridge_rejects_missing_canonical_scope() {
 
 #[test]
 fn native_plugin_authorization_bridge_requires_bounded_identifiers_and_reason() {
-    let missing_plugin =
-        tauri::async_runtime::block_on(dispatch("read_plugin_authorizations", &json!({})));
-    assert_eq!(
-        missing_plugin.unwrap_err(),
-        "FORGE_NATIVE_BRIDGE_pluginId_REQUIRED"
-    );
+    let oversized_plugin = tauri::async_runtime::block_on(dispatch(
+        "read_plugin_authorizations",
+        &json!({"pluginId": "p".repeat(65)}),
+    ));
+    assert_eq!(oversized_plugin.unwrap_err(), "FORGE_NATIVE_BRIDGE_pluginId_TOO_LONG");
 
     let missing_grant =
         tauri::async_runtime::block_on(dispatch("revoke_plugin_authorization", &json!({})));
@@ -852,7 +851,7 @@ fn native_plugin_authorization_bridge_requires_bounded_identifiers_and_reason() 
                 { "grantId": "grant-gmail", "pluginId": "gmail" }
             ]}
         }),
-        "figma",
+        Some("figma"),
     )
     .expect("complete authorization projection");
     assert_eq!(projected["totalCount"], 1);
@@ -863,7 +862,7 @@ fn native_plugin_authorization_bridge_requires_bounded_identifiers_and_reason() 
         &json!({
             "result": { "authorizations": [{ "grantId": "missing-plugin-id" }] }
         }),
-        "figma"
+        Some("figma")
     )
     .is_err());
 }

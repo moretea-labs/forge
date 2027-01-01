@@ -50,10 +50,15 @@ final class ExtensionsWorkspaceStore: ObservableObject {
   @Published var pluginAuthorizationRequestedPluginId: String?
   @Published var pluginAuthorizationLoading = false
   @Published var pluginAuthorizationError: String?
+  @Published var allPluginAuthorizationsSnapshot: PluginAuthorizationSnapshot?
+  @Published var allPluginAuthorizationsLoading = false
+  @Published var allPluginAuthorizationsError: String?
+  @Published var revokingPluginAuthorizationIds: Set<String> = []
   @Published var agentProfileConsultingId: String?
   var agentExtensionsGeneration = 0
   var toolSurfaceGeneration = 0
   var pluginAuthorizationGeneration = 0
+  var allPluginAuthorizationsGeneration = 0
 }
 
 struct McpServiceStatusDetail: Equatable {

@@ -168,9 +168,36 @@ struct PluginAuthorizationItem: Identifiable, Equatable {
   let riskCeiling: String
   let expiresAt: String
   var id: String { grantId }
+
+  var isHighRisk: Bool {
+    let lower = riskCeiling.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !lower.isEmpty else { return false }
+    return lower != "readonly" && lower != "read_only" && lower != "low"
+  }
+
+  var formattedExpiresAt: String {
+    Self.formatExpiryTimestamp(expiresAt)
+  }
+
+  nonisolated static func formatExpiryTimestamp(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return "" }
+    let isoFraction = ISO8601DateFormatter()
+    isoFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let isoPlain = ISO8601DateFormatter()
+    isoPlain.formatOptions = [.withInternetDateTime]
+    if let date = isoFraction.date(from: trimmed) ?? isoPlain.date(from: trimmed) {
+      let formatter = DateFormatter()
+      formatter.dateFormat = "yyyy-MM-dd HH:mm"
+      formatter.timeZone = .current
+      return formatter.string(from: date)
+    }
+    return String(trimmed.replacingOccurrences(of: "T", with: " ").prefix(16))
+  }
 }
 
 struct PluginAuthorizationSnapshot: Equatable {
+  static let allPluginsScopeId = "*"
   let pluginId: String
   let items: [PluginAuthorizationItem]
   let totalCount: Int

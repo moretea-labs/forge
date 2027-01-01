@@ -6,6 +6,7 @@ struct SettingsPermissionsSection: View {
   let model: NativeWorkspace
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @ObservedObject private var projectCatalogStore: ProjectCatalogStore
+  @ObservedObject private var extensionsStore: ExtensionsWorkspaceStore
   @ObservedObject private var permissionMonitor: MacOSPermissionMonitor
   @Environment(\.forgeTheme) private var theme
 
@@ -13,6 +14,7 @@ struct SettingsPermissionsSection: View {
     self.model = model
     self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
+    self._extensionsStore = ObservedObject(wrappedValue: model.extensionsStore)
     self._permissionMonitor = ObservedObject(wrappedValue: permissionMonitor ?? .shared)
   }
 
@@ -118,6 +120,78 @@ struct SettingsPermissionsSection: View {
             showDot: true
           )
         }
+      }
+
+      ForgeOpenSection(
+        L10n.t("settings.permissions.activeGrants.title"),
+        subtitle: L10n.t("settings.permissions.activeGrants.subtitle"),
+        showTopDivider: true
+      ) {
+        HStack(spacing: 8) {
+          let activeGrantCount = extensionsStore.allPluginAuthorizationsSnapshot?.items.count ?? 0
+          ForgeMetaBadge(
+            text: activeGrantCount > 0
+              ? L10n.t("settings.permissions.activeGrants.count", "\(activeGrantCount)")
+              : L10n.t("settings.permissions.activeGrants.none"),
+            tone: activeGrantCount > 0 ? .positive : .neutral,
+            showDot: activeGrantCount > 0
+          )
+          .accessibilityIdentifier("settings.permissions.activeGrants.countBadge")
+
+          Button {
+            Task { await model.loadAllPluginAuthorizations() }
+          } label: {
+            ForgeIcon(.rotateCw, size: 11)
+              .foregroundStyle(theme.ink.secondary.color)
+              .frame(width: 24, height: 24)
+              .contentShape(Rectangle())
+              .forgeHoverFill(cornerRadius: 6)
+          }
+          .buttonStyle(.plain)
+          .disabled(extensionsStore.allPluginAuthorizationsLoading)
+          .help(L10n.t("settings.permissions.activeGrants.refreshHelp"))
+          .accessibilityLabel(L10n.t("settings.permissions.activeGrants.refreshHelp"))
+          .accessibilityIdentifier("settings.permissions.activeGrants.refresh")
+
+          Spacer(minLength: 4)
+        }
+
+        if let err = extensionsStore.allPluginAuthorizationsError, !err.isEmpty {
+          ForgeRecoverableErrorBanner(
+            message: err,
+            isLoading: extensionsStore.allPluginAuthorizationsLoading,
+            onRetry: { Task { await model.loadAllPluginAuthorizations() } },
+            copyAccessibilityId: "settings.permissions.activeGrants.copyError"
+          )
+        }
+
+        if extensionsStore.allPluginAuthorizationsLoading
+          && extensionsStore.allPluginAuthorizationsSnapshot == nil
+        {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(L10n.t("library.loadingPermissions"))
+              .font(.system(size: 12))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+          .padding(.vertical, 6)
+        } else if let snapshot = extensionsStore.allPluginAuthorizationsSnapshot {
+          if snapshot.items.isEmpty {
+            ForgeInlineEmptyNotice(L10n.t("settings.permissions.activeGrants.empty"))
+          } else {
+            PluginAuthorizationGrantListView(
+              items: snapshot.items,
+              showPluginBadge: true,
+              revokingGrantIds: extensionsStore.revokingPluginAuthorizationIds,
+              onRevoke: { grant in
+                Task { await model.revokePluginAuthorization(grant) }
+              }
+            )
+          }
+        }
+      }
+      .task {
+        await model.loadAllPluginAuthorizations()
       }
 
       ForgeOpenSection(

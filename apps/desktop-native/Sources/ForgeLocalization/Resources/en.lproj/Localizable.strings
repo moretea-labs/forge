@@ -3379,3 +3379,11 @@
 "userRequest.decision.notePlaceholder" = "Optional decision note (recorded with approval/rejection)";
 "userRequest.provenance.copyRequestIdHelp" = "Copy request ID";
 "userRequest.provenance.copied" = "Copied";
+"settings.permissions.activeGrants.title" = "Active Persistent Grants";
+"settings.permissions.activeGrants.subtitle" = "Always-Allow capability grants managed from the same canonical controller authority as plugin details. Revoking takes effect immediately.";
+"settings.permissions.activeGrants.count" = "%@ active";
+"settings.permissions.activeGrants.none" = "None active";
+"settings.permissions.activeGrants.refreshHelp" = "Refresh active persistent grants";
+"settings.permissions.activeGrants.empty" = "No persistent plugin capability grants are active. One-time approvals expire automatically after use.";
+"settings.permissions.activeGrants.expiresAt" = "Expires %@";
+"settings.connections.manageActiveGrants" = "Manage Active Grants";

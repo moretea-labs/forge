@@ -159,4 +159,92 @@ final class CrossSurfaceDecisionClosureTests: XCTestCase {
     )
     XCTAssertTrue(taskDetail.contains("UserRequestProvenanceStrip(request: request)"))
   }
+
+  func testUnifiedPersistentPluginAuthorizationParsingFormattingAndCrossSurfaceParity() throws {
+    let payload: [String: Any] = [
+      "authorizations": [
+        [
+          "grantId": "grant-gh-1",
+          "pluginId": "github",
+          "capabilityId": "github.pull_requests",
+          "target": ["kind": "repository", "id": "moretea-labs/forge"],
+          "scopes": ["pr.read", "pr.write"],
+          "riskCeiling": "remote_write",
+          "expiresAt": "2027-02-01T12:30:00Z",
+        ],
+        [
+          "grantId": "grant-gmail-1",
+          "pluginId": "gmail",
+          "capabilityId": "gmail.read",
+          "target": ["kind": "account", "id": "me@example.com"],
+          "scopes": ["mail.read"],
+          "riskCeiling": "readonly",
+          "expiresAt": "2027-02-02T08:00:00.000Z",
+        ],
+      ],
+      "totalCount": 2,
+      "truncated": false,
+    ]
+
+    let allSnapshot = NativeWorkspace.pluginAuthorizationSnapshot(payload, pluginId: nil)
+    XCTAssertEqual(allSnapshot?.pluginId, PluginAuthorizationSnapshot.allPluginsScopeId)
+    XCTAssertEqual(allSnapshot?.items.count, 2)
+    XCTAssertEqual(allSnapshot?.items.first?.isHighRisk, true)
+    XCTAssertEqual(allSnapshot?.items.last?.isHighRisk, false)
+    XCTAssertFalse(allSnapshot?.items.first?.formattedExpiresAt.isEmpty ?? true)
+
+    let singlePayload: [String: Any] = [
+      "authorizations": [
+        [
+          "grantId": "grant-gh-1",
+          "pluginId": "github",
+          "capabilityId": "github.pull_requests",
+          "target": ["kind": "repository", "id": "moretea-labs/forge"],
+          "scopes": ["pr.read"],
+          "riskCeiling": "readonly",
+          "expiresAt": "2027-02-01T12:30:00Z",
+        ]
+      ],
+      "totalCount": 1,
+      "truncated": false,
+    ]
+    let singleSnapshot = NativeWorkspace.pluginAuthorizationSnapshot(singlePayload, pluginId: "github")
+    XCTAssertEqual(singleSnapshot?.pluginId, "github")
+    XCTAssertEqual(singleSnapshot?.items.count, 1)
+    XCTAssertNil(NativeWorkspace.pluginAuthorizationSnapshot(singlePayload, pluginId: "gmail"))
+
+    if let allSnapshot {
+      XCTAssertNotNil(
+        NativeWorkspace.pluginAuthorizationRevocationWarning(
+          grantId: "grant-gh-1", refreshed: allSnapshot
+        )
+      )
+      XCTAssertNil(
+        NativeWorkspace.pluginAuthorizationRevocationWarning(
+          grantId: "grant-revoked", refreshed: allSnapshot
+        )
+      )
+    }
+
+    let settingsPerms = try String(
+      contentsOf: uiDir.appendingPathComponent("SettingsPermissionsSection.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(settingsPerms.contains("PluginAuthorizationGrantListView("))
+    XCTAssertTrue(settingsPerms.contains("model.loadAllPluginAuthorizations()"))
+    XCTAssertTrue(settingsPerms.contains("settings.permissions.activeGrants.title"))
+
+    let settingsConnections = try String(
+      contentsOf: uiDir.appendingPathComponent("SettingsConnectionsSection.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(settingsConnections.contains("settings.connections.manageActiveGrants"))
+    XCTAssertTrue(settingsConnections.contains("ForgeWindowRouter.shared.openSettings(.security)"))
+
+    let libraryDetail = try String(
+      contentsOf: uiDir.appendingPathComponent("LibraryWorkspaceViews+DetailSheets.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(libraryDetail.contains("PluginAuthorizationGrantListView("))
+  }
 }

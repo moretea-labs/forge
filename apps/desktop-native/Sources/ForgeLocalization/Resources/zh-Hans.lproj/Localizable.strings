@@ -3379,3 +3379,11 @@
 "userRequest.decision.notePlaceholder" = "可选审批备注（将随批准/拒绝一并记录）";
 "userRequest.provenance.copyRequestIdHelp" = "复制请求 ID";
 "userRequest.provenance.copied" = "已复制";
+"settings.permissions.activeGrants.title" = "持久授权（始终允许）";
+"settings.permissions.activeGrants.subtitle" = "与扩展详情页同源读取控制器持久能力授权；撤销后立即生效并自动回读确认。";
+"settings.permissions.activeGrants.count" = "%@ 条生效中";
+"settings.permissions.activeGrants.none" = "暂无生效授权";
+"settings.permissions.activeGrants.refreshHelp" = "刷新持久授权列表";
+"settings.permissions.activeGrants.empty" = "当前没有生效中的持久插件能力授权；单次允许会在执行消费后自动失效。";
+"settings.permissions.activeGrants.expiresAt" = "有效期至 %@";
+"settings.connections.manageActiveGrants" = "管理持久授权";

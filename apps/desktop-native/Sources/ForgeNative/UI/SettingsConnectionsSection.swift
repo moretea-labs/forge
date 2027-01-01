@@ -60,6 +60,12 @@ struct SettingsConnectionsSection: View {
           }
           .buttonStyle(.forgePrimary)
 
+          Button(L10n.t("settings.connections.manageActiveGrants")) {
+            ForgeWindowRouter.shared.openSettings(.security)
+          }
+          .buttonStyle(.forgeSecondary)
+          .accessibilityIdentifier("settings.connections.manageActiveGrants")
+
           Spacer()
         }
 

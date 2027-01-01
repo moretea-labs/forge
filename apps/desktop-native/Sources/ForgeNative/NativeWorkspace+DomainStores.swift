@@ -79,6 +79,22 @@ extension NativeWorkspace {
     get { extensionsStore.pluginAuthorizationError }
     set { extensionsStore.pluginAuthorizationError = newValue }
   }
+  var allPluginAuthorizationsSnapshot: PluginAuthorizationSnapshot? {
+    get { extensionsStore.allPluginAuthorizationsSnapshot }
+    set { extensionsStore.allPluginAuthorizationsSnapshot = newValue }
+  }
+  var allPluginAuthorizationsLoading: Bool {
+    get { extensionsStore.allPluginAuthorizationsLoading }
+    set { extensionsStore.allPluginAuthorizationsLoading = newValue }
+  }
+  var allPluginAuthorizationsError: String? {
+    get { extensionsStore.allPluginAuthorizationsError }
+    set { extensionsStore.allPluginAuthorizationsError = newValue }
+  }
+  var revokingPluginAuthorizationIds: Set<String> {
+    get { extensionsStore.revokingPluginAuthorizationIds }
+    set { extensionsStore.revokingPluginAuthorizationIds = newValue }
+  }
 
   var workflowCatalog: [WorkflowCatalogItem] {
     get { governanceStore.workflowCatalog }

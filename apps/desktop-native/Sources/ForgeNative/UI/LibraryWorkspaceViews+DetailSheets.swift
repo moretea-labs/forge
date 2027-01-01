@@ -186,24 +186,14 @@ extension ExtensionsWorkspaceView {
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
         } else {
-          ForEach(snapshot.items, id: \.grantId) { grant in
-            HStack(spacing: 8) {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(PluginServiceDirectory.localizedCapabilityLabel(grant.capabilityId))
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(theme.ink.primary.color)
-                Text("\(grant.targetId) · \(grant.scopes.joined(separator: ", "))")
-                  .font(.system(size: 10.5))
-                  .foregroundStyle(theme.ink.tertiary.color)
-              }
-              Spacer()
-              Button(L10n.t("botInlineCard.revoke")) {
-                Task { await model.revokePluginAuthorization(grant) }
-              }
-              .buttonStyle(.forgeDestructive)
+          PluginAuthorizationGrantListView(
+            items: snapshot.items,
+            showPluginBadge: false,
+            revokingGrantIds: model.revokingPluginAuthorizationIds,
+            onRevoke: { grant in
+              Task { await model.revokePluginAuthorization(grant) }
             }
-            .padding(.vertical, 3)
-          }
+          )
         }
       }
     }

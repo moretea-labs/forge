@@ -826,7 +826,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         }
         "install_official_plugin" => install_official_plugin(required(args, "pluginId")?).await,
         "read_plugin_authorizations" => {
-            read_plugin_authorizations(required_bounded(args, "pluginId", 64)?).await
+            read_plugin_authorizations(plugin_authorizations::optional_plugin_id(args)?).await
         }
         "revoke_plugin_authorization" => {
             call_runtime_tool(
