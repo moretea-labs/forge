@@ -1,6 +1,6 @@
 import { createDecipheriv, createHash, pbkdf2Sync } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { openSqliteRuntimeDatabase } from '../shared/sqlite-runtime';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -79,15 +79,11 @@ interface SqliteDb {
 }
 
 function openReadonlySqlite(dbPath: string): SqliteDb {
-  const runtimeModule = process.versions.bun ? 'bun:sqlite' : 'node:sqlite';
-  const req = createRequire(import.meta.url);
-  const sqlite = req(runtimeModule) as {
-    Database?: new (path: string, opts?: { readonly?: boolean }) => SqliteDb;
-    DatabaseSync?: new (path: string, opts?: { readOnly?: boolean }) => SqliteDb;
-  };
-  if (sqlite.Database) return new sqlite.Database(dbPath, { readonly: true });
-  if (sqlite.DatabaseSync) return new sqlite.DatabaseSync(dbPath, { readOnly: true });
-  fail('BROWSER_SQLITE_UNAVAILABLE');
+  try {
+    return openSqliteRuntimeDatabase<SqliteDb>(dbPath, { readonly: true });
+  } catch {
+    fail('BROWSER_SQLITE_UNAVAILABLE');
+  }
 }
 
 export function decryptChromiumMacPasswordBlob(

@@ -91,31 +91,6 @@ export function hashMcpToolArguments(args: Record<string, unknown>): string {
     .slice(0, 20);
 }
 
-export function validateMcpToolArguments(
-  name: string,
-  definition: McpToolDefinition,
-  args: Record<string, unknown>,
-): void {
-  const schema = definition.inputSchema as {
-    required?: unknown;
-    properties?: Record<string, unknown>;
-    additionalProperties?: unknown;
-  };
-  const required = Array.isArray(schema.required)
-    ? schema.required.filter((value): value is string => typeof value === 'string')
-    : [];
-  const missing = required.filter((key) => args[key] === undefined || args[key] === null || args[key] === '');
-  if (missing.length > 0) {
-    throw new Error(`INVALID_ARGUMENT: ${name} is missing required argument(s): ${missing.join(', ')}`);
-  }
-  if (schema.additionalProperties === false && schema.properties) {
-    const allowed = new Set(Object.keys(schema.properties));
-    const unexpected = Object.keys(args).filter((key) => !allowed.has(key));
-    if (unexpected.length > 0) {
-      throw new Error(`INVALID_ARGUMENT: ${name} received unsupported argument(s): ${unexpected.join(', ')}`);
-    }
-  }
-}
 
 const READ_ONLY_TOOLS_WITHOUT_DURABLE_CONTROLS = new Set([
   'repository_list',

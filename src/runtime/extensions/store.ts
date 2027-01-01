@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
+import { openSqliteRuntimeDatabase } from '../shared/sqlite-runtime';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   isSubsystemCapabilityGranted,
@@ -68,26 +68,9 @@ interface SqliteDatabase {
   close(): void;
 }
 
-interface SqliteModule {
-  Database?: new (path: string) => SqliteDatabase;
-  DatabaseSync?: new (path: string) => SqliteDatabase;
-}
-
-const require = createRequire(import.meta.url);
-
 function openSqlite(dbPath: string): SqliteDatabase {
   mkdirSync(dirname(dbPath), { recursive: true });
-  let mod: SqliteModule | undefined;
-  try {
-    mod = require('bun:sqlite') as SqliteModule;
-  } catch {
-    mod = require('node:sqlite') as SqliteModule;
-  }
-  const Ctor = mod.Database ?? mod.DatabaseSync;
-  if (!Ctor) {
-    throw new Error('SQLITE_RUNTIME_UNAVAILABLE');
-  }
-  return new Ctor(dbPath);
+  return openSqliteRuntimeDatabase<SqliteDatabase>(dbPath);
 }
 
 function assertPathInside(baseDir: string, targetPath: string, errorCode: string, displayPath: string): string {

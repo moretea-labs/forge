@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module';
+import { loadSqliteRuntime, SqliteRuntimeUnavailableError } from '../../shared/sqlite-runtime';
 
 const SQLITE_BUSY_ERRCODES = new Set([5, 6, 261, 517, 773]);
 const SQLITE_BUSY_CODES = new Set([
@@ -34,18 +34,18 @@ export function sqliteBusyError(path: string, error: unknown): ControlPlaneSqlit
   return new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_BUSY', `CONTROL_PLANE_SQLITE_BUSY: ${path}: ${message}`);
 }
 
-const moduleRequire = createRequire(import.meta.url);
-
 function sqliteConstructor(): new (path: string) => any {
-  const runtimeModule = process.versions.bun ? 'bun:sqlite' : 'node:sqlite';
-  const sqlite = moduleRequire(runtimeModule) as any;
-  const Constructor = sqlite.Database ?? sqlite.DatabaseSync;
-  if (!Constructor)
-    throw new ControlPlaneSqliteError(
-      'CONTROL_PLANE_SQLITE_UNAVAILABLE',
-      `CONTROL_PLANE_SQLITE_UNAVAILABLE: ${runtimeModule} did not provide a database constructor`,
-    );
-  return Constructor;
+  try {
+    return loadSqliteRuntime().Constructor as new (path: string) => any;
+  } catch (error) {
+    if (error instanceof SqliteRuntimeUnavailableError) {
+      throw new ControlPlaneSqliteError(
+        'CONTROL_PLANE_SQLITE_UNAVAILABLE',
+        `CONTROL_PLANE_SQLITE_UNAVAILABLE: ${error.message}`,
+      );
+    }
+    throw error;
+  }
 }
 
 export function openRawDatabase(path: string): any {
