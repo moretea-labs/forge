@@ -2,12 +2,13 @@ import SwiftUI
 
 /// Read-only inventory of host macOS LaunchAgent services related to Forge.
 /// Surfaces ownership boundary (`forge-core` vs `provider` vs `auxiliary`),
-/// runtime state, `observedAt`, and `stale`/`unknown` degradation without
-/// creating a second writable scheduler.
+/// runtime state, cadence, `observedAt`, recent log activity, and redacted
+/// log inspection without creating a second writable scheduler.
 struct PersistentServicesSection: View {
   @State private var snapshot: PersistentAutomationServiceSnapshot = .empty
   @State private var isLoading = false
   @State private var hasLoaded = false
+  @State private var inspectedService: PersistentAutomationService?
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -71,6 +72,15 @@ struct PersistentServicesSection: View {
         }
       }
     }
+    .sheet(item: $inspectedService) { service in
+      PersistentServiceInspectorSheet(
+        service: service,
+        ownerLabel: ownerLabel(for: service),
+        ownerTone: ownerTone(for: service),
+        runtimeLabel: runtimeLabel(for: service),
+        runtimeTone: rowBadgeTone(for: service)
+      )
+    }
     .task {
       if !hasLoaded {
         refresh()
@@ -100,7 +110,7 @@ struct PersistentServicesSection: View {
           )
         }
 
-        Text(L10n.t("automation.services.readOnlyOwnerHint", service.plistFileName))
+        Text(subtitleText(for: service))
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.tertiary.color)
           .lineLimit(1)
@@ -114,7 +124,27 @@ struct PersistentServicesSection: View {
         tone: rowBadgeTone(for: service),
         showDot: true
       )
+
+      Button(
+        service.metadata.hasLogPath
+          ? L10n.t("automation.services.action.logs")
+          : L10n.t("automation.services.action.details")
+      ) {
+        inspectedService = service
+      }
+      .buttonStyle(.forgeGhost)
     }
+  }
+
+  private func subtitleText(for service: PersistentAutomationService) -> String {
+    var parts: [String] = [
+      L10n.t("automation.services.readOnlyOwnerHint", service.plistFileName),
+      ForgeLaunchdInventory.cadenceSummary(for: service.metadata),
+    ]
+    if let lastLog = service.metadata.lastLogModifiedAt {
+      parts.append(L10n.t("automation.services.logs.updatedAt", compactTimestamp(lastLog)))
+    }
+    return parts.joined(separator: " · ")
   }
 
   private var freshnessLabel: String {

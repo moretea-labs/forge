@@ -3,6 +3,30 @@ import Foundation
 /// Read-only projection of host macOS LaunchAgent services related to Forge.
 /// Mirrors the ownership boundary in `src/runtime/platform/service-inventory.ts`
 /// without introducing any writable second scheduler or lifecycle authority.
+struct PersistentAutomationServiceMetadata: Equatable, Sendable {
+  let startIntervalSeconds: Int?
+  let keepAlive: Bool
+  let runAtLoad: Bool
+  let standardOutPath: String?
+  let standardErrorPath: String?
+  let workingDirectory: String?
+  let lastLogModifiedAt: String?
+
+  static let empty = PersistentAutomationServiceMetadata(
+    startIntervalSeconds: nil,
+    keepAlive: false,
+    runAtLoad: false,
+    standardOutPath: nil,
+    standardErrorPath: nil,
+    workingDirectory: nil,
+    lastLogModifiedAt: nil
+  )
+
+  var hasLogPath: Bool {
+    (standardOutPath?.isEmpty == false) || (standardErrorPath?.isEmpty == false)
+  }
+}
+
 struct PersistentAutomationService: Identifiable, Equatable, Sendable {
   enum Owner: String, Sendable {
     case forgeCore = "forge-core"
@@ -31,6 +55,8 @@ struct PersistentAutomationService: Identifiable, Equatable, Sendable {
   let runtimeState: RuntimeState
   let observedAt: String
   let plistFileName: String
+  let plistURL: URL?
+  let metadata: PersistentAutomationServiceMetadata
 
   var isRunning: Bool {
     if case .running = runtimeState { return true }
@@ -56,6 +82,13 @@ struct PersistentAutomationServiceSnapshot: Equatable, Sendable {
     status: .unknown,
     diagnosticDetail: nil
   )
+}
+
+enum LaunchdLogTailResult: Equatable, Sendable {
+  case loaded(text: String, modifiedAt: String?, truncated: Bool)
+  case empty(modifiedAt: String?)
+  case missing
+  case unreadable(detail: String)
 }
 
 enum ForgeLaunchdInventory {
@@ -121,15 +154,162 @@ enum ForgeLaunchdInventory {
     return result
   }
 
-  /// Redacts likely token/secret assignments before exposing diagnostics in UI.
+  /// Redacts likely token/secret assignments and Bearer headers before exposing diagnostics/logs in UI.
   static func redactSensitiveText(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return "" }
-    let pattern = "(?i)(token|secret|password|authorization|api[_-]?key|cookie)\\s*[:=]\\s*[^\\s,;]+"
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return trimmed }
-    let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
-    return regex.stringByReplacingMatches(in: trimmed, options: [], range: range, withTemplate: "$1=[REDACTED]")
+    var output = trimmed
+    let patterns: [(pattern: String, template: String)] = [
+      ("(?i)(Bearer)\\s+[A-Za-z0-9._~+/=-]{8,}", "$1 [REDACTED]"),
+      ("(?i)(authorization)\\s*[:=]\\s*(?!Bearer\\s+\\[REDACTED\\])[^\\s,;]+", "$1=[REDACTED]"),
+      ("(?i)(token|secret|password|api[_-]?key|cookie)\\s*[:=]\\s*[^\\s,;]+", "$1=[REDACTED]"),
+    ]
+    for entry in patterns {
+      if let regex = try? NSRegularExpression(pattern: entry.pattern) {
+        let range = NSRange(output.startIndex..<output.endIndex, in: output)
+        output = regex.stringByReplacingMatches(in: output, options: [], range: range, withTemplate: entry.template)
+      }
+    }
+    return output
   }
+
+  /// Formats a human-readable cadence summary from plist trigger metadata.
+  static func cadenceSummary(for metadata: PersistentAutomationServiceMetadata) -> String {
+    if let seconds = metadata.startIntervalSeconds, seconds > 0 {
+      if seconds % 3600 == 0 {
+        return "Every \(seconds / 3600)h"
+      }
+      if seconds % 60 == 0 {
+        return "Every \(seconds / 60)m"
+      }
+      return "Every \(seconds)s"
+    }
+    if metadata.keepAlive {
+      return "KeepAlive"
+    }
+    if metadata.runAtLoad {
+      return "RunAtLoad"
+    }
+    return "On demand"
+  }
+
+  /// Parses read-only metadata from a LaunchAgent plist file without invoking subprocesses.
+  static func parsePlistMetadata(
+    at plistURL: URL,
+    fileManager: FileManager = .default
+  ) -> PersistentAutomationServiceMetadata {
+    guard let data = try? Data(contentsOf: plistURL), !data.isEmpty,
+      let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
+    else {
+      return .empty
+    }
+
+    let startInterval: Int?
+    if let intervalInt = plist["StartInterval"] as? Int, intervalInt > 0 {
+      startInterval = intervalInt
+    } else if let intervalNum = plist["StartInterval"] as? NSNumber, intervalNum.intValue > 0 {
+      startInterval = intervalNum.intValue
+    } else {
+      startInterval = nil
+    }
+
+    let keepAlive: Bool
+    if let flag = plist["KeepAlive"] as? Bool {
+      keepAlive = flag
+    } else if let dict = plist["KeepAlive"] as? [String: Any], !dict.isEmpty {
+      keepAlive = true
+    } else {
+      keepAlive = false
+    }
+
+    let runAtLoad = (plist["RunAtLoad"] as? Bool) ?? false
+    let stdoutPath = normalizedNonEmpty(plist["StandardOutPath"] as? String)
+    let stderrPath = normalizedNonEmpty(plist["StandardErrorPath"] as? String)
+    let workingDir = normalizedNonEmpty(plist["WorkingDirectory"] as? String)
+
+    let latestLogDate = [stdoutPath, stderrPath]
+      .compactMap { $0 }
+      .compactMap { path -> Date? in
+        guard let attrs = try? fileManager.attributesOfItem(atPath: path) else { return nil }
+        return attrs[.modificationDate] as? Date
+      }
+      .max()
+
+    return PersistentAutomationServiceMetadata(
+      startIntervalSeconds: startInterval,
+      keepAlive: keepAlive,
+      runAtLoad: runAtLoad,
+      standardOutPath: stdoutPath,
+      standardErrorPath: stderrPath,
+      workingDirectory: workingDir,
+      lastLogModifiedAt: latestLogDate.map { isoFormatter.string(from: $0) }
+    )
+  }
+
+  /// Reads a bounded, redacted tail from a LaunchAgent stdout/stderr log file.
+  static func readRedactedLogTail(
+    at path: String,
+    maxBytes: Int = 16_384,
+    maxLines: Int = 120,
+    fileManager: FileManager = .default
+  ) -> LaunchdLogTailResult {
+    let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedPath.isEmpty, fileManager.fileExists(atPath: trimmedPath) else {
+      return .missing
+    }
+    let attrs = try? fileManager.attributesOfItem(atPath: trimmedPath)
+    let modifiedAt = (attrs?[.modificationDate] as? Date).map { isoFormatter.string(from: $0) }
+    let fileSize = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+    if fileSize == 0 {
+      return .empty(modifiedAt: modifiedAt)
+    }
+
+    let safeMaxBytes = UInt64(max(256, maxBytes))
+    let truncated = fileSize > safeMaxBytes
+    let offset = truncated ? (fileSize - safeMaxBytes) : 0
+
+    do {
+      let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: trimmedPath))
+      defer { try? handle.close() }
+      if offset > 0 {
+        try handle.seek(toOffset: offset)
+      }
+      let data = handle.readDataToEndOfFile()
+      let rawText = String(decoding: data, as: UTF8.self)
+      var lines = rawText.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+      if truncated && lines.count > 1 {
+        lines.removeFirst()
+      }
+      while let last = lines.last, last.isEmpty {
+        lines.removeLast()
+      }
+      let lineTruncated = lines.count > maxLines
+      if lineTruncated {
+        lines = Array(lines.suffix(maxLines))
+      }
+      let joined = lines.joined(separator: "\n")
+      let redacted = redactSensitiveText(joined)
+      if redacted.isEmpty {
+        return .empty(modifiedAt: modifiedAt)
+      }
+      return .loaded(text: redacted, modifiedAt: modifiedAt, truncated: truncated || lineTruncated)
+    } catch {
+      return .unreadable(detail: redactSensitiveText(error.localizedDescription))
+    }
+  }
+
+  private static func normalizedNonEmpty(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+      return nil
+    }
+    return trimmed
+  }
+
+  private static let isoFormatter: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter
+  }()
 
   private static func sortPriority(_ service: PersistentAutomationService) -> (Int, String) {
     let rank: Int
@@ -177,6 +357,8 @@ enum ForgeLaunchdInventory {
     let services: [PersistentAutomationService] = relevantFiles.map { fileName in
       let label = String(fileName.dropLast(".plist".count))
       let classification = classify(label: label)
+      let plistURL = launchAgentsDir.appendingPathComponent(fileName)
+      let metadata = parsePlistMetadata(at: plistURL, fileManager: fileManager)
       let runtimeState: PersistentAutomationService.RuntimeState
       if !launchctlAvailable {
         runtimeState = .unknown
@@ -195,7 +377,9 @@ enum ForgeLaunchdInventory {
         inventoryState: classification.inventoryState,
         runtimeState: runtimeState,
         observedAt: now,
-        plistFileName: fileName
+        plistFileName: fileName,
+        plistURL: plistURL,
+        metadata: metadata
       )
     }
     .sorted { sortPriority($0) < sortPriority($1) }

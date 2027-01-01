@@ -3341,3 +3341,15 @@
 "automation.services.state.loaded" = "Loaded";
 "automation.services.state.exitError" = "Exit %@";
 "automation.services.state.idle" = "Not loaded";
+"automation.services.action.logs" = "Logs";
+"automation.services.action.details" = "Details";
+"automation.services.inspector.workingDir" = "Workdir";
+"automation.services.inspector.reveal" = "Reveal";
+"automation.services.logs.noneConfigured" = "No stdout/stderr log paths are configured in this LaunchAgent plist.";
+"automation.services.logs.updatedAt" = "Log %@";
+"automation.services.logs.tailBadge" = "Redacted tail";
+"automation.services.logs.copyRedacted" = "Copy redacted";
+"automation.services.logs.empty" = "Log file is currently empty.";
+"automation.services.logs.missing" = "Log file does not exist yet on disk.";
+"automation.services.logs.unreadable" = "Unable to read log file.";
+"automation.services.logs.redactionNotice" = "Read-only bounded tail; sensitive tokens and credentials are automatically redacted.";

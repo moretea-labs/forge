@@ -3341,3 +3341,15 @@
 "automation.services.state.loaded" = "已加载";
 "automation.services.state.exitError" = "退出码 %@";
 "automation.services.state.idle" = "未加载";
+"automation.services.action.logs" = "日志";
+"automation.services.action.details" = "详情";
+"automation.services.inspector.workingDir" = "工作目录";
+"automation.services.inspector.reveal" = "定位";
+"automation.services.logs.noneConfigured" = "此 LaunchAgent 配置未声明 stdout/stderr 日志路径。";
+"automation.services.logs.updatedAt" = "日志 %@";
+"automation.services.logs.tailBadge" = "已脱敏尾部";
+"automation.services.logs.copyRedacted" = "复制脱敏日志";
+"automation.services.logs.empty" = "当前日志文件为空。";
+"automation.services.logs.missing" = "磁盘上尚未生成该日志文件。";
+"automation.services.logs.unreadable" = "无法读取日志文件。";
+"automation.services.logs.redactionNotice" = "只读有界尾部预览；敏感令牌与凭证会自动脱敏。";

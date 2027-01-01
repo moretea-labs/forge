@@ -69,6 +69,129 @@ final class ForgeLaunchdInventoryTests: XCTestCase {
     XCTAssertNil(parsed["malformed-line"])
   }
 
+  func testCadenceSummaryFormatsIntervalsAndLifecycleFlags() {
+    XCTAssertEqual(
+      ForgeLaunchdInventory.cadenceSummary(
+        for: PersistentAutomationServiceMetadata(
+          startIntervalSeconds: 30, keepAlive: false, runAtLoad: true,
+          standardOutPath: nil, standardErrorPath: nil, workingDirectory: nil, lastLogModifiedAt: nil
+        )
+      ),
+      "Every 30s"
+    )
+    XCTAssertEqual(
+      ForgeLaunchdInventory.cadenceSummary(
+        for: PersistentAutomationServiceMetadata(
+          startIntervalSeconds: 300, keepAlive: false, runAtLoad: true,
+          standardOutPath: nil, standardErrorPath: nil, workingDirectory: nil, lastLogModifiedAt: nil
+        )
+      ),
+      "Every 5m"
+    )
+    XCTAssertEqual(
+      ForgeLaunchdInventory.cadenceSummary(
+        for: PersistentAutomationServiceMetadata(
+          startIntervalSeconds: 3600, keepAlive: false, runAtLoad: false,
+          standardOutPath: nil, standardErrorPath: nil, workingDirectory: nil, lastLogModifiedAt: nil
+        )
+      ),
+      "Every 1h"
+    )
+    XCTAssertEqual(
+      ForgeLaunchdInventory.cadenceSummary(
+        for: PersistentAutomationServiceMetadata(
+          startIntervalSeconds: nil, keepAlive: true, runAtLoad: true,
+          standardOutPath: nil, standardErrorPath: nil, workingDirectory: nil, lastLogModifiedAt: nil
+        )
+      ),
+      "KeepAlive"
+    )
+    XCTAssertEqual(
+      ForgeLaunchdInventory.cadenceSummary(
+        for: PersistentAutomationServiceMetadata(
+          startIntervalSeconds: nil, keepAlive: false, runAtLoad: true,
+          standardOutPath: nil, standardErrorPath: nil, workingDirectory: nil, lastLogModifiedAt: nil
+        )
+      ),
+      "RunAtLoad"
+    )
+    XCTAssertEqual(ForgeLaunchdInventory.cadenceSummary(for: .empty), "On demand")
+  }
+
+  func testParsePlistMetadataHandlesIntervalDictKeepAliveAndLogMtime() throws {
+    let fm = FileManager.default
+    let tempDir = fm.temporaryDirectory.appendingPathComponent("forge-launchd-meta-\(UUID().uuidString)")
+    try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tempDir) }
+
+    let outLog = tempDir.appendingPathComponent("out.log")
+    try "hello world\n".data(using: .utf8)!.write(to: outLog)
+    let errLog = tempDir.appendingPathComponent("err.log")
+    try "".data(using: .utf8)!.write(to: errLog)
+
+    let plistURL = tempDir.appendingPathComponent("com.moretea.forge.sync-main.plist")
+    let dict: [String: Any] = [
+      "Label": "com.moretea.forge.sync-main",
+      "StartInterval": 300,
+      "KeepAlive": ["SuccessfulExit": false],
+      "RunAtLoad": true,
+      "StandardOutPath": outLog.path,
+      "StandardErrorPath": errLog.path,
+      "WorkingDirectory": tempDir.path,
+    ]
+    let plistData = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+    try plistData.write(to: plistURL)
+
+    let meta = ForgeLaunchdInventory.parsePlistMetadata(at: plistURL)
+    XCTAssertEqual(meta.startIntervalSeconds, 300)
+    XCTAssertTrue(meta.keepAlive)
+    XCTAssertTrue(meta.runAtLoad)
+    XCTAssertEqual(meta.standardOutPath, outLog.path)
+    XCTAssertEqual(meta.standardErrorPath, errLog.path)
+    XCTAssertEqual(meta.workingDirectory, tempDir.path)
+    XCTAssertNotNil(meta.lastLogModifiedAt)
+    XCTAssertTrue(meta.hasLogPath)
+
+    let emptyPlist = tempDir.appendingPathComponent("empty.plist")
+    try Data().write(to: emptyPlist)
+    XCTAssertEqual(ForgeLaunchdInventory.parsePlistMetadata(at: emptyPlist), .empty)
+  }
+
+  func testReadRedactedLogTailBoundsOutputAndRedactsSecrets() throws {
+    let fm = FileManager.default
+    let tempDir = fm.temporaryDirectory.appendingPathComponent("forge-launchd-log-\(UUID().uuidString)")
+    try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tempDir) }
+
+    let missing = tempDir.appendingPathComponent("missing.log")
+    XCTAssertEqual(ForgeLaunchdInventory.readRedactedLogTail(at: missing.path), .missing)
+
+    let empty = tempDir.appendingPathComponent("empty.log")
+    try Data().write(to: empty)
+    if case .empty = ForgeLaunchdInventory.readRedactedLogTail(at: empty.path) {
+      // expected
+    } else {
+      XCTFail("Expected .empty result for 0-byte log")
+    }
+
+    let logFile = tempDir.appendingPathComponent("daemon.log")
+    var lines = (0..<150).map { "line \($0) ok" }
+    lines.append("Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload")
+    lines.append("api_key=sk-supersecret123456")
+    try (lines.joined(separator: "\n") + "\n").data(using: .utf8)!.write(to: logFile)
+
+    let result = ForgeLaunchdInventory.readRedactedLogTail(at: logFile.path, maxBytes: 1024, maxLines: 10)
+    guard case .loaded(let text, let modifiedAt, let truncated) = result else {
+      return XCTFail("Expected .loaded result, got \(result)")
+    }
+    XCTAssertTrue(truncated)
+    XCTAssertNotNil(modifiedAt)
+    XCTAssertFalse(text.contains("sk-supersecret123456"))
+    XCTAssertFalse(text.contains("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"))
+    XCTAssertTrue(text.contains("REDACTED"))
+    XCTAssertLessThanOrEqual(text.split(separator: "\n").count, 10)
+  }
+
   func testLoadSnapshotFreshStaleAndUnknownStates() throws {
     let fm = FileManager.default
     let tempDir = fm.temporaryDirectory.appendingPathComponent("forge-launchd-inv-\(UUID().uuidString)")
@@ -103,6 +226,7 @@ final class ForgeLaunchdInventoryTests: XCTestCase {
     XCTAssertEqual(fresh.services[0].runtimeState, .running(pid: 4321))
     XCTAssertEqual(fresh.services[1].runtimeState, .idle)
     XCTAssertEqual(fresh.services[2].runtimeState, .loaded(lastExitStatus: 1))
+    XCTAssertEqual(fresh.services[0].plistURL?.lastPathComponent, "com.moretea.forge.runtime.0eb21203824c.plist")
 
     let stale = ForgeLaunchdInventory.loadSnapshot(
       launchAgentsDir: tempDir,
