@@ -2,11 +2,6 @@ import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contra
 import type { WorkflowJsonValue } from '../../../packages/workflow-runtime/api/index';
 import { selectRepositoryCheckout } from '../../../src/runtime/repositories/registry';
 import { executionIdentityForRepository } from '../../../src/runtime/control-plane/execution/execution-identity';
-import { readWorkflowRun } from '../../../src/runtime/control-plane/persistence/workflow-run-store';
-import {
-  publicationOutcomeFollowupDueAt,
-  schedulePublicationOutcomeCollection,
-} from '../../../src/runtime/root/assistant-learning-loop';
 import {
   ensureReleaseGrowthWorkflowInstalled,
   RELEASE_GROWTH_WORKFLOW_IDS,
@@ -17,26 +12,15 @@ import {
   ensureAgentMailEventWorkflowInstalled,
 } from '../../../src/runtime/workflows/first-party/agentmail-event';
 import {
-  observeAndReconcileRegisteredWorkflow,
-  reconcileRegisteredWorkflow,
-} from '../../../src/runtime/workflows/runtime';
-import { executeRegisteredWorkflowFeature } from '../../../src/runtime/workflows/feature-runtime';
+  executeRegisteredWorkflowFeature,
+  reconcileRegisteredWorkflowFeature,
+} from '../../../src/runtime/workflows/feature-runtime';
 import { buildFacadeResult } from '../../../src/runtime/control-plane/facade';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { result } from './result-adapter';
+import { assertXReplyCommentRunIdBinding, buildWorkflowPublicationFollowupMetadata } from './workflow-followup-helpers';
 
 type RepositorySelection = Parameters<typeof selectRepositoryCheckout>[0];
-
-function reconcileWorkflowWithProcessFallback(input: Parameters<typeof observeAndReconcileRegisteredWorkflow>[0]) {
-  return observeAndReconcileRegisteredWorkflow(input).catch((error: unknown) => {
-    if (error instanceof Error && error.message === 'WORKFLOW_RECONCILIATION_CAPABILITY_REQUIRED') {
-      // Script steps are reconciled from their original canonical Process receipt;
-      // they do not need (and must not invent) an external capability observation.
-      return reconcileRegisteredWorkflow(input);
-    }
-    throw error;
-  });
-}
 
 /**
  * Dedicated Workflow dispatch for repository/checkout/workflow scope plus exact effect receipts.
@@ -74,31 +58,8 @@ export async function callRhProjectWorkflowOperation(
       args.workflow_inputs && typeof args.workflow_inputs === 'object' && !Array.isArray(args.workflow_inputs)
         ? (args.workflow_inputs as Record<string, WorkflowJsonValue>)
         : {};
-    if (operation === 'workflow_execute' && workflowId === X_EFFECT_WORKFLOW_IDS.replyToComment) {
-      const account = typeof workflowInputs.account === 'string' ? workflowInputs.account.trim() : '';
-      const commentUrlValue = typeof workflowInputs.comment_url === 'string' ? workflowInputs.comment_url.trim() : '';
-      let commentUrl: URL;
-      try {
-        commentUrl = new URL(commentUrlValue);
-      } catch {
-        throw new Error('X_REPLY_COMMENT_IDENTITY_REQUIRED');
-      }
-      const commentMatch = commentUrl.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/([0-9]+)$/);
-      if (
-        !/^[A-Za-z0-9_]{1,15}$/.test(account) ||
-        commentUrl.protocol !== 'https:' ||
-        commentUrl.hostname !== 'x.com' ||
-        commentUrl.port ||
-        commentUrl.username ||
-        commentUrl.password ||
-        commentUrl.search ||
-        commentUrl.hash ||
-        !commentMatch
-      ) {
-        throw new Error('X_REPLY_COMMENT_IDENTITY_REQUIRED');
-      }
-      const expectedRunId = `x-reply-${account.toLowerCase()}-${commentMatch[2]}`;
-      if (runId !== expectedRunId) throw new Error('X_REPLY_WORKFLOW_RUN_ID_MUST_BIND_COMMENT');
+    if (operation === 'workflow_execute') {
+      assertXReplyCommentRunIdBinding(workflowId, runId, workflowInputs);
     }
     const requirementId =
       typeof args.requirement_id === 'string' && args.requirement_id.trim() ? args.requirement_id.trim() : undefined;
@@ -114,40 +75,21 @@ export async function callRhProjectWorkflowOperation(
       inputs: workflowInputs,
       timeoutMs: typeof args.timeout_ms === 'number' ? args.timeout_ms : undefined,
     };
-    const learningMetadata = (workflow: Awaited<ReturnType<typeof executeRegisteredWorkflowFeature>>) => {
-      const persisted = readWorkflowRun(ctx.controllerHome, scopeId, runId)?.value;
-      let outcomeCollectionSchedule;
-      let outcomeFollowupDueAt: string | undefined;
-      let outcomeCollectionError: string | undefined;
-      if (workflow.status === 'succeeded' && 'publicationReceipt' in workflow && workflow.publicationReceipt) {
-        try {
-          outcomeFollowupDueAt = publicationOutcomeFollowupDueAt(workflow.publicationReceipt);
-          if (!outcomeFollowupDueAt) {
-            outcomeCollectionSchedule = schedulePublicationOutcomeCollection({
-              controllerHome: ctx.controllerHome,
-              repoId: selectedRepository.repoId,
-              runId,
-              publication: workflow.publicationReceipt,
-              workflowInputs,
-            });
-          }
-        } catch (error) {
-          outcomeCollectionError = error instanceof Error ? error.message : 'OUTCOME_COLLECTION_SCHEDULE_FAILED';
-        }
-      }
-      return {
-        ...(persisted?.evidenceRef ? { workflowEvidenceRef: persisted.evidenceRef } : {}),
-        ...(outcomeFollowupDueAt ? { outcomeFollowupDueAt } : {}),
-        ...(outcomeCollectionSchedule ? { outcomeCollectionSchedule } : {}),
-        ...(outcomeCollectionError ? { outcomeCollectionError } : {}),
-      };
-    };
+    const learningMetadata = (workflow: Awaited<ReturnType<typeof executeRegisteredWorkflowFeature>>) =>
+      buildWorkflowPublicationFollowupMetadata({
+        controllerHome: ctx.controllerHome,
+        repoId: selectedRepository.repoId,
+        scopeId,
+        runId,
+        workflow,
+        workflowInputs,
+      });
 
     if (operation === 'workflow_reconcile') {
       const reconciliationRequestId = String(args.workflow_reconciliation_request_id ?? '').trim();
       if (!reconciliationRequestId) throw new Error('WORKFLOW_RECONCILIATION_REQUEST_ID_REQUIRED');
-      const reconciled = await reconcileWorkflowWithProcessFallback({ ...base, reconciliationRequestId });
-      if (reconciled.status === 'running') {
+      const reconciled = await reconcileRegisteredWorkflowFeature({ ...base, reconciliationRequestId });
+      if (reconciled.schemaVersion === 1 && reconciled.status === 'running') {
         const resumed = await executeRegisteredWorkflowFeature({
           ...base,
           origin: { kind: 'system', id: 'rh_project' },

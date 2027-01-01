@@ -63,11 +63,11 @@ import {
   saveWorkflowConfig,
 } from '../../../src/runtime/workflows/package-config-store';
 import { FORGE_VERSION } from '../../../src/runtime/shared/runtime-config';
-import { executeRegisteredWorkflowFeature } from '../../../src/runtime/workflows/feature-runtime';
 import {
-  observeAndReconcileRegisteredWorkflow,
-  reconcileRegisteredWorkflow,
-} from '../../../src/runtime/workflows/runtime';
+  executeRegisteredWorkflowFeature,
+  reconcileRegisteredWorkflowFeature,
+} from '../../../src/runtime/workflows/feature-runtime';
+import { assertXReplyCommentRunIdBinding, buildWorkflowPublicationFollowupMetadata } from './workflow-followup-helpers';
 import { resumeDueWorkflowGraphWaits } from '../../../src/runtime/workflows/timeout-resume';
 import { ensureAllFirstPartyWorkflowsInstalled } from '../../../src/runtime/workflows/first-party/sync';
 import { executionIdentityForRepository } from '../../../src/runtime/control-plane/execution/execution-identity';
@@ -563,29 +563,41 @@ export async function callCoreCapabilityAdapter(
         const originKind = typeof input.origin_kind === 'string' ? input.origin_kind.trim() : '';
         if (!['user', 'event', 'model', 'plugin', 'workflow', 'system'].includes(originKind))
           throw new Error('WORKFLOW_CAPABILITY_ORIGIN_KIND_INVALID');
+        const inputs = workflowInputs(input);
+        assertXReplyCommentRunIdBinding(id, runId, inputs);
+        const scopeId = `repository:${repository.repoId}:checkout:${repository.activeCheckoutId}:workflow:${id}`;
+        const executed = await executeRegisteredWorkflowFeature({
+          controllerHome: ctx.controllerHome,
+          repository,
+          executionIdentity,
+          scopeId,
+          ...(typeof input.requirement_id === 'string' && input.requirement_id.trim()
+            ? { requirementId: input.requirement_id.trim() }
+            : {}),
+          runId,
+          registryScope: scope,
+          workflowId: id,
+          inputs,
+          ...(typeof input.timeout_ms === 'number' ? { timeoutMs: input.timeout_ms } : {}),
+          origin: {
+            kind: originKind as WorkflowInvocationOriginKind,
+            ...(typeof input.origin_id === 'string' && input.origin_id.trim() ? { id: input.origin_id.trim() } : {}),
+          },
+          approvalContext: {
+            sessionId: session.sessionId,
+            principalId: principalFor(ctx),
+            permissionSnapshotVersion: currentPermissionSnapshotVersion(ctx.controllerHome, repository.repoId),
+          },
+        });
         return result({
-          workflow: await executeRegisteredWorkflowFeature({
+          workflow: executed,
+          ...buildWorkflowPublicationFollowupMetadata({
             controllerHome: ctx.controllerHome,
-            repository,
-            executionIdentity,
-            scopeId: `repository:${repository.repoId}:checkout:${repository.activeCheckoutId}:workflow:${id}`,
-            ...(typeof input.requirement_id === 'string' && input.requirement_id.trim()
-              ? { requirementId: input.requirement_id.trim() }
-              : {}),
+            repoId: repository.repoId,
+            scopeId,
             runId,
-            registryScope: scope,
-            workflowId: id,
-            inputs: workflowInputs(input),
-            ...(typeof input.timeout_ms === 'number' ? { timeoutMs: input.timeout_ms } : {}),
-            origin: {
-              kind: originKind as WorkflowInvocationOriginKind,
-              ...(typeof input.origin_id === 'string' && input.origin_id.trim() ? { id: input.origin_id.trim() } : {}),
-            },
-            approvalContext: {
-              sessionId: session.sessionId,
-              principalId: principalFor(ctx),
-              permissionSnapshotVersion: currentPermissionSnapshotVersion(ctx.controllerHome, repository.repoId),
-            },
+            workflow: executed,
+            workflowInputs: inputs,
           }),
         });
       }
@@ -606,28 +618,25 @@ export async function callCoreCapabilityAdapter(
           typeof input.reconciliation_request_id === 'string' && input.reconciliation_request_id.trim()
             ? input.reconciliation_request_id.trim()
             : `reconcile-${runId}-${Date.now()}`;
+        const inputs = workflowInputs(input);
+        const scopeId = `repository:${repository.repoId}:checkout:${repository.activeCheckoutId}:workflow:${id}`;
         const reconcileInput = {
           controllerHome: ctx.controllerHome,
           repository,
           executionIdentity,
-          scopeId: `repository:${repository.repoId}:checkout:${repository.activeCheckoutId}:workflow:${id}`,
+          scopeId,
           ...(typeof input.requirement_id === 'string' && input.requirement_id.trim()
             ? { requirementId: input.requirement_id.trim() }
             : {}),
           runId,
           registryScope: scope,
           workflowId: id,
-          inputs: workflowInputs(input),
+          inputs,
           ...(typeof input.timeout_ms === 'number' ? { timeoutMs: input.timeout_ms } : {}),
           reconciliationRequestId,
         };
-        const reconciled = await observeAndReconcileRegisteredWorkflow(reconcileInput).catch((error: unknown) => {
-          if (error instanceof Error && error.message === 'WORKFLOW_RECONCILIATION_CAPABILITY_REQUIRED') {
-            return reconcileRegisteredWorkflow(reconcileInput);
-          }
-          throw error;
-        });
-        if (reconciled.status === 'running') {
+        const reconciled = await reconcileRegisteredWorkflowFeature(reconcileInput);
+        if (reconciled.schemaVersion === 1 && reconciled.status === 'running') {
           const resumed = await executeRegisteredWorkflowFeature({
             ...reconcileInput,
             origin: { kind: 'user', id: 'workflow.control.reconcile' },
@@ -637,7 +646,18 @@ export async function callCoreCapabilityAdapter(
               permissionSnapshotVersion: currentPermissionSnapshotVersion(ctx.controllerHome, repository.repoId),
             },
           });
-          return result({ workflow: resumed, reconciled: true });
+          return result({
+            workflow: resumed,
+            reconciled: true,
+            ...buildWorkflowPublicationFollowupMetadata({
+              controllerHome: ctx.controllerHome,
+              repoId: repository.repoId,
+              scopeId,
+              runId,
+              workflow: resumed,
+              workflowInputs: inputs,
+            }),
+          });
         }
         return result({ workflow: reconciled, reconciled: true });
       }

@@ -317,4 +317,81 @@ describe('MCP response-text compact projections (REQ-BOT-DISCOVERY-CECAD836)', (
     expect(tight.requirement?.title).toBe('MCP compact projections & inbox contract convergence');
     expect(typeof tight.requirement?.outcomeStatement).toBe('string');
   });
+
+  test('preserves workflow.control list and execute/reconcile receipts under 16KB budget', () => {
+    const listPayload = {
+      workflows: Array.from({ length: 18 }, (_, i) => ({
+        descriptor: {
+          workflowId: `firstparty.workflow.${i}`,
+          version: '2',
+          title: `Workflow ${i} title`,
+          description: 'D'.repeat(1200),
+        },
+        status: 'active',
+        engine: i % 2 === 0 ? 'sequence_v1' : 'graph_v2',
+        revision: i + 1,
+        packageStatus: 'installed',
+        bindings: [{ capabilityId: 'cap.a', pluginId: 'computer', actionId: 'navigate' }],
+        graph: { nodes: Array.from({ length: 10 }, (_, j) => ({ id: `n${j}`, padding: 'G'.repeat(100) })) },
+      })),
+    };
+    const listBudgeted = JSON.parse(budgetMcpTextMirror(JSON.stringify(listPayload), listPayload, false, 16 * 1024));
+    expect(listBudgeted.truncatedTextChannel).toBe(true);
+    expect(listBudgeted.workflowCount).toBe(18);
+    expect(Array.isArray(listBudgeted.workflows)).toBe(true);
+    expect(listBudgeted.workflows[0]).toMatchObject({
+      workflowId: 'firstparty.workflow.0',
+      version: '2',
+      status: 'active',
+      engine: 'sequence_v1',
+      revision: 1,
+      bindingCount: 1,
+    });
+
+    const runPayload = {
+      workflow: {
+        schemaVersion: 1,
+        workflowId: 'x.publish-post',
+        version: '1',
+        binding: { scopeId: 'repository:repo_1:checkout:chk_1:workflow:x.publish-post', runId: 'run-x-1' },
+        status: 'failed',
+        nextStepIndex: 3,
+        reconcileStepId: 'submit-post',
+        evidenceRef: 'workflow-run-abc123',
+        publicationReceipt: {
+          platform: 'x',
+          account: 'demo',
+          postId: '2097000000000000003',
+          postUrl: 'https://x.com/demo/status/2097000000000000003',
+          publishedAt: '2027-01-01T14:00:00.000Z',
+        },
+        receipts: [
+          {
+            stepId: 'verify-account',
+            outcome: 'failed',
+            receiptRef: 'PLG-1',
+            error: {
+              code: 'WORKFLOW_PLUGIN_LOGIN_REQUIRED',
+              message: 'Login required observedUrl=https://x.com/i/flow/login',
+            },
+          },
+        ],
+        outputs: { huge: { blob: 'X'.repeat(24000) } },
+      },
+      reconciled: true,
+      workflowEvidenceRef: 'workflow-run-abc123',
+      outcomeFollowupDueAt: '2027-01-02T02:00:00.000Z',
+      outcomeCollectionSchedule: { scheduleId: 'sched-12h-1', nextRunAt: '2027-01-02T02:00:00.000Z' },
+    };
+    const runBudgeted = JSON.parse(budgetMcpTextMirror(JSON.stringify(runPayload), runPayload, false, 16 * 1024));
+    expect(runBudgeted.truncatedTextChannel).toBe(true);
+    expect(runBudgeted.reconciled).toBe(true);
+    expect(runBudgeted.workflowEvidenceRef).toBe('workflow-run-abc123');
+    expect(runBudgeted.outcomeFollowupDueAt).toBe('2027-01-02T02:00:00.000Z');
+    expect(runBudgeted.outcomeCollectionSchedule?.scheduleId).toBe('sched-12h-1');
+    expect(runBudgeted.workflow?.workflowId).toBe('x.publish-post');
+    expect(runBudgeted.workflow?.runId).toBe('run-x-1');
+    expect(runBudgeted.workflow?.publicationReceipt?.postId).toBe('2097000000000000003');
+    expect(runBudgeted.workflow?.receipts?.[0]?.error?.code).toBe('WORKFLOW_PLUGIN_LOGIN_REQUIRED');
+  });
 });

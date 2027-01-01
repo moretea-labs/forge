@@ -19,7 +19,19 @@ import {
   registerWorkflowFeatureAsset,
 } from '../../src/runtime/control-plane/persistence/workflow-registry-store';
 import { readWorkflowPackageBundleContent } from '../../src/runtime/workflows/package-content-store';
+import { workflowPluginOutcome } from '../../src/runtime/workflows/effect-runtime';
+import { reconcileRegisteredWorkflowFeature } from '../../src/runtime/workflows/feature-runtime';
+import {
+  readWorkflowRun,
+  writeWorkflowRunCheckpoint,
+} from '../../src/runtime/control-plane/persistence/workflow-run-store';
+import {
+  pluginActionReceiptPath,
+  pluginActionRequestPath,
+  publishPluginRecordOnce,
+} from '../../src/runtime/plugins/action-receipt-store';
 import { callCoreCapabilityAdapter } from '../../adapters/mcp/runtime-gateway/core-capability-adapter';
+import { createHash } from 'node:crypto';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -631,5 +643,201 @@ describe('workflow.control core capability', () => {
     const entry = readWorkflowRegistryEntry(h, { kind: 'controller' }, 'pkg.updatable');
     expect(entry?.value.version).toBe('2');
     expect(entry?.value.status).toBe('installed');
+  });
+
+  test('workflowPluginOutcome synthesizes structured error details when business verification fails without receipt.error', () => {
+    const baseReceipt = {
+      schemaVersion: 1 as const,
+      receiptId: 'PLG-BIZ-1',
+      requestId: 'req-1',
+      pluginId: 'computer',
+      actionId: 'verify_state',
+      semanticKey: 'sem-1',
+      status: 'succeeded' as const,
+      createdAt: new Date().toISOString(),
+    };
+    const loginFail = workflowPluginOutcome(baseReceipt, {
+      outcome: 'login_required',
+      observedUrl: 'https://x.com/i/flow/login',
+    });
+    expect(loginFail).toMatchObject({
+      outcome: 'failed',
+      receiptRef: 'PLG-BIZ-1',
+      error: { code: 'WORKFLOW_PLUGIN_LOGIN_REQUIRED' },
+    });
+    expect(loginFail.error?.message).toContain('https://x.com/i/flow/login');
+
+    const matchFail = workflowPluginOutcome(baseReceipt, {
+      matched: false,
+      observedUrl: 'https://x.com/other',
+    });
+    expect(matchFail).toMatchObject({
+      outcome: 'failed',
+      receiptRef: 'PLG-BIZ-1',
+      error: { code: 'WORKFLOW_PLUGIN_STATE_NOT_MATCHED' },
+    });
+  });
+
+  test('workflow.control execute enforces x.reply-to-comment run_id binding before dispatch', async () => {
+    const h = home();
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'workflow.control',
+      action: 'sync_first_party',
+      request_id: 'sync-x-reply-guard',
+      arguments: {},
+    });
+    const repo = {
+      repoId: 'repo_x_guard',
+      displayName: 'demo',
+      localRoot: h,
+      canonicalRoot: h,
+      activeCheckoutId: 'chk_x_guard',
+      defaultBranch: 'main',
+      repositoryType: 'git',
+    };
+    const context = {
+      controllerHome: h,
+      sessionId: 'test',
+      principalId: 'test',
+      controllerInstanceId: 'test',
+      repositories: [repo],
+      repositoryAccess: {
+        resolve: () => repo,
+        list: () => [repo],
+      },
+    } as never;
+    const wrongRunId = content(
+      await callCoreCapabilityAdapter(context, 'capability_execute', {
+        capability_id: 'workflow.control',
+        action: 'execute',
+        repo_id: repo.repoId,
+        request_id: 'exec-x-reply-wrong-run-id',
+        arguments: {
+          workflow_id: 'x.reply-to-comment',
+          run_id: 'arbitrary-run-id',
+          origin_kind: 'user',
+          inputs: {
+            account: 'demo_user',
+            comment_url: 'https://x.com/other_user/status/2097000000000000001',
+          },
+        },
+      }),
+    );
+    expect(JSON.stringify(wrongRunId)).toContain('X_REPLY_WORKFLOW_RUN_ID_MUST_BIND_COMMENT');
+  });
+
+  test('reconcileRegisteredWorkflowFeature reconciles in-flight capability step without reconcileWithCapabilityId using originalRequestId', async () => {
+    const h = home();
+    const installed = install(h);
+    const repo = {
+      repoId: 'repo_rec_1',
+      sourceId: 'source_rec_1',
+      displayName: 'demo',
+      enabled: true,
+      localRoot: h,
+      canonicalRoot: h,
+      checkoutId: 'chk_rec_1',
+      activeCheckoutId: 'chk_rec_1',
+      defaultBranch: 'main',
+      repositoryType: 'git' as const,
+      lastSeenAt: new Date().toISOString(),
+    };
+    const scopeId = `repository:${repo.repoId}:checkout:${repo.activeCheckoutId}:workflow:cap.demo`;
+    const runId = 'run-inflight-idempotent';
+    const inputs = { message: 'hello' };
+    const originalRequestId = `workflow-${createHash('sha256')
+      .update(`${scopeId}\0${runId}\0notify\0${installed.value.contentDigest}`)
+      .digest('hex')
+      .slice(0, 32)}`;
+
+    writeWorkflowRunCheckpoint({
+      controllerHome: h,
+      inputs,
+      execution: {
+        repositoryId: repo.repoId,
+        checkoutId: repo.activeCheckoutId,
+        registryScope: { kind: 'controller' },
+        contentLocation: installed.value.contentLocation,
+        bindings: installed.value.bindings,
+        capabilityGrantRefs: [],
+      },
+      checkpoint: {
+        schemaVersion: 1,
+        binding: { scopeId, runId },
+        workflowId: installed.value.workflowId,
+        version: installed.value.version,
+        contentDigest: installed.value.contentDigest,
+        status: 'running',
+        nextStepIndex: 0,
+        inFlightStepId: 'notify',
+        outputs: {},
+        receipts: [],
+      },
+    });
+
+    const pluginResultEnvelope = {
+      schemaVersion: 1,
+      plugin: {
+        pluginId: 'test',
+        provider: 'test',
+        revision: 1,
+        lifecycle: { state: 'enabled' },
+        health: { state: 'ready' },
+      },
+      action: { actionId: 'send', confirmation: 'none', risk: 'readonly', requestId: originalRequestId },
+      result: { delivered: true },
+    };
+    const createdAt = new Date().toISOString();
+    publishPluginRecordOnce(pluginActionRequestPath(h, originalRequestId), {
+      schemaVersion: 1,
+      requestId: originalRequestId,
+      receiptId: 'PLG-ORIG-1',
+      scopeKey: repo.repoId,
+      repoId: repo.repoId,
+      pluginId: 'test',
+      actionId: 'send',
+      semanticKey: 'sem-orig-1',
+      createdAt,
+    });
+    publishPluginRecordOnce(pluginActionReceiptPath(h, repo.repoId, 'PLG-ORIG-1'), {
+      schemaVersion: 1,
+      receiptId: 'PLG-ORIG-1',
+      requestId: originalRequestId,
+      scopeKey: repo.repoId,
+      repoId: repo.repoId,
+      pluginId: 'test',
+      actionId: 'send',
+      semanticKey: 'sem-orig-1',
+      status: 'succeeded',
+      origin: { surface: 'system', actor: 'workflow-runtime', correlationId: runId },
+      createdAt,
+      result: pluginResultEnvelope,
+    });
+
+    const settled = await reconcileRegisteredWorkflowFeature({
+      controllerHome: h,
+      repository: repo as never,
+      executionIdentity: {
+        repositoryId: repo.repoId,
+        checkoutId: repo.activeCheckoutId,
+        canonicalRoot: h,
+        worktreePath: h,
+      } as never,
+      scopeId,
+      runId,
+      registryScope: { kind: 'controller' },
+      workflowId: installed.value.workflowId,
+      inputs,
+      reconciliationRequestId: 'reconcile-synthetic-should-not-leak',
+    });
+    expect(settled.schemaVersion).toBe(1);
+    expect(settled.status).toBe('running');
+    if (settled.schemaVersion === 1) {
+      expect(settled.nextStepIndex).toBe(1);
+      expect(settled.execution?.repositoryId).toBe(repo.repoId);
+      expect(settled.receipts[0]).toMatchObject({ stepId: 'notify', outcome: 'succeeded', receiptRef: 'PLG-ORIG-1' });
+    }
+    const persisted = readWorkflowRun(h, scopeId, runId);
+    expect(persisted?.value.execution?.repositoryId).toBe(repo.repoId);
   });
 });

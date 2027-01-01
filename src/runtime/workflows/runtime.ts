@@ -31,11 +31,9 @@ import {
 } from '../control-plane/persistence/workflow-run-store';
 import {
   submitAssistantPluginAction,
-  type PluginActionReceipt,
   readPluginActionReceiptForRequest,
   findPluginActionReceipt,
 } from '../plugins/store';
-import { isAssistantPluginError } from '../plugins/errors';
 import { listControlPlaneRecords } from '../control-plane/persistence/sqlite-store';
 import {
   executeRepositoryCommandViaProcessRuntime,
@@ -47,7 +45,12 @@ import {
 import { getLightweightProcessHandle } from '../execution/process-runtime/lightweight-managed';
 import { getProcessRecord } from '../execution/process-runtime/store';
 import { releaseExecutionLeases } from '../resources/leases/store';
-import { executeWorkflowCapabilityEffect, executeWorkflowScriptEffect } from './effect-runtime';
+import {
+  executeWorkflowCapabilityEffect,
+  executeWorkflowScriptEffect,
+  workflowPluginActionOutput,
+  workflowPluginOutcome,
+} from './effect-runtime';
 
 export interface WorkflowRuntimeExecutionDependencies {
   submitPluginAction?: typeof submitAssistantPluginAction;
@@ -195,63 +198,6 @@ function requireSequenceRunSnapshot(
     inputs,
     asset: readPinnedSequenceAsset(run.execution, run),
   };
-}
-
-/** submitAssistantPluginAction returns its canonical plugin/action/result envelope; Workflow outputs are the nested provider payload. */
-function pluginActionOutput(
-  result: Record<string, unknown> | undefined,
-  binding: WorkflowCapabilityBinding,
-  expectedRequestId: string,
-): Record<string, unknown> {
-  const plugin = result?.plugin;
-  const action = result?.action;
-  const output = result?.result;
-  if (
-    result?.schemaVersion !== 1 ||
-    !plugin ||
-    typeof plugin !== 'object' ||
-    Array.isArray(plugin) ||
-    (plugin as Record<string, unknown>).pluginId !== binding.pluginId ||
-    !action ||
-    typeof action !== 'object' ||
-    Array.isArray(action) ||
-    (action as Record<string, unknown>).actionId !== binding.actionId ||
-    (action as Record<string, unknown>).requestId !== expectedRequestId ||
-    !output ||
-    typeof output !== 'object' ||
-    Array.isArray(output)
-  ) {
-    throw new Error('WORKFLOW_PLUGIN_RESULT_ENVELOPE_MISMATCH');
-  }
-  return output as Record<string, unknown>;
-}
-
-function pluginOutcome(receipt: PluginActionReceipt, result?: Record<string, unknown>) {
-  const outcome = result?.outcome ?? result?.status;
-  if (receipt.effectOutcome === 'outcome_unknown' || outcome === 'outcome_unknown') {
-    return { outcome: 'outcome_unknown' as const, receiptRef: receipt.receiptId, output: result };
-  }
-  if (
-    receipt.status === 'failed' ||
-    result?.matched === false ||
-    result?.verified === false ||
-    [
-      'failed',
-      'login_required',
-      'authentication_required',
-      'page_changed',
-      'not_verified',
-      'generation_required',
-      'auth_required',
-      'page_schema_changed',
-      'publish_unverified',
-      'verification_pending',
-      'incompatible',
-    ].includes(String(outcome))
-  ) {
-    return { outcome: 'failed' as const, receiptRef: receipt.receiptId, error: receipt.error };
-  }
-  return { outcome: 'succeeded' as const, receiptRef: receipt.receiptId, output: result };
 }
 
 function scriptOutput(script: { outputFormat?: 'text' | 'json' }, stdout: string): Record<string, unknown> {
@@ -469,11 +415,11 @@ async function executeRegisteredWorkflowLocked(
       }
       let canonicalResult: Record<string, unknown>;
       try {
-        canonicalResult = pluginActionOutput(canonical.result, binding, expectedRequestId);
+        canonicalResult = workflowPluginActionOutput(canonical.result, binding, expectedRequestId);
       } catch {
         throw new Error(`WORKFLOW_RETAINED_PLUGIN_RECEIPT_MISMATCH: ${step.stepId}`);
       }
-      if (pluginOutcome(canonical, canonicalResult).outcome !== 'succeeded') {
+      if (workflowPluginOutcome(canonical, canonicalResult).outcome !== 'succeeded') {
         throw new Error(`WORKFLOW_RETAINED_PLUGIN_RECEIPT_MISMATCH: ${step.stepId}`);
       }
       const canonicalOutput = retainWorkflowOutput(step, canonicalResult);
@@ -624,7 +570,16 @@ async function reconcileRegisteredWorkflowLocked(
             outputs: stored.value.outputs,
             receipts: [
               ...stored.value.receipts.filter((receipt) => receipt.stepId !== step.stepId),
-              { stepId: step.stepId, outcome: 'failed', receiptRef: process.processId, recordedAt },
+              {
+                stepId: step.stepId,
+                outcome: 'failed',
+                receiptRef: process.processId,
+                error: {
+                  code: 'PROCESS_PRESPAWN_ABANDONED',
+                  message: (process.error?.message ?? 'Script process was abandoned before spawn.').slice(0, 512),
+                },
+                recordedAt,
+              },
             ],
           },
         }).value;
@@ -690,8 +645,8 @@ async function reconcileRegisteredWorkflowLocked(
   );
   if (receipt.pluginId !== binding.pluginId || receipt.actionId !== binding.actionId)
     throw new Error('WORKFLOW_RECONCILIATION_TARGET_MISMATCH');
-  const pluginResult = pluginActionOutput(receipt.result, binding, requestedReceiptId);
-  if (pluginOutcome(receipt, pluginResult).outcome !== 'succeeded')
+  const pluginResult = workflowPluginActionOutput(receipt.result, binding, requestedReceiptId);
+  if (workflowPluginOutcome(receipt, pluginResult).outcome !== 'succeeded')
     throw new Error('WORKFLOW_RECONCILIATION_BUSINESS_VERIFICATION_REQUIRED');
   let output = pluginResult;
   if (input.reconciliationRequestId) {
@@ -715,7 +670,17 @@ async function reconcileRegisteredWorkflowLocked(
           outputs: stored.value.outputs,
           receipts: [
             ...stored.value.receipts.filter((candidate) => candidate.stepId !== step.stepId),
-            { stepId: step.stepId, outcome: 'failed', receiptRef: receipt.receiptId, recordedAt },
+            {
+              stepId: step.stepId,
+              outcome: 'failed',
+              receiptRef: receipt.receiptId,
+              error: {
+                code: 'WORKFLOW_RECONCILIATION_NOT_APPLIED',
+                message:
+                  'Reconciliation proved the uncertain remote effect was not applied; start a new run if retry is warranted.',
+              },
+              recordedAt,
+            },
           ],
         },
       }).value;
@@ -734,6 +699,7 @@ async function reconcileRegisteredWorkflowLocked(
   return writeWorkflowRunCheckpoint({
     controllerHome: input.controllerHome,
     inputs: effectiveInputs,
+    execution,
     expectedRevision: stored.revision,
     checkpoint: {
       schemaVersion: 1,

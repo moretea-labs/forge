@@ -4,6 +4,7 @@ import {
   compactRequirementsProjection,
   shrinkStructuredProjectionToBudget,
 } from './response-text-projections';
+import { compactWorkflowControlProjection } from './response-text-workflow-projection';
 /** Preserve the intentional text-channel budget when adding response metadata. */
 export const MCP_TRUNCATED_TEXT_MESSAGE =
   'Text channel truncated to response budget; use structuredContent or detail APIs.';
@@ -504,6 +505,8 @@ function compactTruncatedProjection(
   if (inbox) return inbox;
   const requirements = compactRequirementsProjection(structuredContent);
   if (requirements) return requirements;
+  const workflowControl = compactWorkflowControlProjection(structuredContent);
+  if (workflowControl) return workflowControl;
   const boundedText = compactBoundedTextProjection(structuredContent, maxExcerptBytes);
   if (boundedText) return boundedText;
   return {};

@@ -76,6 +76,46 @@ export function workflowPluginActionOutput(
   return output as Record<string, unknown>;
 }
 
+const BUSINESS_FAILURE_OUTCOMES = new Set([
+  'failed',
+  'login_required',
+  'authentication_required',
+  'page_changed',
+  'not_verified',
+  'generation_required',
+  'auth_required',
+  'page_schema_changed',
+  'publish_unverified',
+  'verification_pending',
+  'incompatible',
+]);
+
+function pluginBusinessFailureError(
+  receipt: PluginActionReceipt,
+  result?: Record<string, unknown>,
+): { code: string; message: string } | undefined {
+  if (receipt.error) return receipt.error;
+  const rawOutcome = result?.outcome ?? result?.status;
+  const outcomeStr = typeof rawOutcome === 'string' && rawOutcome.trim() ? rawOutcome.trim() : undefined;
+  const reasonTag =
+    outcomeStr && BUSINESS_FAILURE_OUTCOMES.has(outcomeStr)
+      ? outcomeStr
+      : result?.matched === false
+        ? 'state_not_matched'
+        : result?.verified === false
+          ? 'verification_failed'
+          : 'failed';
+  const code = `WORKFLOW_PLUGIN_${reasonTag.toUpperCase()}`.slice(0, 128);
+  const parts: string[] = [];
+  if (typeof result?.message === 'string' && result.message.trim()) parts.push(result.message.trim());
+  else if (typeof result?.reason === 'string' && result.reason.trim()) parts.push(result.reason.trim());
+  else parts.push(`Plugin action business verification failed (${reasonTag}).`);
+  if (typeof result?.observedUrl === 'string' && result.observedUrl.trim()) {
+    parts.push(`observedUrl=${result.observedUrl.trim()}`);
+  }
+  return { code, message: parts.join(' ').slice(0, 512) };
+}
+
 export function workflowPluginOutcome(
   receipt: PluginActionReceipt,
   result?: Record<string, unknown>,
@@ -93,21 +133,13 @@ export function workflowPluginOutcome(
     receipt.status === 'failed' ||
     result?.matched === false ||
     result?.verified === false ||
-    [
-      'failed',
-      'login_required',
-      'authentication_required',
-      'page_changed',
-      'not_verified',
-      'generation_required',
-      'auth_required',
-      'page_schema_changed',
-      'publish_unverified',
-      'verification_pending',
-      'incompatible',
-    ].includes(String(outcome))
+    BUSINESS_FAILURE_OUTCOMES.has(String(outcome))
   ) {
-    return { outcome: 'failed', receiptRef: receipt.receiptId, error: receipt.error };
+    return {
+      outcome: 'failed',
+      receiptRef: receipt.receiptId,
+      error: pluginBusinessFailureError(receipt, result),
+    };
   }
   return { outcome: 'succeeded', receiptRef: receipt.receiptId, output: result };
 }

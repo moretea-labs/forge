@@ -499,7 +499,7 @@ export async function observeAndReconcileRegisteredWorkflowGraph(
   input: ExecuteRegisteredWorkflowInput & { reconciliationRequestId?: string },
   dependencies: WorkflowGraphRuntimeDependencies = {},
 ): Promise<WorkflowGraphCheckpoint> {
-  assertWorkflowExecutionScope(input);
+  assertWorkflowExecutionScope(input, true);
   const stored = readWorkflowGraphRun(input.controllerHome, input.scopeId, input.runId);
   if (!stored || stored.value.status !== 'reconcile_required') throw new Error('WORKFLOW_RUN_RECONCILIATION_REQUIRED');
   const execution = stored.value.execution;
