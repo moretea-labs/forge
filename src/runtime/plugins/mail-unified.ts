@@ -145,6 +145,55 @@ export function selectMailAccount(
  * Deterministic, zero-model-call mail classifier prioritizing App Store Connect (ASC)
  * review/TestFlight/commerce notifications, security alerts, and CI notifications.
  */
+
+const OFFICIAL_APPLE_DOMAIN_PATTERN = /@(?:[a-z0-9-]+\.)*apple\.com$/i;
+
+/**
+ * Verifies official Apple sender domains using strict domain boundaries so
+ * attacker-controlled domains containing "appstoreconnect" or "itunesconnect"
+ * can never spoof ASC or Apple Support mail classifications.
+ */
+export function isOfficialAppleSender(senderEmail: string): boolean {
+  const normalized = senderEmail.trim().toLowerCase();
+  if (!normalized || normalized.includes(" ")) return false;
+  return OFFICIAL_APPLE_DOMAIN_PATTERN.test(normalized);
+}
+
+/**
+ * Redacts transient 4-8 digit verification/OTP codes before persisting mail
+ * metadata in durable inbox requests or event digests.
+ */
+export function redactSensitiveMailCodes(text: string): { text: string; redacted: boolean } {
+  let redacted = false;
+  const next = text.replace(
+    /((?:verification\s+code|one-time\s+(?:code|passcode|password)|passcode|otp|验证码|动态码|校验码)\s*[:：#\s-]*)(\d{4,8})(?!\d)/gi,
+    (_match, prefix: string) => {
+      redacted = true;
+      return `${prefix}[REDACTED_CODE]`;
+    },
+  );
+  return { text: next, redacted };
+}
+
+/**
+ * Computes a stable, UIDVALIDITY-safe message identity for deduplication.
+ * Prefers RFC 5322 Message-ID when available; otherwise binds UID to UIDVALIDITY.
+ */
+export function resolveStableMailMessageId(input: {
+  messageId?: string;
+  uid: number;
+  uidValidity?: number;
+}): string {
+  const rawMessageId = input.messageId?.trim().toLowerCase();
+  if (rawMessageId) {
+    const cleaned = rawMessageId.replace(/^<+|>+$/g, "").trim();
+    if (cleaned) return `rfc:${cleaned}`;
+  }
+  return typeof input.uidValidity === "number" && Number.isFinite(input.uidValidity)
+    ? `uid:${Math.trunc(input.uidValidity)}:${input.uid}`
+    : `uid:${input.uid}`;
+}
+
 export function classifyMailMessage(input: {
   senderEmail: string;
   subject: string;
@@ -154,11 +203,7 @@ export function classifyMailMessage(input: {
   const text = `${input.subject} ${input.snippet ?? ''}`.toLowerCase();
   const signals: string[] = [];
 
-  const isAppleSender =
-    sender.endsWith('@apple.com') ||
-    sender.endsWith('@email.apple.com') ||
-    sender.includes('appstoreconnect') ||
-    sender.includes('itunesconnect');
+  const isAppleSender = isOfficialAppleSender(sender);
   if (isAppleSender) signals.push('apple_sender');
 
   const isAscContext =
@@ -298,7 +343,7 @@ export function appleSupportCaseKey(provider: UnifiedMailProvider, account: stri
   return `apple-support:${mailbox}:${caseId}`;
 }
 
-function appleSupportCorrelation(message: UnifiedMailMessageSummary): string | undefined {
+export function appleSupportCorrelation(message: UnifiedMailMessageSummary): string | undefined {
   if (!message.verifiedAppleOrigin) return;
   const text = [message.subject, message.snippet].join('\n');
   const pattern = /(?:\bcase(?:\s+(?:id|number))?\b|案例编号|案件编号)\s*[:：#]?\s*(\d{6,24})(?![\w-])/gi;

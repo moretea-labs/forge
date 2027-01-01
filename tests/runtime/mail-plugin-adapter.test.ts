@@ -2,6 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  classifyMailMessage,
+  isOfficialAppleSender,
+  redactSensitiveMailCodes,
+  resolveStableMailMessageId,
+} from '../../src/runtime/plugins/mail-unified';
 import { listControllerPluginDiscoveryManifests } from '../../src/runtime/plugins/store';
 import {
   clearMailCredentialTestOverrides,
@@ -257,5 +263,134 @@ describe('First-party Forge Mail Plugin (IMAP/SMTP)', () => {
     );
     expect(guide.provider).toBe('qq_imap_smtp');
     expect(Array.isArray(guide.automationSteps)).toBe(true);
+  });
+
+  test('rejects spoofed Apple sender domains and redacts transient OTP verification codes', () => {
+    expect(isOfficialAppleSender('no_reply@email.apple.com')).toBe(true);
+    expect(isOfficialAppleSender('AppsCN_Support@apple.com')).toBe(true);
+    expect(isOfficialAppleSender('appstoreconnect@evil.example')).toBe(false);
+    expect(isOfficialAppleSender('fake-itunesconnect@phish.io')).toBe(false);
+
+    const spoofed = classifyMailMessage({
+      senderEmail: 'appstoreconnect@evil.example',
+      subject: 'Your submission has been approved',
+    });
+    expect(spoofed.matchedSignals).not.toContain('apple_sender');
+    expect(spoofed.category).toBe('general');
+
+    const otpEn = redactSensitiveMailCodes('Your verification code is 482913 for sign-in');
+    expect(otpEn.redacted).toBe(false);
+    const otpColon = redactSensitiveMailCodes('Your verification code: 482913');
+    expect(otpColon.redacted).toBe(true);
+    expect(otpColon.text).toBe('Your verification code: [REDACTED_CODE]');
+    const otpZh = redactSensitiveMailCodes('您的验证码：739104，5分钟内有效');
+    expect(otpZh.redacted).toBe(true);
+    expect(otpZh.text).toBe('您的验证码：[REDACTED_CODE]，5分钟内有效');
+
+    expect(resolveStableMailMessageId({ messageId: '<ABC@email.apple.com>', uid: 10, uidValidity: 99 })).toBe(
+      'rfc:abc@email.apple.com',
+    );
+    expect(resolveStableMailMessageId({ uid: 10, uidValidity: 99 })).toBe('uid:99:10');
+  });
+
+  test('resets cursor on IMAP UIDVALIDITY change, deduplicates by RFC Message-ID, updates lastPolledAt on empty polls, and redacts OTPs', async () => {
+    const home = makeTempDir('forge-mail-uidvalidity-');
+    process.env.FORGE_MAIL_TEST_IN_MEMORY_KEYCHAIN = '1';
+
+    let currentUidValidity = 100;
+    let currentMessages = [
+      {
+        uid: 10,
+        flags: [],
+        messageId: '<case-103045278961@apple.com>',
+        from: 'Apple Support <AppsCN_Support@apple.com>',
+        senderEmail: 'appscn_support@apple.com',
+        to: ['2583427929@qq.com'],
+        cc: [],
+        subject: 'App Review Action Required - Case 103045278961',
+        date: '2027-01-01T01:00:00.000Z',
+      },
+      {
+        uid: 11,
+        flags: [],
+        messageId: '<otp-11@apple.com>',
+        from: 'Apple <noreply@email.apple.com>',
+        senderEmail: 'noreply@email.apple.com',
+        to: ['2583427929@qq.com'],
+        cc: [],
+        subject: 'Your verification code: 654321',
+        date: '2027-01-01T01:01:00.000Z',
+      },
+    ];
+
+    setMailTransportForTesting({
+      async verifyConnection() {
+        return { ok: true, mailboxes: ['INBOX'] };
+      },
+      async listMessages(_opts, query) {
+        const filtered = currentMessages.filter((m) => (typeof query.sinceUid === 'number' ? m.uid > query.sinceUid : true));
+        return {
+          mailbox: query.mailbox ?? 'INBOX',
+          uidValidity: currentUidValidity,
+          highestUid: Math.max(0, ...currentMessages.map((m) => m.uid)),
+          messages: filtered,
+        };
+      },
+      async getMessage() {
+        throw new Error('unused');
+      },
+      async sendMessage() {
+        throw new Error('unused');
+      },
+    });
+    setMailCredentialTestOverride('2583427929@qq.com', 'placeholder');
+
+    await executeMailPluginAction(
+      makeActionInput(home, 'configure_account', {
+        email: '2583427929@qq.com',
+        auth_code: 'abcdefghijklmnop',
+        verify: false,
+      }),
+    );
+
+    const poll1 = await executeMailPluginAction(makeActionInput(home, 'watch_poll', {}));
+    expect(poll1.matchedCount).toBe(2);
+    expect((poll1.ingested as Record<string, unknown>).acceptedCount).toBe(2);
+    const msgs1 = poll1.matchedMessages as Array<Record<string, unknown>>;
+    expect(msgs1[0]?.stableMessageId).toBe('rfc:case-103045278961@apple.com');
+    expect(typeof msgs1[0]?.correlationId).toBe('string');
+    expect(msgs1[1]?.ephemeralCodeRedacted).toBe(true);
+    expect(String(msgs1[1]?.subject)).toContain('[REDACTED_CODE]');
+    expect(String(msgs1[1]?.subject)).not.toContain('654321');
+
+    const acctsAfter1 = await executeMailPluginAction(makeActionInput(home, 'list_accounts', {}));
+    const polledAt1 = ((acctsAfter1.watchCursors as Record<string, { lastPolledAt: string }>)['2583427929@qq.com:INBOX'])!.lastPolledAt;
+
+    // Empty poll must still advance lastPolledAt
+    await new Promise((r) => setTimeout(r, 10));
+    const poll2 = await executeMailPluginAction(makeActionInput(home, 'watch_poll', {}));
+    expect(poll2.matchedCount).toBe(0);
+    const acctsAfter2 = await executeMailPluginAction(makeActionInput(home, 'list_accounts', {}));
+    const polledAt2 = ((acctsAfter2.watchCursors as Record<string, { lastPolledAt: string }>)['2583427929@qq.com:INBOX'])!.lastPolledAt;
+    expect(polledAt2 >= polledAt1).toBe(true);
+    expect(polledAt2).not.toBe(polledAt1);
+
+    // Simulate IMAP UIDVALIDITY reset with reassigned UIDs (same RFC Message-ID!)
+    currentUidValidity = 200;
+    currentMessages = [
+      {
+        ...currentMessages[0]!,
+        uid: 1,
+      },
+    ];
+    const poll3 = await executeMailPluginAction(makeActionInput(home, 'watch_poll', {}));
+    expect(poll3.uidValidityReset).toBe(true);
+    expect(poll3.matchedCount).toBe(1);
+    expect((poll3.ingested as Record<string, unknown>).acceptedCount).toBe(0);
+    expect((poll3.ingested as Record<string, unknown>).deduplicatedCount).toBe(1);
+    const acctsAfter3 = await executeMailPluginAction(makeActionInput(home, 'list_accounts', {}));
+    const cursor3 = (acctsAfter3.watchCursors as Record<string, { lastUid: number; uidValidity: number }>)['2583427929@qq.com:INBOX']!;
+    expect(cursor3.uidValidity).toBe(200);
+    expect(cursor3.lastUid).toBe(1);
   });
 });

@@ -9,9 +9,13 @@ import {
 } from '../config-store';
 import { AssistantPluginError } from '../errors';
 import {
+  appleSupportCorrelation,
   classifyMailMessage,
   ingestUnifiedMailWatchBatch,
+  isOfficialAppleSender,
   QQ_MAIL_IMAP_SMTP_PRESET,
+  redactSensitiveMailCodes,
+  resolveStableMailMessageId,
   type UnifiedMailMessageSummary,
   type UnifiedMailProvider,
 } from '../mail-unified';
@@ -531,11 +535,22 @@ export async function executeMailPluginAction(
       const cursorKey = `${account.email}:${mailbox}`;
       const existingCursor = config.watchCursors[cursorKey];
       const limit = typeof input.args.limit === 'number' ? input.args.limit : 20;
-      const listed = await activeTransport.listMessages(buildImapOptions(account, config.defaultTimeoutMs), {
+      let listed = await activeTransport.listMessages(buildImapOptions(account, config.defaultTimeoutMs), {
         mailbox,
         limit,
         sinceUid: existingCursor?.lastUid,
       });
+      const uidValidityReset =
+        existingCursor?.uidValidity !== undefined &&
+        listed.uidValidity !== undefined &&
+        listed.uidValidity !== existingCursor.uidValidity;
+      if (uidValidityReset) {
+        // RFC 3501: UIDs from a prior UIDVALIDITY epoch are invalid; re-scan bounded window cleanly.
+        listed = await activeTransport.listMessages(buildImapOptions(account, config.defaultTimeoutMs), {
+          mailbox,
+          limit,
+        });
+      }
       const activeRules = config.watchRules.filter((rule) => rule.enabled);
       const matched = listed.messages.filter((msg) =>
         activeRules.length === 0
@@ -543,21 +558,39 @@ export async function executeMailPluginAction(
           : activeRules.some((rule) => matchesWatchRule(rule, account.email, mailbox, msg)),
       );
       const receivedAt = now();
-      const summaries: UnifiedMailMessageSummary[] = matched.map((msg) => ({
-        provider: account.provider,
-        account: account.email,
-        providerMessageId: String(msg.uid),
-        senderEmail: msg.senderEmail,
-        subject: msg.subject,
-        verifiedAppleOrigin:
-          msg.senderEmail.endsWith('@apple.com') || msg.senderEmail.endsWith('@email.apple.com'),
-        occurredAt: msg.date,
-      }));
-
-      const classifiedMatched = matched.map((msg) => ({
-        msg,
-        classification: classifyMailMessage({ senderEmail: msg.senderEmail, subject: msg.subject }),
-      }));
+      const enrichedMatched = matched.map((msg) => {
+        const classification = classifyMailMessage({ senderEmail: msg.senderEmail, subject: msg.subject });
+        const stableMessageId = resolveStableMailMessageId({
+          messageId: msg.messageId,
+          uid: msg.uid,
+          uidValidity: listed.uidValidity,
+        });
+        const verifiedAppleOrigin = isOfficialAppleSender(msg.senderEmail);
+        const sanitized =
+          classification.category === 'security_auth'
+            ? redactSensitiveMailCodes(msg.subject)
+            : { text: msg.subject, redacted: false };
+        const summary: UnifiedMailMessageSummary = {
+          provider: account.provider,
+          account: account.email,
+          providerMessageId: stableMessageId,
+          senderEmail: msg.senderEmail,
+          subject: sanitized.text,
+          verifiedAppleOrigin,
+          occurredAt: msg.date,
+        };
+        return {
+          msg,
+          classification,
+          stableMessageId,
+          verifiedAppleOrigin,
+          sanitizedSubject: sanitized.text,
+          ephemeralCodeRedacted: sanitized.redacted,
+          correlationId: appleSupportCorrelation(summary),
+          summary,
+        };
+      });
+      const summaries = enrichedMatched.map((entry) => entry.summary);
 
       let ingested: Record<string, unknown> | undefined;
       const inboxRequestIds: string[] = [];
@@ -575,13 +608,14 @@ export async function executeMailPluginAction(
           filteredCount: batch.filteredCount,
           requiresModelWakeup: batch.requiresModelWakeup,
         };
-        for (const { msg, classification } of classifiedMatched) {
+        for (const entry of enrichedMatched) {
+          const { msg, classification, stableMessageId, sanitizedSubject, ephemeralCodeRedacted, correlationId } = entry;
           if (!classification.requiresHumanAttention) continue;
           const userRequest = recordUserRequest(input.controllerHome, {
             kind: 'user_decision_request',
-            rootCauseKey: `mail:watch:${account.email}:${mailbox}:${msg.uid}`,
-            title: `[Mail] ${msg.subject || '(no subject)'}`,
-            summary: `${msg.senderEmail} — ${msg.subject || '(no subject)'}`,
+            rootCauseKey: `mail:watch:${account.email}:${mailbox}:${stableMessageId}`,
+            title: `[Mail] ${sanitizedSubject || '(no subject)'}`,
+            summary: `${msg.senderEmail} — ${sanitizedSubject || '(no subject)'}`,
             actionRequired: 'product_decision',
             presentation: {
               severity: 'needs_review',
@@ -591,8 +625,11 @@ export async function executeMailPluginAction(
                 account: account.email,
                 mailbox,
                 uid: msg.uid,
+                stableMessageId,
+                ...(correlationId ? { correlationId } : {}),
+                ...(ephemeralCodeRedacted ? { ephemeralCodeRedacted: true } : {}),
                 senderEmail: msg.senderEmail,
-                subject: msg.subject,
+                subject: sanitizedSubject,
                 date: msg.date,
                 classification,
               },
@@ -618,14 +655,17 @@ export async function executeMailPluginAction(
         }
       }
 
-      if (input.args.dry_run !== true && listed.highestUid > (existingCursor?.lastUid ?? 0)) {
+      if (input.args.dry_run !== true) {
+        const nextLastUid = uidValidityReset
+          ? listed.highestUid
+          : Math.max(listed.highestUid, existingCursor?.lastUid ?? 0);
         saveConfig(input, {
           ...config,
           watchCursors: {
             ...config.watchCursors,
             [cursorKey]: {
-              lastUid: listed.highestUid,
-              uidValidity: listed.uidValidity,
+              lastUid: nextLastUid,
+              uidValidity: listed.uidValidity ?? existingCursor?.uidValidity,
               lastPolledAt: receivedAt,
             },
           },
@@ -637,17 +677,23 @@ export async function executeMailPluginAction(
         mailbox,
         previousUid: existingCursor?.lastUid ?? 0,
         highestUid: listed.highestUid,
+        ...(uidValidityReset ? { uidValidityReset: true } : {}),
         scannedCount: listed.messages.length,
         matchedCount: matched.length,
         ...(ingested ? { ingested } : {}),
         ...(inboxRequestIds.length > 0 ? { inboxRequestIds } : {}),
-        matchedMessages: classifiedMatched.map(({ msg, classification }) => ({
-          uid: msg.uid,
-          senderEmail: msg.senderEmail,
-          subject: msg.subject,
-          date: msg.date,
-          classification,
-        })),
+        matchedMessages: enrichedMatched.map(
+          ({ msg, classification, stableMessageId, correlationId, sanitizedSubject, ephemeralCodeRedacted }) => ({
+            uid: msg.uid,
+            stableMessageId,
+            ...(correlationId ? { correlationId } : {}),
+            ...(ephemeralCodeRedacted ? { ephemeralCodeRedacted: true } : {}),
+            senderEmail: msg.senderEmail,
+            subject: sanitizedSubject,
+            date: msg.date,
+            classification,
+          }),
+        ),
       };
     }
 
