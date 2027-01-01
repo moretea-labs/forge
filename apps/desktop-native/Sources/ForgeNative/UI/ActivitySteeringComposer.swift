@@ -18,6 +18,7 @@ struct ActivitySteeringComposer: View {
   var onLoadThrowing: ((String) async throws -> [BotSteeringNote])? = nil
 
   @State private var draft = ""
+  @StateObject private var voiceDictation = AgentVoiceDictation()
   @State private var isSending = false
   @State private var isLoading = false
   @State private var refreshToken = 0
@@ -27,7 +28,7 @@ struct ActivitySteeringComposer: View {
   @Environment(\.forgeTheme) private var theme
 
   private var canSend: Bool {
-    !isSending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !isSending && !voiceDictation.blocksSend && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var visibleNotes: [BotSteeringNote] {
@@ -41,6 +42,10 @@ struct ActivitySteeringComposer: View {
         .fill(theme.strokes.hairline.color)
         .frame(height: 0.5)
 
+      VoiceDictationInlineAccessory(voiceDictation: voiceDictation) { transcript in
+        draft = AgentVoiceDictation.mergedDraft(draft, transcript: transcript)
+      }
+
       HStack(spacing: 6) {
         TextField(L10n.t("activityCorner.steer.placeholder"), text: $draft)
           .textFieldStyle(.plain)
@@ -49,6 +54,17 @@ struct ActivitySteeringComposer: View {
           .onSubmit {
             submit()
           }
+
+        VoiceDictationTriggerButton(
+          voiceDictation: voiceDictation,
+          onInsertTranscript: { transcript in
+            draft = AgentVoiceDictation.mergedDraft(draft, transcript: transcript)
+          },
+          targetSize: 22,
+          iconSize: 10.5,
+          cornerRadius: 6,
+          accessibilityId: "activityCorner.steer.voiceDictation"
+        )
 
         Button {
           submit()
@@ -220,7 +236,7 @@ struct ActivitySteeringComposer: View {
 
   private func submit() {
     let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !isSending else { return }
+    guard !trimmed.isEmpty, !isSending, !voiceDictation.blocksSend else { return }
     let targetRunId = runId
     isSending = true
     errorText = nil

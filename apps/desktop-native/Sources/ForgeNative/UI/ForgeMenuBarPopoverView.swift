@@ -224,6 +224,7 @@ struct ForgeMenuBarPopoverView: View {
                     .foregroundStyle(theme.semantic.decision.color)
                     .lineLimit(1)
                 }
+                UserRequestProvenanceStrip(request: req)
                 HStack(spacing: 6) {
                   UserRequestDecisionActions(
                     request: req,

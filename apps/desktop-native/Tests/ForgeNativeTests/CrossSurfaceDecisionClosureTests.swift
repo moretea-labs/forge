@@ -151,13 +151,54 @@ final class CrossSurfaceDecisionClosureTests: XCTestCase {
       encoding: .utf8
     )
     XCTAssertTrue(cards.contains("UserRequestProvenanceStrip(request: req)"))
-    XCTAssertTrue(cards.contains("decision.hasPrefix(\"approved\")"))
+    XCTAssertTrue(cards.contains("resolveDecision(req, decision: decision, dismiss: false)"))
 
     let taskDetail = try String(
       contentsOf: uiDir.appendingPathComponent("TaskDetailPaneView.swift"),
       encoding: .utf8
     )
     XCTAssertTrue(taskDetail.contains("UserRequestProvenanceStrip(request: request)"))
+    XCTAssertTrue(taskDetail.contains("request.localizedActionRequired"))
+
+    let menuBar = try String(
+      contentsOf: uiDir.appendingPathComponent("ForgeMenuBarPopoverView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(menuBar.contains("UserRequestProvenanceStrip(request: req)"))
+
+    let steering = try String(
+      contentsOf: uiDir.appendingPathComponent("ActivitySteeringComposer.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(steering.contains("VoiceDictationTriggerButton("))
+    XCTAssertTrue(steering.contains("VoiceDictationInlineAccessory("))
+    XCTAssertTrue(steering.contains("!voiceDictation.blocksSend"))
+    XCTAssertTrue(steering.contains("AgentVoiceDictation.mergedDraft("))
+  }
+
+  func testAnnotatedDecisionOutcomeLabelPreservesApprovalStatusAndNote() {
+    let enApproved = L10n.t("workspace.inbox.statusApproved", language: .en)
+    let enRejected = L10n.t("workspace.inbox.statusRejected", language: .en)
+    let enHandled = L10n.t("workspace.inbox.statusHandled", language: .en)
+
+    XCTAssertEqual(NativeWorkspace.decisionOutcomeLabel(for: "approved", language: .en), enApproved)
+    XCTAssertEqual(
+      NativeWorkspace.decisionOutcomeLabel(for: "approved: ship v0.1.163", language: .en),
+      "\(enApproved) · ship v0.1.163"
+    )
+    XCTAssertEqual(NativeWorkspace.decisionOutcomeLabel(for: "rejected", language: .en), enRejected)
+    XCTAssertEqual(
+      NativeWorkspace.decisionOutcomeLabel(for: "rejected: wait for tests", language: .en),
+      "\(enRejected) · wait for tests"
+    )
+    XCTAssertEqual(NativeWorkspace.decisionOutcomeLabel(for: "approved:", language: .en), enApproved)
+    XCTAssertEqual(NativeWorkspace.decisionOutcomeLabel(for: "custom_action", language: .en), enHandled)
+
+    let zhApproved = L10n.t("workspace.inbox.statusApproved", language: .zhHans)
+    XCTAssertEqual(
+      NativeWorkspace.decisionOutcomeLabel(for: "approved: 立即发布", language: .zhHans),
+      "\(zhApproved) · 立即发布"
+    )
   }
 
   func testUnifiedPersistentPluginAuthorizationParsingFormattingAndCrossSurfaceParity() throws {

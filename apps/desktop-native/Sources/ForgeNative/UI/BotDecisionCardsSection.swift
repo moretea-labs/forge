@@ -307,9 +307,7 @@ struct BotDecisionCardsSection: View {
           isBusy: isResolving || userRequestsStatusStore.loading || userRequestsStatusStore.resolving,
           onOpenSettings: onOpenSettings
         ) { decision in
-          resolveDecision(
-            req, decision: decision, dismiss: false,
-            outcomeLabel: decision.hasPrefix("approved") ? L10n.t("workspace.inbox.statusApproved") : L10n.t("workspace.inbox.statusRejected"))
+          resolveDecision(req, decision: decision, dismiss: false)
         }
 
         Spacer()
@@ -415,8 +413,7 @@ struct BotDecisionCardsSection: View {
   private func resolveDecision(
     _ req: UserRequestDetail,
     decision: String,
-    dismiss: Bool,
-    outcomeLabel: String
+    dismiss: Bool
   ) {
     resolvingDecisionIds.insert(req.requestId)
     Task {

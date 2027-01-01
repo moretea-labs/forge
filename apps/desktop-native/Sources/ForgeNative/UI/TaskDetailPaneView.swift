@@ -393,6 +393,12 @@ struct TaskDetailPaneView: View {
         }
       }
       if let request = activeRequest, let onResolvePendingRequest {
+        if !request.actionRequired.isEmpty {
+          Text(request.localizedActionRequired)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.semantic.decision.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
         UserRequestProvenanceStrip(request: request)
         UserRequestDecisionActions(request: request, isBusy: loading || isResolvingDecision) {
           decision in

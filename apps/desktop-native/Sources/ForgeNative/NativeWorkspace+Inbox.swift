@@ -181,6 +181,40 @@ extension NativeWorkspace {
     return L10n.t("workspace.inbox.resultUnconfirmedGeneric", language: language)
   }
 
+  nonisolated static func decisionOutcomeLabel(
+    for normalizedDecision: String,
+    language: ForgeAppLanguage = L10n.currentLanguage
+  ) -> String {
+    let trimmed = normalizedDecision.trimmingCharacters(in: .whitespacesAndNewlines)
+    let lower = trimmed.lowercased()
+    func extractNote(after prefix: String) -> String? {
+      guard lower.hasPrefix(prefix) else { return nil }
+      let suffix = String(trimmed.dropFirst(prefix.count))
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if suffix.isEmpty { return nil }
+      if suffix.hasPrefix(":") {
+        let note = String(suffix.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        return note.isEmpty ? nil : note
+      }
+      return nil
+    }
+    if lower == "approved" || lower.hasPrefix("approved:") {
+      let base = L10n.t("workspace.inbox.statusApproved", language: language)
+      if let note = extractNote(after: "approved") {
+        return "\(base) · \(note)"
+      }
+      return base
+    }
+    if lower == "rejected" || lower.hasPrefix("rejected:") {
+      let base = L10n.t("workspace.inbox.statusRejected", language: language)
+      if let note = extractNote(after: "rejected") {
+        return "\(base) · \(note)"
+      }
+      return base
+    }
+    return L10n.t("workspace.inbox.statusHandled", language: language)
+  }
+
   @discardableResult
   func resolveUserRequest(
     _ request: UserRequestDetail, decision: String, dismiss: Bool = false,
@@ -251,11 +285,7 @@ extension NativeWorkspace {
       }
       userRequestsError = nil
       userRequestsErrorDiagnostic = nil
-      let outcome =
-        normalized == "approved"
-        ? L10n.t("workspace.inbox.statusApproved")
-        : (normalized == "rejected"
-          ? L10n.t("workspace.inbox.statusRejected") : L10n.t("workspace.inbox.statusHandled"))
+      let outcome = Self.decisionOutcomeLabel(for: normalized)
       BotStreamStore.shared.recordDecisionReceipt(
         requestId: request.requestId, botId: bot(for: request).id,
         title: request.title, outcomeLabel: outcome, source: source
