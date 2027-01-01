@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 const FILE_LOCK_WAIT_STATE = new Int32Array(new SharedArrayBuffer(4));
@@ -15,6 +15,8 @@ export interface TokenOwnedFileLockOptions {
   label?: string;
   /** Factory for the domain-specific timeout error. */
   timeoutError: () => Error;
+  /** Optional internal hook for deterministic token-write failure injection tests. */
+  writeToken?: (fd: number, content: string) => void;
 }
 
 interface LockSnapshot {
@@ -23,13 +25,23 @@ interface LockSnapshot {
 }
 
 function readLockSnapshot(lockPath: string): LockSnapshot | null {
+  let fd: number | null = null;
   try {
-    const content = readFileSync(lockPath, 'utf8');
-    const mtimeMs = statSync(lockPath).mtimeMs;
+    fd = openSync(lockPath, constants.O_RDONLY);
+    const content = readFileSync(fd, 'utf8');
+    const mtimeMs = fstatSync(fd).mtimeMs;
     return { content, mtimeMs };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close failure on read-only snapshot handle.
+      }
+    }
   }
 }
 
@@ -84,11 +96,7 @@ function writeFullSync(fd: number, content: string): void {
  * - Stale-lock reclamation re-checks the snapshot content before unlinking.
  * - Release only unlinks the lock file when its stored token matches ours.
  */
-export function withTokenOwnedFileLock<T>(
-  lockPath: string,
-  options: TokenOwnedFileLockOptions,
-  fn: () => T,
-): T {
+export function withTokenOwnedFileLock<T>(lockPath: string, options: TokenOwnedFileLockOptions, fn: () => T): T {
   mkdirSync(dirname(lockPath), { recursive: true });
   const retryMs = Math.max(1, options.retryMs);
   const maxWaitMs = Math.max(0, options.maxWaitMs);
@@ -102,7 +110,7 @@ export function withTokenOwnedFileLock<T>(
     let createdFd: number | null = null;
     try {
       createdFd = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-      writeFullSync(createdFd, lockToken);
+      (options.writeToken ?? writeFullSync)(createdFd, lockToken);
       closeSync(createdFd);
       createdFd = null;
       acquired = true;

@@ -184,4 +184,112 @@ describe('Refs #754 shared token-owned file lock convergence', () => {
     const reloaded = readAuthorizationRequest(home, 'repo_test_754', created.approvalRequestId);
     expect(reloaded.status).toBe('invalidated');
   });
+
+  test('cleans up newly created lock file when token write throws midway', () => {
+    const dir = makeTempDir('forge-file-lock-write-fail-');
+    const lockPath = join(dir, 'poisoned.lock');
+
+    expect(() =>
+      withTokenOwnedFileLock(
+        lockPath,
+        {
+          retryMs: 5,
+          maxWaitMs: 200,
+          staleMs: 10_000,
+          timeoutError: () => new Error('SHOULD_NOT_TIMEOUT'),
+          writeToken: () => {
+            throw new Error('INJECTED_TOKEN_WRITE_FAILURE');
+          },
+        },
+        () => 'unreachable',
+      ),
+    ).toThrow('INJECTED_TOKEN_WRITE_FAILURE');
+
+    expect(existsSync(lockPath)).toBe(false);
+
+    const recovered = withTokenOwnedFileLock(
+      lockPath,
+      {
+        retryMs: 5,
+        maxWaitMs: 200,
+        staleMs: 10_000,
+        timeoutError: () => new Error('RECOVERY_TIMEOUT'),
+      },
+      () => 'ok-after-failure',
+    );
+    expect(recovered).toBe('ok-after-failure');
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  test('serializes concurrent multi-process stale-lock steals without overlap or leak', async () => {
+    const dir = makeTempDir('forge-file-lock-mp-');
+    const lockPath = join(dir, 'shared.lock');
+    const logPath = join(dir, 'events.log');
+    const modulePath = join(process.cwd(), 'src/runtime/shared/file-lock.ts');
+    writeFileSync(lockPath, '99999999:dead-owner:0:stale\n', 'utf8');
+
+    const workerScript = `
+      import { appendFileSync } from 'node:fs';
+      import { withTokenOwnedFileLock } from ${JSON.stringify(modulePath)};
+      const lockPath = process.argv[1];
+      const logPath = process.argv[2];
+      const id = process.argv[3];
+      withTokenOwnedFileLock(
+        lockPath,
+        {
+          retryMs: 5,
+          maxWaitMs: 5000,
+          staleMs: 60000,
+          label: 'worker-' + id,
+          timeoutError: () => new Error('MP_LOCK_TIMEOUT_' + id),
+        },
+        () => {
+          appendFileSync(logPath, 'ENTER:' + id + '\\n', 'utf8');
+          Bun.sleepSync(25);
+          appendFileSync(logPath, 'EXIT:' + id + '\\n', 'utf8');
+        },
+      );
+    `;
+
+    const workerCount = 6;
+    const procs = Array.from({ length: workerCount }, (_, index) =>
+      Bun.spawn(['bun', '-e', workerScript, lockPath, logPath, String(index)], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      }),
+    );
+
+    const results = await Promise.all(
+      procs.map(async (proc) => ({
+        exitCode: await proc.exited,
+        stderr: await new Response(proc.stderr).text(),
+      })),
+    );
+    for (const res of results) {
+      expect(res.stderr).toBe('');
+      expect(res.exitCode).toBe(0);
+    }
+
+    const lines = readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean);
+    expect(lines.length).toBe(workerCount * 2);
+
+    let activeHolder: string | null = null;
+    const completed = new Set<string>();
+    for (const line of lines) {
+      const [event, id] = line.split(':');
+      if (event === 'ENTER') {
+        expect(activeHolder).toBeNull();
+        activeHolder = id ?? null;
+      } else if (event === 'EXIT') {
+        expect(activeHolder).toBe(id ?? null);
+        activeHolder = null;
+        if (id) completed.add(id);
+      } else {
+        throw new Error(`Unexpected log line: ${line}`);
+      }
+    }
+    expect(activeHolder).toBeNull();
+    expect(completed.size).toBe(workerCount);
+    expect(existsSync(lockPath)).toBe(false);
+  });
 });
