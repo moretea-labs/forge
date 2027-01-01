@@ -1,18 +1,15 @@
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
-import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { sharedBotProfilesPath } from '../shared/delegation-guard';
+import { withTokenOwnedFileLock } from '../shared/file-lock';
 import { buildRepoPolicyView, mergeRepoPolicyFields } from './repo-policy-helpers';
 import type {
   BotAntiSpinPolicy,
@@ -346,75 +343,31 @@ export function writeProfilesStore(controllerHome: string, store: BotProfilesSto
 
 const PROFILES_LOCK_TIMEOUT_MS = 5_000;
 const PROFILES_LOCK_STALE_MS = 10_000;
-const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+const PROFILES_LOCK_RETRY_MS = 10;
 
-/**
- * Serializes cross-process read-modify-write mutations on profiles.json
- * so concurrent telemetry/evolution/GC updates cannot silently drop each other.
- */
 export function mutateProfilesStore<T>(
   controllerHome: string,
   mutator: (store: BotProfilesStoreFile) => { result: T; changed: boolean },
 ): T {
   const filePath = botProfilesPath(controllerHome);
-  mkdirSync(dirname(filePath), { recursive: true });
   const lockPath = `${filePath}.lock`;
-  const deadline = Date.now() + PROFILES_LOCK_TIMEOUT_MS;
-  const lockToken = `${process.pid}:${Date.now()}:${randomBytes(8).toString('hex')}\n`;
-  let fd: number | null = null;
-  while (fd === null) {
-    let createdFd: number | null = null;
-    try {
-      createdFd = openSync(lockPath, 'wx');
-      writeFileSync(createdFd, lockToken, 'utf8');
-      fd = createdFd;
-    } catch (err) {
-      if (createdFd !== null) {
-        try {
-          closeSync(createdFd);
-        } catch {
-          // Ignore close error on failed lock initialization.
-        }
-        rmSync(lockPath, { force: true });
-        throw err;
+  return withTokenOwnedFileLock(
+    lockPath,
+    {
+      retryMs: PROFILES_LOCK_RETRY_MS,
+      maxWaitMs: PROFILES_LOCK_TIMEOUT_MS,
+      staleMs: PROFILES_LOCK_STALE_MS,
+      timeoutError: () => new Error('BOT_PROFILES_STORE_LOCK_TIMEOUT'),
+    },
+    () => {
+      const store = readProfilesStore(controllerHome);
+      const { result, changed } = mutator(store);
+      if (changed) {
+        writeProfilesStore(controllerHome, store);
       }
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code !== 'EEXIST') throw err;
-      try {
-        if (Date.now() - statSync(lockPath).mtimeMs > PROFILES_LOCK_STALE_MS) {
-          rmSync(lockPath, { force: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error('BOT_PROFILES_STORE_LOCK_TIMEOUT');
-      }
-      Atomics.wait(LOCK_SLEEP_BUF, 0, 0, 10);
-    }
-  }
-  try {
-    const store = readProfilesStore(controllerHome);
-    const { result, changed } = mutator(store);
-    if (changed) {
-      writeProfilesStore(controllerHome, store);
-    }
-    return result;
-  } finally {
-    try {
-      closeSync(fd);
-    } catch {
-      // Ignore close error during lock release.
-    }
-    try {
-      if (readFileSync(lockPath, 'utf8') === lockToken) {
-        rmSync(lockPath, { force: true });
-      }
-    } catch {
-      // Lock was already removed or replaced; never unlink another holder's lock.
-    }
-  }
+      return result;
+    },
+  );
 }
 
 /**

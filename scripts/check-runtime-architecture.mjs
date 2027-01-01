@@ -1762,7 +1762,6 @@ for (const path of [
 
 // Job recovery and Scheduler must not drift on delegated-operation replay safety.
 for (const path of [
-  'src/runtime/control-plane/global-scheduler/reconciliation.ts',
   'src/runtime/execution/jobs/receipt-recovery.ts',
 ]) {
   forbid(
@@ -2111,11 +2110,6 @@ forbid(
   'adapters/mcp/runtime-gateway/router.ts',
   /const DIRECT_HOT_READ_TOOLS = new Set\([\s\S]*?['"](?:local_bridge_status|get_local_job|get_local_job_output)['"][\s\S]*?\);/,
   'Local Bridge observations must use bounded snapshots, never reconciliation in the Gateway',
-);
-forbid(
-  'src/runtime/control-plane/global-scheduler/reconciliation.ts',
-  /export function reconcileExecutionJobs\b|function reconcileExecutionJobsWith\b|terminateProcessTreeSync/,
-  'synchronous duplicate ExecutionJob reconciliation must stay physically absent',
 );
 forbid(
   'src/runtime/execution/jobs/timeouts.ts',

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'crypto';
-import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
 import { join, relative, resolve } from 'path';
 import { isWorkspaceScopeKey, repositoryControllerRoot, scopedOperationRoot } from '../../../effects/controller-home';
+import { withTokenOwnedFileLock } from '../../shared/file-lock';
 import { readJsonFile, sanitizeFileComponent, writeJsonAtomic } from '../../shared/json-files';
 import type { AccessMode } from './access-policy';
 
@@ -96,32 +97,9 @@ function requestPath(controllerHome: string, repoId: string, requestId: string):
   return join(requestRoot(controllerHome, repoId), `${sanitizeFileComponent(requestId)}.json`);
 }
 
-const APPROVAL_LOCK_WAIT_STATE = new Int32Array(new SharedArrayBuffer(4));
 const APPROVAL_LOCK_RETRY_MS = 5;
 const APPROVAL_LOCK_MAX_WAIT_MS = 2_000;
 const APPROVAL_LOCK_STALE_MS = 10_000;
-
-function isApprovalLockStale(lockPath: string): boolean {
-  try {
-    const content = readFileSync(lockPath, 'utf8').trim();
-    const pid = Number.parseInt(content.split(':')[0] ?? '', 10);
-    if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
-      try {
-        process.kill(pid, 0);
-        return false;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
-      }
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
-  }
-  try {
-    return Date.now() - statSync(lockPath).mtimeMs >= APPROVAL_LOCK_STALE_MS;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT';
-  }
-}
 
 function withApprovalRequestLock<T>(
   controllerHome: string,
@@ -130,40 +108,16 @@ function withApprovalRequestLock<T>(
   fn: () => T,
 ): T {
   const lockPath = `${requestPath(controllerHome, repositoryId, approvalRequestId)}.lock`;
-  const startedAt = Date.now();
-  let acquired = false;
-  while (!acquired) {
-    let fd: number | null = null;
-    try {
-      fd = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-      writeSync(fd, `${process.pid}:${Date.now()}\n`);
-      closeSync(fd);
-      fd = null;
-      acquired = true;
-    } catch (error) {
-      if (fd !== null) {
-        try {
-          closeSync(fd);
-        } catch {
-          // ignore close cleanup failure
-        }
-      }
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (isApprovalLockStale(lockPath)) {
-        rmSync(lockPath, { force: true });
-        continue;
-      }
-      if (Date.now() - startedAt >= APPROVAL_LOCK_MAX_WAIT_MS) {
-        throw new Error(`APPROVAL_REQUEST_LOCK_TIMEOUT: ${approvalRequestId}`);
-      }
-      Atomics.wait(APPROVAL_LOCK_WAIT_STATE, 0, 0, APPROVAL_LOCK_RETRY_MS);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    rmSync(lockPath, { force: true });
-  }
+  return withTokenOwnedFileLock(
+    lockPath,
+    {
+      retryMs: APPROVAL_LOCK_RETRY_MS,
+      maxWaitMs: APPROVAL_LOCK_MAX_WAIT_MS,
+      staleMs: APPROVAL_LOCK_STALE_MS,
+      timeoutError: () => new Error(`APPROVAL_REQUEST_LOCK_TIMEOUT: ${approvalRequestId}`),
+    },
+    fn,
+  );
 }
 
 /**
