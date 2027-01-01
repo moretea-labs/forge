@@ -1,5 +1,14 @@
 import SwiftUI
 
+@MainActor
+final class BotInspectorUIState: ObservableObject {
+  @Published var expandedEventOutputIds: Set<String> = []
+  @Published var showAllKnowledgeItems = false
+  @Published var promotingWorkflowDraft: WorkflowPromotionDraft? = nil
+  @Published var showAllAutopilotItems = false
+  @Published var progressDisplayMode: BotProgressDisplayMode = .timeline
+}
+
 /// Turn progress tab (timeline & execution tree) inside `BotInspectorPanel`.
 extension BotInspectorPanel {
   @ViewBuilder
@@ -37,6 +46,45 @@ extension BotInspectorPanel {
         inspectorProgressTreeView
       } else {
         inspectorProgressTimelineView
+      }
+    }
+  }
+
+  @ViewBuilder
+  func expandToggle(_ expanded: Binding<Bool>, count: Int) -> some View {
+    HStack {
+      Button {
+        expanded.wrappedValue.toggle()
+      } label: {
+        HStack(spacing: 4) {
+          Text(
+            expanded.wrappedValue
+              ? L10n.t("botInspectorCapabilities.showLess")
+              : L10n.t("botInspectorCapabilities.showAll", "\(count)")
+          )
+          .font(.system(size: 11, weight: .medium))
+          ForgeIcon(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down", size: 9.5)
+        }.foregroundStyle(theme.semantic.accent.color)
+      }.buttonStyle(.plain)
+      Spacer()
+    }
+  }
+
+  func loadInspectorData(for tab: BotInspectorTab) {
+    switch tab {
+    case .progress:
+      Task { await model.refreshPlanningAutopilotStatuses() }
+    case .attachments:
+      break
+    case .changes:
+      resetDiffCaches()
+      Task { await model.refreshAgentChanges(staged: showStagedChanges) }
+    case .knowledge:
+      loadInspectorKnowledgeData()
+    case .capabilities:
+      Task {
+        await model.loadAgentCapabilities()
+        await model.refreshExtensionCatalog()
       }
     }
   }
@@ -89,7 +137,7 @@ extension BotInspectorPanel {
           }
         }
         if let rawOutput = ev.output?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawOutput.isEmpty
+          !rawOutput.isEmpty
         {
           let outputExpanded = uiState.expandedEventOutputIds.contains(ev.id)
           VStack(alignment: .leading, spacing: 4) {
@@ -144,7 +192,9 @@ extension BotInspectorPanel {
       onStopAndTakeOver: model.isActiveThreadBusy ? { Task { await model.cancel() } } : nil
     )
     if let live = model.liveActivity {
-      ForgeSectionHeader(L10n.t("activityCorner.currentChatExecution"), count: live.events?.count ?? live.toolActivityCount)
+      ForgeSectionHeader(
+        L10n.t("activityCorner.currentChatExecution"),
+        count: live.events?.count ?? live.toolActivityCount)
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 6) {
           if model.isActiveThreadBusy {
@@ -221,7 +271,8 @@ extension BotInspectorPanel {
       VStack(spacing: 8) {
         progressTreeNode(
           title: model.thread?.sidebarDisplayTitle ?? L10n.t("botInspector.currentSession"),
-          subtitle: model.isActiveThreadBusy ? L10n.t("botInspector.runningLive") : L10n.t("plugin.service.ready"),
+          subtitle: model.isActiveThreadBusy
+            ? L10n.t("botInspector.runningLive") : L10n.t("plugin.service.ready"),
           tone: model.isActiveThreadBusy ? .caution : .accent
         )
         if !liveEvents.isEmpty {
@@ -242,11 +293,17 @@ extension BotInspectorPanel {
         }
         if !activeAutopilotItems.isEmpty {
           Rectangle().fill(theme.strokes.hairline.color).frame(width: 1, height: 10)
-          let visibleAutopilot = uiState.showAllAutopilotItems ? activeAutopilotItems : Array(activeAutopilotItems.prefix(4))
+          let visibleAutopilot =
+            uiState.showAllAutopilotItems
+            ? activeAutopilotItems : Array(activeAutopilotItems.prefix(4))
           ForEach(visibleAutopilot) { item in
-            progressTreeNode(title: item.title, subtitle: item.blocker ?? item.stageSummary, tone: item.blocker != nil ? .caution : .positive)
+            progressTreeNode(
+              title: item.title, subtitle: item.blocker ?? item.stageSummary,
+              tone: item.blocker != nil ? .caution : .positive)
           }
-          if activeAutopilotItems.count > 4 { expandToggle($uiState.showAllAutopilotItems, count: activeAutopilotItems.count) }
+          if activeAutopilotItems.count > 4 {
+            expandToggle($uiState.showAllAutopilotItems, count: activeAutopilotItems.count)
+          }
         }
       }
       .padding(10)

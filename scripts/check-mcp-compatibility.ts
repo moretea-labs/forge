@@ -175,7 +175,7 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '0e11b50a9989bf2c';
 // include_inactive, and provider='forge_local_vault'; preferred tool-name set stays unchanged.
 // 2026-12-22: execute_command adds optional bot_run_id for opt-in Bot phase write-policy
 // enforcement (commit 2fddcc11e); preferred tool-name set stays unchanged.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '76ac87b45eb68a3a';
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = 'cca5d3eeeee1401e';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',

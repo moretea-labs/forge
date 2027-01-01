@@ -271,14 +271,15 @@ private struct ExternalMcpServerEditorSheet: View {
           .buttonStyle(.forgeSecondary)
           .disabled(saving)
         Button(L10n.t("common.save"), action: saveServer)
-        .buttonStyle(.forgePrimary)
-        .disabled(
-          saving
-            || id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || (transport == "http" && url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            || (transport == "stdio"
-              && command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        )
+          .buttonStyle(.forgePrimary)
+          .disabled(
+            saving
+              || id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              || (transport == "http"
+                && url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+              || (transport == "stdio"
+                && command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          )
       }
     }
     .padding(20)
@@ -298,32 +299,32 @@ private struct ExternalMcpServerEditorSheet: View {
   }
 
   private func saveServer() {
-        saving = true
-        errorMessage = nil
-        let parsedArgs = ExternalMcpServerItem.parseShellArgs(argsText)
-        let isStdio = transport == "stdio"
-        let item = ExternalMcpServerItem(
-          id: id,
-          title: title.isEmpty ? id : title,
-          description: description.isEmpty ? nil : description,
-          enabled: initial?.enabled ?? true,
-          transport: transport,
-          url: isStdio ? nil : url,
-          bearerTokenEnvVar: isStdio ? nil : bearerTokenEnvVar,
-          bearerTokenFile: isStdio ? nil : initial?.bearerTokenFile,
-          headers: isStdio ? nil : initial?.headers,
-          oauthSupported: isStdio ? nil : initial?.oauthSupported,
-          command: isStdio ? command : nil,
-          args: isStdio && !parsedArgs.isEmpty ? parsedArgs : nil,
-          envKeys: isStdio ? initial?.envKeys : nil,
-          requireHumanConfirmationForMutations: requireConfirmation
-        )
-        Task {
-          let err = await onSave(item)
-          saving = false
-          if let err {
-            errorMessage = err
-          }
-        }
+    saving = true
+    errorMessage = nil
+    let parsedArgs = ExternalMcpServerItem.parseShellArgs(argsText)
+    let isStdio = transport == "stdio"
+    let item = ExternalMcpServerItem(
+      id: id,
+      title: title.isEmpty ? id : title,
+      description: description.isEmpty ? nil : description,
+      enabled: initial?.enabled ?? true,
+      transport: transport,
+      url: isStdio ? nil : url,
+      bearerTokenEnvVar: isStdio ? nil : bearerTokenEnvVar,
+      bearerTokenFile: isStdio ? nil : initial?.bearerTokenFile,
+      headers: isStdio ? nil : initial?.headers,
+      oauthSupported: isStdio ? nil : initial?.oauthSupported,
+      command: isStdio ? command : nil,
+      args: isStdio && !parsedArgs.isEmpty ? parsedArgs : nil,
+      envKeys: isStdio ? initial?.envKeys : nil,
+      requireHumanConfirmationForMutations: requireConfirmation
+    )
+    Task {
+      let err = await onSave(item)
+      saving = false
+      if let err {
+        errorMessage = err
+      }
+    }
   }
 }

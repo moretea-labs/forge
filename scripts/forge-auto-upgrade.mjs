@@ -22,7 +22,13 @@ const DEFAULT_CONTROLLER_HOME = join(homedir(), '.forge', 'controller');
 const DEFAULT_REPO_ROOT = resolve(process.cwd());
 
 function parseArgs(argv) {
-  const args = { mode: 'status', commit: '', minLag: 1, controllerHome: DEFAULT_CONTROLLER_HOME, repoRoot: DEFAULT_REPO_ROOT };
+  const args = {
+    mode: 'status',
+    commit: '',
+    minLag: 1,
+    controllerHome: DEFAULT_CONTROLLER_HOME,
+    repoRoot: DEFAULT_REPO_ROOT,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--status') args.mode = 'status';
@@ -99,7 +105,12 @@ function readDelegationPolicy(controllerHome) {
   const env = data?.repoPolicies?.[FORGE_REPO_ID]?.delegationEnvelope;
   if (!env) return { authorized: false, reason: 'missing delegationEnvelope on forge repoPolicy' };
   const authorized = env.mode === 'full_delegation' && env.maxEffectClass === 'remote_write';
-  return { authorized, mode: env.mode, maxEffectClass: env.maxEffectClass, reason: authorized ? 'ok' : 'delegationEnvelope not full_delegation/remote_write' };
+  return {
+    authorized,
+    mode: env.mode,
+    maxEffectClass: env.maxEffectClass,
+    reason: authorized ? 'ok' : 'delegationEnvelope not full_delegation/remote_write',
+  };
 }
 
 function git(repoRoot, args) {
@@ -129,9 +140,7 @@ function main() {
   }
 
   const rawReleaseId =
-    runtimeStatus?.identity?.targetRuntime?.activeReleaseId ||
-    runtimeStatus?.snapshot?.releaseId ||
-    '';
+    runtimeStatus?.identity?.targetRuntime?.activeReleaseId || runtimeStatus?.snapshot?.releaseId || '';
   const releaseIdCommit = /^\d+-([0-9a-f]{7,40})$/i.exec(rawReleaseId)?.[1] || null;
   const activeCommit =
     runtimeStatus?.activeRelease?.sourceCommit ||
@@ -143,7 +152,10 @@ function main() {
   let commitsAhead = null;
   if (activeCommit) {
     try {
-      commitsAhead = Number.parseInt(git(args.repoRoot, ['rev-list', '--count', `${activeCommit}..${targetCommit}`]), 10);
+      commitsAhead = Number.parseInt(
+        git(args.repoRoot, ['rev-list', '--count', `${activeCommit}..${targetCommit}`]),
+        10,
+      );
     } catch {
       commitsAhead = null;
     }
@@ -200,7 +212,11 @@ function main() {
     console.log(JSON.stringify({ ...summary, outcome: 'skipped', reason: msg }, null, 2));
     return;
   }
-  writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), targetCommit }), 'utf8');
+  writeFileSync(
+    lockPath,
+    JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), targetCommit }),
+    'utf8',
+  );
   try {
     const prep = callLocalRecoveryHelper(args.repoRoot, 'prepare_runtime_release_session', {
       source_repository_id: FORGE_REPO_ID,

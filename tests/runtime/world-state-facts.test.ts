@@ -61,6 +61,14 @@ describe('world-state-facts & periodic workflow self-review', () => {
             {
               productId: 'leafspan',
               repoId,
+              git: {
+                head: 'abc1234',
+                dirtyCount: 16,
+                latestTag: 'v1.5.0',
+                latestTagDate: '2026-12-26T00:00:00Z',
+                commitsSinceLatestTag: 26,
+                commitsLast24h: 12,
+              },
               ascSnapshot: {
                 liveVersion: '1.5',
                 state: 'READY_FOR_SALE',

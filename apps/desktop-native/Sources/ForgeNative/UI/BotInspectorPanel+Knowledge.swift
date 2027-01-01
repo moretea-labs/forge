@@ -84,7 +84,8 @@ extension BotInspectorPanel {
   func loadInspectorKnowledgeData() {
     uiState.showAllKnowledgeItems = false
     Task {
-      async let knowledge: Void = model.searchKnowledge(requireKnowledgePage: false, forceCurrentProject: true)
+      async let knowledge: Void = model.searchKnowledge(
+        requireKnowledgePage: false, forceCurrentProject: true)
       async let memories: Void = botControlStore.refreshWorkflowMemoriesAsync()
       if governanceStore.workflowCatalog.isEmpty {
         async let governance: Void = model.loadWorkflowGovernance()

@@ -27,14 +27,20 @@
     "src/runtime/control-plane/facade/architecture-write-feedback.ts": {
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 4
     },
+    "src/runtime/control-plane/generated-cache-retention-xctest.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 3
+    },
     "src/runtime/control-plane/generated-cache-retention.ts": {
-      "SYNC_CHILD_PROCESS_IN_RUNTIME": 16
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 13
     },
     "src/runtime/control-plane/launcher/thin-launcher.ts": {
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
+    "src/runtime/control-plane/runtime-cleanup-worktrees.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 5
+    },
     "src/runtime/control-plane/runtime-cleanup.ts": {
-      "SYNC_CHILD_PROCESS_IN_RUNTIME": 6
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     },
     "src/runtime/control-plane/runtime-generation.ts": {
       "SYNC_CHILD_PROCESS_IN_RUNTIME": 15

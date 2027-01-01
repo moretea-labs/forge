@@ -4,15 +4,6 @@ import SwiftUI
 
 /// On-demand right-side Inspector for `BotWorkspaceView`:
 /// surfaces turn progress (timeline & execution tree), attachments, workspace diff, memory, and capabilities.
-@MainActor
-final class BotInspectorUIState: ObservableObject {
-  @Published var expandedEventOutputIds: Set<String> = []
-  @Published var showAllKnowledgeItems = false
-  @Published var promotingWorkflowDraft: WorkflowPromotionDraft? = nil
-  @Published var showAllAutopilotItems = false
-  @Published var progressDisplayMode: BotProgressDisplayMode = .timeline
-}
-
 struct BotInspectorPanel: View {
   let model: NativeWorkspace
   @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
@@ -99,7 +90,9 @@ struct BotInspectorPanel: View {
                   if let badgeCount {
                     Text("\(badgeCount)")
                       .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                      .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+                      .foregroundStyle(
+                        isSelected ? theme.ink.primary.color : theme.ink.secondary.color
+                      )
                       .padding(.horizontal, 4.5)
                       .padding(.vertical, 1)
                       .background(theme.surfaces.canvasRecessed.color, in: Capsule())
@@ -131,11 +124,14 @@ struct BotInspectorPanel: View {
             ForgeWindowRouter.shared.send(.toggleBrowserSplit)
           }
           .accessibilityIdentifier("bot.inspector.switchToBrowser")
-          ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: L10n.t("botInspector.refreshInspector")) {
+          ForgeFlatIconButton(
+            systemName: "arrow.clockwise", helpText: L10n.t("botInspector.refreshInspector")
+          ) {
             loadInspectorData(for: inspectorTab)
           }
           .accessibilityIdentifier("bot.inspector.refresh")
-          ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("botInspector.closeInspector")) {
+          ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("botInspector.closeInspector"))
+          {
             inspectorVisible = false
           }
           .accessibilityIdentifier("bot.inspector.close")
@@ -221,13 +217,16 @@ struct BotInspectorPanel: View {
     let activeSnapshot = model.agentChanges
     let snapshotMatchesMode = activeSnapshot.map { $0.staged == showStagedChanges } ?? true
     let trackedPaths = snapshotMatchesMode ? (activeSnapshot?.nameOnly ?? []) : []
-    let untrackedList = (snapshotMatchesMode && !showStagedChanges) ? (activeSnapshot?.untrackedFiles ?? []) : []
+    let untrackedList =
+      (snapshotMatchesMode && !showStagedChanges) ? (activeSnapshot?.untrackedFiles ?? []) : []
     let untrackedSet = Set(untrackedList)
     let allChangedPaths = trackedPaths + untrackedList
     let changedPaths = ForgeGitDiffParser.filterPaths(allChangedPaths, query: diffFileFilter)
-    let allScopeKeys = Set(allChangedPaths.map { Self.diffScopeKey(staged: showStagedChanges, path: $0) })
+    let allScopeKeys = Set(
+      allChangedPaths.map { Self.diffScopeKey(staged: showStagedChanges, path: $0) })
     let allExpanded = !allScopeKeys.isEmpty && allScopeKeys.isSubset(of: expandedDiffPaths)
-    let sectionsByPath = snapshotMatchesMode
+    let sectionsByPath =
+      snapshotMatchesMode
       ? Self.parseFileDiffSections(from: activeSnapshot?.patch ?? "")
       : [:]
     let aggregateStats = ForgeGitDiffParser.aggregateLineStats(
@@ -294,13 +293,16 @@ struct BotInspectorPanel: View {
             let isFileTruncated = truncatedPerFilePaths.contains(scopeKey)
             let untrackedPreview = untrackedPreviews[scopeKey]
             let isUntrackedLoading = loadingUntrackedPaths.contains(scopeKey)
-            let canRevertFile = !isUntracked && !showStagedChanges
+            let canRevertFile =
+              !isUntracked && !showStagedChanges
               && (section.map { !$0.lines.isEmpty } ?? false)
               && !isCombinedTruncated
               && !isFileTruncated
 
             VStack(alignment: .leading, spacing: 0) {
-              ForgeListRow(showDivider: !isExpanded && idx < changedPaths.count - 1, verticalPadding: 7) {
+              ForgeListRow(
+                showDivider: !isExpanded && idx < changedPaths.count - 1, verticalPadding: 7
+              ) {
                 HStack(spacing: 6) {
                   Button {
                     toggleDiffRow(
@@ -312,9 +314,11 @@ struct BotInspectorPanel: View {
                     )
                   } label: {
                     HStack(spacing: 6) {
-                      ForgeIcon(systemName: isExpanded ? "chevron.down" : "chevron.right", size: 9.5)
-                        .foregroundStyle(theme.ink.tertiary.color)
-                        .frame(width: 10)
+                      ForgeIcon(
+                        systemName: isExpanded ? "chevron.down" : "chevron.right", size: 9.5
+                      )
+                      .foregroundStyle(theme.ink.tertiary.color)
+                      .frame(width: 10)
                       Text(path)
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(theme.ink.primary.color)
@@ -355,7 +359,8 @@ struct BotInspectorPanel: View {
                       ) {
                         revertingPath = path
                         Task {
-                          let reviewed = await model.reviewAgentChanges(paths: [path], staged: false)
+                          let reviewed = await model.reviewAgentChanges(
+                            paths: [path], staged: false)
                           if revertingPath == path {
                             revertingPath = nil
                           }
@@ -664,9 +669,10 @@ struct BotInspectorPanel: View {
         }
       } catch {
         guard diffScopeGeneration == generation else { return }
-        perFileDiffErrors[scopeKey] = ForgeBridgeErrorLocalizer.presentableNotice(
-          error.localizedDescription
-        ).message
+        perFileDiffErrors[scopeKey] =
+          ForgeBridgeErrorLocalizer.presentableNotice(
+            error.localizedDescription
+          ).message
       }
     }
   }
@@ -728,7 +734,8 @@ struct BotInspectorPanel: View {
     maxLines: Int = untrackedPreviewMaxLines
   ) -> UntrackedFilePreview {
     guard let checkoutRoot,
-      let fileURL = resolveSafeCheckoutFileURL(checkoutRoot: checkoutRoot, relativePath: relativePath)
+      let fileURL = resolveSafeCheckoutFileURL(
+        checkoutRoot: checkoutRoot, relativePath: relativePath)
     else { return .unavailable }
     var isDir: ObjCBool = false
     guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDir),
@@ -740,7 +747,8 @@ struct BotInspectorPanel: View {
     let hitByteLimit = readData.count > maxBytes
     let data = hitByteLimit ? readData.prefix(maxBytes) : readData[...]
     if data.contains(0) { return .binary }
-    guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+    guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+    else {
       return .binary
     }
     var lines = text.components(separatedBy: .newlines)
@@ -820,37 +828,5 @@ struct BotInspectorPanel: View {
     }
     flush()
     return sections
-  }
-
-  func expandToggle(_ expanded: Binding<Bool>, count: Int) -> some View {
-    HStack {
-      Button { expanded.wrappedValue.toggle() } label: {
-        HStack(spacing: 4) {
-          Text(expanded.wrappedValue ? L10n.t("botInspectorCapabilities.showLess") : L10n.t("botInspectorCapabilities.showAll", "\(count)"))
-            .font(.system(size: 11, weight: .medium))
-          ForgeIcon(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down", size: 9.5)
-        }.foregroundStyle(theme.semantic.accent.color)
-      }.buttonStyle(.plain)
-      Spacer()
-    }
-  }
-
-  private func loadInspectorData(for tab: BotInspectorTab) {
-    switch tab {
-    case .progress:
-      Task { await model.refreshPlanningAutopilotStatuses() }
-    case .attachments:
-      break
-    case .changes:
-      resetDiffCaches()
-      Task { await model.refreshAgentChanges(staged: showStagedChanges) }
-    case .knowledge:
-      loadInspectorKnowledgeData()
-    case .capabilities:
-      Task {
-        await model.loadAgentCapabilities()
-        await model.refreshExtensionCatalog()
-      }
-    }
   }
 }

@@ -1,8 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BotConductorDecisionRecord } from './conductor-units';
-import { resolveRepoRootForBotRun } from './gate-telemetry';
 
 export interface BotDeliveryRealityFacts {
   head?: string;
@@ -33,27 +31,12 @@ export interface BotWorkflowSelfReviewSignal {
   reflectionPrompts: string[];
 }
 
-const GIT_TIMEOUT_MS = 1_500;
 const DAY_MS = 86_400_000;
-const RELEASE_TAG_RE = /^(?:v\d|tf-\d|release[-/])/i;
 
 function readJsonSafe<T>(filePath: string): T | null {
   if (!existsSync(filePath)) return null;
   try {
     return JSON.parse(readFileSync(filePath, 'utf8')) as T;
-  } catch {
-    return null;
-  }
-}
-
-function runGitReadOnly(repoRoot: string, args: string[]): string | null {
-  try {
-    return execFileSync('git', ['--no-optional-locks', ...args], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: GIT_TIMEOUT_MS,
-    }).trim();
   } catch {
     return null;
   }
@@ -72,51 +55,20 @@ export function collectDeliveryRealityFacts(
   options: { repoRoot?: string; now?: Date } = {},
 ): BotDeliveryRealityFacts | undefined {
   const nowMs = (options.now ?? new Date()).getTime();
-  const repoRoot = options.repoRoot?.trim() || resolveRepoRootForBotRun(controllerHome, repoId);
   const facts: BotDeliveryRealityFacts = {};
-
-  if (repoRoot && existsSync(join(repoRoot, '.git'))) {
-    const head = runGitReadOnly(repoRoot, ['rev-parse', '--short', 'HEAD']);
-    if (head) facts.head = head;
-
-    const statusOut = runGitReadOnly(repoRoot, ['status', '--porcelain']);
-    if (statusOut !== null) {
-      facts.dirtyFileCount = statusOut ? statusOut.split('\n').filter(Boolean).length : 0;
-    }
-
-    const recent24h = runGitReadOnly(repoRoot, ['rev-list', '--count', '--since=24.hours.ago', 'HEAD']);
-    if (recent24h && /^\d+$/.test(recent24h)) {
-      facts.commitsLast24h = Number.parseInt(recent24h, 10);
-    }
-
-    const tagsOut = runGitReadOnly(repoRoot, [
-      'for-each-ref',
-      '--sort=-creatordate',
-      '--format=%(refname:short)\t%(creatordate:iso-strict)',
-      'refs/tags',
-    ]);
-    if (tagsOut) {
-      const lines = tagsOut.split('\n').filter(Boolean);
-      const preferred = lines.find((line) => RELEASE_TAG_RE.test(line.split('\t')[0] || '')) ?? lines[0];
-      if (preferred) {
-        const [tagName, tagDate] = preferred.split('\t');
-        if (tagName) {
-          facts.latestReleaseTag = tagName;
-          const countOut = runGitReadOnly(repoRoot, ['rev-list', '--count', `${tagName}..HEAD`]);
-          if (countOut && /^\d+$/.test(countOut)) {
-            facts.commitsSinceLastReleaseTag = Number.parseInt(countOut, 10);
-          }
-          const tagAge = daysBetween(tagDate, nowMs);
-          if (tagAge !== undefined) facts.daysSinceLastReleaseTag = tagAge;
-        }
-      }
-    }
-  }
 
   const portfolio = readJsonSafe<{
     products?: Array<{
       productId?: string;
       repoId?: string;
+      git?: {
+        head?: string | null;
+        dirtyCount?: number | null;
+        latestTag?: string | null;
+        latestTagDate?: string | null;
+        commitsSinceLatestTag?: number | null;
+        commitsLast24h?: number | null;
+      };
       ascSnapshot?: {
         liveVersion?: string;
         latestVersion?: string;
@@ -128,6 +80,17 @@ export function collectDeliveryRealityFacts(
   }>(join(controllerHome, 'ledger', 'portfolio-ledger.json'));
 
   const matchedProduct = portfolio?.products?.find((p) => p.repoId === repoId);
+  if (matchedProduct?.git) {
+    const git = matchedProduct.git;
+    if (git.head) facts.head = git.head;
+    if (typeof git.dirtyCount === 'number') facts.dirtyFileCount = git.dirtyCount;
+    if (git.latestTag) facts.latestReleaseTag = git.latestTag;
+    if (typeof git.commitsSinceLatestTag === 'number') facts.commitsSinceLastReleaseTag = git.commitsSinceLatestTag;
+    if (typeof git.commitsLast24h === 'number') facts.commitsLast24h = git.commitsLast24h;
+    const tagAge = daysBetween(git.latestTagDate ?? undefined, nowMs);
+    if (tagAge !== undefined) facts.daysSinceLastReleaseTag = tagAge;
+  }
+
   if (matchedProduct?.ascSnapshot) {
     const asc = matchedProduct.ascSnapshot;
     if (asc.liveVersion || asc.latestVersion) {
@@ -140,6 +103,14 @@ export function collectDeliveryRealityFacts(
   }
 
   return Object.keys(facts).length > 0 ? facts : undefined;
+}
+
+export function collectPortfolioDeliveryFacts(
+  controllerHome: string,
+  repoId: string,
+  nowMs: number = Date.now(),
+): BotDeliveryRealityFacts | undefined {
+  return collectDeliveryRealityFacts(controllerHome, repoId, { now: new Date(nowMs) });
 }
 
 const PURE_LEARNING_CHANNEL_RE = /learn|copywriting_evolution|research|checkpoint_and_evolve|profile_evolution/i;

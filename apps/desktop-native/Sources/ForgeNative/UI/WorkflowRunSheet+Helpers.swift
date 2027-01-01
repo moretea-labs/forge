@@ -80,11 +80,15 @@ extension WorkflowRunSheet {
       } else {
         TextField(
           field.type == "json"
-            ? L10n.t("workflow.runSheet.jsonInputPlaceholder") : (field.type == "number" ? L10n.t("workflow.runSheet.numberInputPlaceholder") : L10n.t("workflow.runSheet.inputPlaceholderFormat", "\(field.key)")),
+            ? L10n.t("workflow.runSheet.jsonInputPlaceholder")
+            : (field.type == "number"
+              ? L10n.t("workflow.runSheet.numberInputPlaceholder")
+              : L10n.t("workflow.runSheet.inputPlaceholderFormat", "\(field.key)")),
           text: Binding(
             get: { (uiState.draftValues[field.key] ?? field.defaultValue)?.stringValue ?? "" },
             set: { newValue in
-              uiState.draftValues[field.key] = field.type == "json" ? .json(newValue) : .string(newValue)
+              uiState.draftValues[field.key] =
+                field.type == "json" ? .json(newValue) : .string(newValue)
             }
           )
         )
@@ -135,9 +139,11 @@ extension WorkflowRunSheet {
     }
 
     if !uiState.draftValues.isEmpty {
-      WorkflowInputPresetStore.saveLastUsed(workflowId: workflow.workflowId, values: uiState.draftValues)
+      WorkflowInputPresetStore.saveLastUsed(
+        workflowId: workflow.workflowId, values: uiState.draftValues)
     }
-    uiState.lastExecutedInputsSummary = summaryParts.isEmpty ? nil : summaryParts.joined(separator: ", ")
+    uiState.lastExecutedInputsSummary =
+      summaryParts.isEmpty ? nil : summaryParts.joined(separator: ", ")
 
     let outcome = await onExecute(inputs)
     uiState.restoredFromPendingReconcile = false
@@ -171,7 +177,9 @@ extension WorkflowRunSheet {
   }
 
   var hasActiveCountdown: Bool {
-    if let handoff = uiState.availableInboundHandoff, handoff.dueAt != nil, !handoff.isDue(now: uiState.countdownNow) {
+    if let handoff = uiState.availableInboundHandoff, handoff.dueAt != nil,
+      !handoff.isDue(now: uiState.countdownNow)
+    {
       return true
     }
     if let receipt = uiState.latestReceipt,
@@ -192,7 +200,8 @@ extension WorkflowRunSheet {
   func externalReceiptRow(externalId: String?, externalUrl: String?) -> some View {
     let trimmedId = externalId?.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasId = (trimmedId?.isEmpty == false)
-    let parsedUrl = WorkflowExecutionOutcome.validatedHTTPURLString(externalUrl).flatMap(URL.init(string:))
+    let parsedUrl = WorkflowExecutionOutcome.validatedHTTPURLString(externalUrl).flatMap(
+      URL.init(string:))
     if hasId || parsedUrl != nil {
       HStack(spacing: 6) {
         if let id = trimmedId, !id.isEmpty {
@@ -307,10 +316,13 @@ extension WorkflowRunSheet {
       }
     }
     if parts.isEmpty {
-      return L10n.t("workflow.runSheet.assistRunPrompt", "\(workflow.workflowId)", "\(workflow.displayTitle)")
+      return L10n.t(
+        "workflow.runSheet.assistRunPrompt", "\(workflow.workflowId)", "\(workflow.displayTitle)")
     }
     return
-      L10n.t("workflow.runSheet.runWithParamsPrompt", "\(parts.joined(separator: ", "))", "\(workflow.workflowId)", "\(workflow.displayTitle)")
+      L10n.t(
+        "workflow.runSheet.runWithParamsPrompt", "\(parts.joined(separator: ", "))",
+        "\(workflow.workflowId)", "\(workflow.displayTitle)")
   }
 
   /// Shared workspace wiring so every `WorkflowRunSheet` entry point inherits
@@ -324,7 +336,8 @@ extension WorkflowRunSheet {
     onDismiss: @escaping () -> Void,
     onContinueInBot: @escaping (String) -> Void,
     onReceiptChanged: (() -> Void)? = nil,
-    onOpenFollowUpWorkflow: @escaping (_ targetWorkflowId: String, _ prefill: [String: WorkflowConfigValue]) -> Void
+    onOpenFollowUpWorkflow:
+      @escaping (_ targetWorkflowId: String, _ prefill: [String: WorkflowConfigValue]) -> Void
   ) -> WorkflowRunSheet {
     WorkflowRunSheet(
       workflow: workflow,

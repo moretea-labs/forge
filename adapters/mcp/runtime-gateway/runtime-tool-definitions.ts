@@ -4,6 +4,7 @@ import { RH_PROJECT_MODEL_OPERATIONS } from '../../../src/runtime/control-plane/
 import { CONTROLLER_LEARNING_SIGNAL_ENVELOPE_MAX_ITEMS } from '../../../src/runtime/context/automatic-learning';
 
 import { credentialToolDefinition } from './credential-tools';
+import { buildRhInboxToolDefinition } from './inbox-tool-definition';
 
 function definition(
   name: string,
@@ -40,56 +41,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       destructive: { type: 'boolean' },
     },
   ),
-  definition(
-    'rh_inbox',
-    'Preferred ChatGPT facade: instance-level UserRequest inbox for genuine human actions/decisions. Repository-scoped handoff_id remains a legacy compatibility lookup.',
-    {
-      repo_id: {
-        ...repoId,
-        description: 'Optional legacy repository context. Omit for canonical instance-level UserRequest operations.',
-      },
-      scope: {
-        type: 'string',
-        enum: ['all', 'global'],
-        description:
-          'List-only scope filter. global returns only unscoped instance-level UserRequests; omit/all preserves the existing canonical list.',
-      },
-      operation: {
-        type: 'string',
-        enum: ['list', 'get', 'ack', 'accept', 'resolve', 'dismiss', 'create'],
-        description: 'Defaults to list (pending).',
-      },
-      user_request_id: {
-        type: 'string',
-        description:
-          'Canonical instance-level UserRequest id (preferred for get/ack/accept/resolve/dismiss and optional explicit id on create).',
-      },
-      handoff_id: {
-        type: 'string',
-        description: 'Canonical UserRequest id or legacy compatibility handoff_id alias.',
-      },
-      request_id: {
-        type: 'string',
-        description:
-          'Idempotency key for retry deduplication only (never selects a UserRequest; pass user_request_id or handoff_id).',
-      },
-      title: { type: 'string' },
-      reason: { type: 'string' },
-      summary: { type: 'string' },
-      recommended_decision: { type: 'string' },
-      recommended_prompt: { type: 'string' },
-      action_required: {
-        type: 'string',
-        enum: ['login', 'grant_permission', 'confirm_destructive', 'product_decision'],
-      },
-      request_kind: { type: 'string', enum: ['user_action_request', 'user_decision_request'] },
-      root_cause_key: { type: 'string' },
-      decision: { type: 'string', description: 'Recorded on resolve/dismiss.' },
-      resolver: { type: 'string', description: 'Who resolved or dismissed the handoff.' },
-      detail_level: { type: 'string', enum: ['summary', 'detail'] },
-      limit: { type: 'number' },
-    },
-  ),
+  buildRhInboxToolDefinition(repoId, definition),
   definition(
     'rh_context',
     'Read-only repository and capability advisory context. Use operation=list for capability and plugin discovery (including Forge Computer desktop/browser GUI actions under plugin_id="computer", ios, github, app_store_connect, and plugin_management) and operation=get for bounded repository status, exact plugin action schemas (capability_id="plugin.<pluginId>.<actionId>"), explicit Cognitive memory reads, or explicit compiler/LSP symbol navigation. Source-code discovery is intentionally not provided here: the model searches current source directly with execute_command (for example rg/find/git) and reads exact files with read_repository_file. This tool does not authorize execution or impose a workflow.',

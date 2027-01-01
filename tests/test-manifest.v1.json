@@ -1915,6 +1915,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/world-state-facts.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/xiaohongshu-publish.test.ts": {
       "module": "browser",
       "resource": "pure"
