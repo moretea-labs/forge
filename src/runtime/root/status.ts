@@ -11,6 +11,7 @@ import type {
   RuntimeStatusObservation,
   RuntimeStatusSnapshot,
 } from './types';
+import { writeJsonAtomic } from '../shared/json-files';
 
 export function runtimeStatusPath(controllerHome: string): string {
   return join(resolveControllerHome(controllerHome), 'runtime', 'status.json');
@@ -42,10 +43,7 @@ export function writeRuntimeStartupFailureEvidence(
 ): void {
   if (!validStartupFailure(evidence)) throw new Error('RUNTIME_STARTUP_FAILURE_EVIDENCE_INVALID');
   const path = runtimeStartupFailurePath(controllerHome);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(evidence, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, evidence, { mode: 0o600, dirMode: 0o700 });
 }
 
 export function readRuntimeStartupFailureEvidence(controllerHome: string): RuntimeStartupFailureEvidence | undefined {
@@ -107,10 +105,7 @@ function validSnapshot(value: unknown): value is RuntimeStatusSnapshot {
 
 export function writeRuntimeStatusSnapshot(controllerHome: string, snapshot: RuntimeStatusSnapshot): void {
   const path = runtimeStatusPath(controllerHome);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, snapshot, { mode: 0o600, dirMode: 0o700 });
 }
 
 export function readRuntimeStatusSnapshot(controllerHome: string): RuntimeStatusSnapshot | undefined {

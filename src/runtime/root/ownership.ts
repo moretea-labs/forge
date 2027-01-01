@@ -13,6 +13,7 @@ import { readFileSnapshot, writeExclusiveFileSync } from '../shared/file-lock';
 import { forgeRuntimePersistentServiceLabel } from '../platform/service-inventory';
 import { systemdUserServiceOwnsPid } from '../platform/systemd-user';
 import { defaultProcessIdentityProbe, executableFingerprint, LINUX_PROCESS_START_TIME_PREFIX, processIdentityMatches, processIdentityMatchesAsync, type ProcessIdentityProbe } from '../shared/process-identity';
+import { writeJsonAtomic } from '../shared/json-files';
 
 export interface RuntimeOwnerRecord {
   schemaVersion: 1 | 2;
@@ -99,9 +100,7 @@ function nextFencingGeneration(controllerHome: string, minimum = 1): number {
 
 function writeRuntimeIncarnation(record: RuntimeIncarnationRecord): void {
   const path = runtimeIncarnationPath(record.controllerHome);
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, record, { mode: 0o600 });
 }
 
 
@@ -243,9 +242,7 @@ export interface RuntimeIncarnationIdentityMigrationDependencies {
 
 function writeRuntimeOwner(controllerHome: string, record: RuntimeOwnerRecord): void {
   const path = runtimeOwnerPath(controllerHome);
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, record, { mode: 0o600 });
 }
 
 /** Backfill or refresh an incarnation only from its exact, currently live owner lease. */

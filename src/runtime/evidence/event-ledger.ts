@@ -4,6 +4,7 @@ import { closeSync, fstatSync, openSync, readSync, renameSync, rmSync, writeFile
 import { repositoryControllerRoot } from '../../effects/controller-home';
 import { appendJsonLine, ensureParent } from '../shared/json-files';
 import type { ExecutionJob, ExecutionJobEvent } from '../execution/jobs/types';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 function ledgerPath(controllerHome: string, repoId: string): string {
   return join(repositoryControllerRoot(controllerHome, repoId), 'events', 'ledger.jsonl');
@@ -305,16 +306,8 @@ export function rebuildJobEventProjection(
     }
   }
   const targetPath = jobEventPath(controllerHome, repoId, jobId);
-  ensureParent(targetPath);
-  const temporary = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    const serialized = `${deduped.map((event) => JSON.stringify(event)).join('\n')}\n`;
-    writeFileSync(temporary, serialized, 'utf8');
-    renameSync(temporary, targetPath);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
+  const serialized = `${deduped.map((event) => JSON.stringify(event)).join('\n')}\n`;
+  writeAtomicTextFile(targetPath, serialized);
   return {
     rebuilt: true,
     eventCount: deduped.length,

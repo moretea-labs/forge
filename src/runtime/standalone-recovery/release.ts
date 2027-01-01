@@ -244,10 +244,7 @@ export function publishRecoveryCompatibilityLinks(controllerHome: string): void 
 export function writeRecoveryReleaseManifest(releasePath: string, manifest: RecoveryReleaseManifest): void {
   mkdirSync(releasePath, { recursive: true, mode: 0o700 });
   const path = manifestPath(releasePath);
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
-  try { chmodSync(temporary, 0o600); } catch { /* best effort */ }
-  renameSync(temporary, path);
+  writeJsonAtomic(path, manifest, { mode: 0o600, dirMode: 0o700 });
 }
 
 export function recoveryIdentityFromExecutable(executable = process.execPath): Omit<RecoveryRuntimeIdentity, 'role' | 'pid' | 'startedAt'> | undefined {

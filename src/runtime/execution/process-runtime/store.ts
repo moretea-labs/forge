@@ -28,6 +28,7 @@ import {
   type ProcessRequestBinding,
   type ProcessRuntimeStatus,
 } from './types';
+import { writeJsonAtomic } from '../../shared/json-files';
 
 /** Short physical CAS fence for one Process record, never a checkout Writer lease. */
 function withProcessRecordLock<T>(
@@ -278,15 +279,7 @@ function updateRecoveryIndexMembership(
 }
 
 function atomicWrite(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
-  try {
-    chmodSync(path, 0o600);
-  } catch {
-    /* Windows or restricted filesystem. */
-  }
+  writeJsonAtomic(path, value, { mode: 0o600 });
 }
 
 function readJson<T>(path: string): T | undefined {

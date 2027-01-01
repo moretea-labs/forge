@@ -24,6 +24,7 @@ import type { RuntimePerformanceEvidence } from './performance';
 import type { KnownGoodRecoveryBundle } from '../root/known-good-recovery';
 import type { OpenAiSecureTunnelRuntimeObservation } from './openai-secure-tunnel';
 import type { ReleaseSession } from '../release/release-session';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 /**
  * Shared low-level Recovery state/config/command helpers extracted from core.ts
@@ -486,15 +487,7 @@ export function writeJson(path: string, value: unknown): void {
     requiredBytes: Buffer.byteLength(content),
     reserveBytes: 16 * 1024 * 1024,
   });
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
-  try {
-    chmodSync(temporary, 0o600);
-  } catch {
-    /* best effort */
-  }
-  renameSync(temporary, path);
+  writeAtomicTextFile(path, content, 0o600);
 }
 
 export function recoveryRoot(config: RecoveryConfig): string {

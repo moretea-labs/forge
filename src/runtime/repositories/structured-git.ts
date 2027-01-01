@@ -734,7 +734,7 @@ export function repositoryGitCommit(
         return { ok: true };
       }
       if (!explicitIndexSnapshot.contents) return { ok: false, message: 'pre-stage index contents are unavailable' };
-      writeFileSync(restorePath, explicitIndexSnapshot.contents);
+      writeFileSync(restorePath, explicitIndexSnapshot.contents, { flag: 'wx' });
       renameSync(restorePath, explicitIndexSnapshot.path);
       return { ok: true };
     } catch (error) {

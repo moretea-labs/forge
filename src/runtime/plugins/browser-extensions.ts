@@ -29,6 +29,7 @@ import {
 } from './browser-config-policy';
 import { AssistantPluginError } from './errors';
 import type { AssistantPluginActionExecutionInput } from './types';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 export type BrowserExtensionTargetLike = { url(): string };
 
@@ -242,12 +243,9 @@ export function projectManagedNativeMessagingHost(
 ): boolean {
   if (!host) return false;
   const root = join(profileDir, 'NativeMessagingHosts');
-  mkdirSync(root, { recursive: true, mode: 0o700 });
   const target = join(root, `${host.name}.json`);
   if (existsSync(target) && readFileSync(target, 'utf8') === host.manifest) return false;
-  const temporary = `${target}.${randomUUID().slice(0, 12)}.tmp`;
-  writeFileSync(temporary, host.manifest, { mode: 0o600 });
-  renameSync(temporary, target);
+  writeAtomicTextFile(target, host.manifest, 0o600);
   return true;
 }
 

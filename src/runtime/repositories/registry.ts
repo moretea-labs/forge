@@ -28,6 +28,7 @@ import type {
   RepositoryType,
   RepositoryValidation,
 } from '../../core/repository/types';
+import { writeJsonAtomic } from '../shared/json-files';
 
 const REGISTRY_FILE = 'repositories.json';
 const FOCUS_FILE = 'focus.json';
@@ -328,10 +329,7 @@ function focusPath(controllerHome?: string): string {
 }
 
 function atomicJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
-  renameSync(temp, path);
+  writeJsonAtomic(path, value);
 }
 
 function defaultRegistry(): RepositoryRegistry {

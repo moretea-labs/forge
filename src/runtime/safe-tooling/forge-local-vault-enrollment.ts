@@ -26,6 +26,7 @@ import {
   type VaultEntryKind,
   type VaultEntryMetadata,
 } from './forge-local-vault-native-owner';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 const RECORD_PATTERN = /^record-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
 const MAX_RECORD_BYTES = 48 * 1024;
@@ -317,11 +318,7 @@ function writeEncryptedRecord(vaultDir: string, key: Buffer, entry: VaultEntryMe
     ciphertext: ciphertext.toString('base64url'),
   });
   const targetPath = join(vaultDir, `record-${entry.id}.json`);
-  const tempPath = join(vaultDir, `.tmp-${entry.id}-${randomBytes(4).toString('hex')}.json`);
-  writeFileSync(tempPath, envelope, { encoding: 'utf8', mode: 0o600 });
-  chmodSync(tempPath, 0o600);
-  renameSync(tempPath, targetPath);
-  chmodSync(targetPath, 0o600);
+  writeAtomicTextFile(targetPath, envelope, 0o600);
 }
 
 export function upsertForgeLocalVaultEntry(

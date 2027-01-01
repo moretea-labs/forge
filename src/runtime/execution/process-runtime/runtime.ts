@@ -83,6 +83,7 @@ import {
 import type { ProcessCommandDescriptor, ProcessRunnerExitReceipt } from './process-runner-entry';
 import type { ResourceClaimSpec } from '../jobs/types';
 import { scopeResourceClaims, toProcessClaims } from './resource-claims';
+import { writeJsonAtomic } from '../../shared/json-files';
 
 interface LiveMonitor {
   processId: string;
@@ -405,9 +406,7 @@ function descriptorPathFor(controllerHome: string, repoId: string, processId: st
 
 function writeExitReceipt(path: string, receipt: ProcessExitReceipt): void {
   try {
-    const temporary = `${path}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
-    renameSync(temporary, path);
+    writeJsonAtomic(path, receipt);
   } catch {
     /* best-effort receipt */
   }

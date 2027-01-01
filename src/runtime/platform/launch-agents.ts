@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'path';
 import { homedir } from 'os';
 import { runProcess } from '../../effects/process-runner';
 import { isProcessAlive } from '../shared/process-tree';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 export interface LaunchctlCommandResult {
   ok: boolean;
@@ -127,15 +128,7 @@ export function installLaunchAgent(sourcePath: string, label: string): LaunchAge
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  const temporary = `${target}.${process.pid}.tmp`;
-  writeFileSync(temporary, desiredContent, { mode: 0o600 });
-  try {
-    chmodSync(temporary, 0o600);
-  } catch {
-    /* best effort */
-  }
-  renameSync(temporary, target);
+  writeAtomicTextFile(target, desiredContent, 0o600);
   return snapshot;
 }
 

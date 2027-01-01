@@ -4,6 +4,7 @@ import { dirname, join } from 'path';
 import { processLogDir } from './store';
 import type { ManagedProcessRecord } from './types';
 import type { ProcessCheckCompletionReceipt } from './check-receipt';
+import { writeJsonAtomic } from '../../shared/json-files';
 
 export const STRUCTURED_CHECK_RESULT_PATH_ENV = 'FORGE_CHECK_STRUCTURED_RESULT_PATH';
 export const MAX_STRUCTURED_CHECK_FAILURE_DETAILS = 32;
@@ -100,10 +101,7 @@ export function allocatePersistedCheckResultReceiptPath(
 export function writePersistedCheckResultReceipt(path: string, input: Omit<PersistedCheckResultReceipt, 'schemaVersion' | 'receiptId'>): PersistedCheckResultReceipt {
   const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
   const receipt: PersistedCheckResultReceipt = { schemaVersion: 1, receiptId: `check_result_${digest.slice(0, 24)}`, ...input };
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, receipt, { mode: 0o600 });
   return receipt;
 }
 

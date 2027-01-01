@@ -10,6 +10,7 @@ import { getProcessRecord, getProcessRequestBinding } from '../execution/process
 import type { ProcessHandle } from '../execution/process-runtime/types';
 import { resolveTrustedNodeExecutable } from '../shared/trusted-node-executable';
 import type { AssistantPluginActionRequest } from './types';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 interface LightweightPluginActionEnvelope {
   schemaVersion: 1;
@@ -21,10 +22,7 @@ interface LightweightPluginActionEnvelope {
 }
 
 function privateAtomicWrite(path: string, content: string): void {
-  mkdirSync(resolve(path, '..'), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeAtomicTextFile(path, content, 0o600);
 }
 
 function serializePluginActionEnvelope(

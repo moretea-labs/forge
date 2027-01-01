@@ -9,6 +9,7 @@ import {
   type StoredGoogleService,
   writeStoredGoogleRefreshToken,
 } from './google-credential-store';
+import { writeJsonAtomic } from '../shared/json-files';
 
 export type GoogleOAuthService = StoredGoogleService;
 
@@ -121,10 +122,7 @@ function requestPath(controllerHome: string, state: string): string {
 }
 
 function writeRecord(path: string, value: GoogleOAuthRequestRecord): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf-8', mode: 0o600 });
-  renameSync(tmp, path);
+  writeJsonAtomic(path, value, { mode: 0o600, dirMode: 0o700 });
 }
 
 function readRecord(controllerHome: string, state: string): { path: string; record: GoogleOAuthRequestRecord } {

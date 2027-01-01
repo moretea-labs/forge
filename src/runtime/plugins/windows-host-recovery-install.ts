@@ -1,5 +1,5 @@
-import { createHash } from 'crypto';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { createHash, randomUUID } from 'crypto';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
@@ -8,19 +8,22 @@ import { discoverWslWindowsHostEnvironment, type WindowsHostEnvironment } from '
 import { resolveWindowsRecoveryDeployment } from '../platform/windows-recovery-deployment';
 import { installExternalPluginRegistration } from './external-registration';
 import { createWindowsHostRecoveryRegistrationInput } from './windows-host-recovery-registration';
+import { writeJsonAtomic } from '../shared/json-files';
 
 function atomicCopy(source: string, destination: string, mode: number): void {
   mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-  const temporary = `${destination}.${process.pid}.tmp`;
-  copyFileSync(source, temporary);
-  chmodSync(temporary, mode);
-  renameSync(temporary, destination);
+  const temporary = `${destination}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    copyFileSync(source, temporary);
+    chmodSync(temporary, mode);
+    renameSync(temporary, destination);
+  } catch (error) {
+    try { rmSync(temporary, { force: true }); } catch { /* preserve original error */ }
+    throw error;
+  }
 }
 function atomicJson(path: string, value: Record<string, unknown>): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, value, { mode: 0o600, dirMode: 0o700 });
 }
 function sha256(path: string): string { return createHash('sha256').update(readFileSync(path)).digest('hex'); }
 function packagedHelperPath(): string {

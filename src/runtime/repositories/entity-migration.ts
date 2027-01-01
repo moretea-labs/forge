@@ -1,11 +1,10 @@
 import { existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'fs';
 import { dirname, join, relative } from 'path';
 import type { EntityMigrationReport, RepositoryRecord } from '../../core/repository/types';
+import { writeJsonAtomic } from '../shared/json-files';
 
 function atomicJson(path: string, value: unknown): void {
-  const temp = join(dirname(path), `.${path.split(/[\\/]/).at(-1)}.${process.pid}.${Date.now()}.tmp`);
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
-  renameSync(temp, path);
+  writeJsonAtomic(path, value);
 }
 
 function listFiles(root: string, relativeRoot: string, predicate: (path: string) => boolean): string[] {

@@ -52,6 +52,7 @@ import {
   type ExactDispatchWork,
   type ExactDispatchWorkAuthority,
 } from './dispatch-exact-work';
+import { writeJsonAtomic } from '../shared/json-files';
 
 export const FORGE_DISPATCH_PROTOCOL_VERSION = '1.0';
 export const DEFAULT_DISPATCH_LEASE_TTL_MS = 10 * 60 * 1000;
@@ -366,9 +367,7 @@ export class ForgeExecutorDispatcher {
         lastAssignedAtByProject: this.lastAssignedAtByProject,
         sharedConfig: this.getSharedConfig(),
       };
-      const tmpPath = `${this.stateFilePath}.tmp`;
-      writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
-      renameSync(tmpPath, this.stateFilePath);
+      writeJsonAtomic(this.stateFilePath, payload);
     } catch {
       // Non-fatal persistence failure; in-memory state remains authoritative
     }

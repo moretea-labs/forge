@@ -1,3 +1,4 @@
+import { writeJsonAtomic } from '../../shared/json-files';
 import { createHash, randomUUID } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs';
 import { createConnection } from 'net';
@@ -907,13 +908,10 @@ function readDaemonRecord(controllerHome: string, deviceIdentifier: string): Dae
 
 function writeDaemonRecord(controllerHome: string, deviceIdentifier: string, record: DaemonRecord): void {
   const metaPath = daemonMetadataPath(controllerHome, deviceIdentifier);
-  const tmp = `${metaPath}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(record), { encoding: 'utf8', mode: 0o600 });
-    renameSync(tmp, metaPath);
+    writeJsonAtomic(metaPath, record, { mode: 0o600, compact: true });
   } catch (error) {
     console.warn('[remote-xpc-hid] writeDaemonRecord failed:', error instanceof Error ? error.message : String(error));
-    ignoreUnlinkIfMissing(tmp, 'writeDaemonRecord.rollback');
   }
 }
 
@@ -982,16 +980,13 @@ function rememberPersistentEndpoint(
   observedAt = Date.now(),
 ): void {
   const path = persistentEndpointPath(controllerHome, udid);
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify({ schemaVersion: 1, observedAt, endpoint }), { encoding: 'utf8', mode: 0o600 });
-    renameSync(tmp, path);
+    writeJsonAtomic(path, { schemaVersion: 1, observedAt, endpoint }, { mode: 0o600, compact: true });
   } catch (error) {
     console.warn(
       '[remote-xpc-hid] rememberPersistentEndpoint failed:',
       error instanceof Error ? error.message : String(error),
     );
-    ignoreUnlinkIfMissing(tmp, 'rememberPersistentEndpoint.rollback');
   }
 }
 

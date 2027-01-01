@@ -3,6 +3,7 @@ import { writeMacKeychainGenericPassword } from './mac-keychain-write';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
+import { writeJsonAtomic } from '../shared/json-files';
 
 const API_BASE_URL = 'https://api.resend.com';
 const USER_AGENT = 'Forge-Resend-Plugin/1.0.0';
@@ -86,10 +87,7 @@ function requestPath(controllerHome: string, state: string): string {
 }
 
 function writeRecord(path: string, value: ResendOAuthRequestRecord): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, value, { mode: 0o600, dirMode: 0o700 });
 }
 
 function pruneRequests(controllerHome: string): void {

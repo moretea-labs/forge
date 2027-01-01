@@ -1,5 +1,5 @@
 import { ensureSchema, statement, type Statement } from './cognition-schema';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { snapshotRanker } from './cognitive-ranker';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -547,15 +547,10 @@ export function putCognitivePayload(
   const root = casRoot(controllerHome);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const target = join(root, ref.digest);
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
   if (!existsSync(target)) {
-    writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
-    try {
-      renameSync(temp, target);
-    } catch (error) {
-      if (!existsSync(target)) throw error;
-      if (existsSync(temp)) unlinkSync(temp);
-    }
+    const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    try { writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 }); renameSync(temp, target); }
+    catch (error) { try { if (existsSync(temp)) unlinkSync(temp); } catch {} if (!existsSync(target)) throw error; }
   }
   return ref;
 }

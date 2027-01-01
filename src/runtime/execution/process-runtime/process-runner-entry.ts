@@ -41,6 +41,7 @@ import { currentRuntimeWriteClaimEnvironment } from '../../root/write-fence.ts';
 import { readRuntimeReleaseAuthority } from '../../root/release-store.ts';
 import { StreamingSensitiveTextRedactor } from '../../evidence/sensitive-output.ts';
 import { PROCESS_RUNNER_RELEASE_CANARY_CHILD_ARG } from './canary.ts';
+import { writeJsonAtomic } from '../../shared/json-files';
 
 export interface ProcessCommandDescriptor {
   schemaVersion: 1;
@@ -93,10 +94,7 @@ function option(name: string): string | undefined {
 }
 
 function atomicWrite(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  renameSync(temporary, path);
+  writeJsonAtomic(path, value);
 }
 
 function loadDescriptor(path: string): ProcessCommandDescriptor {

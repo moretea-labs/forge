@@ -7,6 +7,7 @@ import {
 } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { isWorkspaceScopeKey, workspaceScopeRoot } from '../../../effects/controller-home';
+import { writeJsonAtomic } from '../../shared/json-files';
 
 export const ACCESS_MODES = ['request', 'full_access'] as const;
 export type AccessMode = (typeof ACCESS_MODES)[number];
@@ -147,9 +148,7 @@ export function writeRepositoryAccessPolicy(
     updatedAt: new Date().toISOString(),
     updatedBy,
   };
-  const tempPath = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tempPath, `${JSON.stringify(policy, null, 2)}\n`, { encoding: 'utf-8', mode: 0o600 });
-  renameSync(tempPath, path);
+  writeJsonAtomic(path, policy, { mode: 0o600 });
   return policy;
 }
 

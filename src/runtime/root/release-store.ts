@@ -14,6 +14,8 @@ import {
 import { loadRuntimeReleaseManifest } from './release-manifest';
 import type { RuntimeReleaseManifest } from './types';
 import { assertStorageHeadroom } from '../shared/storage-capacity';
+import { writeJsonAtomic } from '../shared/json-files';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 /**
  * Local Controller Home recovery evidence. This database contains execution
@@ -161,7 +163,6 @@ function writePublicationLease(
   backupPathValue?: string,
 ): () => void {
   const path = publicationLeasePath(controllerHome, operationId);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const lease: RuntimeReleasePublicationLease = {
     schemaVersion: 1,
     pid: process.pid,
@@ -169,9 +170,7 @@ function writePublicationLease(
     candidateReleasePath: resolve(dirname(candidateManifestPath)),
     ...(backupPathValue ? { backupPath: resolve(backupPathValue) } : {}),
   };
-  const temporary = `${path}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(lease)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, lease, { mode: 0o600, dirMode: 0o700, compact: true });
   let released = false;
   return () => {
     if (released) return;
@@ -187,10 +186,7 @@ function atomicWrite(path: string, value: unknown): void {
     requiredBytes: Buffer.byteLength(content),
     reserveBytes: RUNTIME_RELEASE_STATE_RESERVE_BYTES,
   });
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeAtomicTextFile(path, content, 0o600);
 }
 
 function manifestRecord(

@@ -12,6 +12,7 @@ import {
 } from 'fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'path';
 import type { AgentAuthenticationReadiness, AgentExecutableIdentity, ControllerAgent } from './types';
+import { writeJsonAtomic } from '../shared/json-files';
 
 export type LocalAgent = Exclude<ControllerAgent, 'github-copilot'>;
 
@@ -230,10 +231,7 @@ export function writeAgentExecutableReadinessSnapshot(
     executors: Object.fromEntries(agents.map((agent) => [agent, inspectAgentExecutableReadiness(agent)])),
   };
   const path = readinessSnapshotPath(controllerHome);
-  mkdirSync(dirname(path), { recursive: true });
-  const temporaryPath = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporaryPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
-  renameSync(temporaryPath, path);
+  writeJsonAtomic(path, snapshot);
   return snapshot;
 }
 

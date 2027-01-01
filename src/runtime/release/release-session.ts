@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'path';
 import { assertStorageHeadroom } from '../shared/storage-capacity';
 import type { CandidateExecutionLane, StableExecutionLane } from '../root/runtime-lane';
 import type { RuntimePublishedRelease, RuntimeReleaseAuthority } from '../root/release-store';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 export const RELEASE_SESSION_PHASES = [
   'source_frozen',
@@ -152,10 +153,7 @@ function writeSession(path: string, session: ReleaseSession): void {
     requiredBytes: Buffer.byteLength(content),
     reserveBytes: 16 * 1024 * 1024,
   });
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeAtomicTextFile(path, content, 0o600);
   invalidateCompleteReleaseSessionInventory(dirname(path));
 }
 

@@ -57,6 +57,7 @@ import {
 } from './installer';
 import { createRecoveryConfig, loadRecoveryConfig, verifyStableRuntime, type RecoveryConfig } from './core';
 import { readCurrentRecoveryRelease } from './release';
+import { writeJsonAtomic } from '../shared/json-files';
 
 export interface RecoveryControllerHomeMigrationPreflight {
   sourceHome: string;
@@ -152,10 +153,7 @@ export interface LinuxControllerHomeMigrationDependencies {
 }
 
 function atomicJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
+  writeJsonAtomic(path, value, { mode: 0o600, dirMode: 0o700 });
 }
 
 function controllerHomeFiles(root: string, current = root): string[] {

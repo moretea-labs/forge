@@ -9,6 +9,7 @@ import { findExecutionJob } from '../execution/jobs/store';
 import { isProcessAlive } from '../shared/process-tree';
 import { projectedExecutionJobId } from '../local-bridge/lifecycle';
 import type { LocalBridgeJob } from '../local-bridge/types';
+import { writeAtomicTextFile } from '../shared/atomic-text-file';
 
 export type RuntimeStorageRepairCandidateKind =
   | 'missing_job_json'
@@ -70,14 +71,7 @@ function atomicWriteJson(path: string, value: unknown): void {
     requiredBytes: Buffer.byteLength(content),
     reserveBytes: 16 * 1024 * 1024,
   });
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(tmp, content, 'utf-8');
-    renameSync(tmp, path);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
+  writeAtomicTextFile(path, content, 0o600);
 }
 
 function appendJsonLine(path: string, value: unknown): void {
